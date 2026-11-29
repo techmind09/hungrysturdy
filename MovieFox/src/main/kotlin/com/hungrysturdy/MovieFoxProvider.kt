@@ -387,6 +387,7 @@ class MovieFoxProvider : MainAPI() {
 
     private fun applyLanguageQueryParam(url: String, langCode: String): String {
         if (langCode == "ALL") return url
+        if (url.contains("lang=", true) || url.contains("region=", true)) return url
         val sep = if (url.contains("?")) "&" else "?"
         val param = when (langCode) {
             "HI" -> "lang=hi"
@@ -610,14 +611,113 @@ class MovieFoxProvider : MainAPI() {
         }.toString()
     }
 
+    private suspend fun fetchTmdbMultiLangItems(
+        languages: List<String>,
+        page: Int,
+        isTv: Boolean,
+        requestUrl: String,
+        extraParams: String = ""
+    ): List<SearchResponse> = supervisorScope {
+        val mediaEndpoint = if (isTv) "tv" else "movie"
+        val low = requestUrl.lowercase()
+
+        val allItems = languages.map { langCode ->
+            async(Dispatchers.IO) {
+                val endpoint = "$tmdbBaseUrl/discover/$mediaEndpoint?api_key=$tmdbApiKey" +
+                    "&with_original_language=$langCode&sort_by=popularity.desc&page=$page$extraParams"
+                val raw = safeGetText(endpoint, timeoutSec = currentTimeoutSec(25L), sourceTag = "TMDB").orEmpty()
+                val results = runCatching { JSONObject(raw).optJSONArray("results") }.onFailure {
+                    if (raw.isNotBlank()) MovieFoxSettingsDialog.logParsing("TMDB", endpoint, "HOME_JSON", it)
+                }.getOrNull() ?: return@async emptyList<Pair<Double, SearchResponse>>()
+
+                val list = mutableListOf<Pair<Double, SearchResponse>>()
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val id = item.optInt("id", 0)
+                    if (id <= 0) continue
+                    val title = item.safeStr("title").ifBlank { item.safeStr("name") }
+                    if (title.isBlank()) continue
+                    val pPath = item.safeStr("poster_path")
+                    if (pPath.isBlank()) continue
+                    val poster = if (pPath.startsWith("/")) "$tmdbImageBase$pPath" else null
+                    val popularity = item.optDouble("popularity", 0.0)
+                    val detailUrl = when {
+                        low.contains("/anime") -> "$mainUrl/anime/anime-$id"
+                        low.contains("/dramas/") -> "$mainUrl/dramas/drama-$id"
+                        isTv -> "$mainUrl/tv/series-$id"
+                        else -> "$mainUrl/movie/movie-$id"
+                    }
+                    val tvType = when {
+                        low.contains("/anime") -> TvType.Anime
+                        low.contains("/dramas/") -> TvType.AsianDrama
+                        isTv -> TvType.TvSeries
+                        else -> TvType.Movie
+                    }
+                    val resp = if (tvType != TvType.Movie) {
+                        newTvSeriesSearchResponse(title, detailUrl, tvType) { this.posterUrl = poster }
+                    } else {
+                        newMovieSearchResponse(title, detailUrl, TvType.Movie) { this.posterUrl = poster }
+                    }
+                    list.add(popularity to resp)
+                }
+                list
+            }
+        }.awaitAll().flatten()
+
+        allItems
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinctBy { it.url }
+    }
+
     private suspend fun fetchTmdbFallbackHomeItems(requestUrl: String, page: Int, langFilter: String = "ALL"): List<SearchResponse> {
         val low = requestUrl.lowercase()
         val isTv = low.contains("/tv") || low.contains("/anime") || low.contains("/dramas/")
+
+        if (low.contains("lang=ta,te,ml,kn")) {
+            return fetchTmdbMultiLangItems(
+                languages = listOf("te", "ta", "ml", "kn"),
+                page = page,
+                isTv = false,
+                requestUrl = requestUrl
+            )
+        }
+
+        if (langFilter == "SOUTH" && !low.contains("lang=") && !low.contains("/anime") && !low.contains("/dramas/")) {
+            val genreParam = when {
+                low.contains("genre=action") -> "&with_genres=28,53"
+                low.contains("genre=horror") -> "&with_genres=27,9648"
+                low.contains("genre=romance") -> "&with_genres=10749"
+                else -> ""
+            }
+            return fetchTmdbMultiLangItems(
+                languages = listOf("te", "ta", "ml", "kn"),
+                page = page,
+                isTv = isTv,
+                requestUrl = requestUrl,
+                extraParams = genreParam
+            )
+        }
+
+        if (langFilter == "ASIAN" && !low.contains("lang=") && !low.contains("/anime") && !low.contains("/dramas/")) {
+            val genreParam = when {
+                low.contains("genre=action") -> "&with_genres=28,53"
+                low.contains("genre=horror") -> "&with_genres=27,9648"
+                low.contains("genre=romance") -> "&with_genres=10749"
+                else -> ""
+            }
+            return fetchTmdbMultiLangItems(
+                languages = listOf("ko", "ja", "zh"),
+                page = page,
+                isTv = isTv,
+                requestUrl = requestUrl,
+                extraParams = genreParam
+            )
+        }
+
         val langOverrideParam = when (langFilter) {
             "HI" -> "&with_original_language=hi"
             "EN" -> "&with_original_language=en"
-            "SOUTH" -> "&with_original_language=ta|te|ml|kn"
-            "ASIAN" -> "&with_original_language=ko|ja|zh"
             else -> ""
         }
         val endpoint = when {
@@ -632,7 +732,6 @@ class MovieFoxProvider : MainAPI() {
             low.contains("/dramas/chinese") -> "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_original_language=zh&sort_by=popularity.desc&page=$page"
             low.contains("lang=hi") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_original_language=hi&sort_by=popularity.desc&page=$page"
             low.contains("region=in") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&region=IN&with_original_language=hi&sort_by=popularity.desc&page=$page"
-            low.contains("lang=ta,te,ml,kn") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_original_language=ta|te|ml|kn&sort_by=popularity.desc&page=$page"
             low.contains("lang=en") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_original_language=en&sort_by=popularity.desc&page=$page"
             low.contains("genre=action") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_genres=28,53&sort_by=popularity.desc&page=$page$langOverrideParam"
             low.contains("genre=horror") -> "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_genres=27,9648&sort_by=popularity.desc&page=$page$langOverrideParam"
@@ -686,25 +785,30 @@ class MovieFoxProvider : MainAPI() {
         val ctx = ctxOrNull()
         val langFilter = activeLanguageFilter()
         val timeoutSec = currentTimeoutSec(25L)
-        val baseWithLang = applyLanguageQueryParam(request.data, langFilter)
-        val targetUrl = if (page > 1) {
-            val sep = if (baseWithLang.contains("?")) "&" else "?"
-            "${baseWithLang}${sep}page=$page"
-        } else {
-            baseWithLang
-        }
 
-        val rawHtml = safeGetText(targetUrl, timeoutSec = timeoutSec, sourceTag = "moviefox").orEmpty()
-        var items = if (rawHtml.isNotBlank()) {
-            val document = Jsoup.parse(rawHtml, mainUrl)
-            val cardSelector =
-                "article[data-cf] a[aria-label][href], a[href*=/universes/], a[href*=/universe/], a[href*=/channel/]"
-            val fallbackLinkSelector =
-                "a[href*=/movie/], a[href*=/tv/], a[href*=/dramas/], a[href*=/anime/], a[href*=/series/]"
-            val elements = document.select(cardSelector).ifEmpty { document.select(fallbackLinkSelector) }
-            elements.mapNotNull { toSearchResult(it) }.distinctBy { it.url }
+        var items = if (request.data.contains("lang=ta,te,ml,kn", ignoreCase = true)) {
+            fetchTmdbFallbackHomeItems(request.data, page, langFilter)
         } else {
-            emptyList()
+            val baseWithLang = applyLanguageQueryParam(request.data, langFilter)
+            val targetUrl = if (page > 1) {
+                val sep = if (baseWithLang.contains("?")) "&" else "?"
+                "${baseWithLang}${sep}page=$page"
+            } else {
+                baseWithLang
+            }
+
+            val rawHtml = safeGetText(targetUrl, timeoutSec = timeoutSec, sourceTag = "moviefox").orEmpty()
+            if (rawHtml.isNotBlank()) {
+                val document = Jsoup.parse(rawHtml, mainUrl)
+                val cardSelector =
+                    "article[data-cf] a[aria-label][href], a[href*=/universes/], a[href*=/universe/], a[href*=/channel/]"
+                val fallbackLinkSelector =
+                    "a[href*=/movie/], a[href*=/tv/], a[href*=/dramas/], a[href*=/anime/], a[href*=/series/]"
+                val elements = document.select(cardSelector).ifEmpty { document.select(fallbackLinkSelector) }
+                elements.mapNotNull { toSearchResult(it) }.distinctBy { it.url }
+            } else {
+                emptyList()
+            }
         }
 
         if (items.isEmpty()) {
