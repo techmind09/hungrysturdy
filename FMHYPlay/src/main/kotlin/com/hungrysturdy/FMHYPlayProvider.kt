@@ -1,7 +1,6 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -821,7 +820,7 @@ class FMHYPlayProvider : MainAPI() {
         tmdb: String,
         season: Int,
         episode: Int,
-        maxSites: Int = 8
+        maxSites: Int = 6
     ): List<Pair<String, String>> {
         if (tmdb.isEmpty()) return emptyList()
         return getDeeplinkSites()
@@ -879,8 +878,6 @@ class FMHYPlayProvider : MainAPI() {
             return true
         }
 
-        val streamRegex = Regex("""https?://.*\.(m3u8|mpd)(\?.*)?$""", RegexOption.IGNORE_CASE)
-
         if (kind == "event") {
             val linksArr = obj.optJSONArray("links") ?: return false
             val streamEntries = mutableListOf<EventStreamLink>()
@@ -894,29 +891,14 @@ class FMHYPlayProvider : MainAPI() {
 
             streamEntries.take(6).parallelMap { entry ->
                 runCatching {
-                    loadExtractor(entry.url, mainUrl, subtitleCallback, callback)
-                    val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
-                    val sniffed = app.get(entry.url, interceptor = resolver).url
-                    if (streamRegex.containsMatchIn(sniffed)) {
-                        callback.invoke(
-                            newExtractorLink(
-                                source = entry.name,
-                                name = entry.name,
-                                url = sniffed,
-                                type = if (sniffed.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
-                            ) {
-                                this.referer = entry.url
-                                this.quality = Qualities.Unknown.value
-                            }
-                        )
-                    }
+                    loadExtractor(entry.url, entry.url, subtitleCallback, callback)
+                    FMHYStreamExtractor().getUrl(entry.url, entry.url, subtitleCallback, callback)
                 }
             }
             return true
         }
 
         if (kind == "site") {
-            val siteName = obj.optString("name", "Site")
             val urlsArr = obj.optJSONArray("urls")
             val candidateUrls = mutableListOf<String>()
             if (urlsArr != null) {
@@ -931,22 +913,8 @@ class FMHYPlayProvider : MainAPI() {
 
             candidateUrls.take(4).parallelMap { targetUrl ->
                 runCatching {
-                    loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
-                    val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
-                    val sniffed = app.get(targetUrl, interceptor = resolver).url
-                    if (streamRegex.containsMatchIn(sniffed)) {
-                        callback.invoke(
-                            newExtractorLink(
-                                source = siteName,
-                                name = siteName,
-                                url = sniffed,
-                                type = if (sniffed.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
-                            ) {
-                                this.referer = targetUrl
-                                this.quality = Qualities.Unknown.value
-                            }
-                        )
-                    }
+                    loadExtractor(targetUrl, targetUrl, subtitleCallback, callback)
+                    FMHYStreamExtractor().getUrl(targetUrl, targetUrl, subtitleCallback, callback)
                 }
             }
             return true
@@ -959,26 +927,16 @@ class FMHYPlayProvider : MainAPI() {
         val episode = obj.optInt("episode", 1)
 
         buildServerUrls(type, imdb, tmdb, season, episode).parallelMap { serverUrl ->
-            runCatching { loadExtractor(serverUrl, mainUrl, subtitleCallback, callback) }
+            runCatching {
+                loadExtractor(serverUrl, mainUrl, subtitleCallback, callback)
+                FMHYStreamExtractor().getUrl(serverUrl, mainUrl, subtitleCallback, callback)
+            }
         }
 
-        buildDeeplinkUrls(type, tmdb, season, episode).parallelMap { (siteName, pageUrl) ->
+        buildDeeplinkUrls(type, tmdb, season, episode).parallelMap { (_, pageUrl) ->
             runCatching {
-                val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
-                val sniffed = app.get(pageUrl, interceptor = resolver).url
-                if (streamRegex.containsMatchIn(sniffed)) {
-                    callback.invoke(
-                        newExtractorLink(
-                            source = siteName,
-                            name = siteName,
-                            url = sniffed,
-                            type = if (sniffed.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
-                        ) {
-                            this.referer = "https://$siteName/"
-                            this.quality = Qualities.Unknown.value
-                        }
-                    )
-                }
+                loadExtractor(pageUrl, pageUrl, subtitleCallback, callback)
+                FMHYStreamExtractor().getUrl(pageUrl, pageUrl, subtitleCallback, callback)
             }
         }
 
