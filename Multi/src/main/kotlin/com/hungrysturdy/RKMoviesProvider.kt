@@ -25,6 +25,11 @@ class RKMoviesProvider : MainAPI() {
     private val apiBase = "$mainUrl/wefeed-h5api-bff"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private val posterHeaders = mapOf(
+        "Referer" to "https://movie-box.co/",
+        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+
     private val defaultHeaders: Map<String, String>
         get() = mapOf(
             "Accept" to "application/json",
@@ -39,59 +44,24 @@ class RKMoviesProvider : MainAPI() {
         )
 
     override val mainPage = mainPageOf(
-        // -------- TRENDING & CORE --------
+        // Video 2 jaisa exact curated home feed (Bollywood, South Indian, Indian Drama, Top Anime, etc.)
+        "home" to "Home",
         "trending" to "Trending Now",
         """{"channelId":1,"sort":"Latest"}""" to "Latest Movies",
-        """{"channelId":1,"sort":"Hottest"}""" to "Popular Movies",
-        """{"channelId":1,"sort":"Rating"}""" to "Top Rated Movies",
         """{"channelId":2,"sort":"Latest"}""" to "Latest TV Shows",
-        """{"channelId":2,"sort":"Hottest"}""" to "Popular TV Shows",
-        """{"channelId":2,"sort":"Rating"}""" to "Top Rated TV Shows",
         """{"channelId":1006,"genre":"Anime","sort":"Hottest"}""" to "Anime",
-        """{"channelId":1006,"genre":"Anime","sort":"Latest"}""" to "Latest Anime",
-
-        // -------- REGIONAL & LANGUAGE CATEGORIES --------
-        """{"channelId":1,"classify":"Hindi dub","country":"India","sort":"Hottest"}""" to "Bollywood",
         """{"channelId":1,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Movies",
         """{"channelId":2,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Series",
-        """{"channelId":1,"classify":"Tamil dub,Telugu dub,Malayalam dub,Kannada dub","sort":"Hottest"}""" to "South Indian",
-        """{"channelId":1,"classify":"Tamil dub","sort":"Hottest"}""" to "Tamil",
-        """{"channelId":1,"classify":"Telugu dub","sort":"Hottest"}""" to "Telugu",
-        """{"channelId":1,"classify":"Malayalam dub","sort":"Hottest"}""" to "Malayalam",
-        """{"channelId":1,"classify":"Kannada dub","sort":"Hottest"}""" to "Kannada",
-        """{"channelId":1,"classify":"Punjabi dub","sort":"Hottest"}""" to "Punjabi",
-        """{"channelId":1,"classify":"Bengali dub","sort":"Hottest"}""" to "Bengali",
-        """{"channelId":1,"classify":"Urdu dub","sort":"Hottest"}""" to "Urdu Dubbed",
         """{"channelId":1,"country":"United States","sort":"Hottest"}""" to "Hollywood",
-        """{"channelId":2,"country":"United States","sort":"Hottest"}""" to "Western TV",
         """{"channelId":2,"country":"Korea","sort":"Hottest"}""" to "K-Drama",
         """{"channelId":2,"country":"China","sort":"Hottest"}""" to "C-Drama",
         """{"channelId":2,"country":"Thailand","sort":"Hottest"}""" to "Thai BL & Dramas",
-        """{"channelId":2,"country":"Japan","sort":"Hottest"}""" to "J-Drama",
-        """{"channelId":2,"country":"Turkey","sort":"Hottest"}""" to "Turkish Dramas",
-        """{"channelId":2,"country":"Pakistan","sort":"Hottest"}""" to "Pakistani Dramas",
-
-        // -------- ALL GENRES (MOVIES) --------
         """{"channelId":1,"genre":"Action","sort":"Hottest"}""" to "Action",
-        """{"channelId":1,"genre":"Adventure","sort":"Hottest"}""" to "Adventure",
-        """{"channelId":1,"genre":"Animation","sort":"Hottest"}""" to "Animation",
-        """{"channelId":1,"genre":"Biography","sort":"Hottest"}""" to "Biography",
-        """{"channelId":1,"genre":"Comedy","sort":"Hottest"}""" to "Comedy",
-        """{"channelId":1,"genre":"Crime","sort":"Hottest"}""" to "Crime",
-        """{"channelId":1,"genre":"Documentary","sort":"Hottest"}""" to "Documentary",
-        """{"channelId":1,"genre":"Drama","sort":"Hottest"}""" to "Drama",
-        """{"channelId":1,"genre":"Family","sort":"Hottest"}""" to "Family",
-        """{"channelId":1,"genre":"Fantasy","sort":"Hottest"}""" to "Fantasy",
         """{"channelId":1,"genre":"Horror","sort":"Hottest"}""" to "Horror",
-        """{"channelId":1,"genre":"Mystery","sort":"Hottest"}""" to "Mystery",
         """{"channelId":1,"genre":"Romance","sort":"Hottest"}""" to "Romance",
-        """{"channelId":1,"genre":"Sci-Fi","sort":"Hottest"}""" to "Sci-Fi",
         """{"channelId":1,"genre":"Thriller","sort":"Hottest"}""" to "Thriller",
-        """{"channelId":1,"genre":"War","sort":"Hottest"}""" to "War",
-
-        // -------- TV-SPECIFIC GENRES --------
-        """{"channelId":2,"genre":"Reality-TV","sort":"Hottest"}""" to "Reality TV",
-        """{"channelId":2,"genre":"Game-Show","sort":"Hottest"}""" to "Game Shows"
+        """{"channelId":1,"genre":"Comedy","sort":"Hottest"}""" to "Comedy",
+        """{"channelId":1,"genre":"Sci-Fi","sort":"Hottest"}""" to "Sci-Fi"
     )
 
     // ---------------- MAIN PAGE ----------------
@@ -100,6 +70,42 @@ class RKMoviesProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+
+        // Exact RKMovies App Home Feed (/home -> operatingList)
+        if (request.data == "home") {
+            if (page > 1) return newHomePageResponse(emptyList(), hasNext = false)
+
+            val homeRes = runCatching {
+                app.get("$apiBase/home", headers = defaultHeaders)
+                    .parsedSafe<HomeApiResponse>()
+            }.getOrNull()
+
+            val skipTypes = setOf("BANNER", "FILTER", "SPORT_LIVE")
+            val lists = mutableListOf<HomePageList>()
+
+            homeRes?.data?.operatingList?.forEach { op ->
+                val opType = op.type ?: ""
+                val opTitle = op.title?.trim() ?: ""
+                if (opType in skipTypes) return@forEach
+                if (opTitle.contains("hot short tv", ignoreCase = true)) return@forEach
+
+                val items = op.subjects
+                    ?.mapNotNull { it.toSearchResponse() }
+                    ?.distinctBy { it.url }
+                    ?: emptyList()
+
+                if (items.isNotEmpty()) {
+                    lists.add(
+                        HomePageList(
+                            name = opTitle.ifBlank { "Featured" },
+                            list = items
+                        )
+                    )
+                }
+            }
+
+            return newHomePageResponse(lists, hasNext = false)
+        }
 
         val response = runCatching {
             if (request.data == "trending") {
@@ -185,7 +191,7 @@ class RKMoviesProvider : MainAPI() {
         val subject = detail.subject ?: return null
 
         val title = subject.title ?: return null
-        val poster = subject.cover?.url
+        val poster = formatPosterUrl(subject.cover?.url, 600)
         val year = subject.releaseDate?.take(4)?.toIntOrNull()
         val plot = subject.description
 
@@ -203,7 +209,7 @@ class RKMoviesProvider : MainAPI() {
                     ?: return@mapNotNull null
 
                 ActorData(
-                    Actor(actorName, star.avatarUrl),
+                    Actor(actorName, formatPosterUrl(star.avatarUrl, 200)),
                     roleString = star.character
                 )
             }
@@ -241,6 +247,7 @@ class RKMoviesProvider : MainAPI() {
 
             return newMovieLoadResponse(title, url, TvType.Movie, playData) {
                 this.posterUrl = poster
+                this.posterHeaders = this@RKMoviesProvider.posterHeaders
                 this.year = year
                 this.plot = plot
                 this.tags = tags
@@ -289,6 +296,7 @@ class RKMoviesProvider : MainAPI() {
 
         return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
             this.posterUrl = poster
+            this.posterHeaders = this@RKMoviesProvider.posterHeaders
             this.year = year
             this.plot = plot
             this.tags = tags
@@ -389,11 +397,25 @@ class RKMoviesProvider : MainAPI() {
         return emitted > 0
     }
 
-    // ---------------- SEARCH RESPONSE ----------------
+    // ---------------- HELPERS ----------------
+
+    private fun formatPosterUrl(rawUrl: String?, width: Int = 350): String? {
+        val url = rawUrl?.trim()?.takeIf { it.startsWith("http") } ?: return null
+        if (url.contains("imdb", ignoreCase = true) || url.endsWith(".gif", ignoreCase = true)) {
+            return url
+        }
+        return if (url.contains("aoneroom.com", ignoreCase = true) && !url.contains("x-oss-process=")) {
+            val sep = if (url.contains("?")) "&" else "?"
+            "$url${sep}x-oss-process=image/resize,w_$width/format,webp"
+        } else {
+            url
+        }
+    }
 
     private fun Subject.toSearchResponse(): SearchResponse? {
         val dp = detailPath?.takeIf { it.isNotBlank() } ?: return null
         val title = title?.takeIf { it.isNotBlank() } ?: return null
+        val poster = formatPosterUrl(cover?.url, 350) ?: return null
         val href = "$mainUrl/movieDetail/$dp"
 
         val type = when (subjectType) {
@@ -403,7 +425,8 @@ class RKMoviesProvider : MainAPI() {
         }
 
         return newMovieSearchResponse(title, href, type) {
-            this.posterUrl = cover?.url
+            this.posterUrl = poster
+            this.posterHeaders = this@RKMoviesProvider.posterHeaders
             this.year = releaseDate?.take(4)?.toIntOrNull()
         }
     }
@@ -415,6 +438,21 @@ class RKMoviesProvider : MainAPI() {
         val detailPath: String,
         val se: Int,
         val ep: Int
+    )
+
+    data class HomeApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("data") val data: HomeData? = null
+    )
+
+    data class HomeData(
+        @JsonProperty("operatingList") val operatingList: List<OperatingItem>? = null
+    )
+
+    data class OperatingItem(
+        @JsonProperty("type") val type: String? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("subjects") val subjects: List<Subject>? = null
     )
 
     data class ListApiResponse(
