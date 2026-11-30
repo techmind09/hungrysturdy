@@ -106,7 +106,7 @@ class RKMoviesProvider : MainAPI() {
                 app.get(
                     "$apiBase/subject/trending?page=$page&perPage=30",
                     headers = defaultHeaders
-                ).parsedSafe<ApiResponse<ListData>>()
+                ).parsedSafe<ListApiResponse>()
             } else {
                 val baseMap = parseJson<MutableMap<String, Any>>(request.data)
                 baseMap["page"] = page
@@ -117,7 +117,7 @@ class RKMoviesProvider : MainAPI() {
                     "$apiBase/subject/filter",
                     headers = defaultHeaders,
                     requestBody = body
-                ).parsedSafe<ApiResponse<ListData>>()
+                ).parsedSafe<ListApiResponse>()
             }
         }.getOrNull()
 
@@ -153,7 +153,7 @@ class RKMoviesProvider : MainAPI() {
                 "$apiBase/subject/search",
                 headers = defaultHeaders,
                 requestBody = payload
-            ).parsedSafe<ApiResponse<ListData>>()
+            ).parsedSafe<ListApiResponse>()
         }.getOrNull()
 
         val data = response?.data ?: return emptyList()
@@ -178,7 +178,7 @@ class RKMoviesProvider : MainAPI() {
             app.get(
                 "$apiBase/detail?detailPath=$encoded",
                 headers = defaultHeaders
-            ).parsedSafe<ApiResponse<DetailData>>()
+            ).parsedSafe<DetailApiResponse>()
         }.getOrNull() ?: return null
 
         val detail = response.data ?: return null
@@ -215,7 +215,7 @@ class RKMoviesProvider : MainAPI() {
                 app.get(
                     "$apiBase/subject/detail-rec?subjectId=$encodedSid&page=1&perPage=12",
                     headers = defaultHeaders
-                ).parsedSafe<ApiResponse<ListData>>()
+                ).parsedSafe<ListApiResponse>()
                     ?.data
                     ?.let {
                         (it.items ?: it.subjectList ?: emptyList())
@@ -323,7 +323,7 @@ class RKMoviesProvider : MainAPI() {
 
         val response = runCatching {
             app.get(playUrl, headers = playHeaders)
-                .parsedSafe<ApiResponse<PlayData>>()
+                .parsedSafe<PlayApiResponse>()
         }.getOrNull()
 
         val playData = response?.data ?: return false
@@ -345,7 +345,7 @@ class RKMoviesProvider : MainAPI() {
             val captionUrl = "$apiBase/subject/caption?id=${URLEncoder.encode(streamId, "UTF-8")}&subjectId=$encodedSid&detailPath=$encodedDp"
             val captionResponse = runCatching {
                 app.get(captionUrl, headers = playHeaders)
-                    .parsedSafe<ApiResponse<CaptionData>>()
+                    .parsedSafe<CaptionApiResponse>()
             }.getOrNull()
 
             captionResponse?.data?.captions?.forEach { caption ->
@@ -417,10 +417,28 @@ class RKMoviesProvider : MainAPI() {
         val ep: Int
     )
 
-    data class ApiResponse<T>(
+    data class ListApiResponse(
         @JsonProperty("code") val code: Int? = null,
         @JsonProperty("message") val message: String? = null,
-        @JsonProperty("data") val data: T? = null
+        @JsonProperty("data") val data: ListData? = null
+    )
+
+    data class DetailApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: DetailData? = null
+    )
+
+    data class PlayApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: PlayData? = null
+    )
+
+    data class CaptionApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: CaptionData? = null
     )
 
     data class ListData(
