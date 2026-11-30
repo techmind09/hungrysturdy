@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -43,6 +44,17 @@ class FMHYPlayProvider : MainAPI() {
             "Science", "Sports", "Music", "Comedy", "Lifestyle",
             "Cooking", "Travel", "Culture", "Classic"
         )
+
+        private val SITE_ROWS = listOf("movies", "tv", "sports", "anime", "live", "more")
+
+        private val SITE_LANGUAGES = listOf(
+            "Indian Languages", "Arabic", "Bangla", "Bulgarian", "Chinese",
+            "Czech", "Filipino", "Finnish", "French", "German",
+            "Greek", "Hebrew", "Hungarian", "Indonesian", "Italian",
+            "Japanese", "Korean", "Persian", "Polish", "Portuguese",
+            "Romanian", "Russian", "Slovak", "Spanish", "Swedish",
+            "Turkish", "Ukrainian", "Uzbek", "Vietnamese"
+        )
     }
 
     private data class IndexSource(
@@ -72,21 +84,31 @@ class FMHYPlayProvider : MainAPI() {
     private data class DirectorySite(
         val name: String,
         val url: String,
-        val category: String
+        val mirrors: List<String>,
+        val tags: List<String>,
+        val group: String,
+        val pick: Boolean
+    )
+
+    private data class EventStreamLink(
+        val name: String,
+        val url: String
     )
 
     private data class SportsEventItem(
         val title: String,
+        val league: String,
         val sport: String,
-        val timeInfo: String,
+        val startEpoch: Long,
         val poster: String,
-        val urls: List<String>
+        val links: List<EventStreamLink>
     )
 
     @Volatile private var cachedIndex: List<IndexSource>? = null
     @Volatile private var cachedChannels: List<IptvChannel>? = null
     @Volatile private var cachedDeeplinks: List<SiteTemplate>? = null
-    @Volatile private var cachedSites: List<DirectorySite>? = null
+    @Volatile private var cachedRowSites: Map<String, List<DirectorySite>>? = null
+    @Volatile private var cachedLangSites: Map<String, List<DirectorySite>>? = null
     @Volatile private var cachedEvents: List<SportsEventItem>? = null
 
     private suspend fun getIndexSources(): List<IndexSource> {
@@ -126,8 +148,17 @@ class FMHYPlayProvider : MainAPI() {
         add(MainPageData("TV · Popular", "$CINEMETA/catalog/series/top.json"))
         add(MainPageData("Anime · New", "kitsu:kitsu-anime-airing"))
         add(MainPageData("Anime · Trending", "kitsu:kitsu-anime-trending"))
-        add(MainPageData("Sports · Live & Upcoming", "events:all"))
-        add(MainPageData("Streaming Sites · All", "sites:all"))
+        add(MainPageData("Sports · Cricket", "events:Cricket"))
+        add(MainPageData("Sports · All Events", "events:ALL"))
+
+        SITE_ROWS.forEach { row ->
+            val label = row.replaceFirstChar { it.uppercase() }
+            add(MainPageData("Sites · $label", "siterow:$row"))
+        }
+
+        SITE_LANGUAGES.forEach { langName ->
+            add(MainPageData("Lang · $langName", "sitelang:$langName"))
+        }
 
         GENRES.forEach { genre ->
             add(MainPageData("Movies · $genre", "$CINEMETA/catalog/movie/top/genre=$genre.json"))
@@ -231,101 +262,138 @@ class FMHYPlayProvider : MainAPI() {
         return list
     }
 
-    // --- Sites Directory Loader ---
-    private suspend fun getDirectorySites(): List<DirectorySite> {
-        cachedSites?.let { return it }
+    // --- Sites.json Loader ("rows" + "languages") ---
+    private suspend fun loadSitesData() {
+        if (cachedRowSites != null && cachedLangSites != null) return
         getIndexSources()
-        val sitesSrc = sourceByType("sites") ?: return emptyList()
-        val raw = runCatching { app.get(sitesSrc.url).text }.getOrDefault("")
-        val list = mutableListOf<DirectorySite>()
+        val sitesSrc = sourceByType("sites") ?: return
+        val raw = runCatching { app.get(sitesSrc.url).text }.getOrDefault("{}")
 
-        runCatching {
-            if (raw.trim().startsWith("{")) {
-                val root = JSONObject(raw)
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val cat = keys.next()
-                    val arr = root.optJSONArray(cat) ?: continue
-                    for (i in 0 until arr.length()) {
-                        val item = arr.opt(i)
-                        if (item is JSONObject) {
-                            val n = item.optString("name").ifEmpty { item.optString("title") }
-                            val u = item.optString("url")
-                            if (n.isNotEmpty() && u.startsWith("http")) {
-                                list.add(DirectorySite(n, u, cat))
-                            }
-                        }
+        val rowMap = LinkedHashMap<String, List<DirectorySite>>()
+        val langMap = LinkedHashMap<String, List<DirectorySite>>()
+
+        fun parseSiteArray(arr: JSONArray?): List<DirectorySite> {
+            if (arr == null) return emptyList()
+            val out = mutableListOf<DirectorySite>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val sName = obj.optString("name").trim()
+                val sUrl = obj.optString("url").trim()
+                if (sName.isEmpty() || !sUrl.startsWith("http")) continue
+
+                val mirrorsList = mutableListOf<String>()
+                val mirrorsArr = obj.optJSONArray("mirrors")
+                if (mirrorsArr != null) {
+                    for (m in 0 until mirrorsArr.length()) {
+                        val mu = mirrorsArr.optString(m).trim()
+                        if (mu.startsWith("http")) mirrorsList.add(mu)
                     }
                 }
-            } else if (raw.trim().startsWith("[")) {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val n = item.optString("name").ifEmpty { item.optString("title") }
-                    val u = item.optString("url")
-                    val cat = item.optString("category").ifEmpty { item.optString("group", "Streaming") }
-                    if (n.isNotEmpty() && u.startsWith("http")) {
-                        list.add(DirectorySite(n, u, cat))
+
+                val tagsList = mutableListOf<String>()
+                val tagsArr = obj.optJSONArray("tags")
+                if (tagsArr != null) {
+                    for (t in 0 until tagsArr.length()) {
+                        val tg = tagsArr.optString(t).trim()
+                        if (tg.isNotEmpty()) tagsList.add(tg)
                     }
+                }
+
+                out.add(
+                    DirectorySite(
+                        name = sName,
+                        url = sUrl,
+                        mirrors = mirrorsList,
+                        tags = tagsList,
+                        group = obj.optString("group"),
+                        pick = obj.optBoolean("pick", false)
+                    )
+                )
+            }
+            return out.sortedByDescending { it.pick }
+        }
+
+        runCatching {
+            val root = JSONObject(raw)
+            val rowsObj = root.optJSONObject("rows")
+            if (rowsObj != null) {
+                val keys = rowsObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    rowMap[key] = parseSiteArray(rowsObj.optJSONArray(key))
+                }
+            }
+            val langsObj = root.optJSONObject("languages")
+            if (langsObj != null) {
+                val keys = langsObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    langMap[key] = parseSiteArray(langsObj.optJSONArray(key))
                 }
             }
         }
-        cachedSites = list
-        return list
+
+        cachedRowSites = rowMap
+        cachedLangSites = langMap
     }
 
-    // --- Sports Events Loader ---
+    // --- Events.json Loader ---
     private suspend fun getSportsEvents(): List<SportsEventItem> {
         cachedEvents?.let { return it }
         getIndexSources()
         val evSrc = sourceByType("events") ?: return emptyList()
-        val raw = runCatching { app.get(evSrc.url).text }.getOrDefault("")
+        val raw = runCatching { app.get(evSrc.url).text }.getOrDefault("{}")
         val list = mutableListOf<SportsEventItem>()
 
         runCatching {
-            val arr: JSONArray? = when {
-                raw.trim().startsWith("[") -> JSONArray(raw)
-                raw.trim().startsWith("{") -> {
-                    val obj = JSONObject(raw)
-                    obj.optJSONArray("events") ?: obj.optJSONArray("data") ?: obj.optJSONArray("items")
-                }
-                else -> null
-            }
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val ev = arr.optJSONObject(i) ?: continue
-                    val title = ev.optString("title").ifEmpty { ev.optString("name") }
-                    if (title.isEmpty()) continue
-                    val sport = ev.optString("sport").ifEmpty { ev.optString("category", "Sports") }
-                    val timeInfo = ev.optString("time").ifEmpty { ev.optString("start", "") }
-                    val poster = ev.optString("poster").ifEmpty { ev.optString("image", "") }
-                    val urls = mutableListOf<String>()
+            val eventsArr = JSONObject(raw).optJSONArray("events") ?: return@runCatching
+            for (i in 0 until eventsArr.length()) {
+                val ev = eventsArr.optJSONObject(i) ?: continue
+                val title = ev.optString("title").trim()
+                if (title.isEmpty()) continue
 
-                    val directUrl = ev.optString("url")
-                    if (directUrl.startsWith("http")) urls.add(directUrl)
-
-                    val linksArr = ev.optJSONArray("links") ?: ev.optJSONArray("streams") ?: ev.optJSONArray("sources")
-                    if (linksArr != null) {
-                        for (j in 0 until linksArr.length()) {
-                            val lItem = linksArr.opt(j)
-                            when (lItem) {
-                                is String -> if (lItem.startsWith("http")) urls.add(lItem)
-                                is JSONObject -> {
-                                    val lu = lItem.optString("url").ifEmpty { lItem.optString("link") }
-                                    if (lu.startsWith("http")) urls.add(lu)
-                                }
-                            }
+                val links = mutableListOf<EventStreamLink>()
+                val linksArr = ev.optJSONArray("links")
+                if (linksArr != null) {
+                    for (j in 0 until linksArr.length()) {
+                        val lObj = linksArr.optJSONObject(j) ?: continue
+                        val lName = lObj.optString("name").ifEmpty { "Stream ${j + 1}" }
+                        val lUrl = lObj.optString("url").trim()
+                        if (lUrl.startsWith("http")) {
+                            links.add(EventStreamLink(lName, lUrl))
                         }
                     }
-
-                    if (urls.isNotEmpty()) {
-                        list.add(SportsEventItem(title, sport, timeInfo, poster, urls.distinct()))
-                    }
                 }
+                if (links.isEmpty()) continue
+
+                val logosArr = ev.optJSONArray("logos")
+                val poster = if (logosArr != null && logosArr.length() > 0) logosArr.optString(0) else ""
+
+                list.add(
+                    SportsEventItem(
+                        title = title,
+                        league = ev.optString("league"),
+                        sport = ev.optString("sport").ifEmpty { "Sports" },
+                        startEpoch = ev.optLong("start", 0L),
+                        poster = poster,
+                        links = links
+                    )
+                )
             }
         }
+
         cachedEvents = list
         return list
+    }
+
+    private fun formatEpochIst(epochSec: Long): String {
+        if (epochSec <= 0L) return ""
+        return runCatching {
+            val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+            }
+            sdf.format(Date(epochSec * 1000L))
+        }.getOrDefault("")
     }
 
     // --- Main Page ---
@@ -358,40 +426,63 @@ class FMHYPlayProvider : MainAPI() {
 
         if (data.startsWith("events:")) {
             if (page > 1) return newHomePageResponse(request.name, emptyList(), false)
-            val items = getSportsEvents().map { ev ->
-                val label = if (ev.timeInfo.isNotEmpty()) "${ev.title} (${ev.timeInfo})" else ev.title
+            val sportFilter = data.removePrefix("events:")
+            val filtered = getSportsEvents().filter {
+                sportFilter.equals("ALL", ignoreCase = true) || it.sport.equals(sportFilter, ignoreCase = true)
+            }
+
+            val items = filtered.map { ev ->
+                val timeStr = formatEpochIst(ev.startEpoch)
+                val displayName = buildString {
+                    append(ev.title)
+                    if (ev.league.isNotEmpty()) append(" · ${ev.league}")
+                    if (timeStr.isNotEmpty()) append(" ($timeStr)")
+                }
+                val linksJson = JSONArray().apply {
+                    ev.links.forEach {
+                        put(JSONObject().put("name", it.name).put("url", it.url))
+                    }
+                }
                 val dataJson = JSONObject().apply {
                     put("kind", "event")
                     put("title", ev.title)
+                    put("league", ev.league)
                     put("sport", ev.sport)
-                    put("time", ev.timeInfo)
+                    put("time", timeStr)
                     put("poster", ev.poster)
-                    put("urls", JSONArray(ev.urls))
+                    put("links", linksJson)
                 }.toString()
 
-                newLiveSearchResponse(label, dataJson, TvType.Live) {
+                newLiveSearchResponse(displayName, dataJson, TvType.Live) {
                     this.posterUrl = ev.poster.ifEmpty { null }
                 }
             }
             return newHomePageResponse(request.name, items, false)
         }
 
-        if (data.startsWith("sites:")) {
-            val sites = getDirectorySites()
-                .drop((page - 1) * 40)
-                .take(40)
+        if (data.startsWith("siterow:") || data.startsWith("sitelang:")) {
+            loadSitesData()
+            val sitesList = if (data.startsWith("siterow:")) {
+                cachedRowSites?.get(data.removePrefix("siterow:")).orEmpty()
+            } else {
+                cachedLangSites?.get(data.removePrefix("sitelang:")).orEmpty()
+            }
 
-            val items = sites.map { s ->
+            val paged = sitesList.drop((page - 1) * 40).take(40)
+            val items = paged.map { s ->
+                val allUrls = (listOf(s.url) + s.mirrors).distinct()
                 val dataJson = JSONObject().apply {
                     put("kind", "site")
                     put("name", s.name)
                     put("url", s.url)
-                    put("category", s.category)
+                    put("group", s.group)
+                    put("tags", JSONArray(s.tags))
+                    put("urls", JSONArray(allUrls))
                 }.toString()
 
-                newMovieSearchResponse("${s.name} · ${s.category}", dataJson, TvType.Movie)
+                newMovieSearchResponse(s.name, dataJson, TvType.Movie)
             }
-            return newHomePageResponse(request.name, items, sites.size == 40)
+            return newHomePageResponse(request.name, items, paged.size == 40)
         }
 
         if (data.startsWith("fresh:")) {
@@ -509,6 +600,34 @@ class FMHYPlayProvider : MainAPI() {
             results.addAll(parseCatalogJson(res, "series", isAnime = true).take(10))
         }
 
+        getSportsEvents()
+            .filter {
+                it.title.contains(query, ignoreCase = true) ||
+                    it.league.contains(query, ignoreCase = true) ||
+                    it.sport.contains(query, ignoreCase = true)
+            }
+            .take(15)
+            .forEach { ev ->
+                val linksJson = JSONArray().apply {
+                    ev.links.forEach { put(JSONObject().put("name", it.name).put("url", it.url)) }
+                }
+                val dataJson = JSONObject().apply {
+                    put("kind", "event")
+                    put("title", ev.title)
+                    put("league", ev.league)
+                    put("sport", ev.sport)
+                    put("time", formatEpochIst(ev.startEpoch))
+                    put("poster", ev.poster)
+                    put("links", linksJson)
+                }.toString()
+
+                results.add(
+                    newLiveSearchResponse(ev.title, dataJson, TvType.Live) {
+                        this.posterUrl = ev.poster.ifEmpty { null }
+                    }
+                )
+            }
+
         getIptvChannels()
             .filter { it.name.contains(query, ignoreCase = true) }
             .take(15)
@@ -542,19 +661,31 @@ class FMHYPlayProvider : MainAPI() {
                 val title = obj.optString("title", "Sports Event")
                 val poster = obj.optString("poster")
                 val sport = obj.optString("sport", "Sports")
+                val league = obj.optString("league", "")
                 val time = obj.optString("time", "")
+                val desc = listOf(sport, league, time).filter { it.isNotEmpty() }.joinToString(" · ")
                 return newLiveStreamLoadResponse(title, url, url) {
                     this.posterUrl = poster.ifEmpty { null }
-                    this.plot = "$sport ${if (time.isNotEmpty()) "· $time" else ""}".trim()
+                    this.plot = desc
                 }
             }
 
             if (kind == "site") {
                 val sName = obj.optString("name", "Streaming Site")
                 val sUrl = obj.optString("url")
-                val cat = obj.optString("category", "Streaming")
+                val group = obj.optString("group")
+                val tagsArr = obj.optJSONArray("tags")
+                val tags = mutableListOf<String>()
+                if (tagsArr != null) {
+                    for (i in 0 until tagsArr.length()) tags.add(tagsArr.optString(i))
+                }
                 return newMovieLoadResponse(sName, url, TvType.Movie, url) {
-                    this.plot = "Category: $cat\nURL: $sUrl"
+                    this.plot = buildString {
+                        if (group.isNotEmpty()) append("Group: $group\n")
+                        if (tags.isNotEmpty()) append("Tags: ${tags.joinToString(", ")}\n")
+                        append("URL: $sUrl")
+                    }
+                    this.tags = tags
                 }
             }
 
@@ -721,12 +852,18 @@ class FMHYPlayProvider : MainAPI() {
             if (ua.isNotEmpty()) headers["User-Agent"] = ua
             if (ref.isNotEmpty()) headers["Referer"] = ref
 
+            val linkType = when {
+                streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                streamUrl.endsWith(".mp3", ignoreCase = true) -> ExtractorLinkType.AUDIO
+                else -> ExtractorLinkType.M3U8
+            }
+
             callback.invoke(
                 newExtractorLink(
                     source = this.name,
                     name = chName,
                     url = streamUrl,
-                    type = if (streamUrl.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
+                    type = linkType
                 ) {
                     this.referer = ref
                     this.headers = headers
@@ -738,33 +875,68 @@ class FMHYPlayProvider : MainAPI() {
 
         val streamRegex = Regex("""https?://.*\.(m3u8|mpd)(\?.*)?$""", RegexOption.IGNORE_CASE)
 
-        if (kind == "event" || kind == "site") {
-            val urlsArr = obj.optJSONArray("urls")
-            val targetUrls = mutableListOf<String>()
-            if (urlsArr != null) {
-                for (i in 0 until urlsArr.length()) {
-                    val u = urlsArr.optString(i)
-                    if (u.startsWith("http")) targetUrls.add(u)
+        if (kind == "event") {
+            val linksArr = obj.optJSONArray("links") ?: return false
+            val streamEntries = mutableListOf<EventStreamLink>()
+            for (i in 0 until linksArr.length()) {
+                val item = linksArr.optJSONObject(i) ?: continue
+                val lUrl = item.optString("url")
+                if (lUrl.startsWith("http")) {
+                    streamEntries.add(EventStreamLink(item.optString("name", "Stream"), lUrl))
                 }
-            } else {
-                val single = obj.optString("url")
-                if (single.startsWith("http")) targetUrls.add(single)
             }
 
-            targetUrls.take(6).apmap { pageUrl ->
+            streamEntries.take(6).apmap { entry ->
                 runCatching {
-                    loadExtractor(pageUrl, mainUrl, subtitleCallback, callback)
+                    loadExtractor(entry.url, mainUrl, subtitleCallback, callback)
                     val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
-                    val sniffed = app.get(pageUrl, interceptor = resolver).url
+                    val sniffed = app.get(entry.url, interceptor = resolver).url
                     if (streamRegex.containsMatchIn(sniffed)) {
                         callback.invoke(
                             newExtractorLink(
-                                source = this.name,
-                                name = obj.optString("title", obj.optString("name", "Stream")),
+                                source = entry.name,
+                                name = entry.name,
                                 url = sniffed,
                                 type = if (sniffed.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
                             ) {
-                                this.referer = pageUrl
+                                this.referer = entry.url
+                                this.quality = Qualities.Unknown.value
+                            }
+                        )
+                    }
+                }
+            }
+            return true
+        }
+
+        if (kind == "site") {
+            val siteName = obj.optString("name", "Site")
+            val urlsArr = obj.optJSONArray("urls")
+            val candidateUrls = mutableListOf<String>()
+            if (urlsArr != null) {
+                for (i in 0 until urlsArr.length()) {
+                    val u = urlsArr.optString(i)
+                    if (u.startsWith("http")) candidateUrls.add(u)
+                }
+            } else {
+                val single = obj.optString("url")
+                if (single.startsWith("http")) candidateUrls.add(single)
+            }
+
+            candidateUrls.take(4).apmap { targetUrl ->
+                runCatching {
+                    loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+                    val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
+                    val sniffed = app.get(targetUrl, interceptor = resolver).url
+                    if (streamRegex.containsMatchIn(sniffed)) {
+                        callback.invoke(
+                            newExtractorLink(
+                                source = siteName,
+                                name = siteName,
+                                url = sniffed,
+                                type = if (sniffed.contains(".mpd", true)) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
+                            ) {
+                                this.referer = targetUrl
                                 this.quality = Qualities.Unknown.value
                             }
                         )
