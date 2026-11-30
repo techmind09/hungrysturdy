@@ -3,6 +3,9 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -110,6 +113,10 @@ class FMHYPlayProvider : MainAPI() {
     @Volatile private var cachedRowSites: Map<String, List<DirectorySite>>? = null
     @Volatile private var cachedLangSites: Map<String, List<DirectorySite>>? = null
     @Volatile private var cachedEvents: List<SportsEventItem>? = null
+
+    private suspend fun <T, R> List<T>.parallelMap(block: suspend (T) -> R): List<R> = coroutineScope {
+        map { item -> async { block(item) } }.awaitAll()
+    }
 
     private suspend fun getIndexSources(): List<IndexSource> {
         cachedIndex?.let { return it }
@@ -224,13 +231,13 @@ class FMHYPlayProvider : MainAPI() {
         val playlistSources = cachedIndex.orEmpty().filter {
             it.type == "playlist" && it.id != "iptv-org" && (!it.isAdult || ENABLE_ADULT)
         }
-        playlistSources.apmap { src ->
+        val extraLists = playlistSources.parallelMap { src ->
             val m3u = runCatching { app.get(src.url).text }.getOrDefault("")
-            val parsed = parseM3u(m3u).map { ch ->
+            parseM3u(m3u).map { ch ->
                 if (src.isAdult) ch.copy(group = "Mature") else ch
             }
-            synchronized(allChannels) { allChannels.addAll(parsed) }
         }
+        extraLists.forEach { allChannels.addAll(it) }
 
         cachedChannels = allChannels
         return allChannels
@@ -854,7 +861,6 @@ class FMHYPlayProvider : MainAPI() {
 
             val linkType = when {
                 streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
-                streamUrl.endsWith(".mp3", ignoreCase = true) -> ExtractorLinkType.AUDIO
                 else -> ExtractorLinkType.M3U8
             }
 
@@ -886,7 +892,7 @@ class FMHYPlayProvider : MainAPI() {
                 }
             }
 
-            streamEntries.take(6).apmap { entry ->
+            streamEntries.take(6).parallelMap { entry ->
                 runCatching {
                     loadExtractor(entry.url, mainUrl, subtitleCallback, callback)
                     val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
@@ -923,7 +929,7 @@ class FMHYPlayProvider : MainAPI() {
                 if (single.startsWith("http")) candidateUrls.add(single)
             }
 
-            candidateUrls.take(4).apmap { targetUrl ->
+            candidateUrls.take(4).parallelMap { targetUrl ->
                 runCatching {
                     loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
                     val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
@@ -952,11 +958,11 @@ class FMHYPlayProvider : MainAPI() {
         val season = obj.optInt("season", 1)
         val episode = obj.optInt("episode", 1)
 
-        buildServerUrls(type, imdb, tmdb, season, episode).apmap { serverUrl ->
+        buildServerUrls(type, imdb, tmdb, season, episode).parallelMap { serverUrl ->
             runCatching { loadExtractor(serverUrl, mainUrl, subtitleCallback, callback) }
         }
 
-        buildDeeplinkUrls(type, tmdb, season, episode).apmap { (siteName, pageUrl) ->
+        buildDeeplinkUrls(type, tmdb, season, episode).parallelMap { (siteName, pageUrl) ->
             runCatching {
                 val resolver = WebViewResolver(interceptUrl = streamRegex, timeout = 12_000L)
                 val sniffed = app.get(pageUrl, interceptor = resolver).url
