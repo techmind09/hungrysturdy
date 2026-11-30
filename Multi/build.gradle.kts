@@ -9,9 +9,11 @@ cloudstream {
     status = 1
 
     tvTypes = listOf(
-        "Movie",
-        "TvSeries",
-        "Anime"
+    "Movie",
+    "TvSeries",
+    "Anime",
+    "Cartoon",
+    "AsianDrama"
     )
 
     language = "hi"
