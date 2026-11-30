@@ -28,10 +28,13 @@ class RKMoviesProvider : MainAPI() {
     private val defaultHeaders: Map<String, String>
         get() = mapOf(
             "Accept" to "application/json",
+            "Accept-Language" to "en-US,en;q=0.9",
             "Referer" to "https://movie-box.co/",
             "Origin" to "https://movie-box.co",
             "X-Client-Info" to """{"timezone":"Asia/Kolkata"}""",
             "X-Request-Lang" to "en",
+            "X-Forwarded-For" to "34.80.0.1",
+            "X-Real-IP" to "34.80.0.1",
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
 
