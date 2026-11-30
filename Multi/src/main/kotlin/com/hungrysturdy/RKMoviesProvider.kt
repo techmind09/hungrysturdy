@@ -43,30 +43,26 @@ class RKMoviesProvider : MainAPI() {
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
 
+    // Strict line-by-line order (No Nollywood / random rows)
     override val mainPage = mainPageOf(
-        // -------- EXACT VIDEO HOME FEED (Free Now, Cinema, Coming Soon, Bollywood, Indian Drama, K-Drama, etc.) --------
-        "home" to "Home",
-        "trending" to "Most Trending",
-
-        // -------- TOP TABS (Movie / TV / Anime) --------
-        """{"channelId":1,"sort":"Hottest"}""" to "All Movies",
-        """{"channelId":2,"sort":"Hottest"}""" to "All Dramas",
-        """{"channelId":1006,"genre":"Anime","sort":"Hottest"}""" to "Anime",
-
-        // -------- CURATED CATEGORIES BAR (Exact Video Order) --------
+        "trending" to "Trending Now",
+        """{"channelId":1,"sort":"Latest"}""" to "Latest Movies",
+        """{"channelId":2,"sort":"Latest"}""" to "Latest TV Shows",
         """{"channelId":1,"classify":"Hindi dub","country":"India","sort":"Hottest"}""" to "Bollywood",
-        """{"channelId":1,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi",
-        """{"channelId":1,"classify":"Punjabi dub","sort":"Hottest"}""" to "Punjabi",
-        """{"channelId":1,"classify":"Bengali dub","sort":"Hottest"}""" to "Bengali",
+        """{"channelId":1,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Movies",
+        """{"channelId":2,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Series",
         """{"channelId":1,"classify":"Tamil dub","sort":"Hottest"}""" to "Tamil",
         """{"channelId":1,"classify":"Telugu dub","sort":"Hottest"}""" to "Telugu",
         """{"channelId":1,"classify":"Malayalam dub","sort":"Hottest"}""" to "Malayalam",
         """{"channelId":1,"classify":"Kannada dub","sort":"Hottest"}""" to "Kannada",
+        """{"channelId":1,"classify":"Punjabi dub","sort":"Hottest"}""" to "Punjabi",
+        """{"channelId":1,"classify":"Bengali dub","sort":"Hottest"}""" to "Bengali",
         """{"channelId":1,"country":"United States","sort":"Hottest"}""" to "Hollywood",
         """{"channelId":2,"country":"United States","sort":"Hottest"}""" to "Western TV",
         """{"channelId":2,"country":"Korea","sort":"Hottest"}""" to "K-Drama",
         """{"channelId":2,"country":"China","sort":"Hottest"}""" to "C-Drama",
         """{"channelId":2,"country":"Thailand","sort":"Hottest"}""" to "Thai BL",
+        """{"channelId":1006,"genre":"Anime","sort":"Hottest"}""" to "Anime",
         """{"channelId":1,"genre":"Action","sort":"Hottest"}""" to "Action",
         """{"channelId":1,"genre":"Horror","sort":"Hottest"}""" to "Horror",
         """{"channelId":1,"genre":"Romance","sort":"Hottest"}""" to "Romance",
@@ -82,47 +78,6 @@ class RKMoviesProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-
-        if (request.data == "home") {
-            if (page > 1) return newHomePageResponse(emptyList(), hasNext = false)
-
-            val homeRes = runCatching {
-                app.get("$apiBase/home", headers = defaultHeaders)
-                    .parsedSafe<HomeApiResponse>()
-            }.getOrNull()
-
-            val skipTypes = setOf("BANNER", "FILTER", "SPORT_LIVE")
-            val lists = mutableListOf<HomePageList>()
-
-            homeRes?.data?.operatingList?.forEach { op ->
-                val opType = op.type ?: ""
-                val rawTitle = op.title?.trim() ?: ""
-                if (opType in skipTypes) return@forEach
-                if (rawTitle.contains("hot short tv", ignoreCase = true)) return@forEach
-
-                val cleanTitle = rawTitle
-                    .replace(Regex("[\\p{So}\\p{Cn}]"), "")
-                    .trim()
-                    .ifBlank { if (opType == "SUGGESTIONS") "Recommended" else "Featured" }
-
-                val items = op.subjects
-                    ?.mapNotNull { it.toSearchResponse() }
-                    ?.distinctBy { it.url }
-                    ?: emptyList()
-
-                if (items.isNotEmpty()) {
-                    lists.add(
-                        HomePageList(
-                            name = cleanTitle,
-                            list = items
-                        )
-                    )
-                }
-            }
-
-            return newHomePageResponse(lists, hasNext = false)
-        }
-
         val response = runCatching {
             if (request.data == "trending") {
                 app.get(
@@ -149,7 +104,7 @@ class RKMoviesProvider : MainAPI() {
         val subjects = data.subjectList ?: data.items ?: emptyList()
 
         val items = subjects.mapNotNull {
-            it.toSearchResponse()
+            it.toSearchResponse(requirePoster = true)
         }.distinctBy { it.url }
 
         val hasNext = data.pager?.hasMore ?: (items.size >= 20)
@@ -163,25 +118,48 @@ class RKMoviesProvider : MainAPI() {
     // ---------------- SEARCH ----------------
 
     override suspend fun search(query: String): List<SearchResponse> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+
+        val searchHeaders = defaultHeaders + mapOf(
+            "Content-Type" to "application/json"
+        )
+
         val payload = mapOf(
-            "keyword" to query,
+            "keyword" to cleanQuery,
             "page" to 1,
-            "perPage" to 40,
+            "perPage" to 24,
             "subjectType" to 0
         ).toJson().toRequestBody(jsonMediaType)
 
-        val response = runCatching {
+        var response = runCatching {
             app.post(
                 "$apiBase/subject/search",
-                headers = defaultHeaders,
+                headers = searchHeaders,
                 requestBody = payload
             ).parsedSafe<ListApiResponse>()
         }.getOrNull()
 
+        if (response?.data?.items.isNullOrEmpty() && response?.data?.subjectList.isNullOrEmpty()) {
+            val fallbackPayload = mapOf(
+                "keyword" to cleanQuery,
+                "page" to 1,
+                "perPage" to 24
+            ).toJson().toRequestBody(jsonMediaType)
+
+            response = runCatching {
+                app.post(
+                    "$apiBase/subject/search",
+                    headers = searchHeaders,
+                    requestBody = fallbackPayload
+                ).parsedSafe<ListApiResponse>()
+            }.getOrNull()
+        }
+
         val data = response?.data ?: return emptyList()
 
         return (data.items ?: data.subjectList ?: emptyList())
-            .mapNotNull { it.toSearchResponse() }
+            .mapNotNull { it.toSearchResponse(requirePoster = false) }
             .distinctBy { it.url }
     }
 
@@ -241,7 +219,7 @@ class RKMoviesProvider : MainAPI() {
                     ?.data
                     ?.let {
                         (it.items ?: it.subjectList ?: emptyList())
-                            .mapNotNull { item -> item.toSearchResponse() }
+                            .mapNotNull { item -> item.toSearchResponse(requirePoster = true) }
                             .distinctBy { it.url }
                     }
             }.getOrNull()
@@ -471,10 +449,12 @@ class RKMoviesProvider : MainAPI() {
         }
     }
 
-    private fun Subject.toSearchResponse(): SearchResponse? {
+    private fun Subject.toSearchResponse(requirePoster: Boolean = true): SearchResponse? {
         val dp = detailPath?.takeIf { it.isNotBlank() } ?: return null
         val title = title?.takeIf { it.isNotBlank() } ?: return null
-        val poster = formatPosterUrl(cover?.url, 350) ?: return null
+        val poster = formatPosterUrl(cover?.url, 350)
+        if (requirePoster && poster == null) return null
+
         val href = "$mainUrl/movieDetail/$dp"
 
         val type = when (subjectType) {
@@ -511,21 +491,6 @@ class RKMoviesProvider : MainAPI() {
         @JsonProperty("lanName") val lanName: String? = null,
         @JsonProperty("lanCode") val lanCode: String? = null,
         @JsonProperty("detailPath") val detailPath: String? = null
-    )
-
-    data class HomeApiResponse(
-        @JsonProperty("code") val code: Int? = null,
-        @JsonProperty("data") val data: HomeData? = null
-    )
-
-    data class HomeData(
-        @JsonProperty("operatingList") val operatingList: List<OperatingItem>? = null
-    )
-
-    data class OperatingItem(
-        @JsonProperty("type") val type: String? = null,
-        @JsonProperty("title") val title: String? = null,
-        @JsonProperty("subjects") val subjects: List<Subject>? = null
     )
 
     data class ListApiResponse(
@@ -625,4 +590,3 @@ class RKMoviesProvider : MainAPI() {
         @JsonProperty("lan") val lan: String? = null
     )
 }
-
