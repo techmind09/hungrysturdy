@@ -43,24 +43,73 @@ class RKMoviesProvider : MainAPI() {
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
 
-    override val mainPage = mainPageOf(
+        override val mainPage = mainPageOf(
+        // -------- CORE & TRENDING --------
         "home" to "Home",
         "trending" to "Trending Now",
         """{"channelId":1,"sort":"Latest"}""" to "Latest Movies",
+        """{"channelId":1,"sort":"Hottest"}""" to "Popular Movies",
+        """{"channelId":1,"sort":"Rating"}""" to "Top Rated Movies",
         """{"channelId":2,"sort":"Latest"}""" to "Latest TV Shows",
+        """{"channelId":2,"sort":"Hottest"}""" to "Popular TV Shows",
+        """{"channelId":2,"sort":"Rating"}""" to "Top Rated TV Shows",
         """{"channelId":1006,"genre":"Anime","sort":"Hottest"}""" to "Anime",
+        """{"channelId":1006,"genre":"Anime","sort":"Latest"}""" to "Latest Anime",
+
+        // -------- REGIONAL & LANGUAGE DUBS --------
+        """{"channelId":1,"classify":"Hindi dub","country":"India","sort":"Hottest"}""" to "Bollywood",
         """{"channelId":1,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Movies",
         """{"channelId":2,"classify":"Hindi dub","sort":"Hottest"}""" to "Hindi Dubbed Series",
+        """{"channelId":1,"classify":"Tamil dub","sort":"Hottest"}""" to "Tamil",
+        """{"channelId":1,"classify":"Telugu dub","sort":"Hottest"}""" to "Telugu",
+        """{"channelId":1,"classify":"Malayalam dub","sort":"Hottest"}""" to "Malayalam",
+        """{"channelId":1,"classify":"Kannada dub","sort":"Hottest"}""" to "Kannada",
+        """{"channelId":1,"classify":"Punjabi dub","sort":"Hottest"}""" to "Punjabi",
+        """{"channelId":1,"classify":"Bengali dub","sort":"Hottest"}""" to "Bengali",
+        """{"channelId":1,"classify":"Urdu dub","sort":"Hottest"}""" to "Urdu Dubbed",
+        """{"channelId":1,"classify":"English dub","sort":"Hottest"}""" to "English Dubbed",
+
+        // -------- COUNTRIES & DRAMAS --------
         """{"channelId":1,"country":"United States","sort":"Hottest"}""" to "Hollywood",
+        """{"channelId":2,"country":"United States","sort":"Hottest"}""" to "Western TV",
         """{"channelId":2,"country":"Korea","sort":"Hottest"}""" to "K-Drama",
         """{"channelId":2,"country":"China","sort":"Hottest"}""" to "C-Drama",
         """{"channelId":2,"country":"Thailand","sort":"Hottest"}""" to "Thai BL & Dramas",
+        """{"channelId":2,"country":"Japan","sort":"Hottest"}""" to "J-Drama",
+        """{"channelId":2,"country":"Turkey","sort":"Hottest"}""" to "Turkish Dramas",
+        """{"channelId":2,"country":"Pakistan","sort":"Hottest"}""" to "Pakistani Dramas",
+
+        // -------- ALL GENRES (MOVIES) --------
         """{"channelId":1,"genre":"Action","sort":"Hottest"}""" to "Action",
-        """{"channelId":1,"genre":"Horror","sort":"Hottest"}""" to "Horror",
-        """{"channelId":1,"genre":"Romance","sort":"Hottest"}""" to "Romance",
-        """{"channelId":1,"genre":"Thriller","sort":"Hottest"}""" to "Thriller",
+        """{"channelId":1,"genre":"Adventure","sort":"Hottest"}""" to "Adventure",
+        """{"channelId":1,"genre":"Animation","sort":"Hottest"}""" to "Animation",
+        """{"channelId":1,"genre":"Biography","sort":"Hottest"}""" to "Biography",
         """{"channelId":1,"genre":"Comedy","sort":"Hottest"}""" to "Comedy",
-        """{"channelId":1,"genre":"Sci-Fi","sort":"Hottest"}""" to "Sci-Fi"
+        """{"channelId":1,"genre":"Crime","sort":"Hottest"}""" to "Crime",
+        """{"channelId":1,"genre":"Documentary","sort":"Hottest"}""" to "Documentary",
+        """{"channelId":1,"genre":"Drama","sort":"Hottest"}""" to "Drama",
+        """{"channelId":1,"genre":"Family","sort":"Hottest"}""" to "Family",
+        """{"channelId":1,"genre":"Fantasy","sort":"Hottest"}""" to "Fantasy",
+        """{"channelId":1,"genre":"Film-Noir","sort":"Hottest"}""" to "Film-Noir",
+        """{"channelId":1,"genre":"History","sort":"Hottest"}""" to "History",
+        """{"channelId":1,"genre":"Horror","sort":"Hottest"}""" to "Horror",
+        """{"channelId":1,"genre":"LGBTQ","sort":"Hottest"}""" to "LGBTQ",
+        """{"channelId":1,"genre":"Music","sort":"Hottest"}""" to "Music",
+        """{"channelId":1,"genre":"Musical","sort":"Hottest"}""" to "Musical",
+        """{"channelId":1,"genre":"Mystery","sort":"Hottest"}""" to "Mystery",
+        """{"channelId":1,"genre":"Romance","sort":"Hottest"}""" to "Romance",
+        """{"channelId":1,"genre":"Sci-Fi","sort":"Hottest"}""" to "Sci-Fi",
+        """{"channelId":1,"genre":"Short","sort":"Hottest"}""" to "Short Films",
+        """{"channelId":1,"genre":"Sport","sort":"Hottest"}""" to "Sport",
+        """{"channelId":1,"genre":"Thriller","sort":"Hottest"}""" to "Thriller",
+        """{"channelId":1,"genre":"War","sort":"Hottest"}""" to "War",
+        """{"channelId":1,"genre":"Western","sort":"Hottest"}""" to "Western",
+
+        // -------- TV-SPECIFIC GENRES --------
+        """{"channelId":2,"genre":"Reality-TV","sort":"Hottest"}""" to "Reality TV",
+        """{"channelId":2,"genre":"Game-Show","sort":"Hottest"}""" to "Game Shows",
+        """{"channelId":2,"genre":"Talk-Show","sort":"Hottest"}""" to "Talk Shows",
+        """{"channelId":2,"genre":"News","sort":"Hottest"}""" to "News"
     )
 
     // ---------------- MAIN PAGE ----------------
