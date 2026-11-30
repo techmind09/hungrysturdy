@@ -44,7 +44,6 @@ class RKMoviesProvider : MainAPI() {
         )
 
     override val mainPage = mainPageOf(
-        // Video 2 jaisa exact curated home feed (Bollywood, South Indian, Indian Drama, Top Anime, etc.)
         "home" to "Home",
         "trending" to "Trending Now",
         """{"channelId":1,"sort":"Latest"}""" to "Latest Movies",
@@ -71,7 +70,6 @@ class RKMoviesProvider : MainAPI() {
         request: MainPageRequest
     ): HomePageResponse {
 
-        // Exact RKMovies App Home Feed (/home -> operatingList)
         if (request.data == "home") {
             if (page > 1) return newHomePageResponse(emptyList(), hasNext = false)
 
@@ -231,6 +229,20 @@ class RKMoviesProvider : MainAPI() {
             }.getOrNull()
         }
 
+        // Collect all available audio dubs
+        val dubTargets = subject.dubs
+            ?.mapNotNull { dub ->
+                val dp = dub.detailPath?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val langLabel = dub.lanName?.trim()?.takeIf { it.isNotBlank() } ?: "Audio"
+                DubTarget(
+                    subjectId = dub.subjectId?.takeIf { it.isNotBlank() },
+                    detailPath = dp,
+                    lanName = langLabel
+                )
+            }
+            ?.distinctBy { it.detailPath }
+            ?: emptyList()
+
         val seasons = detail.resource?.seasons ?: emptyList()
         val isMovie = seasons.isEmpty() || (seasons.size == 1 && seasons[0].se == 0)
 
@@ -242,7 +254,8 @@ class RKMoviesProvider : MainAPI() {
                 subjectId = subjectId,
                 detailPath = finalDetailPath,
                 se = 0,
-                ep = 0
+                ep = 0,
+                dubs = dubTargets
             ).toJson()
 
             return newMovieLoadResponse(title, url, TvType.Movie, playData) {
@@ -279,7 +292,8 @@ class RKMoviesProvider : MainAPI() {
                     subjectId = subjectId,
                     detailPath = finalDetailPath,
                     se = seasonNumber,
-                    ep = episodeNumber
+                    ep = episodeNumber,
+                    dubs = dubTargets
                 ).toJson()
 
                 episodes.add(
@@ -306,7 +320,7 @@ class RKMoviesProvider : MainAPI() {
         }
     }
 
-    // ---------------- LOAD LINKS ----------------
+    // ---------------- LOAD LINKS (ALL AUDIO LANGUAGES) ----------------
 
     override suspend fun loadLinks(
         data: String,
@@ -320,78 +334,110 @@ class RKMoviesProvider : MainAPI() {
 
         if (playReq.subjectId.isBlank()) return false
 
-        val encodedSid = URLEncoder.encode(playReq.subjectId, "UTF-8")
-        val encodedDp = URLEncoder.encode(playReq.detailPath, "UTF-8")
-
-        val playHeaders = defaultHeaders + mapOf(
-            "Referer" to "https://movie-box.co/movies/${playReq.detailPath}"
+        // Build list of all audio language targets (Hindi first if available)
+        val targets = mutableListOf<DubTarget>()
+        val primaryDub = playReq.dubs.find { it.detailPath == playReq.detailPath }
+        targets.add(
+            DubTarget(
+                subjectId = playReq.subjectId,
+                detailPath = playReq.detailPath,
+                lanName = primaryDub?.lanName ?: "Original"
+            )
         )
-
-        val playUrl = "$apiBase/subject/play?subjectId=$encodedSid&se=${playReq.se}&ep=${playReq.ep}&detailPath=$encodedDp"
-
-        val response = runCatching {
-            app.get(playUrl, headers = playHeaders)
-                .parsedSafe<PlayApiResponse>()
-        }.getOrNull()
-
-        val playData = response?.data ?: return false
-
-        val streams = (
-            (playData.streams ?: emptyList()) +
-            (playData.hls ?: emptyList())
-        )
-            .filter { it.vipLocked != true && !it.url.isNullOrBlank() }
-            .distinctBy { it.url }
-
-        if (streams.isEmpty()) return false
-
-        // ---------------- SUBTITLES ----------------
-
-        val usedSubtitles = mutableSetOf<String>()
-
-        streams.firstOrNull()?.id?.takeIf { it.isNotBlank() }?.let { streamId ->
-            val captionUrl = "$apiBase/subject/caption?id=${URLEncoder.encode(streamId, "UTF-8")}&subjectId=$encodedSid&detailPath=$encodedDp"
-            val captionResponse = runCatching {
-                app.get(captionUrl, headers = playHeaders)
-                    .parsedSafe<CaptionApiResponse>()
-            }.getOrNull()
-
-            captionResponse?.data?.captions?.forEach { caption ->
-                val subtitleUrl = caption.url?.takeIf { it.isNotBlank() } ?: return@forEach
-                if (usedSubtitles.add(subtitleUrl)) {
-                    subtitleCallback.invoke(
-                        SubtitleFile(
-                            lang = caption.lanName ?: caption.lan ?: "Subtitle",
-                            url = subtitleUrl
-                        )
-                    )
-                }
+        playReq.dubs.forEach { dub ->
+            if (dub.detailPath != playReq.detailPath && dub.detailPath.isNotBlank()) {
+                targets.add(dub)
             }
         }
 
-        // ---------------- VIDEO LINKS ----------------
+        // Put Hindi dubs at the top for quick selection
+        val sortedTargets = targets.sortedByDescending {
+            it.lanName.contains("hindi", ignoreCase = true)
+        }
 
+        val usedSubtitles = mutableSetOf<String>()
+        val usedStreamUrls = mutableSetOf<String>()
         var emitted = 0
 
-        for (stream in streams) {
-            val streamUrl = stream.url?.takeIf { it.isNotBlank() } ?: continue
-            val isM3u8 = stream.format.equals("HLS", ignoreCase = true) ||
-                streamUrl.contains(".m3u8", ignoreCase = true)
+        for (target in sortedTargets) {
+            val targetSid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
+                val encDp = URLEncoder.encode(target.detailPath, "UTF-8")
+                app.get("$apiBase/detail?detailPath=$encDp", headers = defaultHeaders)
+                    .parsedSafe<DetailApiResponse>()?.data?.subject?.subjectId
+            }.getOrNull()
 
-            val quality = getQualityFromName(stream.resolutions)
+            if (targetSid.isNullOrBlank()) continue
 
-            callback.invoke(
-                newExtractorLink(
-                    source = name,
-                    name = "$name ${stream.resolutions?.let { "${it}p" } ?: ""}".trim(),
-                    url = streamUrl,
-                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = "https://movie-box.co/"
-                    this.quality = quality
-                }
+            val encodedSid = URLEncoder.encode(targetSid, "UTF-8")
+            val encodedDp = URLEncoder.encode(target.detailPath, "UTF-8")
+
+            val playHeaders = defaultHeaders + mapOf(
+                "Referer" to "https://movie-box.co/movies/${target.detailPath}"
             )
-            emitted++
+
+            val playUrl = "$apiBase/subject/play?subjectId=$encodedSid&se=${playReq.se}&ep=${playReq.ep}&detailPath=$encodedDp"
+
+            val response = runCatching {
+                app.get(playUrl, headers = playHeaders)
+                    .parsedSafe<PlayApiResponse>()
+            }.getOrNull()
+
+            val playData = response?.data ?: continue
+
+            val streams = (
+                (playData.streams ?: emptyList()) +
+                (playData.hls ?: emptyList())
+            )
+                .filter { it.vipLocked != true && !it.url.isNullOrBlank() }
+                .distinctBy { it.url }
+
+            if (streams.isEmpty()) continue
+
+            // Fetch subtitles
+            streams.firstOrNull()?.id?.takeIf { it.isNotBlank() }?.let { streamId ->
+                val captionUrl = "$apiBase/subject/caption?id=${URLEncoder.encode(streamId, "UTF-8")}&subjectId=$encodedSid&detailPath=$encodedDp"
+                val captionResponse = runCatching {
+                    app.get(captionUrl, headers = playHeaders)
+                        .parsedSafe<CaptionApiResponse>()
+                }.getOrNull()
+
+                captionResponse?.data?.captions?.forEach { caption ->
+                    val subtitleUrl = caption.url?.takeIf { it.isNotBlank() } ?: return@forEach
+                    if (usedSubtitles.add(subtitleUrl)) {
+                        subtitleCallback.invoke(
+                            SubtitleFile(
+                                lang = caption.lanName ?: caption.lan ?: "Subtitle",
+                                url = subtitleUrl
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Emit video links labeled with audio language
+            for (stream in streams) {
+                val streamUrl = stream.url?.takeIf { it.isNotBlank() } ?: continue
+                if (!usedStreamUrls.add(streamUrl)) continue
+
+                val isM3u8 = stream.format.equals("HLS", ignoreCase = true) ||
+                    streamUrl.contains(".m3u8", ignoreCase = true)
+
+                val quality = getQualityFromName(stream.resolutions)
+                val resLabel = stream.resolutions?.takeIf { it.isNotBlank() && it != "0" }?.let { "${it}p" } ?: ""
+
+                callback.invoke(
+                    newExtractorLink(
+                        source = "$name [${target.lanName}]",
+                        name = "$name [${target.lanName}] $resLabel".trim(),
+                        url = streamUrl,
+                        type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = "https://movie-box.co/"
+                        this.quality = quality
+                    }
+                )
+                emitted++
+            }
         }
 
         return emitted > 0
@@ -437,7 +483,21 @@ class RKMoviesProvider : MainAPI() {
         val subjectId: String,
         val detailPath: String,
         val se: Int,
-        val ep: Int
+        val ep: Int,
+        val dubs: List<DubTarget> = emptyList()
+    )
+
+    data class DubTarget(
+        val subjectId: String? = null,
+        val detailPath: String,
+        val lanName: String
+    )
+
+    data class DubItem(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("lanCode") val lanCode: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null
     )
 
     data class HomeApiResponse(
@@ -499,7 +559,8 @@ class RKMoviesProvider : MainAPI() {
         @JsonProperty("genre") val genre: String? = null,
         @JsonProperty("imdbRatingValue") val imdbRatingValue: String? = null,
         @JsonProperty("description") val description: String? = null,
-        @JsonProperty("subjectType") val subjectType: Int? = null
+        @JsonProperty("subjectType") val subjectType: Int? = null,
+        @JsonProperty("dubs") val dubs: List<DubItem>? = null
     )
 
     data class Cover(
