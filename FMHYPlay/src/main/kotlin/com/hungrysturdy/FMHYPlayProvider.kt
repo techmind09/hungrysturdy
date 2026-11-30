@@ -31,7 +31,10 @@ class FMHYPlayProvider : MainAPI() {
         private const val KITSU = "https://anime-kitsu.strem.fun"
         private const val IPTV_MAIN = "https://iptv-org.github.io/iptv/index.m3u"
         private const val INDEX_URL = "https://raw.githubusercontent.com/AnantPlay/sources/main/index.json"
-        private const val ENABLE_ADULT = false
+        private const val SOURCES_TXT_URL = "https://raw.githubusercontent.com/fmhyplay/sources/main/sources.txt"
+
+        // false karne par |18 / Mature playlists hide ho jayengi
+        private const val ENABLE_ADULT = true
 
         private val GENRES = listOf(
             "Action", "Adventure", "Animation", "Biography", "Comedy",
@@ -117,17 +120,20 @@ class FMHYPlayProvider : MainAPI() {
         map { item -> async { block(item) } }.awaitAll()
     }
 
+    // --- Load both index.json & sources.txt ---
     private suspend fun getIndexSources(): List<IndexSource> {
         cachedIndex?.let { return it }
-        val text = runCatching { app.get(INDEX_URL).text }.getOrDefault("")
         val list = mutableListOf<IndexSource>()
+        val seenUrls = mutableSetOf<String>()
 
+        // 1. Parse index.json
+        val indexText = runCatching { app.get(INDEX_URL).text }.getOrDefault("")
         runCatching {
-            val arr = JSONObject(text).optJSONArray("sources") ?: return@runCatching
+            val arr = JSONObject(indexText).optJSONArray("sources") ?: return@runCatching
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                val url = obj.optString("url")
-                if (url.isEmpty()) continue
+                val url = obj.optString("url").trim()
+                if (url.isEmpty() || !seenUrls.add(url)) continue
                 list.add(
                     IndexSource(
                         id = obj.optString("id"),
@@ -140,6 +146,27 @@ class FMHYPlayProvider : MainAPI() {
                 )
             }
         }
+
+        // 2. Parse sources.txt (label|url, label|url|18, @deeplinks|url)
+        val txtRaw = runCatching { app.get(SOURCES_TXT_URL).text }.getOrDefault("")
+        for (rawLine in txtRaw.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val parts = line.split("|", limit = 3)
+            if (parts.size < 2) continue
+
+            val label = parts[0].trim()
+            val url = parts[1].trim()
+            val isAdult = parts.getOrNull(2)?.trim() == "18"
+            if (!url.startsWith("http") || !seenUrls.add(url)) continue
+
+            if (label == "@deeplinks") {
+                list.add(IndexSource("txt-deeplinks", "deeplinks", url, "", false, true))
+            } else if (!label.startsWith("@")) {
+                list.add(IndexSource(label, "playlist", url, "", isAdult, true))
+            }
+        }
+
         cachedIndex = list
         return list
     }
@@ -174,6 +201,9 @@ class FMHYPlayProvider : MainAPI() {
         }
         IPTV_CATEGORIES.forEach { cat ->
             add(MainPageData("Live TV · $cat", "iptv:$cat"))
+        }
+        if (ENABLE_ADULT) {
+            add(MainPageData("Live TV · Mature", "iptv:Mature"))
         }
     }
 
@@ -246,21 +276,24 @@ class FMHYPlayProvider : MainAPI() {
     private suspend fun getDeeplinkSites(): List<SiteTemplate> {
         cachedDeeplinks?.let { return it }
         getIndexSources()
-        val dlSrc = sourceByType("deeplinks") ?: return emptyList()
-        val jsonText = runCatching { app.get(dlSrc.url).text }.getOrDefault("{}")
+        val dlSources = cachedIndex.orEmpty().filter { it.type == "deeplinks" }
         val list = mutableListOf<SiteTemplate>()
+        val seenDomains = mutableSetOf<String>()
 
-        runCatching {
-            val root = JSONObject(jsonText)
-            val keys = root.keys()
-            while (keys.hasNext()) {
-                val domain = keys.next()
-                if (domain.startsWith("@")) continue
-                val obj = root.optJSONObject(domain) ?: continue
-                val movie = obj.optString("movie")
-                val episode = obj.optString("episode").ifEmpty { obj.optString("tv") }
-                if (movie.isNotEmpty() || episode.isNotEmpty()) {
-                    list.add(SiteTemplate(domain, movie, episode))
+        for (dlSrc in dlSources) {
+            val jsonText = runCatching { app.get(dlSrc.url).text }.getOrDefault("{}")
+            runCatching {
+                val root = JSONObject(jsonText)
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val domain = keys.next()
+                    if (domain.startsWith("@") || !seenDomains.add(domain)) continue
+                    val obj = root.optJSONObject(domain) ?: continue
+                    val movie = obj.optString("movie")
+                    val episode = obj.optString("episode").ifEmpty { obj.optString("tv") }
+                    if (movie.isNotEmpty() || episode.isNotEmpty()) {
+                        list.add(SiteTemplate(domain, movie, episode))
+                    }
                 }
             }
         }
@@ -705,8 +738,24 @@ class FMHYPlayProvider : MainAPI() {
         val res = app.get(url).text
         val meta = JSONObject(res).getJSONObject("meta")
         val id = meta.optString("id")
-        val tmdbId = meta.optInt("moviedb_id", 0).let { if (it > 0) it.toString() else "" }
         val type = meta.optString("type", "movie")
+        var tmdbId = meta.optInt("moviedb_id", 0).let { if (it > 0) it.toString() else "" }
+
+        // TMDB fallback agar Cinemeta me moviedb_id empty ho
+        if (tmdbId.isEmpty() && id.startsWith("tt")) {
+            runCatching {
+                val findJson = app.get(
+                    "https://api.themoviedb.org/3/find/$id?api_key=201364096e956ebb45bb6e3ca732b323&external_source=imdb_id"
+                ).text
+                val root = JSONObject(findJson)
+                val arr = if (type == "series") root.optJSONArray("tv_results") else root.optJSONArray("movie_results")
+                if (arr != null && arr.length() > 0) {
+                    val found = arr.getJSONObject(0).optInt("id", 0)
+                    if (found > 0) tmdbId = found.toString()
+                }
+            }
+        }
+
         val title = meta.optString("name")
         val poster = meta.optString("poster").replace("/poster/small/", "/poster/medium/")
         val bg = meta.optString("background")
@@ -785,31 +834,27 @@ class FMHYPlayProvider : MainAPI() {
         val urls = mutableListOf<String>()
         if (type == "movie") {
             if (imdb.isNotEmpty()) {
+                urls.add("https://vidsrc.xyz/embed/movie/$imdb")
                 urls.add("https://vidsrc.cc/v2/embed/movie/$imdb")
-                urls.add("https://vidsrc.me/embed/movie?imdb=$imdb")
-                urls.add("https://www.2embed.cc/embed/$imdb")
                 urls.add("https://multiembed.mov/?video_id=$imdb")
             }
             if (tmdb.isNotEmpty()) {
-                urls.add("https://vidsrc.to/embed/movie/$tmdb")
+                urls.add("https://vidsrc.xyz/embed/movie/$tmdb")
                 urls.add("https://vidlink.pro/movie/$tmdb")
                 urls.add("https://player.autoembed.cc/embed/movie/$tmdb")
                 urls.add("https://embed.su/embed/movie/$tmdb")
-                urls.add("https://moviesapi.club/movie/$tmdb")
             }
         } else {
             if (imdb.isNotEmpty()) {
+                urls.add("https://vidsrc.xyz/embed/tv/$imdb/$season/$episode")
                 urls.add("https://vidsrc.cc/v2/embed/tv/$imdb/$season/$episode")
-                urls.add("https://vidsrc.me/embed/tv?imdb=$imdb&season=$season&episode=$episode")
-                urls.add("https://www.2embed.cc/embedtv/$imdb&s=$season&e=$episode")
                 urls.add("https://multiembed.mov/?video_id=$imdb&s=$season&e=$episode")
             }
             if (tmdb.isNotEmpty()) {
-                urls.add("https://vidsrc.to/embed/tv/$tmdb/$season/$episode")
+                urls.add("https://vidsrc.xyz/embed/tv/$tmdb/$season/$episode")
                 urls.add("https://vidlink.pro/tv/$tmdb/$season/$episode")
                 urls.add("https://player.autoembed.cc/embed/tv/$tmdb/$season/$episode")
                 urls.add("https://embed.su/embed/tv/$tmdb/$season/$episode")
-                urls.add("https://moviesapi.club/tv/$tmdb-$season-$episode")
             }
         }
         return urls
@@ -860,6 +905,7 @@ class FMHYPlayProvider : MainAPI() {
 
             val linkType = when {
                 streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                streamUrl.endsWith(".mp3", ignoreCase = true) -> ExtractorLinkType.VIDEO
                 else -> ExtractorLinkType.M3U8
             }
 
