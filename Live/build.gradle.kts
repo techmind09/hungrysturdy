@@ -1,4 +1,4 @@
-version = 5
+version = 6
 cloudstream {
     description = "Live - Sports"
     authors = listOf("hungrysturdy")
@@ -17,9 +17,11 @@ cloudstream {
     // You can find a list of available types here:
     // https://recloudstream.github.io/cloudstream/html/app/com.lagradost.cloudstream3/-tv-type/index.html
     tvTypes = listOf(
-        "Live"
+        "Live",
+        "TvSeries"
     )
     language = "hi"
 
     iconUrl = "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png"
 }
+
