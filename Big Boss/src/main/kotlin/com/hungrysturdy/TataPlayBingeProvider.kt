@@ -233,7 +233,7 @@ class TataPlayBingeProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        if (url.startsWith(rkServer.mainUrl) || url.contains("/movieDetail/")) {
+        if (url.startsWith(rkServer.rkUrl) || url.contains("/movieDetail/")) {
             return rkServer.loadDetail(url)
         }
 
@@ -329,7 +329,7 @@ class TataPlayBingeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val rkDirect = runCatching { parseJson<RKMoviesFallbackClient.PlayLoadData>(data) }.getOrNull()
+        val rkDirect = runCatching { parseJson<PlayLoadData>(data) }.getOrNull()
         if (rkDirect != null && rkDirect.subjectId.isNotBlank()) {
             return rkServer.fetchLinksForPlayData(rkDirect, subtitleCallback, callback)
         }
@@ -361,10 +361,128 @@ class TataPlayBingeProvider : MainAPI() {
         val episode: Int = 0
     )
 
-    class RKMoviesFallbackClient {
-        val mainUrl = "https://h5-api.aoneroom.com"
+    data class PlayLoadData(
+        val subjectId: String,
+        val detailPath: String,
+        val se: Int,
+        val ep: Int,
+        val dubs: List<DubTarget> = emptyList()
+    )
+
+    data class DubTarget(
+        val subjectId: String? = null,
+        val detailPath: String,
+        val lanName: String
+    )
+
+    data class DubItem(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("lanCode") val lanCode: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null
+    )
+
+    data class ListApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: ListData? = null
+    )
+
+    data class DetailApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: DetailData? = null
+    )
+
+    data class PlayApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: PlayData? = null
+    )
+
+    data class CaptionApiResponse(
+        @JsonProperty("code") val code: Int? = null,
+        @JsonProperty("message") val message: String? = null,
+        @JsonProperty("data") val data: CaptionData? = null
+    )
+
+    data class ListData(
+        @JsonProperty("subjectList") val subjectList: List<Subject>? = null,
+        @JsonProperty("items") val items: List<Subject>? = null,
+        @JsonProperty("pager") val pager: Pager? = null
+    )
+
+    data class Pager(
+        @JsonProperty("hasMore") val hasMore: Boolean? = null
+    )
+
+    data class Subject(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("cover") val cover: Cover? = null,
+        @JsonProperty("releaseDate") val releaseDate: String? = null,
+        @JsonProperty("countryName") val countryName: String? = null,
+        @JsonProperty("genre") val genre: String? = null,
+        @JsonProperty("imdbRatingValue") val imdbRatingValue: String? = null,
+        @JsonProperty("description") val description: String? = null,
+        @JsonProperty("subjectType") val subjectType: Int? = null,
+        @JsonProperty("dubs") val dubs: List<DubItem>? = null
+    )
+
+    data class Cover(
+        @JsonProperty("url") val url: String? = null
+    )
+
+    data class DetailData(
+        @JsonProperty("subject") val subject: Subject? = null,
+        @JsonProperty("stars") val stars: List<Star>? = null,
+        @JsonProperty("resource") val resource: Resource? = null
+    )
+
+    data class Star(
+        @JsonProperty("name") val name: String? = null,
+        @JsonProperty("character") val character: String? = null,
+        @JsonProperty("avatarUrl") val avatarUrl: String? = null
+    )
+
+    data class Resource(
+        @JsonProperty("seasons") val seasons: List<Season>? = null
+    )
+
+    data class Season(
+        @JsonProperty("se") val se: Int? = null,
+        @JsonProperty("maxEp") val maxEp: Int? = null,
+        @JsonProperty("allEp") val allEp: String? = null
+    )
+
+    data class PlayData(
+        @JsonProperty("streams") val streams: List<StreamItem>? = null,
+        @JsonProperty("hls") val hls: List<StreamItem>? = null
+    )
+
+    data class StreamItem(
+        @JsonProperty("id") val id: String? = null,
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("resolutions") val resolutions: String? = null,
+        @JsonProperty("format") val format: String? = null,
+        @JsonProperty("vipLocked") val vipLocked: Boolean? = null
+    )
+
+    data class CaptionData(
+        @JsonProperty("captions") val captions: List<CaptionItem>? = null
+    )
+
+    data class CaptionItem(
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("lan") val lan: String? = null
+    )
+
+    inner class RKMoviesFallbackClient {
+        val rkUrl = "https://h5-api.aoneroom.com"
         private val serverLabel = "RKMovies"
-        private val apiBase = "$mainUrl/wefeed-h5api-bff"
+        private val apiBase = "$rkUrl/wefeed-h5api-bff"
         private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
         private val posterHeaders = mapOf(
@@ -728,7 +846,7 @@ class TataPlayBingeProvider : MainAPI() {
             val poster = formatPosterUrl(cover?.url, 350)
             if (requirePoster && poster == null) return null
 
-            val href = "$mainUrl/movieDetail/$dp"
+            val href = "$rkUrl/movieDetail/$dp"
             val type = when (subjectType) {
                 2 -> TvType.TvSeries
                 1006 -> TvType.Anime
@@ -741,124 +859,6 @@ class TataPlayBingeProvider : MainAPI() {
                 this.year = releaseDate?.take(4)?.toIntOrNull()
             }
         }
-
-        data class PlayLoadData(
-            val subjectId: String,
-            val detailPath: String,
-            val se: Int,
-            val ep: Int,
-            val dubs: List<DubTarget> = emptyList()
-        )
-
-        data class DubTarget(
-            val subjectId: String? = null,
-            val detailPath: String,
-            val lanName: String
-        )
-
-        data class DubItem(
-            @JsonProperty("subjectId") val subjectId: String? = null,
-            @JsonProperty("lanName") val lanName: String? = null,
-            @JsonProperty("lanCode") val lanCode: String? = null,
-            @JsonProperty("detailPath") val detailPath: String? = null
-        )
-
-        data class ListApiResponse(
-            @JsonProperty("code") val code: Int? = null,
-            @JsonProperty("message") val message: String? = null,
-            @JsonProperty("data") val data: ListData? = null
-        )
-
-        data class DetailApiResponse(
-            @JsonProperty("code") val code: Int? = null,
-            @JsonProperty("message") val message: String? = null,
-            @JsonProperty("data") val data: DetailData? = null
-        )
-
-        data class PlayApiResponse(
-            @JsonProperty("code") val code: Int? = null,
-            @JsonProperty("message") val message: String? = null,
-            @JsonProperty("data") val data: PlayData? = null
-        )
-
-        data class CaptionApiResponse(
-            @JsonProperty("code") val code: Int? = null,
-            @JsonProperty("message") val message: String? = null,
-            @JsonProperty("data") val data: CaptionData? = null
-        )
-
-        data class ListData(
-            @JsonProperty("subjectList") val subjectList: List<Subject>? = null,
-            @JsonProperty("items") val items: List<Subject>? = null,
-            @JsonProperty("pager") val pager: Pager? = null
-        )
-
-        data class Pager(
-            @JsonProperty("hasMore") val hasMore: Boolean? = null
-        )
-
-        data class Subject(
-            @JsonProperty("subjectId") val subjectId: String? = null,
-            @JsonProperty("detailPath") val detailPath: String? = null,
-            @JsonProperty("title") val title: String? = null,
-            @JsonProperty("cover") val cover: Cover? = null,
-            @JsonProperty("releaseDate") val releaseDate: String? = null,
-            @JsonProperty("countryName") val countryName: String? = null,
-            @JsonProperty("genre") val genre: String? = null,
-            @JsonProperty("imdbRatingValue") val imdbRatingValue: String? = null,
-            @JsonProperty("description") val description: String? = null,
-            @JsonProperty("subjectType") val subjectType: Int? = null,
-            @JsonProperty("dubs") val dubs: List<DubItem>? = null
-        )
-
-        data class Cover(
-            @JsonProperty("url") val url: String? = null
-        )
-
-        data class DetailData(
-            @JsonProperty("subject") val subject: Subject? = null,
-            @JsonProperty("stars") val stars: List<Star>? = null,
-            @JsonProperty("resource") val resource: Resource? = null
-        )
-
-        data class Star(
-            @JsonProperty("name") val name: String? = null,
-            @JsonProperty("character") val character: String? = null,
-            @JsonProperty("avatarUrl") val avatarUrl: String? = null
-        )
-
-        data class Resource(
-            @JsonProperty("seasons") val seasons: List<Season>? = null
-        )
-
-        data class Season(
-            @JsonProperty("se") val se: Int? = null,
-            @JsonProperty("maxEp") val maxEp: Int? = null,
-            @JsonProperty("allEp") val allEp: String? = null
-        )
-
-        data class PlayData(
-            @JsonProperty("streams") val streams: List<StreamItem>? = null,
-            @JsonProperty("hls") val hls: List<StreamItem>? = null
-        )
-
-        data class StreamItem(
-            @JsonProperty("id") val id: String? = null,
-            @JsonProperty("url") val url: String? = null,
-            @JsonProperty("resolutions") val resolutions: String? = null,
-            @JsonProperty("format") val format: String? = null,
-            @JsonProperty("vipLocked") val vipLocked: Boolean? = null
-        )
-
-        data class CaptionData(
-            @JsonProperty("captions") val captions: List<CaptionItem>? = null
-        )
-
-        data class CaptionItem(
-            @JsonProperty("url") val url: String? = null,
-            @JsonProperty("lanName") val lanName: String? = null,
-            @JsonProperty("lan") val lan: String? = null
-        )
     }
 }
 
