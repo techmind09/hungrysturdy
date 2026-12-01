@@ -2,6 +2,9 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -12,10 +15,13 @@ class AnantPlayProvider : MainAPI() {
 
     override var mainUrl = "https://v3-cinemeta.strem.io"
     private val aioBaseUrl = "https://aiometadata.elfhosted.com/stremio/c4de7c76-33cf-4043-bea0-aa539117a10d"
+    private val kitsuBaseUrl = "https://anime-kitsu.strem.fun"
+
     private val indexUrl = "https://raw.githubusercontent.com/AnantPlay/index/main/index.json"
     private val fallbackSitesUrl = "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json"
     private val fallbackDeeplinksUrl = "https://raw.githubusercontent.com/AnantPlay/sources/main/deeplinks.json"
     private val fallbackEventsUrl = "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json"
+    private val collectionsUrl = "https://raw.githubusercontent.com/AnantPlay/scraper/main/collections.json"
     private val fallbackIptvUrl = "https://iptv-org.github.io/iptv/index.m3u"
 
     override var name = "AnantPlay"
@@ -36,7 +42,15 @@ class AnantPlayProvider : MainAPI() {
     private data class M3uChannel(
         val title: String,
         val group: String,
+        val logo: String?,
         val url: String
+    )
+
+    private data class FeedUrls(
+        val sitesUrl: String,
+        val deeplinksUrl: String,
+        val eventsUrl: String,
+        val iptvUrl: String
     )
 
     private val promoRegex = Regex("""/(?:promo|promos|preroll|pre-roll|bumper|bumpers)/""")
@@ -56,20 +70,42 @@ class AnantPlayProvider : MainAPI() {
         "$mainUrl/catalog/series/top/genre=Action.json" to "Action Series",
         "$aioBaseUrl/catalog/anime/mal.airing.json" to "Airing Anime",
         "anantplay://live-sports" to "Live Sports",
-        "anantplay://music" to "Music"
+        "anantplay://music" to "Music",
+        "brand://disney" to "Disney",
+        "brand://pixar" to "Pixar",
+        "brand://marvel" to "Marvel",
+        "brand://starwars" to "Star Wars",
+        "brand://natgeo" to "National Geographic",
+        "brand://nickelodeon" to "Nickelodeon",
+        "brand://cartoonnetwork" to "Cartoon Network",
+        "brand://dreamworks" to "DreamWorks",
+        "brand://illumination" to "Illumination",
+        "brand://paramount" to "Paramount",
+        "brand://universal" to "Universal",
+        "brand://warner" to "Warner Bros.",
+        "brand://sony" to "Sony Pictures",
+        "brand://fox" to "20th Century",
+        "brand://lionsgate" to "Lionsgate",
+        "brand://a24" to "A24",
+        "brand://ghibli" to "Studio Ghibli"
     )
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        return when (request.data) {
-            "anantplay://live-sports" -> {
-                val items = loadSportsItems()
+        return when {
+            request.data == "anantplay://live-sports" -> {
+                val items = if (page == 1) loadSportsItems() else emptyList()
                 newHomePageResponse(request.name, items, hasNext = false)
             }
-            "anantplay://music" -> {
-                val items = loadMusicItems()
+            request.data == "anantplay://music" -> {
+                val items = if (page == 1) loadMusicItems() else emptyList()
+                newHomePageResponse(request.name, items, hasNext = false)
+            }
+            request.data.startsWith("brand://") -> {
+                val brandId = request.data.removePrefix("brand://")
+                val items = if (page == 1) loadBrandTitles(brandId) else emptyList()
                 newHomePageResponse(request.name, items, hasNext = false)
             }
             else -> {
@@ -79,7 +115,9 @@ class AnantPlayProvider : MainAPI() {
                 } else {
                     request.data
                 }
-                val items = parseMetas(app.get(url).text, inferType(url))
+                val text = runCatching { app.get(url, timeout = 10).text }.getOrDefault("")
+                val sourceBase = if (url.startsWith(aioBaseUrl)) aioBaseUrl else mainUrl
+                val items = parseMetas(text, inferType(url), sourceBase)
                 newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
             }
         }
@@ -92,40 +130,58 @@ class AnantPlayProvider : MainAPI() {
         val results = mutableListOf<SearchResponse>()
 
         runCatching {
-            val m = app.get("$mainUrl/catalog/movie/top/search=$encoded.json").text
-            results.addAll(parseMetas(m, TvType.Movie))
+            val m = app.get("$mainUrl/catalog/movie/top/search=$encoded.json", timeout = 8).text
+            results.addAll(parseMetas(m, TvType.Movie, mainUrl))
         }
         runCatching {
-            val s = app.get("$mainUrl/catalog/series/top/search=$encoded.json").text
-            results.addAll(parseMetas(s, TvType.TvSeries))
+            val s = app.get("$mainUrl/catalog/series/top/search=$encoded.json", timeout = 8).text
+            results.addAll(parseMetas(s, TvType.TvSeries, mainUrl))
         }
         runCatching {
-            val sports = loadSportsItems().filter { it.name.contains(trimmed, ignoreCase = true) }
-            results.addAll(sports)
+            results.addAll(loadSportsItems().filter { it.name.contains(trimmed, ignoreCase = true) })
         }
         runCatching {
-            val music = loadMusicItems().filter { it.name.contains(trimmed, ignoreCase = true) }
-            results.addAll(music)
+            results.addAll(loadMusicItems().filter { it.name.contains(trimmed, ignoreCase = true) })
         }
         return results.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse {
-        // Direct stream / sports / music items
-        if (url.startsWith("http") && !url.contains("/meta/")) {
-            val isAudioOrMusic = url.contains("music", ignoreCase = true) || url.contains("radio", ignoreCase = true)
-            return newMovieLoadResponse(
-                name = url.substringAfterLast("/").substringBefore("?").ifBlank { "Live Stream" },
-                url = url,
-                type = if (isAudioOrMusic) TvType.Live else TvType.Live,
-                dataUrl = url
-            )
+        if (url.startsWith("event::")) {
+            val raw = runCatching { URLDecoder.decode(url.removePrefix("event::"), "UTF-8") }.getOrDefault("")
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+            val title = obj.optString("title").ifBlank { "Live Sport" }
+            val league = obj.optString("league")
+            val sport = obj.optString("sport")
+            val poster = obj.optJSONArray("logos")?.optString(0)?.takeIf { it.startsWith("http") }
+            val desc = buildString {
+                if (sport.isNotBlank()) append(sport)
+                if (league.isNotBlank()) append(if (isNotEmpty()) " · $league" else league)
+            }.ifBlank { "Live sports event" }
+
+            return newMovieLoadResponse(title, url, TvType.Live, url) {
+                posterUrl = poster
+                plot = desc
+            }
         }
 
-        val meta = JSONObject(app.get(url).text).optJSONObject("meta") ?: JSONObject()
+        if (url.startsWith("http") && !url.contains("/meta/")) {
+            val title = url.substringAfterLast("/").substringBefore("?").ifBlank { "Live Stream" }
+            return newMovieLoadResponse(title, url, TvType.Live, url) {
+                plot = "Live stream via AnantPlay"
+            }
+        }
+
+        val rawText = runCatching { app.get(url, timeout = 10).text }.getOrDefault("")
+        val trimmed = rawText.trimStart()
+        if (!trimmed.startsWith("{")) {
+            throw ErrorLoadingException("Metadata not available in JSON format")
+        }
+
+        val meta = JSONObject(trimmed).optJSONObject("meta") ?: JSONObject()
         val title = meta.optString("name").ifBlank { "Untitled" }
-        val poster = meta.optString("poster").takeIf { it.isNotBlank() }
-        val background = meta.optString("background").takeIf { it.isNotBlank() }
+        val poster = meta.optString("poster").takeIf { it.isNotBlank() && it.startsWith("http") }
+        val background = meta.optString("background").takeIf { it.isNotBlank() && it.startsWith("http") }
         val plot = meta.optString("description").takeIf { it.isNotBlank() }
         val year = meta.optString("releaseInfo", meta.optString("year"))
             .let { Regex("""\d{4}""").find(it)?.value?.toIntOrNull() }
@@ -133,7 +189,7 @@ class AnantPlayProvider : MainAPI() {
 
         val isSeries = url.contains("/meta/series/") || url.contains("/series/") || meta.optString("type") == "series"
         return if (isSeries) {
-            val imdbId = Regex("""tt\d+""").find(url)?.value ?: ""
+            val metaId = meta.optString("id").ifBlank { url.substringAfterLast("/").removeSuffix(".json") }
             val episodes = mutableListOf<Episode>()
             val videos = meta.optJSONArray("videos") ?: JSONArray()
             for (i in 0 until videos.length()) {
@@ -142,13 +198,13 @@ class AnantPlayProvider : MainAPI() {
                 val ep = if (!vid.isNull("imdbEpisode")) vid.optInt("imdbEpisode")
                 else vid.optInt("episode", vid.optInt("number"))
                 if (season >= 1 && ep >= 1) {
-                    val epId = vid.optString("id").ifBlank { "$imdbId:$season:$ep" }
+                    val epData = vid.optString("id").takeIf { it.isNotBlank() } ?: "$metaId:$season:$ep"
                     episodes.add(
-                        newEpisode(epId) {
+                        newEpisode(epData) {
                             this.name = vid.optString("name", vid.optString("title")).ifBlank { "Episode $ep" }
                             this.season = season
                             this.episode = ep
-                            this.posterUrl = vid.optString("thumbnail").takeIf { it.isNotBlank() }
+                            this.posterUrl = vid.optString("thumbnail").takeIf { it.isNotBlank() && it.startsWith("http") }
                             this.description = vid.optString("overview", vid.optString("description"))
                                 .takeIf { it.isNotBlank() }
                         }
@@ -179,9 +235,66 @@ class AnantPlayProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        var addedAny = false
+        if (data.isBlank()) return false
 
-        // 1. Direct stream URL (Sports / Music / IPTV)
+        if (data.startsWith("event::")) {
+            val raw = runCatching { URLDecoder.decode(data.removePrefix("event::"), "UTF-8") }.getOrDefault("")
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+            val linksArr = obj.optJSONArray("links") ?: return false
+            var anyEventLink = false
+
+            for (i in 0 until linksArr.length()) {
+                val linkObj = linksArr.optJSONObject(i) ?: continue
+                val serverLabel = linkObj.optString("name").ifBlank { "Server ${i + 1}" }
+                val targetUrl = linkObj.optString("url").trim()
+                if (!targetUrl.startsWith("http")) continue
+
+                runCatching {
+                    val pageText = app.get(targetUrl, referer = targetUrl, timeout = 8).text
+                    val streams = extractUrls(pageText)
+                        .map { unwrapCarriedUrl(it) }
+                        .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
+                        .distinct()
+                        .sortedBy { streamPriority(it) }
+
+                    if (streams.isNotEmpty()) {
+                        streams.forEachIndexed { idx, sUrl ->
+                            val isHls = cleanPath(sUrl).endsWith(".m3u8")
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = serverLabel,
+                                    name = if (streams.size > 1) "$serverLabel #${idx + 1}" else serverLabel,
+                                    url = sUrl,
+                                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                ) {
+                                    this.referer = targetUrl
+                                    this.headers = mapOf("Referer" to targetUrl)
+                                }
+                            )
+                            anyEventLink = true
+                        }
+                    } else if (loadExtractor(targetUrl, targetUrl, subtitleCallback, callback)) {
+                        anyEventLink = true
+                    } else {
+                        val embeds = extractUrls(pageText)
+                            .filter { isValidMediaHost(it) && !isPromoUrl(it) }
+                            .filter {
+                                val low = it.lowercase()
+                                low.contains("/embed") || low.contains("/e/") || low.contains("/player") || low.contains("m3u8")
+                            }
+                            .distinct()
+                            .take(3)
+                        for (emb in embeds) {
+                            if (loadExtractor(emb, targetUrl, subtitleCallback, callback)) {
+                                anyEventLink = true
+                            }
+                        }
+                    }
+                }
+            }
+            return anyEventLink
+        }
+
         if (data.startsWith("http") && !data.contains("/meta/")) {
             val isHls = cleanPath(data).endsWith(".m3u8")
             callback.invoke(
@@ -198,7 +311,6 @@ class AnantPlayProvider : MainAPI() {
             return true
         }
 
-        // 2. Movie / Series IMDb ID ke liye multiple servers se links collect karna
         val imdbId = Regex("""tt\d+""").find(data)?.value ?: return false
         val tail = data.substringAfterLast("/").removeSuffix(".json")
         val split = tail.split(":")
@@ -206,121 +318,160 @@ class AnantPlayProvider : MainAPI() {
         val episode = split.getOrNull(2)?.toIntOrNull()
 
         val feeds = resolveFeedUrls()
-        val sites = parseSitesList(runCatching { app.get(feeds.sitesUrl).text }.getOrDefault(""))
-        val deeplinks = runCatching { JSONObject(app.get(feeds.deeplinksUrl).text) }.getOrNull()
+        val sitesText = runCatching { app.get(feeds.sitesUrl, timeout = 8).text }.getOrDefault("")
+        val sites = parseSitesList(sitesText).take(8)
+        val deeplinks = runCatching {
+            JSONObject(app.get(feeds.deeplinksUrl, timeout = 8).text)
+        }.getOrNull()
 
-        for (site in sites.take(25)) {
-            val baseReferer = site.urls.first()
-            val candidateUrls = buildCandidateUrls(site.urls, deeplinks, imdbId, season, episode)
+        val foundFlags = coroutineScope {
+            sites.map { site ->
+                async {
+                    var siteFound = false
+                    val baseReferer = site.urls.first()
+                    val candidateUrls = buildCandidateUrls(site.urls, deeplinks, imdbId, season, episode).take(2)
 
-            for (targetUrl in candidateUrls) {
-                runCatching {
-                    val pageText = app.get(targetUrl, referer = baseReferer).text
+                    for (targetUrl in candidateUrls) {
+                        runCatching {
+                            val pageText = app.get(targetUrl, referer = baseReferer, timeout = 7).text
 
-                    // Subtitles
-                    extractUrls(pageText)
-                        .filter { isValidMediaHost(it) && isSubtitleUrl(it) }
-                        .distinct()
-                        .forEach { subUrl ->
-                            subtitleCallback.invoke(
-                                SubtitleFile(
-                                    lang = inferSubtitleLang(subUrl),
-                                    url = subUrl
+                            extractUrls(pageText)
+                                .filter { isValidMediaHost(it) && isSubtitleUrl(it) }
+                                .distinct()
+                                .forEach { subUrl ->
+                                    subtitleCallback.invoke(
+                                        SubtitleFile(
+                                            lang = inferSubtitleLang(subUrl),
+                                            url = subUrl
+                                        )
+                                    )
+                                }
+
+                            val directStreams = extractUrls(pageText)
+                                .map { unwrapCarriedUrl(it) }
+                                .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
+                                .distinct()
+                                .sortedBy { streamPriority(it) }
+
+                            directStreams.forEachIndexed { idx, streamUrl ->
+                                val isHls = cleanPath(streamUrl).endsWith(".m3u8")
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = site.name,
+                                        name = "${site.name} #${idx + 1}",
+                                        url = streamUrl,
+                                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.referer = baseReferer
+                                        this.headers = mapOf("Referer" to baseReferer)
+                                    }
                                 )
-                            )
+                                siteFound = true
+                            }
+
+                            if (directStreams.isEmpty()) {
+                                val embedUrls = extractUrls(pageText)
+                                    .filter { isValidMediaHost(it) && !isPromoUrl(it) }
+                                    .filter {
+                                        val low = it.lowercase()
+                                        low.contains("/embed") || low.contains("/e/") || low.contains("/player") || low.contains("youtube.com") || low.contains("youtu.be")
+                                    }
+                                    .distinct()
+                                    .take(2)
+
+                                for (embedUrl in embedUrls) {
+                                    runCatching {
+                                        if (loadExtractor(embedUrl, baseReferer, subtitleCallback, callback)) {
+                                            siteFound = true
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                    siteFound
+                }
+            }.awaitAll()
+        }
 
-                    // Direct streams (.m3u8 / .mpd / .flv)
-                    val directStreams = extractUrls(pageText)
-                        .map { unwrapCarriedUrl(it) }
-                        .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
-                        .distinct()
-                        .sortedBy { streamPriority(it) }
+        return foundFlags.any { it }
+    }
 
-                    directStreams.forEachIndexed { idx, streamUrl ->
-                        val isHls = cleanPath(streamUrl).endsWith(".m3u8")
-                        callback.invoke(
-                            newExtractorLink(
-                                source = site.name,
-                                name = "${site.name} #${idx + 1}",
-                                url = streamUrl,
-                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                            ) {
-                                this.referer = baseReferer
-                                this.headers = mapOf("Referer" to baseReferer)
+    private suspend fun loadBrandTitles(brandId: String): List<SearchResponse> {
+        val out = mutableListOf<SearchResponse>()
+        runCatching {
+            val text = app.get(collectionsUrl, timeout = 10).text
+            val platforms = JSONObject(text).optJSONObject("platforms") ?: return@runCatching
+            val pKeys = platforms.keys()
+            while (pKeys.hasNext()) {
+                val pObj = platforms.optJSONObject(pKeys.next()) ?: continue
+                val brands = pObj.optJSONArray("brands") ?: continue
+                for (i in 0 until brands.length()) {
+                    val bObj = brands.optJSONObject(i) ?: continue
+                    if (bObj.optString("id") != brandId) continue
+                    val titles = bObj.optJSONArray("titles") ?: continue
+                    for (t in 0 until titles.length().coerceAtMost(40)) {
+                        val item = titles.optJSONObject(t) ?: continue
+                        val id = item.optString("id").trim()
+                        val name = item.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        val poster = item.optString("poster").takeIf { it.startsWith("http") }
+                        val tvType = if (item.optString("type") == "series") TvType.TvSeries else TvType.Movie
+                        val pathType = if (tvType == TvType.TvSeries) "series" else "movie"
+                        val metaUrl = "$mainUrl/meta/$pathType/$id.json"
+                        out.add(
+                            newMovieSearchResponse(name, metaUrl, tvType) {
+                                posterUrl = poster
                             }
                         )
-                        addedAny = true
                     }
-
-                    // Embed / iframe URLs (sabhi matching embed URLs try karein, sirf 1 par na ruken)
-                    val embedUrls = extractUrls(pageText)
-                        .filter { isValidMediaHost(it) && !isPromoUrl(it) }
-                        .filter {
-                            val low = it.lowercase()
-                            low.contains("/embed") || low.contains("/e/") || low.contains("/player") || low.contains("youtube.com") || low.contains("youtu.be")
-                        }
-                        .distinct()
-                        .take(4)
-
-                    for (embedUrl in embedUrls) {
-                        runCatching {
-                            if (loadExtractor(embedUrl, baseReferer, subtitleCallback, callback)) {
-                                addedAny = true
-                            }
-                        }
-                    }
+                    return out.distinctBy { it.url }
                 }
             }
         }
-
-        return addedAny
+        return out
     }
 
     private suspend fun loadSportsItems(): List<SearchResponse> {
         val out = mutableListOf<SearchResponse>()
         val feeds = resolveFeedUrls()
 
-        // events.json se sports events
         runCatching {
-            val text = app.get(feeds.eventsUrl).text
-            val root = JSONObject(text)
-            val arr = root.optJSONArray("events") ?: root.optJSONArray("items") ?: JSONArray()
-            for (i in 0 until arr.length()) {
-                val ev = arr.optJSONObject(i) ?: continue
-                val title = ev.optString("title", ev.optString("name")).trim()
-                if (title.isEmpty()) continue
-                val poster = ev.optString("poster", ev.optString("image")).takeIf { it.startsWith("http") }
-                val streamUrl = ev.optString("stream", ev.optString("url")).takeIf { it.startsWith("http") }
-                    ?: "https://events.anantplay.local/#$i"
-                out.add(
-                    newMovieSearchResponse(title, streamUrl, TvType.Live) {
-                        posterUrl = poster
-                    }
-                )
+            val text = app.get(feeds.eventsUrl, timeout = 8).text
+            val trimmed = text.trimStart()
+            if (trimmed.startsWith("{")) {
+                val root = JSONObject(trimmed)
+                val arr = root.optJSONArray("events") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val ev = arr.optJSONObject(i) ?: continue
+                    val title = ev.optString("title").trim()
+                    if (title.isEmpty()) continue
+                    val links = ev.optJSONArray("links")
+                    if (links == null || links.length() == 0) continue
+
+                    val logos = ev.optJSONArray("logos")
+                    val poster = if (logos != null && logos.length() > 0) {
+                        logos.optString(0).takeIf { it.startsWith("http") }
+                    } else null
+
+                    val encodedEvent = URLEncoder.encode(ev.toString(), "UTF-8")
+                    out.add(
+                        newMovieSearchResponse(title, "event::$encodedEvent", TvType.Live) {
+                            posterUrl = poster
+                        }
+                    )
+                }
             }
         }
 
-        // Fallback/extra: IPTV playlist se Sports channels
-        if (out.isEmpty()) {
-            runCatching {
-                val m3u = app.get(feeds.iptvUrl).text
-                parseM3u(m3u)
-                    .filter { it.group.contains("sport", ignoreCase = true) || it.title.contains("sport", ignoreCase = true) }
-                    .take(40)
-                    .forEach { ch ->
-                        out.add(newMovieSearchResponse(ch.title, ch.url, TvType.Live))
-                    }
-            }
-        }
-        return out.distinctBy { it.url }
+        return out.distinctBy { it.name }
     }
 
     private suspend fun loadMusicItems(): List<SearchResponse> {
         val out = mutableListOf<SearchResponse>()
         val feeds = resolveFeedUrls()
         runCatching {
-            val m3u = app.get(feeds.iptvUrl).text
+            val m3u = app.get(feeds.iptvUrl, timeout = 10).text
             parseM3u(m3u)
                 .filter {
                     it.group.contains("music", ignoreCase = true) ||
@@ -328,9 +479,13 @@ class AnantPlayProvider : MainAPI() {
                         it.title.contains("mtv", ignoreCase = true) ||
                         it.title.contains("9xm", ignoreCase = true)
                 }
-                .take(40)
+                .take(30)
                 .forEach { ch ->
-                    out.add(newMovieSearchResponse(ch.title, ch.url, TvType.Live))
+                    out.add(
+                        newMovieSearchResponse(ch.title, ch.url, TvType.Live) {
+                            posterUrl = ch.logo
+                        }
+                    )
                 }
         }
         return out.distinctBy { it.url }
@@ -340,29 +495,25 @@ class AnantPlayProvider : MainAPI() {
         val list = mutableListOf<M3uChannel>()
         var currentTitle = ""
         var currentGroup = ""
+        var currentLogo: String? = null
         for (raw in m3u.lines()) {
             val line = raw.trim()
             if (line.isEmpty()) continue
             if (line.startsWith("#EXTINF:")) {
                 currentGroup = Regex("""group-title="([^"]*)"""").find(line)?.groupValues?.getOrNull(1) ?: ""
+                currentLogo = Regex("""tvg-logo="([^"]*)"""").find(line)?.groupValues?.getOrNull(1)?.takeIf { it.startsWith("http") }
                 currentTitle = line.substringAfter(",", "").trim()
             } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
                 if (currentTitle.isNotEmpty()) {
-                    list.add(M3uChannel(currentTitle, currentGroup, line))
+                    list.add(M3uChannel(currentTitle, currentGroup, currentLogo, line))
                 }
                 currentTitle = ""
                 currentGroup = ""
+                currentLogo = null
             }
         }
         return list
     }
-
-    private data class FeedUrls(
-        val sitesUrl: String,
-        val deeplinksUrl: String,
-        val eventsUrl: String,
-        val iptvUrl: String
-    )
 
     private suspend fun resolveFeedUrls(): FeedUrls {
         var sitesUrl = fallbackSitesUrl
@@ -371,7 +522,7 @@ class AnantPlayProvider : MainAPI() {
         var iptvUrl = fallbackIptvUrl
 
         runCatching {
-            val root = JSONObject(app.get(indexUrl).text)
+            val root = JSONObject(app.get(indexUrl, timeout = 8).text)
             val sources = root.optJSONArray("sources") ?: return@runCatching
             for (i in 0 until sources.length()) {
                 val obj = sources.optJSONObject(i) ?: continue
@@ -535,15 +686,18 @@ class AnantPlayProvider : MainAPI() {
         else -> TvType.Movie
     }
 
-    private fun parseMetas(jsonText: String, fallbackType: TvType): List<SearchResponse> {
+    private fun parseMetas(jsonText: String, fallbackType: TvType, sourceBase: String): List<SearchResponse> {
         val out = mutableListOf<SearchResponse>()
+        if (jsonText.isBlank() || !jsonText.trimStart().startsWith("{")) return out
         runCatching {
             val metas = JSONObject(jsonText).optJSONArray("metas") ?: return@runCatching
             for (i in 0 until metas.length()) {
                 val item = metas.optJSONObject(i) ?: continue
-                val id = item.optString("id").ifBlank { continue }
-                val name = item.optString("name").ifBlank { continue }
-                val poster = item.optString("poster").takeIf { it.isNotBlank() }
+                val id = item.optString("id").trim()
+                val name = item.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+
+                val poster = item.optString("poster").takeIf { it.isNotBlank() && it.startsWith("http") }
                 val type = when (item.optString("type")) {
                     "series" -> TvType.TvSeries
                     "anime" -> TvType.Anime
@@ -551,7 +705,15 @@ class AnantPlayProvider : MainAPI() {
                     else -> fallbackType
                 }
                 val pathType = if (type == TvType.TvSeries) "series" else "movie"
-                val metaUrl = "$mainUrl/meta/$pathType/$id.json"
+
+                val metaUrl = if (id.startsWith("tt")) {
+                    "$mainUrl/meta/$pathType/$id.json"
+                } else if (id.startsWith("kitsu:")) {
+                    "$kitsuBaseUrl/meta/$pathType/${URLEncoder.encode(id, "UTF-8")}.json"
+                } else {
+                    "$sourceBase/meta/$pathType/${URLEncoder.encode(id, "UTF-8")}.json"
+                }
+
                 out.add(
                     newMovieSearchResponse(name, metaUrl, type) {
                         posterUrl = poster
