@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -801,34 +802,34 @@ class FMHYPlayProvider : MainAPI() {
         tmdb: String,
         season: Int,
         episode: Int
-    ): List<String> {
-        val urls = mutableListOf<String>()
+    ): List<Pair<String, String>> {
+        val list = mutableListOf<Pair<String, String>>()
         if (type == "movie") {
             if (imdb.isNotEmpty()) {
-                urls.add("https://vidsrc.xyz/embed/movie/$imdb")
-                urls.add("https://vidsrc.cc/v2/embed/movie/$imdb")
-                urls.add("https://multiembed.mov/?video_id=$imdb")
+                list.add("VidSrc IMDB" to "https://vidsrc.xyz/embed/movie/$imdb")
+                list.add("VidSrcCC IMDB" to "https://vidsrc.cc/v2/embed/movie/$imdb")
+                list.add("MultiEmbed" to "https://multiembed.mov/?video_id=$imdb")
             }
             if (tmdb.isNotEmpty()) {
-                urls.add("https://vidsrc.xyz/embed/movie/$tmdb")
-                urls.add("https://vidlink.pro/movie/$tmdb")
-                urls.add("https://player.autoembed.cc/embed/movie/$tmdb")
-                urls.add("https://embed.su/embed/movie/$tmdb")
+                list.add("VidSrc TMDB" to "https://vidsrc.xyz/embed/movie/$tmdb")
+                list.add("VidLink" to "https://vidlink.pro/movie/$tmdb")
+                list.add("AutoEmbed" to "https://player.autoembed.cc/embed/movie/$tmdb")
+                list.add("EmbedSu" to "https://embed.su/embed/movie/$tmdb")
             }
         } else {
             if (imdb.isNotEmpty()) {
-                urls.add("https://vidsrc.xyz/embed/tv/$imdb/$season/$episode")
-                urls.add("https://vidsrc.cc/v2/embed/tv/$imdb/$season/$episode")
-                urls.add("https://multiembed.mov/?video_id=$imdb&s=$season&e=$episode")
+                list.add("VidSrc IMDB" to "https://vidsrc.xyz/embed/tv/$imdb/$season/$episode")
+                list.add("VidSrcCC IMDB" to "https://vidsrc.cc/v2/embed/tv/$imdb/$season/$episode")
+                list.add("MultiEmbed" to "https://multiembed.mov/?video_id=$imdb&s=$season&e=$episode")
             }
             if (tmdb.isNotEmpty()) {
-                urls.add("https://vidsrc.xyz/embed/tv/$tmdb/$season/$episode")
-                urls.add("https://vidlink.pro/tv/$tmdb/$season/$episode")
-                urls.add("https://player.autoembed.cc/embed/tv/$tmdb/$season/$episode")
-                urls.add("https://embed.su/embed/tv/$tmdb/$season/$episode")
+                list.add("VidSrc TMDB" to "https://vidsrc.xyz/embed/tv/$tmdb/$season/$episode")
+                list.add("VidLink" to "https://vidlink.pro/tv/$tmdb/$season/$episode")
+                list.add("AutoEmbed" to "https://player.autoembed.cc/embed/tv/$tmdb/$season/$episode")
+                list.add("EmbedSu" to "https://embed.su/embed/tv/$tmdb/$season/$episode")
             }
         }
-        return urls
+        return list
     }
 
     private suspend fun buildDeeplinkUrls(
@@ -851,10 +852,43 @@ class FMHYPlayProvider : MainAPI() {
             if (key.startsWith("~")) continue
             val tpl = if (type == "movie") rule.movie else rule.episode
             val built = resolveDeeplinkTemplate(tpl, key, params) ?: continue
-            out.add(key to built)
+            val label = key.removePrefix("www.").substringBefore(".")
+                .replaceFirstChar { it.uppercase() }
+            out.add(label to built)
             if (out.size >= maxSites) break
         }
         return out
+    }
+
+    private suspend fun resolveSource(
+        serverLabel: String,
+        targetUrl: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val wrappedCallback: (ExtractorLink) -> Unit = { link ->
+            runCatching {
+                val host = runCatching { URI(link.url).host?.removePrefix("www.") }.getOrNull().orEmpty()
+                val cleanName = if (host.isNotEmpty()) "$serverLabel ($host)" else serverLabel
+                callback(
+                    newExtractorLink(
+                        source = serverLabel,
+                        name = cleanName,
+                        url = link.url,
+                        type = link.type
+                    ) {
+                        this.referer = link.referer.ifEmpty { referer }
+                        this.headers = link.headers
+                        this.quality = link.quality
+                        this.extractorData = link.extractorData
+                    }
+                )
+            }
+        }
+
+        loadExtractor(targetUrl, referer, subtitleCallback, wrappedCallback)
+        FMHYStreamExtractor().getUrl(targetUrl, referer, subtitleCallback, wrappedCallback)
     }
 
     override suspend fun loadLinks(
@@ -909,8 +943,7 @@ class FMHYPlayProvider : MainAPI() {
 
             streamEntries.take(6).parallelMap { entry ->
                 runCatching {
-                    loadExtractor(entry.url, entry.url, subtitleCallback, callback)
-                    FMHYStreamExtractor().getUrl(entry.url, entry.url, subtitleCallback, callback)
+                    resolveSource(entry.name, entry.url, entry.url, subtitleCallback, callback)
                 }
             }
             return true
@@ -929,10 +962,10 @@ class FMHYPlayProvider : MainAPI() {
                 if (single.startsWith("http")) candidateUrls.add(single)
             }
 
+            val siteName = obj.optString("name", "Site")
             candidateUrls.take(4).parallelMap { targetUrl ->
                 runCatching {
-                    loadExtractor(targetUrl, targetUrl, subtitleCallback, callback)
-                    FMHYStreamExtractor().getUrl(targetUrl, targetUrl, subtitleCallback, callback)
+                    resolveSource(siteName, targetUrl, targetUrl, subtitleCallback, callback)
                 }
             }
             return true
@@ -944,17 +977,15 @@ class FMHYPlayProvider : MainAPI() {
         val season = obj.optInt("season", 1)
         val episode = obj.optInt("episode", 1)
 
-        buildServerUrls(type, imdb, tmdb, season, episode).parallelMap { serverUrl ->
+        buildServerUrls(type, imdb, tmdb, season, episode).parallelMap { (label, serverUrl) ->
             runCatching {
-                loadExtractor(serverUrl, mainUrl, subtitleCallback, callback)
-                FMHYStreamExtractor().getUrl(serverUrl, mainUrl, subtitleCallback, callback)
+                resolveSource(label, serverUrl, mainUrl, subtitleCallback, callback)
             }
         }
 
-        buildDeeplinkUrls(type, imdb, tmdb, season, episode).parallelMap { (_, pageUrl) ->
+        buildDeeplinkUrls(type, imdb, tmdb, season, episode).parallelMap { (label, pageUrl) ->
             runCatching {
-                loadExtractor(pageUrl, pageUrl, subtitleCallback, callback)
-                FMHYStreamExtractor().getUrl(pageUrl, pageUrl, subtitleCallback, callback)
+                resolveSource(label, pageUrl, pageUrl, subtitleCallback, callback)
             }
         }
 
