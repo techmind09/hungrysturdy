@@ -7,8 +7,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class FMHYPlayPlugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(FMHYPlayProvider())
-        registerExtractorAPI(FMHYStreamExtractor())
+        registerMainAPI(AnantPlayProvider())
     }
 }
 
