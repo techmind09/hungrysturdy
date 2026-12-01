@@ -30,9 +30,12 @@ class GoalzenProvider : MainAPI() {
 
     private var cachedSettings: SettingsResponse? = null
 
+    // Video mein dikhne wale sabhi 5 tabs
     override val mainPage = mainPageOf(
         "live" to "Live Events",
-        "channels" to "Sports Channels",
+        "sports" to "Sports Channels",
+        "vip" to "VIP Channels",
+        "categories" to "Categories & Playlists",
         "highlights" to "Highlights"
     )
 
@@ -117,6 +120,8 @@ class GoalzenProvider : MainAPI() {
     )
 
     data class ChannelApiItem(
+        @JsonProperty("is_playlist") val isPlaylist: Boolean? = false,
+        @JsonProperty("isPlaylist") val isPlaylistCamel: Boolean? = false,
         @JsonProperty("name") val name: String? = null,
         @JsonProperty("Name") val nameCap: String? = null,
         @JsonProperty("title") val title: String? = null,
@@ -141,6 +146,7 @@ class GoalzenProvider : MainAPI() {
         fun cleanName(): String? = listOf(name, nameCap, title, titleCap).firstOrNull { !it.isNullOrBlank() }?.trim()
         fun cleanLogo(): String? = listOf(logo, logoCap, logoUrl, image, imageCap).firstOrNull { !it.isNullOrBlank() }?.trim()
         fun isVisible(): Boolean = visible ?: visibleCap ?: true
+        fun checkIsPlaylist(): Boolean = (isPlaylist == true) || (isPlaylistCamel == true)
         fun allStreamLinks(): List<StreamLinkItem> {
             val list = streamLinks ?: streamLinksCap ?: streamLinksCamel
             if (!list.isNullOrEmpty()) return list
@@ -150,6 +156,18 @@ class GoalzenProvider : MainAPI() {
             } else emptyList()
         }
     }
+
+    data class CategoryItem(
+        @JsonProperty("id") val id: Int? = null,
+        @JsonProperty("name") val name: String? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("logo") val logo: String? = null,
+        @JsonProperty("image") val image: String? = null,
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("link") val link: String? = null,
+        @JsonProperty("api") val api: String? = null,
+        @JsonProperty("playlist_url") val playlistUrl: String? = null
+    )
 
     data class HighlightItem(
         @JsonProperty("title") val title: String? = null,
@@ -166,9 +184,11 @@ class GoalzenProvider : MainAPI() {
     data class LoadData(
         val title: String,
         val poster: String?,
-        val links: List<StreamLinkItem>
+        val links: List<StreamLinkItem> = emptyList(),
+        val playlistUrl: String? = null
     )
 
+    // --- Base URL & Settings ---
     private suspend fun resolveBaseUrl(): String {
         try {
             val res = app.post(
@@ -214,7 +234,9 @@ class GoalzenProvider : MainAPI() {
 
         val targetUrl = when (request.data) {
             "live" -> buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events"
-            "channels" -> buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
+            "sports" -> buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
+            "vip" -> buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels"
+            "categories" -> buildFullUrl(base, settings?.categoryApi) ?: "$base/categories"
             "highlights" -> buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights"
             else -> buildFullUrl(base, request.data) ?: return newHomePageResponse(emptyList())
         }
@@ -226,8 +248,18 @@ class GoalzenProvider : MainAPI() {
         }
 
         val jsonText = decryptIfNeeded(rawBody)
+        val items = parseAnyItems(jsonText, request.data == "categories")
+
+        return newHomePageResponse(
+            list = HomePageList(request.name, items, isHorizontalImages = true),
+            hasNext = false
+        )
+    }
+
+    private fun parseAnyItems(jsonText: String, isCategoryTab: Boolean = false): List<SearchResponse> {
         val items = mutableListOf<SearchResponse>()
 
+        // 1. Live Events ("events" array)
         val eventsResp = AppUtils.tryParseJson<LiveEventsResponse>(jsonText)
         if (!eventsResp?.events.isNullOrEmpty()) {
             eventsResp.events.forEach { ev ->
@@ -244,36 +276,61 @@ class GoalzenProvider : MainAPI() {
 
                 if (allLinks.isNotEmpty()) {
                     val dataJson = mapper.writeValueAsString(LoadData(evTitle, poster, allLinks))
-                    items.add(
-                        newLiveSearchResponse(evTitle, dataJson, TvType.Live) {
-                            this.posterUrl = poster
-                        }
-                    )
+                    items.add(newLiveSearchResponse(evTitle, dataJson, TvType.Live) {
+                        this.posterUrl = poster
+                    })
                 }
             }
+            if (items.isNotEmpty()) return items
         }
 
-        if (items.isEmpty()) {
-            val channels = AppUtils.tryParseJson<List<ChannelApiItem>>(jsonText) ?: emptyList()
+        // 2. Sports Channels / VIP Channels / Playlist Items (List<ChannelApiItem>)
+        val channels = AppUtils.tryParseJson<List<ChannelApiItem>>(jsonText)
+        if (!channels.isNullOrEmpty()) {
             channels.forEach { ch ->
                 if (!ch.isVisible()) return@forEach
                 val chTitle = ch.cleanName() ?: return@forEach
                 val poster = ch.cleanLogo()
                 val allLinks = ch.allStreamLinks()
+                val firstUrl = allLinks.firstOrNull()?.cleanLink()
 
-                if (allLinks.isNotEmpty()) {
-                    val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks))
-                    items.add(
-                        newLiveSearchResponse(chTitle, dataJson, TvType.Live) {
+                if (ch.checkIsPlaylist() || (firstUrl != null && (firstUrl.endsWith(".m3u", true) || firstUrl.endsWith(".m3u8", true) || isCategoryTab))) {
+                    if (firstUrl != null) {
+                        val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks, playlistUrl = firstUrl))
+                        items.add(newLiveSearchResponse(chTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
-                        }
-                    )
+                        })
+                    }
+                } else if (allLinks.isNotEmpty()) {
+                    val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks))
+                    items.add(newLiveSearchResponse(chTitle, dataJson, TvType.Live) {
+                        this.posterUrl = poster
+                    })
                 }
             }
+            if (items.isNotEmpty()) return items
         }
 
-        if (items.isEmpty()) {
-            val highlights = AppUtils.tryParseJson<List<HighlightItem>>(jsonText) ?: emptyList()
+        // 3. Categories List (UNITED STATES, IPL 2026, TATA PLAY, India IPTV, etc.)
+        val categories = AppUtils.tryParseJson<List<CategoryItem>>(jsonText)
+        if (!categories.isNullOrEmpty()) {
+            categories.forEach { cat ->
+                val catTitle = (cat.name ?: cat.title)?.takeIf { it.isNotBlank() } ?: return@forEach
+                val poster = (cat.logo ?: cat.image)?.takeIf { it.isNotBlank() }
+                val catUrl = listOf(cat.playlistUrl, cat.url, cat.link, cat.api).firstOrNull { !it.isNullOrBlank() }?.trim()
+                if (catUrl != null) {
+                    val dataJson = mapper.writeValueAsString(LoadData(catTitle, poster, playlistUrl = catUrl))
+                    items.add(newLiveSearchResponse(catTitle, dataJson, TvType.Live) {
+                        this.posterUrl = poster
+                    })
+                }
+            }
+            if (items.isNotEmpty()) return items
+        }
+
+        // 4. Highlights List
+        val highlights = AppUtils.tryParseJson<List<HighlightItem>>(jsonText)
+        if (!highlights.isNullOrEmpty()) {
             highlights.forEach { hl ->
                 val hlTitle = (hl.title ?: hl.name)?.takeIf { it.isNotBlank() } ?: return@forEach
                 val poster = (hl.image ?: hl.thumbnail ?: hl.poster)?.takeIf { it.isNotBlank() }
@@ -282,19 +339,35 @@ class GoalzenProvider : MainAPI() {
                     val dataJson = mapper.writeValueAsString(
                         LoadData(hlTitle, poster, listOf(StreamLinkItem(link = video, name = "Highlight")))
                     )
-                    items.add(
-                        newLiveSearchResponse(hlTitle, dataJson, TvType.Live) {
-                            this.posterUrl = poster
-                        }
-                    )
+                    items.add(newLiveSearchResponse(hlTitle, dataJson, TvType.Live) {
+                        this.posterUrl = poster
+                    })
                 }
             }
         }
 
-        return newHomePageResponse(
-            list = HomePageList(request.name, items, isHorizontalImages = true),
-            hasNext = false
+        return items
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val base = resolveBaseUrl()
+        val settings = getSettings()
+        val urls = listOfNotNull(
+            buildFullUrl(base, settings?.liveEventApi),
+            buildFullUrl(base, settings?.channelApi),
+            buildFullUrl(base, settings?.vipChannelApi),
+            buildFullUrl(base, settings?.categoryApi)
         )
+        val results = mutableListOf<SearchResponse>()
+        urls.forEach { u ->
+            try {
+                val raw = app.get(u, headers = apiHeaders).text.trim()
+                val decrypted = decryptIfNeeded(raw)
+                results.addAll(parseAnyItems(decrypted).filter { it.name.contains(query, ignoreCase = true) })
+            } catch (_: Exception) {
+            }
+        }
+        return results.distinctBy { it.name }
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -316,7 +389,64 @@ class GoalzenProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val parsed = AppUtils.tryParseJson<LoadData>(data)
-        val links = parsed?.links ?: listOf(StreamLinkItem(link = data, name = name))
+
+        // Agar Category / M3U Playlist item hai toh uske andar ke saare channels parse karein
+        val playlistUrl = parsed?.playlistUrl
+        if (!playlistUrl.isNullOrBlank()) {
+            val base = resolveBaseUrl()
+            val fullPlaylistUrl = buildFullUrl(base, playlistUrl) ?: playlistUrl
+            try {
+                val raw = app.get(fullPlaylistUrl, headers = apiHeaders).text.trim()
+                val decrypted = decryptIfNeeded(raw)
+
+                if (decrypted.contains("#EXTM3U") || decrypted.contains("#EXTINF")) {
+                    val m3uLinks = parseM3uPlaylist(decrypted)
+                    if (m3uLinks.isNotEmpty()) {
+                        m3uLinks.forEach { (chName, chStream) ->
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = name,
+                                    name = chName,
+                                    url = chStream,
+                                    type = if (chStream.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                ) {
+                                    this.headers = apiHeaders
+                                    this.quality = Qualities.Unknown.value
+                                }
+                            )
+                        }
+                        return true
+                    }
+                } else {
+                    // Agar JSON array of channels return hua ho
+                    val subChannels = AppUtils.tryParseJson<List<ChannelApiItem>>(decrypted) ?: emptyList()
+                    if (subChannels.isNotEmpty()) {
+                        subChannels.forEach { sc ->
+                            val scName = sc.cleanName() ?: "Channel"
+                            sc.allStreamLinks().forEach { sl ->
+                                val linkUrl = sl.cleanLink() ?: return@forEach
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = name,
+                                        name = "$scName - ${sl.cleanName()}",
+                                        url = linkUrl,
+                                        type = if (linkUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.headers = apiHeaders
+                                        this.quality = Qualities.Unknown.value
+                                    }
+                                )
+                            }
+                        }
+                        return true
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val links = parsed?.links?.takeIf { it.isNotEmpty() }
+            ?: listOf(StreamLinkItem(link = data, name = name))
 
         links.forEach { item ->
             var finalUrl = item.cleanLink() ?: return@forEach
@@ -352,13 +482,33 @@ class GoalzenProvider : MainAPI() {
         return true
     }
 
+    // --- M3U Playlist Parser (for Categories like Tata Play, India IPTV, US Cable, etc.) ---
+    private fun parseM3uPlaylist(m3uContent: String): List<Pair<String, String>> {
+        val result = mutableListOf<Pair<String, String>>()
+        var currentTitle = "Channel"
+        m3uContent.lines().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                val commaIdx = line.lastIndexOf(',')
+                if (commaIdx != -1 && commaIdx < line.length - 1) {
+                    currentTitle = line.substring(commaIdx + 1).trim()
+                }
+            } else if (line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true)) {
+                result.add(currentTitle to line)
+                currentTitle = "Channel"
+            }
+        }
+        return result
+    }
+
+    // --- Goalzen CryptoUtils Double-AES Decryption ---
     private fun decryptIfNeeded(rawBody: String): String {
         val trimmed = rawBody.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        if (trimmed.isEmpty() || trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("#EXT")) {
             return trimmed
         }
         val decrypted = decryptDoubleSecureData(trimmed).trim()
-        return if (decrypted.startsWith("{") || decrypted.startsWith("[")) decrypted else trimmed
+        return if (decrypted.startsWith("{") || decrypted.startsWith("[") || decrypted.startsWith("#EXT")) decrypted else trimmed
     }
 
     private fun decryptDoubleSecureData(encryptedPayload: String): String {
