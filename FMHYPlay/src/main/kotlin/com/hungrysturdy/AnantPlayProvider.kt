@@ -2,9 +2,6 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -23,6 +20,14 @@ class AnantPlayProvider : MainAPI() {
     private val fallbackEventsUrl = "https://raw.githubusercontent.com/AnantPlay/scraper/main/events.json"
     private val collectionsUrl = "https://raw.githubusercontent.com/AnantPlay/scraper/main/collections.json"
     private val fallbackIptvUrl = "https://iptv-org.github.io/iptv/index.m3u"
+
+    // Priority target servers: Movy, Cinejoy, 7movies + extra fallback domains
+    private val priorityServers = listOf(
+        SiteEntry("Movy", listOf("https://movy.sx")),
+        SiteEntry("Cinejoy", listOf("https://cinejoy.pk")),
+        SiteEntry("7movies", listOf("https://7movies.to", "https://app7movies.ac")),
+        SiteEntry("Bingr", listOf("https://bingr.one"))
+    )
 
     override var name = "AnantPlay"
     override val hasMainPage = true
@@ -312,89 +317,204 @@ class AnantPlayProvider : MainAPI() {
         }
 
         val imdbId = Regex("""tt\d+""").find(data)?.value ?: return false
+        val tmdbId = resolveTmdbId(imdbId)
         val tail = data.substringAfterLast("/").removeSuffix(".json")
         val split = tail.split(":")
         val season = split.getOrNull(1)?.toIntOrNull()
         val episode = split.getOrNull(2)?.toIntOrNull()
 
         val feeds = resolveFeedUrls()
-        val sitesText = runCatching { app.get(feeds.sitesUrl, timeout = 8).text }.getOrDefault("")
-        val sites = parseSitesList(sitesText).take(8)
+        val scrapedSites = parseSitesList(runCatching { app.get(feeds.sitesUrl, timeout = 8).text }.getOrDefault(""))
+            .filter { site ->
+                val n = site.name.lowercase()
+                n.contains("movy") || n.contains("cinejoy") || n.contains("7movies") || n.contains("7 movie")
+            }
         val deeplinks = runCatching {
             JSONObject(app.get(feeds.deeplinksUrl, timeout = 8).text)
         }.getOrNull()
 
-        val foundFlags = coroutineScope {
-            sites.map { site ->
-                async {
-                    var siteFound = false
-                    val baseReferer = site.urls.first()
-                    val candidateUrls = buildCandidateUrls(site.urls, deeplinks, imdbId, season, episode).take(2)
+        val targetServers = (priorityServers + scrapedSites)
+            .groupBy { it.name.lowercase() }
+            .map { (_, group) ->
+                val mergedUrls = group.flatMap { it.urls }
+                    .map { it.trim().trimEnd('/') }
+                    .filter { it.startsWith("http") }
+                    .distinct()
+                SiteEntry(group.first().name, mergedUrls)
+            }
 
-                    for (targetUrl in candidateUrls) {
-                        runCatching {
-                            val pageText = app.get(targetUrl, referer = baseReferer, timeout = 7).text
+        var addedAny = false
 
-                            extractUrls(pageText)
-                                .filter { isValidMediaHost(it) && isSubtitleUrl(it) }
-                                .distinct()
-                                .forEach { subUrl ->
-                                    subtitleCallback.invoke(
-                                        SubtitleFile(
-                                            lang = inferSubtitleLang(subUrl),
-                                            url = subUrl
-                                        )
-                                    )
-                                }
+        for (site in targetServers) {
+            val baseReferer = site.urls.firstOrNull() ?: continue
+            val candidateUrls = buildServerCandidateUrls(
+                serverName = site.name,
+                baseUrls = site.urls,
+                deeplinks = deeplinks,
+                imdbId = imdbId,
+                tmdbId = tmdbId,
+                season = season,
+                episode = episode
+            )
 
-                            val directStreams = extractUrls(pageText)
-                                .map { unwrapCarriedUrl(it) }
-                                .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
-                                .distinct()
-                                .sortedBy { streamPriority(it) }
+            for (targetUrl in candidateUrls) {
+                runCatching {
+                    val pageText = app.get(targetUrl, referer = baseReferer, timeout = 7).text
 
-                            directStreams.forEachIndexed { idx, streamUrl ->
-                                val isHls = cleanPath(streamUrl).endsWith(".m3u8")
-                                callback.invoke(
-                                    newExtractorLink(
-                                        source = site.name,
-                                        name = "${site.name} #${idx + 1}",
-                                        url = streamUrl,
-                                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                                    ) {
-                                        this.referer = baseReferer
-                                        this.headers = mapOf("Referer" to baseReferer)
-                                    }
+                    extractUrls(pageText)
+                        .filter { isValidMediaHost(it) && isSubtitleUrl(it) }
+                        .distinct()
+                        .forEach { subUrl ->
+                            subtitleCallback.invoke(
+                                SubtitleFile(
+                                    lang = inferSubtitleLang(subUrl),
+                                    url = subUrl
                                 )
-                                siteFound = true
+                            )
+                        }
+
+                    val directStreams = extractUrls(pageText)
+                        .map { unwrapCarriedUrl(it) }
+                        .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
+                        .distinct()
+                        .sortedBy { streamPriority(it) }
+
+                    directStreams.forEachIndexed { idx, streamUrl ->
+                        val isHls = cleanPath(streamUrl).endsWith(".m3u8")
+                        callback.invoke(
+                            newExtractorLink(
+                                source = site.name,
+                                name = "${site.name} #${idx + 1}",
+                                url = streamUrl,
+                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            ) {
+                                this.referer = baseReferer
+                                this.headers = mapOf("Referer" to baseReferer)
                             }
+                        )
+                        addedAny = true
+                    }
 
-                            if (directStreams.isEmpty()) {
-                                val embedUrls = extractUrls(pageText)
-                                    .filter { isValidMediaHost(it) && !isPromoUrl(it) }
-                                    .filter {
-                                        val low = it.lowercase()
-                                        low.contains("/embed") || low.contains("/e/") || low.contains("/player") || low.contains("youtube.com") || low.contains("youtu.be")
-                                    }
-                                    .distinct()
-                                    .take(2)
+                    val embeds = extractUrls(pageText)
+                        .filter { isValidMediaHost(it) && !isPromoUrl(it) }
+                        .filter {
+                            val low = it.lowercase()
+                            low.contains("/embed") || low.contains("/e/") || low.contains("/player") || low.contains("youtube.com") || low.contains("youtu.be")
+                        }
+                        .distinct()
+                        .take(3)
 
-                                for (embedUrl in embedUrls) {
-                                    runCatching {
-                                        if (loadExtractor(embedUrl, baseReferer, subtitleCallback, callback)) {
-                                            siteFound = true
-                                        }
-                                    }
-                                }
+                    for (embedUrl in embeds) {
+                        runCatching {
+                            if (loadExtractor(embedUrl, baseReferer, subtitleCallback, callback)) {
+                                addedAny = true
                             }
                         }
                     }
-                    siteFound
+
+                    if (!addedAny && (targetUrl.contains("/embed") || targetUrl.contains("/e/") || targetUrl.contains("/watch"))) {
+                        runCatching {
+                            if (loadExtractor(targetUrl, baseReferer, subtitleCallback, callback)) {
+                                addedAny = true
+                            }
+                        }
+                    }
                 }
-            }.awaitAll()
+            }
         }
 
-        return foundFlags.any { it }
+        return addedAny
+    }
+
+    private suspend fun resolveTmdbId(imdbId: String): String? {
+        return runCatching {
+            val metaText = app.get("$mainUrl/meta/movie/$imdbId.json", timeout = 5).text
+            val obj = JSONObject(metaText).optJSONObject("meta")
+            obj?.optString("moviedb_id")?.takeIf { it.isNotBlank() }
+                ?: obj?.optString("tmdb")?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: runCatching {
+            val metaText = app.get("$mainUrl/meta/series/$imdbId.json", timeout = 5).text
+            val obj = JSONObject(metaText).optJSONObject("meta")
+            obj?.optString("moviedb_id")?.takeIf { it.isNotBlank() }
+                ?: obj?.optString("tmdb")?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun buildServerCandidateUrls(
+        serverName: String,
+        baseUrls: List<String>,
+        deeplinks: JSONObject?,
+        imdbId: String,
+        tmdbId: String?,
+        season: Int?,
+        episode: Int?
+    ): List<String> {
+        val result = mutableListOf<String>()
+        val isTv = season != null && episode != null
+        val kind = if (isTv) "tv" else "movie"
+
+        for (base in baseUrls) {
+            val cleanBase = base.trimEnd('/')
+            val host = runCatching { URI(cleanBase).host?.removePrefix("www.") }.getOrNull()
+            val rule = if (host != null && deeplinks != null) {
+                deeplinks.optJSONObject(host)?.optString(kind)?.takeIf { it.isNotBlank() }
+            } else null
+
+            if (rule != null) {
+                val resolved = rule
+                    .replace("{imdb}", imdbId)
+                    .replace("{tmdb}", tmdbId ?: imdbId)
+                    .replace("{season}", season?.toString() ?: "")
+                    .replace("{episode}", episode?.toString() ?: "")
+                    .replace("{audio}", "sub")
+                if (!resolved.contains("{")) {
+                    val full = if (resolved.startsWith("http")) resolved else "$cleanBase/${resolved.trimStart('/')}"
+                    result.add(full)
+                }
+            }
+
+            when (serverName.lowercase()) {
+                "movy" -> {
+                    if (tmdbId != null) {
+                        if (isTv) {
+                            result.add("$cleanBase/tv/$tmdbId/$season/$episode")
+                            result.add("$cleanBase/watch/tv/$tmdbId/$season/$episode")
+                        } else {
+                            result.add("$cleanBase/movie/$tmdbId")
+                            result.add("$cleanBase/watch/movie/$tmdbId")
+                        }
+                    }
+                    result.add(if (isTv) "$cleanBase/tv/$imdbId/$season/$episode" else "$cleanBase/movie/$imdbId")
+                }
+                "cinejoy" -> {
+                    if (tmdbId != null) {
+                        if (isTv) {
+                            result.add("$cleanBase/watch/tv/$tmdbId/$season/$episode")
+                            result.add("$cleanBase/tv/$tmdbId/$season/$episode")
+                        } else {
+                            result.add("$cleanBase/watch/movie/$tmdbId")
+                            result.add("$cleanBase/movie/$tmdbId")
+                        }
+                    }
+                    result.add(if (isTv) "$cleanBase/watch/tv/$imdbId/$season/$episode" else "$cleanBase/watch/movie/$imdbId")
+                }
+                "7movies" -> {
+                    if (isTv) {
+                        result.add("$cleanBase/tv/$imdbId/$season/$episode")
+                        result.add("$cleanBase/embed/tv/$imdbId/$season/$episode")
+                        if (tmdbId != null) result.add("$cleanBase/tv/$tmdbId/$season/$episode")
+                    } else {
+                        result.add("$cleanBase/movie/$imdbId")
+                        result.add("$cleanBase/embed/movie/$imdbId")
+                        if (tmdbId != null) result.add("$cleanBase/movie/$tmdbId")
+                    }
+                }
+                else -> {
+                    result.add(if (isTv) "$cleanBase/tv/$imdbId/$season/$episode" else "$cleanBase/movie/$imdbId")
+                }
+            }
+        }
+        return result.distinct()
     }
 
     private suspend fun loadBrandTitles(brandId: String): List<SearchResponse> {
@@ -568,44 +688,6 @@ class AnantPlayProvider : MainAPI() {
             }
         }
         return out.distinctBy { it.urls.first() }
-    }
-
-    private fun buildCandidateUrls(
-        baseUrls: List<String>,
-        deeplinks: JSONObject?,
-        imdbId: String,
-        season: Int?,
-        episode: Int?
-    ): List<String> {
-        val result = mutableListOf<String>()
-        val kind = if (season != null && episode != null) "tv" else "movie"
-
-        for (base in baseUrls) {
-            val host = runCatching { URI(base).host?.removePrefix("www.") }.getOrNull()
-            val rule = if (host != null && deeplinks != null) {
-                deeplinks.optJSONObject(host)?.optString(kind)?.takeIf { it.isNotBlank() }
-            } else null
-
-            if (rule != null) {
-                val resolved = rule
-                    .replace("{imdb}", imdbId)
-                    .replace("{season}", season?.toString() ?: "")
-                    .replace("{episode}", episode?.toString() ?: "")
-                    .replace("{audio}", "sub")
-                if (!resolved.contains("{")) {
-                    val full = if (resolved.startsWith("http")) resolved else base.trimEnd('/') + "/" + resolved.trimStart('/')
-                    result.add(full)
-                }
-            } else {
-                val path = if (season != null && episode != null) {
-                    "/tv/$imdbId/$season/$episode"
-                } else {
-                    "/movie/$imdbId"
-                }
-                result.add(base.trimEnd('/') + path)
-            }
-        }
-        return result.distinct()
     }
 
     private fun plainUrl(url: String): String {
