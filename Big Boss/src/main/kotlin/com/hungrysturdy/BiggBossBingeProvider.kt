@@ -10,10 +10,11 @@ import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.nicehttp.NiceResponse
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URI
@@ -46,6 +47,15 @@ class BiggBossBingeProvider : MainAPI() {
             "https://prmovies.com"
         )
 
+        private val BIGG_BOSS_LANG_QUERIES = listOf(
+            "Bigg Boss",
+            "Bigg Boss Hindi",
+            "Bigg Boss Tamil",
+            "Bigg Boss Telugu",
+            "Bigg Boss Kannada",
+            "Bigg Boss Malayalam"
+        )
+
         private const val TOKEN_BOOTSTRAP_URL =
             "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
 
@@ -72,12 +82,13 @@ class BiggBossBingeProvider : MainAPI() {
         }
     }
 
-    override var mainUrl = "https://www.tataplaybinge.com"
+    override var mainUrl = "https://h5-api.aoneroom.com"
+    private val bingeBaseUrl = "https://www.tataplaybinge.com"
     private val playerUrl = "https://mzfi.me"
-    private val rkApiBase = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
+    private val rkApiBase = "$mainUrl/wefeed-h5api-bff"
     private var prmoviesActiveDomain = "https://prmovies.coupons"
 
-    override var name = "Bigg Boss (All Languages)"
+    override var name = "Bigg Boss (Hi/Tm/Tl/Kn/Mal)"
     override val supportedTypes = setOf(TvType.TvSeries, TvType.Live)
     override var lang = "hi"
     override val hasMainPage = true
@@ -105,6 +116,11 @@ class BiggBossBingeProvider : MainAPI() {
     private val prmoviesCookies =
         "_ga=GA1.1.1629448397.1794059276; domain-alert=1; fpestid=qKEJFcR_c3RLFa6Kn--eeRQW2dShUUkgk5lB1Hx76DaGCwYwnn5wDmCy7qWmMUlFPnD5Zw; _ga_7BWGJ9MXSS=GS2.1.s1794059275\$o1\$g1\$t1794059680\$j60\$l0\$h0"
 
+    private val posterHeaders = mapOf(
+        "Referer" to "https://movie-box.co/",
+        "User-Agent" to WEB_USER_AGENT
+    )
+
     private val rkHeaders: Map<String, String>
         get() = mapOf(
             "Accept" to "application/json",
@@ -122,13 +138,39 @@ class BiggBossBingeProvider : MainAPI() {
     private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
 
     override val mainPage = mainPageOf(
-        "$mainUrl/categories/bigg-boss" to "Bigg Boss"
+        "all_languages" to "All Languages (Hi/Tm/Tl/Kn/Mal)",
+        "Bigg Boss Hindi" to "Bigg Boss Hindi",
+        "Bigg Boss Tamil" to "Bigg Boss Tamil",
+        "Bigg Boss Telugu" to "Bigg Boss Telugu",
+        "Bigg Boss Kannada" to "Bigg Boss Kannada",
+        "Bigg Boss Malayalam" to "Bigg Boss Malayalam"
     )
 
     private fun isBiggBossTitle(title: String?): Boolean {
         if (title.isNullOrBlank()) return false
         val t = title.lowercase(Locale.ROOT)
         return t.contains("bigg boss") || t.contains("big boss")
+    }
+
+    private fun detectLanguageTag(title: String): String {
+        val t = title.lowercase(Locale.ROOT)
+        return when {
+            t.contains("tamil") || t.contains(" பிக் பாஸ்") -> "Tamil"
+            t.contains("telugu") || t.contains("బిగ్ బాస్") -> "Telugu"
+            t.contains("kannada") || t.contains("ಬಿಗ್ ಬಾಸ್") -> "Kannada"
+            t.contains("malayalam") || t.contains("ബിഗ് ബോസ്") -> "Malayalam"
+            t.contains("hindi") || t.contains("बिग बॉस") -> "Hindi"
+            else -> "Hindi / Multi"
+        }
+    }
+
+    private fun formatPosterUrl(rawUrl: String?, width: Int = 400): String? {
+        val url = rawUrl?.trim()?.takeIf { it.startsWith("http") } ?: return null
+        if (url.contains("aoneroom.com", ignoreCase = true) && !url.contains("x-oss-process=")) {
+            val sep = if (url.contains("?")) "&" else "?"
+            return "$url${sep}x-oss-process=image/resize,w_$width/format,webp"
+        }
+        return url
     }
 
     private fun generateDeviceId(): String {
@@ -286,182 +328,224 @@ class BiggBossBingeProvider : MainAPI() {
         return null
     }
 
+    private suspend fun queryRkSubjects(keyword: String, page: Int = 1, perPage: Int = 30): List<RKSubject> {
+        val cleanKw = keyword.trim()
+        if (cleanKw.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(cleanKw, "UTF-8")
+
+        val resp = runCatching {
+            app.post(
+                "$rkApiBase/subject/search",
+                headers = rkHeaders,
+                json = mapOf("keyword" to cleanKw, "page" to page, "perPage" to perPage, "subjectType" to 0)
+            ).parsedSafe<RKListApiResponse>()
+        }.getOrNull() ?: runCatching {
+            app.get("$rkApiBase/subject/search?keyword=$encoded&page=$page&perPage=$perPage&subjectType=0", headers = rkHeaders)
+                .parsedSafe<RKListApiResponse>()
+        }.getOrNull()
+
+        return (resp?.data?.items ?: resp?.data?.subjectList ?: emptyList())
+            .filter { isBiggBossTitle(it.title) || isBiggBossTitle(cleanKw) }
+    }
+
+    private fun RKSubject.toBiggBossSearchResponse(): SearchResponse? {
+        val rawTitle = title?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val dp = detailPath?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val langLabel = detectLanguageTag(rawTitle)
+        val displayName = if (rawTitle.contains(langLabel, ignoreCase = true)) rawTitle else "$rawTitle ($langLabel)"
+
+        return newTvSeriesSearchResponse(
+            name = displayName,
+            url = "$mainUrl/movieDetail/$dp",
+            type = TvType.TvSeries
+        ) {
+            this.posterUrl = formatPosterUrl(cover?.url, 400)
+            this.posterHeaders = this@BiggBossBingeProvider.posterHeaders
+            this.year = releaseDate?.take(4)?.toIntOrNull()
+        }
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val items = mutableListOf<SearchResponse>()
+        val results = mutableListOf<SearchResponse>()
 
-        // 1. Tata Play Binge DOM entry
-        items.add(
-            newTvSeriesSearchResponse(
-                name = "Bigg Boss - Hindi",
-                url = "$mainUrl/watch/custom-brand-detail/bigg-boss-hindi/32038",
-                type = TvType.TvSeries
-            ) {
-                posterUrl =
-                    "https://mediaready.videoready.tv/tatasky/image/fetch/f_auto,fl_lossy,q_auto/https://tstatic.videoready.tv/cms-ui/images/custom-content/02ce782a-8892-466e-83e2-f788bd56b3c4.png"
+        if (request.data == "all_languages") {
+            val allSubjects = coroutineScope {
+                BIGG_BOSS_LANG_QUERIES.map { kw ->
+                    async { runCatching { queryRkSubjects(kw, page = page, perPage = 25) }.getOrDefault(emptyList()) }
+                }.awaitAll().flatten()
             }
-        )
+            allSubjects.mapNotNull { it.toBiggBossSearchResponse() }.let { results.addAll(it) }
+        } else {
+            queryRkSubjects(request.data, page = page, perPage = 30)
+                .mapNotNull { it.toBiggBossSearchResponse() }
+                .let { results.addAll(it) }
+        }
 
-        // 2. RKMovies / Sflix catalog search for Bigg Boss across languages
-        val searchItems = search("Bigg Boss")
-        items.addAll(searchItems)
+        // Agar API se koi result na aaye to language fallback cards dikhayein
+        if (results.isEmpty()) {
+            val fallbacks = listOf(
+                "Bigg Boss Hindi" to "bigg-boss-hindi",
+                "Bigg Boss Tamil" to "bigg-boss-tamil",
+                "Bigg Boss Telugu" to "bigg-boss-telugu",
+                "Bigg Boss Kannada" to "bigg-boss-kannada",
+                "Bigg Boss Malayalam" to "bigg-boss-malayalam"
+            )
+            val targetList = if (request.data == "all_languages") fallbacks else fallbacks.filter {
+                it.first.equals(request.data, ignoreCase = true)
+            }
+            targetList.forEach { (label, slug) ->
+                results.add(
+                    newTvSeriesSearchResponse(
+                        name = label,
+                        url = "$mainUrl/movieDetail/$slug",
+                        type = TvType.TvSeries
+                    ) {
+                        this.posterUrl =
+                            "https://mediaready.videoready.tv/tatasky/image/fetch/f_auto,fl_lossy,q_auto/https://tstatic.videoready.tv/cms-ui/images/custom-content/02ce782a-8892-466e-83e2-f788bd56b3c4.png"
+                    }
+                )
+            }
+        }
 
         return newHomePageResponse(
-            list = listOf(HomePageList(request.name, items.distinctBy { it.url })),
+            list = listOf(HomePageList(request.name, results.distinctBy { it.url })),
             hasNext = false
         )
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = query.trim().ifEmpty { "Bigg Boss" }
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        val results = mutableListOf<SearchResponse>()
-
-        // RKMovies / Sflix API search
-        val apiResp = runCatching {
-            app.post(
-                "$rkApiBase/subject/search",
-                headers = rkHeaders,
-                json = mapOf("keyword" to q, "page" to 1, "perPage" to 30, "subjectType" to 0)
-            ).parsedSafe<RKListApiResponse>()
-        }.getOrNull() ?: runCatching {
-            app.get("$rkApiBase/subject/search?keyword=$encoded&page=1&perPage=30&subjectType=0", headers = rkHeaders)
-                .parsedSafe<RKListApiResponse>()
-        }.getOrNull()
-
-        apiResp?.data?.let { data ->
-            (data.items ?: data.subjectList ?: emptyList()).forEach { subj ->
-                val title = subj.title?.trim() ?: return@forEach
-                val dp = subj.detailPath?.trim() ?: return@forEach
-                if (isBiggBossTitle(title) || isBiggBossTitle(q)) {
-                    results.add(
-                        newTvSeriesSearchResponse(
-                            name = title,
-                            url = "https://h5-api.aoneroom.com/movieDetail/$dp",
-                            type = TvType.TvSeries
-                        ) {
-                            posterUrl = subj.cover?.url
-                        }
-                    )
-                }
-            }
+        val queries = if (q.equals("bigg boss", ignoreCase = true) || q.equals("big boss", ignoreCase = true)) {
+            BIGG_BOSS_LANG_QUERIES
+        } else {
+            listOf(q, "Bigg Boss $q")
         }
 
-        return results.distinctBy { it.url }
+        val merged = coroutineScope {
+            queries.map { kw ->
+                async { runCatching { queryRkSubjects(kw, page = 1, perPage = 25) }.getOrDefault(emptyList()) }
+            }.awaitAll().flatten()
+        }
+
+        return merged.mapNotNull { it.toBiggBossSearchResponse() }.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        // RKMovies / Sflix detail endpoint
         val detailPath = when {
             url.contains("/movieDetail/") -> url.substringAfter("/movieDetail/").substringBefore("?").trim('/')
             url.contains("/detail/") -> url.substringAfter("/detail/").substringBefore("?").trim('/')
+            url.contains("/watch/custom-brand-detail/") -> url.substringAfter("/watch/custom-brand-detail/").substringBefore("?").trim('/')
             else -> ""
         }
 
-        if (detailPath.isNotBlank()) {
+        var detail = if (detailPath.isNotBlank()) {
             val encodedDp = URLEncoder.encode(detailPath, "UTF-8")
-            val detail = runCatching {
+            runCatching {
                 app.get("$rkApiBase/detail?detailPath=$encodedDp", headers = rkHeaders)
                     .parsedSafe<RKDetailApiResponse>()?.data
             }.getOrNull()
+        } else null
 
-            val subject = detail?.subject
-            if (subject != null) {
-                val title = subject.title ?: "Bigg Boss"
-                val sid = subject.subjectId ?: ""
-                val finalDp = subject.detailPath ?: detailPath
-                val dubs = subject.dubs?.mapNotNull { d ->
-                    val dp = d.detailPath?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    DubTarget(
-                        subjectId = d.subjectId?.takeIf { it.isNotBlank() },
-                        detailPath = dp,
-                        lanName = d.lanName?.trim()?.takeIf { it.isNotBlank() } ?: "Audio"
-                    )
-                }?.distinctBy { it.detailPath } ?: emptyList()
+        // Agar slug se detail nahi mila to language keyword search se match dhundhein
+        if (detail?.subject == null) {
+            val langHint = when {
+                detailPath.contains("tamil", true) -> "Bigg Boss Tamil"
+                detailPath.contains("telugu", true) -> "Bigg Boss Telugu"
+                detailPath.contains("kannada", true) -> "Bigg Boss Kannada"
+                detailPath.contains("malayalam", true) -> "Bigg Boss Malayalam"
+                else -> "Bigg Boss Hindi"
+            }
+            val matched = queryRkSubjects(langHint, page = 1, perPage = 10).firstOrNull()
+            if (matched?.detailPath != null) {
+                val enc = URLEncoder.encode(matched.detailPath, "UTF-8")
+                detail = runCatching {
+                    app.get("$rkApiBase/detail?detailPath=$enc", headers = rkHeaders)
+                        .parsedSafe<RKDetailApiResponse>()?.data
+                }.getOrNull()
+            }
+        }
 
-                val episodes = mutableListOf<Episode>()
-                val seasons = detail.resource?.seasons ?: emptyList()
-                if (seasons.isNotEmpty()) {
-                    for (se in seasons) {
-                        val sNum = se.se ?: 1
-                        val epList = if (!se.allEp.isNullOrBlank()) {
-                            se.allEp.split(",").mapNotNull { it.trim().toIntOrNull() }
-                        } else {
-                            val maxEp = se.maxEp ?: 1
-                            if (maxEp <= 0) listOf(1) else (1..maxEp).toList()
-                        }
-                        for (ep in epList.distinct().sorted()) {
-                            if (ep <= 0) continue
-                            val playJson = PlayLoadData(
-                                subjectId = sid,
-                                detailPath = finalDp,
-                                se = sNum,
-                                ep = ep,
-                                dubs = dubs
-                            ).toJson()
-                            episodes.add(
-                                newEpisode(playJson) {
-                                    this.name = "Episode $ep"
-                                    this.season = sNum
-                                    this.episode = ep
-                                }
-                            )
-                        }
-                    }
+        val subject = detail?.subject
+        val title = subject?.title?.trim()?.takeIf { it.isNotBlank() }
+            ?: when {
+                detailPath.contains("tamil", true) -> "Bigg Boss Tamil"
+                detailPath.contains("telugu", true) -> "Bigg Boss Telugu"
+                detailPath.contains("kannada", true) -> "Bigg Boss Kannada"
+                detailPath.contains("malayalam", true) -> "Bigg Boss Malayalam"
+                else -> "Bigg Boss Hindi"
+            }
+
+        val sid = subject?.subjectId ?: ""
+        val finalDp = subject?.detailPath ?: detailPath
+        val dubs = subject?.dubs?.mapNotNull { d ->
+            val dp = d.detailPath?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            DubTarget(
+                subjectId = d.subjectId?.takeIf { it.isNotBlank() },
+                detailPath = dp,
+                lanName = d.lanName?.trim()?.takeIf { it.isNotBlank() } ?: "Audio"
+            )
+        }?.distinctBy { it.detailPath } ?: emptyList()
+
+        val episodes = mutableListOf<Episode>()
+        val seasons = detail?.resource?.seasons ?: emptyList()
+
+        if (seasons.isNotEmpty()) {
+            for (se in seasons) {
+                val sNum = (se.se ?: 1).coerceAtLeast(1)
+                val epList = if (!se.allEp.isNullOrBlank()) {
+                    se.allEp.split(",").mapNotNull { it.trim().toIntOrNull() }
+                } else {
+                    val maxEp = se.maxEp ?: 1
+                    if (maxEp <= 0) listOf(1) else (1..maxEp).toList()
                 }
-
-                if (episodes.isEmpty()) {
+                for (ep in epList.distinct().sorted()) {
+                    if (ep <= 0) continue
                     val playJson = PlayLoadData(
                         subjectId = sid,
                         detailPath = finalDp,
-                        se = 1,
-                        ep = 1,
+                        se = sNum,
+                        ep = ep,
                         dubs = dubs
                     ).toJson()
                     episodes.add(
                         newEpisode(playJson) {
-                            this.name = "Episode 1"
-                            this.season = 1
-                            this.episode = 1
+                            this.name = "Episode $ep"
+                            this.season = sNum
+                            this.episode = ep
                         }
                     )
-                }
-
-                return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-                    posterUrl = subject.cover?.url
-                    plot = subject.description
-                    year = subject.releaseDate?.take(4)?.toIntOrNull()
-                    tags = subject.genre?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-                    score = Score.from10(subject.imdbRatingValue)
                 }
             }
         }
 
-        // Fallback for Tata Play Binge /watch/custom-brand-detail/bigg-boss-hindi/32038
-        val doc = runCatching { app.get(url).document }.getOrNull()
-        val title = doc?.selectFirst("h1")?.text()?.trim()?.ifEmpty { null } ?: "Bigg Boss - Hindi"
-        val poster = doc?.selectFirst("meta[property='og:image']")?.attr("content")?.ifEmpty { null }
+        if (episodes.isEmpty()) {
+            val playJson = PlayLoadData(
+                subjectId = sid,
+                detailPath = finalDp,
+                se = 1,
+                ep = 1,
+                dubs = dubs
+            ).toJson()
+            episodes.add(
+                newEpisode(playJson) {
+                    this.name = "Episode 1"
+                    this.season = 1
+                    this.episode = 1
+                }
+            )
+        }
+
+        val poster = formatPosterUrl(subject?.cover?.url, 600)
             ?: "https://mediaready.videoready.tv/tatasky/image/fetch/f_auto,fl_lossy,q_auto/https://tstatic.videoready.tv/cms-ui/images/custom-content/02ce782a-8892-466e-83e2-f788bd56b3c4.png"
 
-        val defaultPlayJson = PlayLoadData(
-            subjectId = "",
-            detailPath = "bigg-boss-hindi",
-            se = 1,
-            ep = 1,
-            dubs = emptyList()
-        ).toJson()
-
-        val episodes = listOf(
-            newEpisode(defaultPlayJson) {
-                this.name = "Episode 1"
-                this.season = 1
-                this.episode = 1
-            }
-        )
-
         return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-            posterUrl = poster
-            plot = "Hindi • Reality • U/A 16+ (Provider: Hotstar)"
-            tags = listOf("Bigg Boss", "Reality", "Hotstar")
+            this.posterUrl = poster
+            this.posterHeaders = this@BiggBossBingeProvider.posterHeaders
+            this.plot = subject?.description ?: "$title • Reality TV (Hi/Tm/Tl/Kn/Mal)"
+            this.year = subject?.releaseDate?.take(4)?.toIntOrNull()
+            this.tags = subject?.genre?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?: listOf("Bigg Boss", "Reality", detectLanguageTag(title))
+            this.score = Score.from10(subject?.imdbRatingValue)
         }
     }
 
@@ -503,41 +587,36 @@ class BiggBossBingeProvider : MainAPI() {
         val emittedSubs = mutableSetOf<String>()
         var emittedCount = 0
 
-        // 1. RKMovies / Sflix multi-language dub targets + subject/play
-        if (playReq.subjectId.isNotBlank()) {
-            val targets = mutableListOf<DubTarget>()
-            val primaryDub = playReq.dubs.find { it.detailPath == playReq.detailPath }
-            targets.add(
-                DubTarget(
-                    subjectId = playReq.subjectId,
-                    detailPath = playReq.detailPath,
-                    lanName = primaryDub?.lanName ?: "Original"
-                )
+        val targets = mutableListOf<DubTarget>()
+        val primaryDub = playReq.dubs.find { it.detailPath == playReq.detailPath }
+        targets.add(
+            DubTarget(
+                subjectId = playReq.subjectId,
+                detailPath = playReq.detailPath,
+                lanName = primaryDub?.lanName ?: detectLanguageTag(playReq.detailPath)
             )
-            playReq.dubs.forEach { dub ->
-                if (dub.detailPath != playReq.detailPath && dub.detailPath.isNotBlank()) {
-                    targets.add(dub)
-                }
+        )
+        playReq.dubs.forEach { dub ->
+            if (dub.detailPath != playReq.detailPath && dub.detailPath.isNotBlank()) {
+                targets.add(dub)
             }
+        }
 
-            val sortedTargets = targets.sortedByDescending {
-                it.lanName.contains("hindi", ignoreCase = true)
-            }
+        for (target in targets) {
+            val targetSid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
+                val encDp = URLEncoder.encode(target.detailPath, "UTF-8")
+                app.get("$rkApiBase/detail?detailPath=$encDp", headers = rkHeaders)
+                    .parsedSafe<RKDetailApiResponse>()?.data?.subject?.subjectId
+            }.getOrNull()
 
-            for (target in sortedTargets) {
-                val targetSid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
-                    val encDp = URLEncoder.encode(target.detailPath, "UTF-8")
-                    app.get("$rkApiBase/detail?detailPath=$encDp", headers = rkHeaders)
-                        .parsedSafe<RKDetailApiResponse>()?.data?.subject?.subjectId
-                }.getOrNull() ?: continue
-
+            if (!targetSid.isNullOrBlank()) {
                 val encSid = URLEncoder.encode(targetSid, "UTF-8")
                 val encDp = URLEncoder.encode(target.detailPath, "UTF-8")
                 val playHeaders = rkHeaders + mapOf(
                     "Referer" to "https://movie-box.co/movies/${target.detailPath}"
                 )
 
-                // 1a. RKMovies endpoint
+                // 1. RKMovies stream server
                 val rkPlayUrl =
                     "$rkApiBase/subject/play?subjectId=$encSid&se=${playReq.se}&ep=${playReq.ep}&detailPath=$encDp"
                 val rkData = runCatching {
@@ -585,7 +664,7 @@ class BiggBossBingeProvider : MainAPI() {
                     emittedCount++
                 }
 
-                // 1b. Sflix web domains endpoint (DASH / HLS / MP4 + X-MB-Token)
+                // 2. Sflix web domains (DASH / HLS / MP4)
                 for (domain in SFLIX_WEB_DOMAINS) {
                     try {
                         val sflixPlayUrl =
@@ -665,8 +744,11 @@ class BiggBossBingeProvider : MainAPI() {
             }
         }
 
-        // 2. Prmovies / Vidsrc / Speedostream search & resolver fallback for Bigg Boss
-        val prSearchHtml = getPrmoviesPage("$prmoviesActiveDomain/?s=Bigg+Boss")?.text
+        // 3. Prmovies / Speedostream / Vidsrc fallback for Bigg Boss
+        val searchTerm = URLEncoder.encode("Bigg Boss ${playReq.detailPath.replace('-', ' ')}", "UTF-8")
+        val prSearchHtml = getPrmoviesPage("$prmoviesActiveDomain/?s=$searchTerm")?.text
+            ?: getPrmoviesPage("$prmoviesActiveDomain/?s=Bigg+Boss")?.text
+
         if (!prSearchHtml.isNullOrBlank()) {
             val searchDoc = Jsoup.parse(prSearchHtml)
             val candidateUrls = searchDoc.select(".ml-item a.ml-mask[href]")
@@ -881,3 +963,4 @@ class BiggBossBingeProvider : MainAPI() {
         @JsonProperty("lan") val lan: String? = null
     )
 }
+
