@@ -3,6 +3,7 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.google.gson.Gson
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -14,6 +15,8 @@ class GoalzenProvider : MainAPI() {
     override val hasMainPage = true
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Live)
+
+    private val gson = Gson()
 
     private val apiHeaders = mapOf(
         "x-api-key" to "goalzen_secret_2311",
@@ -166,7 +169,6 @@ class GoalzenProvider : MainAPI() {
         val links: List<StreamLinkItem>
     )
 
-    // --- Base URL & Settings Resolution ---
     private suspend fun resolveBaseUrl(): String {
         try {
             val res = app.post(
@@ -226,7 +228,6 @@ class GoalzenProvider : MainAPI() {
         val jsonText = decryptIfNeeded(rawBody)
         val items = mutableListOf<SearchResponse>()
 
-        // 1. Live Events ("events" array)
         val eventsResp = AppUtils.tryParseJson<LiveEventsResponse>(jsonText)
         if (!eventsResp?.events.isNullOrEmpty()) {
             eventsResp.events.forEach { ev ->
@@ -242,7 +243,7 @@ class GoalzenProvider : MainAPI() {
                 } ?: emptyList()
 
                 if (allLinks.isNotEmpty()) {
-                    val dataJson = AppUtils.toJson(LoadData(evTitle, poster, allLinks))
+                    val dataJson = gson.toJson(LoadData(evTitle, poster, allLinks))
                     items.add(
                         newLiveSearchResponse(evTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
@@ -252,7 +253,6 @@ class GoalzenProvider : MainAPI() {
             }
         }
 
-        // 2. Channels (List<ChannelApiItem>)
         if (items.isEmpty()) {
             val channels = AppUtils.tryParseJson<List<ChannelApiItem>>(jsonText) ?: emptyList()
             channels.forEach { ch ->
@@ -262,7 +262,7 @@ class GoalzenProvider : MainAPI() {
                 val allLinks = ch.allStreamLinks()
 
                 if (allLinks.isNotEmpty()) {
-                    val dataJson = AppUtils.toJson(LoadData(chTitle, poster, allLinks))
+                    val dataJson = gson.toJson(LoadData(chTitle, poster, allLinks))
                     items.add(
                         newLiveSearchResponse(chTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
@@ -272,7 +272,6 @@ class GoalzenProvider : MainAPI() {
             }
         }
 
-        // 3. Highlights fallback
         if (items.isEmpty()) {
             val highlights = AppUtils.tryParseJson<List<HighlightItem>>(jsonText) ?: emptyList()
             highlights.forEach { hl ->
@@ -280,7 +279,9 @@ class GoalzenProvider : MainAPI() {
                 val poster = (hl.image ?: hl.thumbnail ?: hl.poster)?.takeIf { it.isNotBlank() }
                 val video = (hl.videoUrl ?: hl.streamUrl ?: hl.link ?: hl.url)?.takeIf { it.isNotBlank() }
                 if (video != null) {
-                    val dataJson = AppUtils.toJson(LoadData(hlTitle, poster, listOf(StreamLinkItem(link = video, name = "Highlight"))))
+                    val dataJson = gson.toJson(
+                        LoadData(hlTitle, poster, listOf(StreamLinkItem(link = video, name = "Highlight")))
+                    )
                     items.add(
                         newLiveSearchResponse(hlTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
@@ -351,7 +352,6 @@ class GoalzenProvider : MainAPI() {
         return true
     }
 
-    // --- Goalzen CryptoUtils Double-AES Decryption ---
     private fun decryptIfNeeded(rawBody: String): String {
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -424,3 +424,4 @@ class GoalzenProvider : MainAPI() {
         }
     }
 }
+
