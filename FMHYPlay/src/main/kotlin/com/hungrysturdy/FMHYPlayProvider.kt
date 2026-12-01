@@ -172,7 +172,6 @@ class FMHYPlayProvider : MainAPI() {
         cachedIndex?.firstOrNull { it.type == type && it.isDefault && (!it.isAdult || ENABLE_ADULT) }
 
     override val mainPage = buildList {
-        // AIOMetadata catalogs (Aio.java style)
         add(MainPageData("Movies · Trending", "$AIO_BASE/catalog/movie/tmdb.trending/genre=Week.json"))
         add(MainPageData("Movies · Popular", "$AIO_BASE/catalog/movie/tmdb.top.json"))
         add(MainPageData("TV · Trending", "$AIO_BASE/catalog/series/tmdb.trending/genre=Week.json"))
@@ -180,7 +179,6 @@ class FMHYPlayProvider : MainAPI() {
         add(MainPageData("Anime · Airing", "$AIO_BASE/catalog/anime/mal.airing.json"))
         add(MainPageData("Anime · Season Top", "$AIO_BASE/catalog/anime/mal.season_top.json"))
 
-        // Sports & Sites
         add(MainPageData("Sports · Cricket", "events:Cricket"))
         add(MainPageData("Sports · All Events", "events:ALL"))
 
@@ -207,7 +205,6 @@ class FMHYPlayProvider : MainAPI() {
         }
     }
 
-    // --- IPTV M3U Parser ---
     private fun parseM3u(m3u: String): List<IptvChannel> {
         val list = mutableListOf<IptvChannel>()
         var name = ""
@@ -272,7 +269,6 @@ class FMHYPlayProvider : MainAPI() {
         return allChannels
     }
 
-    // --- Sites.java style Deeplinks Loader (supports host + ~name fallback) ---
     private suspend fun getDeeplinkRules(): Map<String, DeeplinkRule> {
         cachedDeeplinks?.let { return it }
         getIndexSources()
@@ -308,9 +304,9 @@ class FMHYPlayProvider : MainAPI() {
     private fun resolveDeeplinkTemplate(template: String, baseHost: String, params: Map<String, String>): String? {
         if (template.isEmpty()) return null
         var result = template
-        val matcher = Regex("\\{(\\w+)\\}").matcher(template)
-        while (matcher.find()) {
-            val key = matcher.group(1) ?: continue
+        val matches = Regex("""\{(\w+)\}""").findAll(template).toList()
+        for (match in matches) {
+            val key = match.groupValues[1]
             val value = params[key]
             if (value.isNullOrEmpty()) return null
             result = result.replace("{$key}", Uri.encode(value))
@@ -318,7 +314,6 @@ class FMHYPlayProvider : MainAPI() {
         return if (result.startsWith("http")) result else "https://$baseHost$result"
     }
 
-    // --- Sites.json Loader ("rows" + "languages") ---
     private suspend fun loadSitesData() {
         if (cachedRowSites != null && cachedLangSites != null) return
         getIndexSources()
@@ -393,7 +388,6 @@ class FMHYPlayProvider : MainAPI() {
         cachedLangSites = langMap
     }
 
-    // --- Events.json Loader ---
     private suspend fun getSportsEvents(): List<SportsEventItem> {
         cachedEvents?.let { return it }
         getIndexSources()
@@ -452,7 +446,6 @@ class FMHYPlayProvider : MainAPI() {
         }.getOrDefault("")
     }
 
-    // --- Main Page ---
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val data = request.data
 
@@ -558,7 +551,6 @@ class FMHYPlayProvider : MainAPI() {
         return newHomePageResponse(request.name, items, items.isNotEmpty())
     }
 
-    // --- Aio.java style catalog parser (_tmdbId, imdb_id, _imdbId) ---
     private fun parseCatalogJson(jsonStr: String, defaultType: String, isAnime: Boolean): List<SearchResponse> {
         if (jsonStr.isBlank()) return emptyList()
         val metas = runCatching { JSONObject(jsonStr).optJSONArray("metas") }.getOrNull() ?: return emptyList()
@@ -594,7 +586,6 @@ class FMHYPlayProvider : MainAPI() {
         return items
     }
 
-    // --- Search ---
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val results = mutableListOf<SearchResponse>()
@@ -662,7 +653,6 @@ class FMHYPlayProvider : MainAPI() {
         return results
     }
 
-    // --- Load ---
     override suspend fun load(url: String): LoadResponse {
         if (url.trim().startsWith("{")) {
             val obj = JSONObject(url)
@@ -707,7 +697,6 @@ class FMHYPlayProvider : MainAPI() {
             }
         }
 
-        // Try AIOMetadata first, fallback to Cinemeta
         var res = runCatching { app.get(url).text }.getOrDefault("")
         var meta = runCatching { JSONObject(res).optJSONObject("meta") }.getOrNull()
         if (meta == null && url.startsWith(AIO_BASE)) {
@@ -868,7 +857,6 @@ class FMHYPlayProvider : MainAPI() {
         return out
     }
 
-    // --- Load Links ---
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
