@@ -3,7 +3,7 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.google.gson.Gson
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -16,7 +16,7 @@ class GoalzenProvider : MainAPI() {
     override var lang = "en"
     override val supportedTypes = setOf(TvType.Live)
 
-    private val gson = Gson()
+    private val mapper = jacksonObjectMapper()
 
     private val apiHeaders = mapOf(
         "x-api-key" to "goalzen_secret_2311",
@@ -243,7 +243,7 @@ class GoalzenProvider : MainAPI() {
                 } ?: emptyList()
 
                 if (allLinks.isNotEmpty()) {
-                    val dataJson = gson.toJson(LoadData(evTitle, poster, allLinks))
+                    val dataJson = mapper.writeValueAsString(LoadData(evTitle, poster, allLinks))
                     items.add(
                         newLiveSearchResponse(evTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
@@ -262,7 +262,7 @@ class GoalzenProvider : MainAPI() {
                 val allLinks = ch.allStreamLinks()
 
                 if (allLinks.isNotEmpty()) {
-                    val dataJson = gson.toJson(LoadData(chTitle, poster, allLinks))
+                    val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks))
                     items.add(
                         newLiveSearchResponse(chTitle, dataJson, TvType.Live) {
                             this.posterUrl = poster
@@ -279,7 +279,7 @@ class GoalzenProvider : MainAPI() {
                 val poster = (hl.image ?: hl.thumbnail ?: hl.poster)?.takeIf { it.isNotBlank() }
                 val video = (hl.videoUrl ?: hl.streamUrl ?: hl.link ?: hl.url)?.takeIf { it.isNotBlank() }
                 if (video != null) {
-                    val dataJson = gson.toJson(
+                    val dataJson = mapper.writeValueAsString(
                         LoadData(hlTitle, poster, listOf(StreamLinkItem(link = video, name = "Highlight")))
                     )
                     items.add(
