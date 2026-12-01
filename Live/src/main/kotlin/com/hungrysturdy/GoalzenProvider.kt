@@ -6,13 +6,14 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import java.net.URLDecoder
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class GoalzenProvider : MainAPI() {
-    override var mainUrl = "https://goalzen.me"
+    override var mainUrl = "https://goalzen.tel"
     override var name = "Goalzen"
     override val hasMainPage = true
     override var lang = "en"
@@ -23,6 +24,10 @@ class GoalzenProvider : MainAPI() {
     private val apiHeaders = mapOf(
         "x-api-key" to "goalzen_secret_2311",
         "User-Agent" to "okhttp/4.12.0"
+    )
+
+    private val defaultStreamHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     )
 
     private val firebaseFetchUrl =
@@ -157,13 +162,12 @@ class GoalzenProvider : MainAPI() {
         }
     }
 
-    data class M3uEntry(
-        val name: String,
+    data class M3uChannelParsed(
+        val title: String,
+        val links: List<String>,
         val logo: String?,
-        val url: String,
-        val referer: String? = null,
-        val userAgent: String? = null,
-        val clearKey: String? = null
+        val group: String?,
+        val licenseKey: String?
     )
 
     data class LoadData(
@@ -258,26 +262,44 @@ class GoalzenProvider : MainAPI() {
         val items = when (request.data) {
             "live" -> {
                 val url = buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events"
-                fetchAndDecrypt(url)?.let { parseLiveEvents(it) } ?: emptyList()
+                fetchWithAuth(url)?.let { parseLiveEvents(it) } ?: emptyList()
             }
             "sports" -> {
                 val url = buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
-                fetchAndDecrypt(url)?.let { parseChannelsOrPlaylists(it) } ?: emptyList()
+                fetchWithAuth(url)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
             }
             "vip" -> {
                 val url = buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels"
-                fetchAndDecrypt(url)?.let { parseChannelsOrPlaylists(it) } ?: emptyList()
+                fetchWithAuth(url)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
             }
             "playlists" -> {
-                val plJson = fetchAndDecrypt("$base/playlists") ?: fetchAndDecrypt("$base/api/playlists")
-                if (!plJson.isNullOrBlank()) parsePlaylistItems(plJson) else emptyList()
+                val combined = mutableListOf<SearchResponse>()
+                val candidates = listOfNotNull(
+                    buildFullUrl(base, settings?.categoryApi),
+                    "$base/playlists",
+                    "$base/api/playlists"
+                ).distinct()
+
+                for (u in candidates) {
+                    val json = fetchWithAuth(u)
+                    if (!json.isNullOrBlank()) {
+                        combined.addAll(parsePlaylistItems(json))
+                    }
+                }
+                buildFullUrl(base, settings?.vipChannelApi)?.let { vipUrl ->
+                    fetchWithAuth(vipUrl)?.let { combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true)) }
+                }
+                buildFullUrl(base, settings?.channelApi)?.let { chUrl ->
+                    fetchWithAuth(chUrl)?.let { combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true)) }
+                }
+                combined.distinctBy { it.name }
             }
             "categories" -> {
                 getSportsCategories()
             }
             "highlights" -> {
                 val url = buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights"
-                fetchAndDecrypt(url)?.let { parseHighlights(it) } ?: emptyList()
+                fetchWithAuth(url)?.let { parseHighlights(it) } ?: emptyList()
             }
             else -> emptyList()
         }
@@ -288,13 +310,29 @@ class GoalzenProvider : MainAPI() {
         )
     }
 
-    private suspend fun fetchAndDecrypt(url: String): String? {
+    private suspend fun fetchWithAuth(url: String): String? {
         return try {
             val raw = app.get(url, headers = apiHeaders).text.trim()
             if (raw.isBlank()) null else decryptIfNeeded(raw)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private suspend fun fetchPlaylistContent(url: String, base: String): String? {
+        val (cleanUrl, parsedHeaders) = parseStreamHeaders(url)
+        if (cleanUrl.startsWith(base, ignoreCase = true) || cleanUrl.contains("goalzen", ignoreCase = true)) {
+            val authRes = fetchWithAuth(cleanUrl)
+            if (!authRes.isNullOrBlank()) return authRes
+        }
+        try {
+            val raw = app.get(cleanUrl, headers = parsedHeaders).text.trim()
+            if (raw.isNotBlank() && !raw.startsWith("<!DOCTYPE", true) && !raw.startsWith("<html", true)) {
+                return decryptIfNeeded(raw)
+            }
+        } catch (_: Exception) {
+        }
+        return fetchWithAuth(cleanUrl)
     }
 
     private fun parseLiveEvents(jsonText: String): List<SearchResponse> {
@@ -322,7 +360,7 @@ class GoalzenProvider : MainAPI() {
         return items
     }
 
-    private fun parseChannelsOrPlaylists(jsonText: String): List<SearchResponse> {
+    private fun parseChannelsOrPlaylists(jsonText: String, onlyPlaylists: Boolean): List<SearchResponse> {
         val items = mutableListOf<SearchResponse>()
         val arr = extractArrayNode(
             jsonText,
@@ -341,6 +379,8 @@ class GoalzenProvider : MainAPI() {
             val isPl = ch.checkIsPlaylist() ||
                 (firstUrl != null && (firstUrl.endsWith(".m3u", true) || firstUrl.contains("playlist", true)))
 
+            if (onlyPlaylists && !isPl) return@forEach
+
             if (isPl && firstUrl != null) {
                 val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks, playlistUrl = firstUrl))
                 items.add(buildCard(chTitle, dataJson, poster, isSeries = true))
@@ -352,20 +392,19 @@ class GoalzenProvider : MainAPI() {
         return items
     }
 
-    // M3U Playlists -> TvSeries cards taaki andar ke channels Episodes mein list hon
     private fun parsePlaylistItems(jsonText: String): List<SearchResponse> {
         val items = mutableListOf<SearchResponse>()
-        val arr = extractArrayNode(jsonText, listOf("playlists", "data", "items")) ?: return items
+        val arr = extractArrayNode(jsonText, listOf("playlists", "categories", "data", "items")) ?: return items
 
         arr.forEach { node ->
-            val name = listOf("name", "Name", "title", "Title")
+            val name = listOf("name", "Name", "title", "Title", "category_name")
                 .firstNotNullOfOrNull { node.get(it)?.asText()?.takeIf { s -> s.isNotBlank() } }
                 ?: return@forEach
 
-            val logo = listOf("logo_url", "logoUrl", "logo", "Logo", "image", "Image")
+            val logo = listOf("logo_url", "logoUrl", "logo", "Logo", "image", "Image", "icon")
                 .firstNotNullOfOrNull { node.get(it)?.asText()?.takeIf { s -> s.isNotBlank() } }
 
-            val plUrl = listOf("playlist_url", "playlistUrl", "url", "link", "stream_url")
+            val plUrl = listOf("playlist_url", "playlistUrl", "url", "Url", "link", "Link", "stream_url", "api")
                 .firstNotNullOfOrNull { node.get(it)?.asText()?.takeIf { s -> s.isNotBlank() } }
                 ?: return@forEach
 
@@ -375,7 +414,6 @@ class GoalzenProvider : MainAPI() {
         return items
     }
 
-    // Exact Goalzen Sports Categories (from GoalzenRepository.DEFAULT_CATEGORIES)
     private fun getSportsCategories(): List<SearchResponse> {
         val categories = listOf(
             "Cricket" to "https://i.ibb.co/spwHz5x9/cricket-wicket.webp",
@@ -444,19 +482,19 @@ class GoalzenProvider : MainAPI() {
         val settings = getSettings()
         val results = mutableListOf<SearchResponse>()
 
-        fetchAndDecrypt(buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events")?.let {
+        fetchWithAuth(buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events")?.let {
             results.addAll(parseLiveEvents(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchAndDecrypt(buildFullUrl(base, settings?.channelApi) ?: "$base/channels")?.let {
-            results.addAll(parseChannelsOrPlaylists(it).filter { r -> r.name.contains(query, ignoreCase = true) })
+        fetchWithAuth(buildFullUrl(base, settings?.channelApi) ?: "$base/channels")?.let {
+            results.addAll(parseChannelsOrPlaylists(it, false).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchAndDecrypt(buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels")?.let {
-            results.addAll(parseChannelsOrPlaylists(it).filter { r -> r.name.contains(query, ignoreCase = true) })
+        fetchWithAuth(buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels")?.let {
+            results.addAll(parseChannelsOrPlaylists(it, false).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchAndDecrypt("$base/playlists")?.let {
+        fetchWithAuth(buildFullUrl(base, settings?.categoryApi) ?: "$base/playlists")?.let {
             results.addAll(parsePlaylistItems(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchAndDecrypt(buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights")?.let {
+        fetchWithAuth(buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights")?.let {
             results.addAll(parseHighlights(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
 
@@ -469,33 +507,37 @@ class GoalzenProvider : MainAPI() {
         val base = resolveBaseUrl()
         val settings = getSettings()
 
-        // Case A: M3U Playlist -> Har channel ko ek Episode banayein
         val playlistUrl = parsed?.playlistUrl
         if (!playlistUrl.isNullOrBlank()) {
             val fullPlUrl = buildFullUrl(base, playlistUrl) ?: playlistUrl
-            val decrypted = fetchAndDecrypt(fullPlUrl) ?: ""
+            val content = fetchPlaylistContent(fullPlUrl, base) ?: ""
             val episodes = mutableListOf<Episode>()
 
-            if (decrypted.contains("#EXTM3U") || decrypted.contains("#EXTINF")) {
-                val m3uEntries = parseM3uEntries(decrypted)
-                m3uEntries.forEachIndexed { idx, entry ->
+            if (content.contains("#EXTM3U", true) || content.contains("#EXTINF", true) || content.lines().any { it.trim().startsWith("http", true) }) {
+                val m3uChannels = parseM3uFull(content)
+                m3uChannels.forEachIndexed { idx, ch ->
+                    val linkItems = ch.links.mapIndexed { sIdx, rawLink ->
+                        val labelBase = if (ch.links.size == 1) ch.title else "Server ${sIdx + 1}"
+                        val label = if (!ch.licenseKey.isNullOrBlank()) "$labelBase [ClearKey]" else labelBase
+                        StreamLinkItem(link = rawLink, name = label)
+                    }
                     val epPayload = mapper.writeValueAsString(
                         LoadData(
-                            title = entry.name,
-                            poster = entry.logo ?: parsed.poster,
-                            links = listOf(StreamLinkItem(link = entry.url, name = entry.name))
+                            title = ch.title,
+                            poster = ch.logo ?: parsed.poster,
+                            links = linkItems
                         )
                     )
                     episodes.add(
                         newEpisode(epPayload) {
-                            this.name = entry.name
+                            this.name = ch.title
                             this.episode = idx + 1
-                            this.posterUrl = entry.logo ?: parsed.poster
+                            this.posterUrl = ch.logo ?: parsed.poster
                         }
                     )
                 }
             } else {
-                val arr = extractArrayNode(decrypted, listOf("channels", "data", "items"))
+                val arr = extractArrayNode(content, listOf("channels", "vip_channels", "playlists", "data", "items"))
                 if (arr != null) {
                     val subChannels: List<ChannelApiItem> = try { mapper.readValue(arr.toString()) } catch (_: Exception) { emptyList() }
                     subChannels.forEachIndexed { idx, sc ->
@@ -522,21 +564,23 @@ class GoalzenProvider : MainAPI() {
             }
         }
 
-        // Case B: Sports Category (Cricket, Football, etc.) -> Filtered Events ko Episodes banayein
         val catFilter = parsed?.categoryFilter
         if (!catFilter.isNullOrBlank()) {
             val episodes = mutableListOf<Episode>()
+            val keywords = getCategoryKeywords(catFilter)
+
             val liveUrl = buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events"
-            val liveJson = fetchAndDecrypt(liveUrl)
-            if (!liveJson.isNullOrBlank()) {
+            fetchWithAuth(liveUrl)?.let { liveJson ->
                 val arr = extractArrayNode(liveJson, listOf("events", "data", "items"))
                 if (arr != null) {
                     val events: List<EventItem> = try { mapper.readValue(arr.toString()) } catch (_: Exception) { emptyList() }
-                    val matched = events.filter {
-                        it.cat.equals(catFilter, ignoreCase = true) ||
-                            it.title?.contains(catFilter, ignoreCase = true) == true
-                    }
-                    matched.forEachIndexed { idx, ev ->
+                    events.filter { ev ->
+                        keywords.any { kw ->
+                            ev.cat.equals(kw, true) ||
+                                ev.cat?.contains(kw, true) == true ||
+                                ev.title?.contains(kw, true) == true
+                        }
+                    }.forEach { ev ->
                         val evLinks = ev.channelsData?.flatMap { it.resolveLinks() } ?: emptyList()
                         if (evLinks.isNotEmpty()) {
                             val epPayload = mapper.writeValueAsString(
@@ -544,8 +588,8 @@ class GoalzenProvider : MainAPI() {
                             )
                             episodes.add(
                                 newEpisode(epPayload) {
-                                    this.name = ev.title ?: "Match ${idx + 1}"
-                                    this.episode = idx + 1
+                                    this.name = ev.title ?: catFilter
+                                    this.episode = episodes.size + 1
                                     this.posterUrl = ev.image ?: parsed.poster
                                 }
                             )
@@ -553,18 +597,58 @@ class GoalzenProvider : MainAPI() {
                     }
                 }
             }
+
+            val chUrl = buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
+            fetchWithAuth(chUrl)?.let { chJson ->
+                val arr = extractArrayNode(chJson, listOf("channels", "data", "items"))
+                if (arr != null) {
+                    val channels: List<ChannelApiItem> = try { mapper.readValue(arr.toString()) } catch (_: Exception) { emptyList() }
+                    channels.filter { ch ->
+                        val n = ch.cleanName() ?: ""
+                        keywords.any { kw -> n.contains(kw, true) }
+                    }.forEach { ch ->
+                        val chName = ch.cleanName() ?: return@forEach
+                        val chLinks = ch.allStreamLinks()
+                        if (chLinks.isNotEmpty()) {
+                            val epPayload = mapper.writeValueAsString(
+                                LoadData(chName, ch.cleanLogo() ?: parsed.poster, chLinks)
+                            )
+                            episodes.add(
+                                newEpisode(epPayload) {
+                                    this.name = chName
+                                    this.episode = episodes.size + 1
+                                    this.posterUrl = ch.cleanLogo() ?: parsed.poster
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = parsed.poster
             }
         }
 
-        // Case C: Normal Live Event / Sports Channel / Highlight
         return newLiveStreamLoadResponse(
             name = title,
             url = url,
             dataUrl = url
         ) {
             this.posterUrl = parsed?.poster
+        }
+    }
+
+    private fun getCategoryKeywords(catName: String): List<String> {
+        return when (catName.lowercase()) {
+            "cricket" -> listOf("cricket", "ipl", "t20", "odi", "test", "psl", "bbl", "icc", "willow", "cric", "star sports")
+            "football" -> listOf("football", "soccer", "premier league", "la liga", "champions", "uefa", "fifa", "serie a", "bundesliga", "bein", "tnt", "sky sports")
+            "tennis" -> listOf("tennis", "atp", "wta", "wimbledon", "open", "tennis channel")
+            "motorsport" -> listOf("motorsport", "f1", "formula", "motogp", "nascar", "racing")
+            "boxing" -> listOf("boxing", "ufc", "mma", "fight", "wwe", "raw", "nxt", "smackdown")
+            "baseball" -> listOf("baseball", "mlb", "espn")
+            "american football" -> listOf("american football", "nfl", "redzone", "college football", "ncaa")
+            else -> listOf(catName)
         }
     }
 
@@ -583,7 +667,7 @@ class GoalzenProvider : MainAPI() {
             val tokenApiUrl = item.cleanTokenApi()
 
             if (!tokenApiUrl.isNullOrBlank() && tokenApiUrl.startsWith("http")) {
-                val decryptedTokenResp = fetchAndDecrypt(tokenApiUrl)
+                val decryptedTokenResp = fetchWithAuth(tokenApiUrl)
                 if (!decryptedTokenResp.isNullOrBlank()) {
                     val urlMatch = Regex("""https?://[^\s"'<>]+""").find(decryptedTokenResp)?.value
                     if (!urlMatch.isNullOrBlank()) {
@@ -592,28 +676,31 @@ class GoalzenProvider : MainAPI() {
                 }
             }
 
-            // Pipe '|' headers & ClearKey DRM parsing (e.g., url.mpd|Referer=...&User-Agent=...)
-            val parts = rawUrl.split("|", limit = 2)
-            val cleanStreamUrl = parts[0].trim()
-            val customHeaders = apiHeaders.toMutableMap()
+            var (cleanStreamUrl, parsedHeaders) = parseStreamHeaders(rawUrl)
 
-            if (parts.size > 1) {
-                parts[1].split("&").forEach { param ->
-                    val kv = param.split("=", limit = 2)
-                    if (kv.size == 2) {
-                        val k = kv[0].trim()
-                        val v = kv[1].trim()
-                        when {
-                            k.equals("Referer", ignoreCase = true) -> customHeaders["Referer"] = v
-                            k.equals("Origin", ignoreCase = true) -> customHeaders["Origin"] = v
-                            k.equals("User-Agent", ignoreCase = true) -> customHeaders["User-Agent"] = v
-                            k.equals("Cookie", ignoreCase = true) -> customHeaders["Cookie"] = v
+            val streamType = item.cleanType()?.lowercase() ?: ""
+            val looksLikeDirectMedia = streamType.contains("m3u8") || streamType.contains("hls") ||
+                streamType.contains("dash") || streamType.contains("mpd") ||
+                cleanStreamUrl.contains(".m3u8", true) || cleanStreamUrl.contains(".mpd", true) ||
+                cleanStreamUrl.contains(".mp4", true) || cleanStreamUrl.contains(".ts", true)
+
+            if (!looksLikeDirectMedia && cleanStreamUrl.startsWith("http")) {
+                try {
+                    val pageText = app.get(cleanStreamUrl, headers = parsedHeaders).text
+                    val extracted = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+                        .find(pageText)?.value
+                    if (!extracted.isNullOrBlank()) {
+                        val updatedHeaders = parsedHeaders.toMutableMap()
+                        if (!updatedHeaders.containsKey("Referer")) {
+                            updatedHeaders["Referer"] = cleanStreamUrl
                         }
+                        cleanStreamUrl = extracted
+                        parsedHeaders = updatedHeaders
                     }
+                } catch (_: Exception) {
                 }
             }
 
-            val streamType = item.cleanType()?.lowercase() ?: ""
             val linkType = when {
                 streamType.contains("dash") || streamType.contains("mpd") || cleanStreamUrl.contains(".mpd", ignoreCase = true) ->
                     ExtractorLinkType.DASH
@@ -629,8 +716,8 @@ class GoalzenProvider : MainAPI() {
                     url = cleanStreamUrl,
                     type = linkType
                 ) {
-                    this.referer = customHeaders["Referer"] ?: ""
-                    this.headers = customHeaders
+                    this.referer = parsedHeaders["Referer"] ?: ""
+                    this.headers = parsedHeaders
                     this.quality = Qualities.Unknown.value
                 }
             )
@@ -638,54 +725,121 @@ class GoalzenProvider : MainAPI() {
         return true
     }
 
-    private fun parseM3uEntries(m3uContent: String): List<M3uEntry> {
-        val result = mutableListOf<M3uEntry>()
-        var currentTitle = "Channel"
+    private fun parseStreamHeaders(rawLink: String): Pair<String, Map<String, String>> {
+        if (!rawLink.contains("|")) {
+            return rawLink.trim() to defaultStreamHeaders
+        }
+        val parts = rawLink.split("|")
+        val cleanUrl = parts[0].trim()
+        val headersMap = defaultStreamHeaders.toMutableMap()
+
+        for (i in 1 until parts.size) {
+            val segment = parts[i].trim()
+            if (segment.isBlank()) continue
+            segment.split("&").forEach { kvRaw ->
+                val kv = kvRaw.split("=", limit = 2)
+                if (kv.size == 2) {
+                    val key = kv[0].trim()
+                    var value = kv[1].trim()
+                    try {
+                        value = URLDecoder.decode(value, "UTF-8")
+                    } catch (_: Exception) {
+                    }
+                    when {
+                        key.equals("Referer", true) || key.equals("Referrer", true) -> headersMap["Referer"] = value
+                        key.equals("Origin", true) -> headersMap["Origin"] = value
+                        key.equals("User-Agent", true) -> headersMap["User-Agent"] = value
+                        key.equals("Cookie", true) -> headersMap["Cookie"] = value
+                        key.equals("Authorization", true) -> headersMap["Authorization"] = value
+                    }
+                }
+            }
+        }
+        return cleanUrl to headersMap
+    }
+
+    private fun parseM3uFull(m3uContent: String): List<M3uChannelParsed> {
+        val channels = mutableListOf<M3uChannelParsed>()
+        val logoDoubleQuote = Regex("""tvg-logo="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val logoSingleQuote = Regex("""tvg-logo='([^']+)'""", RegexOption.IGNORE_CASE)
+        val groupRegex = Regex("""group-title="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val nameRegex = Regex("""tvg-name="([^"]+)"""", RegexOption.IGNORE_CASE)
+
+        var currentTitle = ""
         var currentLogo: String? = null
-        var currentRef: String? = null
+        var currentGroup: String? = null
+        var currentLicense: String? = null
         var currentUa: String? = null
+        var currentRef: String? = null
+        var currentOrigin: String? = null
+        val currentLinks = mutableListOf<String>()
+
+        fun flush() {
+            if (currentLinks.isNotEmpty()) {
+                val title = currentTitle.ifBlank { "Channel ${channels.size + 1}" }
+                val processedLinks = currentLinks.map { link ->
+                    var res = link
+                    if (currentUa != null && !res.contains("User-Agent=", true)) {
+                        res += (if (res.contains("|")) "&User-Agent=" else "|User-Agent=") + currentUa
+                    }
+                    if (currentRef != null && !res.contains("Referer=", true)) {
+                        res += (if (res.contains("|")) "&Referer=" else "|Referer=") + currentRef
+                    }
+                    if (currentOrigin != null && !res.contains("Origin=", true)) {
+                        res += (if (res.contains("|")) "&Origin=" else "|Origin=") + currentOrigin
+                    }
+                    res
+                }
+                channels.add(M3uChannelParsed(title, processedLinks, currentLogo, currentGroup, currentLicense))
+            }
+            currentTitle = ""
+            currentLogo = null
+            currentGroup = null
+            currentLicense = null
+            currentUa = null
+            currentRef = null
+            currentOrigin = null
+            currentLinks.clear()
+        }
 
         m3uContent.lines().forEach { rawLine ->
             val line = rawLine.trim()
             when {
-                line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    val logoMatch = Regex("""tvg-logo="([^"]+)"""").find(line)?.groupValues?.getOrNull(1)
-                    if (!logoMatch.isNullOrBlank()) currentLogo = logoMatch
+                line.startsWith("#EXTINF:", true) -> {
+                    flush()
+                    currentLogo = logoDoubleQuote.find(line)?.groupValues?.getOrNull(1)
+                        ?: logoSingleQuote.find(line)?.groupValues?.getOrNull(1)
+                    currentGroup = groupRegex.find(line)?.groupValues?.getOrNull(1)
                     val commaIdx = line.lastIndexOf(',')
-                    if (commaIdx != -1 && commaIdx < line.length - 1) {
-                        currentTitle = line.substring(commaIdx + 1).trim()
+                    currentTitle = if (commaIdx != -1 && commaIdx < line.length - 1) {
+                        line.substring(commaIdx + 1).trim()
+                    } else {
+                        nameRegex.find(line)?.groupValues?.getOrNull(1) ?: ""
                     }
                 }
-                line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) -> {
-                    currentRef = line.substringAfter("=").trim()
+                line.startsWith("#EXTGRP:", true) -> {
+                    if (currentGroup == null) currentGroup = line.substringAfter(":").trim()
                 }
-                line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) -> {
-                    currentUa = line.substringAfter("=").trim()
-                }
-                line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true) -> {
-                    val fullUrl = buildString {
-                        append(line)
-                        val extras = mutableListOf<String>()
-                        if (!currentRef.isNullOrBlank() && !line.contains("Referer=", true)) {
-                            extras.add("Referer=$currentRef")
-                        }
-                        if (!currentUa.isNullOrBlank() && !line.contains("User-Agent=", true)) {
-                            extras.add("User-Agent=$currentUa")
-                        }
-                        if (extras.isNotEmpty()) {
-                            append(if (line.contains("|")) "&" else "|")
-                            append(extras.joinToString("&"))
+                line.startsWith("#KODIPROP:", true) || line.startsWith("#EXTVLCOPT:", true) -> {
+                    val kv = line.substringAfter(":").split("=", limit = 2)
+                    if (kv.size == 2) {
+                        val k = kv[0].trim().lowercase()
+                        val v = kv[1].trim()
+                        when {
+                            k.contains("license_key") || k.contains("clearkey") -> currentLicense = v
+                            k.contains("user-agent") -> currentUa = v
+                            k.contains("referrer") || k.contains("referer") -> currentRef = v
+                            k.contains("origin") -> currentOrigin = v
                         }
                     }
-                    result.add(M3uEntry(currentTitle, currentLogo, fullUrl))
-                    currentTitle = "Channel"
-                    currentLogo = null
-                    currentRef = null
-                    currentUa = null
+                }
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    currentLinks.add(line)
                 }
             }
         }
-        return result
+        flush()
+        return channels
     }
 
     private fun decryptIfNeeded(rawBody: String): String {
