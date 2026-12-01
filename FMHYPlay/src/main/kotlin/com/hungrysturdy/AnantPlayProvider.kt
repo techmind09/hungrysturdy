@@ -4,6 +4,8 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 class AnantPlayProvider : MainAPI() {
@@ -25,6 +27,14 @@ class AnantPlayProvider : MainAPI() {
     data class SiteEntry(
         val name: String,
         val urls: List<String>
+    )
+
+    private val promoRegex = Regex("""/(?:promo|promos|preroll|pre-roll|bumper|bumpers)/""")
+    private val carriedRegex = Regex("""[?&][^=&]+=(https?(?::|%3A)[^&]+)""", RegexOption.IGNORE_CASE)
+    private val blockedHosts = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "adservice.google.com"
     )
 
     override val mainPage = mainPageOf(
@@ -127,43 +137,52 @@ class AnantPlayProvider : MainAPI() {
         val sites = parseSitesList(app.get(feeds.first).text)
         val deeplinks = runCatching { JSONObject(app.get(feeds.second).text) }.getOrNull()
 
-        // Har site aur uske mirrors par target URL bana kar extractor try karna
         for (site in sites.take(15)) {
+            val baseReferer = site.urls.first()
             val candidateUrls = buildCandidateUrls(site.urls, deeplinks, imdbId, season, episode)
             for (targetUrl in candidateUrls) {
                 runCatching {
-                    val pageText = app.get(targetUrl, referer = site.urls.first()).text
+                    val pageText = app.get(targetUrl, referer = baseReferer).text
 
-                    // 1. Direct m3u8 / mp4 links mile to server show hoga
-                    val streams = Regex("""https?://[^\s"'<>\\]+(?:\.m3u8|\.mp4)[^\s"'<>\\]*""")
-                        .findAll(pageText)
-                        .map { it.value }
+                    val subUrls = extractUrls(pageText)
+                        .filter { isValidMediaHost(it) && isSubtitleUrl(it) }
                         .distinct()
-                        .toList()
+                    for (subUrl in subUrls) {
+                        subtitleCallback.invoke(
+                            SubtitleFile(
+                                lang = inferSubtitleLang(subUrl),
+                                url = subUrl
+                            )
+                        )
+                    }
 
-                    for ((idx, streamUrl) in streams.withIndex()) {
+                    val streamCandidates = extractUrls(pageText)
+                        .map { unwrapCarriedUrl(it) }
+                        .filter { isValidMediaHost(it) && !isPromoUrl(it) && isStreamUrl(it) }
+                        .distinct()
+                        .sortedBy { streamPriority(it) }
+
+                    streamCandidates.forEachIndexed { idx, streamUrl ->
+                        val isHls = cleanPath(streamUrl).endsWith(".m3u8")
                         callback.invoke(
                             newExtractorLink(
                                 source = site.name,
                                 name = "${site.name} #${idx + 1}",
                                 url = streamUrl,
-                                isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true)
+                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                             ) {
-                                referer = site.urls.first()
+                                this.referer = baseReferer
+                                this.headers = mapOf("Referer" to baseReferer)
                             }
                         )
                         addedAny = true
                     }
 
-                    // 2. Embed / hoster links mile to CloudStream extractor chalana
-                    if (streams.isEmpty()) {
-                        val embeds = Regex("""https?://[^\s"'<>\\]+/(?:embed|e|player)/[^\s"'<>\\]+""")
-                            .findAll(pageText)
-                            .map { it.value }
-                            .distinct()
-                            .take(3)
-                        for (embedUrl in embeds) {
-                            if (loadExtractor(embedUrl, site.urls.first(), subtitleCallback, callback)) {
+                    if (streamCandidates.isEmpty()) {
+                        val embeds = extractUrls(pageText)
+                            .firstOrNull { it.contains("/embed/", ignoreCase = true) || it.contains("/e/", ignoreCase = true) }
+                        if (embeds != null && isValidMediaHost(embeds)) {
+                            if (loadExtractor(embeds, baseReferer, subtitleCallback, callback)) {
                                 addedAny = true
                             }
                         }
@@ -233,7 +252,7 @@ class AnantPlayProvider : MainAPI() {
         val kind = if (season != null && episode != null) "tv" else "movie"
 
         for (base in baseUrls) {
-            val host = runCatching { java.net.URI(base).host?.removePrefix("www.") }.getOrNull()
+            val host = runCatching { URI(base).host?.removePrefix("www.") }.getOrNull()
             val rule = if (host != null && deeplinks != null) {
                 deeplinks.optJSONObject(host)?.optString(kind)?.takeIf { it.isNotBlank() }
             } else null
@@ -259,6 +278,78 @@ class AnantPlayProvider : MainAPI() {
         }
         return result.distinct()
     }
+
+    private fun plainUrl(url: String): String {
+        val qIdx = url.indexOf('?')
+        val hIdx = url.indexOf('#')
+        val cut = when {
+            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+            qIdx >= 0 -> qIdx
+            hIdx >= 0 -> hIdx
+            else -> url.length
+        }
+        return url.substring(0, cut)
+    }
+
+    private fun unwrapCarriedUrl(url: String): String {
+        val lowerPlain = plainUrl(url).lowercase()
+        val isAlreadyMedia = lowerPlain.endsWith(".m3u8") ||
+            lowerPlain.endsWith(".mpd") ||
+            lowerPlain.endsWith(".flv") ||
+            lowerPlain.endsWith(".vtt") ||
+            lowerPlain.endsWith(".srt")
+        if (!isAlreadyMedia) {
+            val match = carriedRegex.find(url)
+            if (match != null) {
+                val decoded = runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8") }.getOrNull()
+                if (decoded != null && decoded.startsWith("http", ignoreCase = true)) {
+                    return decoded
+                }
+            }
+        }
+        return url
+    }
+
+    private fun cleanPath(url: String): String = plainUrl(unwrapCarriedUrl(url)).lowercase()
+
+    private fun isPromoUrl(url: String): Boolean = promoRegex.containsMatchIn(cleanPath(url))
+
+    private fun isStreamUrl(url: String): Boolean {
+        val p = cleanPath(url)
+        return p.endsWith(".m3u8") || p.endsWith(".mpd") || p.endsWith(".flv")
+    }
+
+    private fun isSubtitleUrl(url: String): Boolean {
+        val p = cleanPath(url)
+        return p.endsWith(".vtt") || p.endsWith(".srt")
+    }
+
+    private fun isValidMediaHost(url: String): Boolean {
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return false
+        return blockedHosts.none { host == it || host.endsWith(".$it") }
+    }
+
+    private fun streamPriority(url: String): Int {
+        val p = cleanPath(url)
+        val fileName = p.substringAfterLast('/')
+        return when {
+            p.endsWith(".mpd") -> 2
+            p.endsWith(".m3u8") && fileName.contains("master") -> 0
+            else -> 1
+        }
+    }
+
+    private fun inferSubtitleLang(url: String): String {
+        val p = cleanPath(url)
+        return when {
+            Regex("""(?:^|[^a-z])(hi|hin|hindi)(?:[^a-z]|$)""").containsMatchIn(p) -> "Hindi"
+            Regex("""(?:^|[^a-z])(en|eng|english)(?:[^a-z]|$)""").containsMatchIn(p) -> "English"
+            else -> "Subtitle"
+        }
+    }
+
+    private fun extractUrls(text: String): List<String> =
+        Regex("""https?://[^\s"'<>\\]+""").findAll(text).map { it.value }.toList()
 
     private fun inferType(url: String): TvType = when {
         url.contains("/catalog/series/") || url.contains("/meta/series/") -> TvType.TvSeries
