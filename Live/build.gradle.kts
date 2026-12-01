@@ -1,6 +1,6 @@
-version = 6
+version = 7
 cloudstream {
-    description = "Live - Sports"
+    description = "Live - Sports International Match Others Sports"
     authors = listOf("hungrysturdy")
     requiresResources = false
 
