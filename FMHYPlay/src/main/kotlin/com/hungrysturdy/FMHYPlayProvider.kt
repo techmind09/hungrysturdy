@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import android.net.Uri
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
@@ -9,13 +10,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
 class FMHYPlayProvider : MainAPI() {
-    override var mainUrl = "https://v3-cinemeta.strem.io"
+    override var mainUrl = "https://aiometadata.elfhosted.com/stremio/c4de7c76-33cf-4043-bea0-aa539117a10d"
     override var name = "FMHYPlay"
     override val hasMainPage = true
     override var lang = "en"
@@ -27,13 +27,13 @@ class FMHYPlayProvider : MainAPI() {
     )
 
     companion object {
+        private const val AIO_BASE = "https://aiometadata.elfhosted.com/stremio/c4de7c76-33cf-4043-bea0-aa539117a10d"
         private const val CINEMETA = "https://v3-cinemeta.strem.io"
         private const val KITSU = "https://anime-kitsu.strem.fun"
         private const val IPTV_MAIN = "https://iptv-org.github.io/iptv/index.m3u"
         private const val INDEX_URL = "https://raw.githubusercontent.com/AnantPlay/sources/main/index.json"
         private const val SOURCES_TXT_URL = "https://raw.githubusercontent.com/fmhyplay/sources/main/sources.txt"
 
-        // false karne par |18 / Mature playlists hide ho jayengi
         private const val ENABLE_ADULT = true
 
         private val GENRES = listOf(
@@ -66,7 +66,6 @@ class FMHYPlayProvider : MainAPI() {
         val id: String,
         val type: String,
         val url: String,
-        val languagesUrl: String,
         val isAdult: Boolean,
         val isDefault: Boolean
     )
@@ -80,10 +79,12 @@ class FMHYPlayProvider : MainAPI() {
         val ref: String
     )
 
-    private data class SiteTemplate(
-        val domain: String,
+    private data class DeeplinkRule(
+        val key: String,
         val movie: String,
-        val episode: String
+        val tv: String,
+        val episode: String,
+        val anime: String
     )
 
     private data class DirectorySite(
@@ -111,7 +112,7 @@ class FMHYPlayProvider : MainAPI() {
 
     @Volatile private var cachedIndex: List<IndexSource>? = null
     @Volatile private var cachedChannels: List<IptvChannel>? = null
-    @Volatile private var cachedDeeplinks: List<SiteTemplate>? = null
+    @Volatile private var cachedDeeplinks: Map<String, DeeplinkRule>? = null
     @Volatile private var cachedRowSites: Map<String, List<DirectorySite>>? = null
     @Volatile private var cachedLangSites: Map<String, List<DirectorySite>>? = null
     @Volatile private var cachedEvents: List<SportsEventItem>? = null
@@ -120,13 +121,11 @@ class FMHYPlayProvider : MainAPI() {
         map { item -> async { block(item) } }.awaitAll()
     }
 
-    // --- Load both index.json & sources.txt ---
     private suspend fun getIndexSources(): List<IndexSource> {
         cachedIndex?.let { return it }
         val list = mutableListOf<IndexSource>()
         val seenUrls = mutableSetOf<String>()
 
-        // 1. Parse index.json
         val indexText = runCatching { app.get(INDEX_URL).text }.getOrDefault("")
         runCatching {
             val arr = JSONObject(indexText).optJSONArray("sources") ?: return@runCatching
@@ -139,7 +138,6 @@ class FMHYPlayProvider : MainAPI() {
                         id = obj.optString("id"),
                         type = obj.optString("type"),
                         url = url,
-                        languagesUrl = obj.optString("languages"),
                         isAdult = obj.optBoolean("adult", false),
                         isDefault = obj.optBoolean("default", true)
                     )
@@ -147,7 +145,6 @@ class FMHYPlayProvider : MainAPI() {
             }
         }
 
-        // 2. Parse sources.txt (label|url, label|url|18, @deeplinks|url)
         val txtRaw = runCatching { app.get(SOURCES_TXT_URL).text }.getOrDefault("")
         for (rawLine in txtRaw.lines()) {
             val line = rawLine.trim()
@@ -161,9 +158,9 @@ class FMHYPlayProvider : MainAPI() {
             if (!url.startsWith("http") || !seenUrls.add(url)) continue
 
             if (label == "@deeplinks") {
-                list.add(IndexSource("txt-deeplinks", "deeplinks", url, "", false, true))
+                list.add(IndexSource("txt-deeplinks", "deeplinks", url, false, true))
             } else if (!label.startsWith("@")) {
-                list.add(IndexSource(label, "playlist", url, "", isAdult, true))
+                list.add(IndexSource(label, "playlist", url, isAdult, true))
             }
         }
 
@@ -175,12 +172,15 @@ class FMHYPlayProvider : MainAPI() {
         cachedIndex?.firstOrNull { it.type == type && it.isDefault && (!it.isAdult || ENABLE_ADULT) }
 
     override val mainPage = buildList {
-        add(MainPageData("Movies · New", "fresh:movie"))
-        add(MainPageData("Movies · Popular", "$CINEMETA/catalog/movie/top.json"))
-        add(MainPageData("TV · New", "fresh:series"))
-        add(MainPageData("TV · Popular", "$CINEMETA/catalog/series/top.json"))
-        add(MainPageData("Anime · New", "kitsu:kitsu-anime-airing"))
-        add(MainPageData("Anime · Trending", "kitsu:kitsu-anime-trending"))
+        // AIOMetadata catalogs (Aio.java style)
+        add(MainPageData("Movies · Trending", "$AIO_BASE/catalog/movie/tmdb.trending/genre=Week.json"))
+        add(MainPageData("Movies · Popular", "$AIO_BASE/catalog/movie/tmdb.top.json"))
+        add(MainPageData("TV · Trending", "$AIO_BASE/catalog/series/tmdb.trending/genre=Week.json"))
+        add(MainPageData("TV · Popular", "$AIO_BASE/catalog/series/tmdb.top.json"))
+        add(MainPageData("Anime · Airing", "$AIO_BASE/catalog/anime/mal.airing.json"))
+        add(MainPageData("Anime · Season Top", "$AIO_BASE/catalog/anime/mal.season_top.json"))
+
+        // Sports & Sites
         add(MainPageData("Sports · Cricket", "events:Cricket"))
         add(MainPageData("Sports · All Events", "events:ALL"))
 
@@ -207,7 +207,7 @@ class FMHYPlayProvider : MainAPI() {
         }
     }
 
-    // --- IPTV M3U Parser & Loader ---
+    // --- IPTV M3U Parser ---
     private fun parseM3u(m3u: String): List<IptvChannel> {
         val list = mutableListOf<IptvChannel>()
         var name = ""
@@ -272,13 +272,12 @@ class FMHYPlayProvider : MainAPI() {
         return allChannels
     }
 
-    // --- Deeplinks Loader ---
-    private suspend fun getDeeplinkSites(): List<SiteTemplate> {
+    // --- Sites.java style Deeplinks Loader (supports host + ~name fallback) ---
+    private suspend fun getDeeplinkRules(): Map<String, DeeplinkRule> {
         cachedDeeplinks?.let { return it }
         getIndexSources()
         val dlSources = cachedIndex.orEmpty().filter { it.type == "deeplinks" }
-        val list = mutableListOf<SiteTemplate>()
-        val seenDomains = mutableSetOf<String>()
+        val map = LinkedHashMap<String, DeeplinkRule>()
 
         for (dlSrc in dlSources) {
             val jsonText = runCatching { app.get(dlSrc.url).text }.getOrDefault("{}")
@@ -287,18 +286,36 @@ class FMHYPlayProvider : MainAPI() {
                 val keys = root.keys()
                 while (keys.hasNext()) {
                     val domain = keys.next()
-                    if (domain.startsWith("@") || !seenDomains.add(domain)) continue
+                    if (domain.startsWith("@")) continue
                     val obj = root.optJSONObject(domain) ?: continue
-                    val movie = obj.optString("movie")
-                    val episode = obj.optString("episode").ifEmpty { obj.optString("tv") }
-                    if (movie.isNotEmpty() || episode.isNotEmpty()) {
-                        list.add(SiteTemplate(domain, movie, episode))
-                    }
+                    val rule = DeeplinkRule(
+                        key = domain,
+                        movie = obj.optString("movie"),
+                        tv = obj.optString("tv"),
+                        episode = obj.optString("episode").ifEmpty { obj.optString("tv") },
+                        anime = obj.optString("anime")
+                    )
+                    map.putIfAbsent(domain, rule)
+                    val shortName = "~" + domain.replaceFirst("\\.[^.]+$".toRegex(), "")
+                    map.putIfAbsent(shortName, rule)
                 }
             }
         }
-        cachedDeeplinks = list
-        return list
+        cachedDeeplinks = map
+        return map
+    }
+
+    private fun resolveDeeplinkTemplate(template: String, baseHost: String, params: Map<String, String>): String? {
+        if (template.isEmpty()) return null
+        var result = template
+        val matcher = Regex("\\{(\\w+)\\}").matcher(template)
+        while (matcher.find()) {
+            val key = matcher.group(1) ?: continue
+            val value = params[key]
+            if (value.isNullOrEmpty()) return null
+            result = result.replace("{$key}", Uri.encode(value))
+        }
+        return if (result.startsWith("http")) result else "https://$baseHost$result"
     }
 
     // --- Sites.json Loader ("rows" + "languages") ---
@@ -524,73 +541,24 @@ class FMHYPlayProvider : MainAPI() {
             return newHomePageResponse(request.name, items, paged.size == 40)
         }
 
-        if (data.startsWith("fresh:")) {
-            if (page > 1) return newHomePageResponse(request.name, emptyList(), false)
-            val type = data.removePrefix("fresh:")
-            return newHomePageResponse(request.name, fetchFresh(type), false)
-        }
-
-        if (data.startsWith("kitsu:")) {
-            val catalogId = data.removePrefix("kitsu:")
-            val skip = (page - 1) * 20
-            val url = "$KITSU/catalog/anime/$catalogId${if (skip == 0) "" else "/skip=$skip"}.json"
-            val res = runCatching { app.get(url).text }.getOrDefault("")
-            val items = parseCatalogJson(res, defaultType = "series", isAnime = true)
-            return newHomePageResponse(request.name, items, items.isNotEmpty())
-        }
-
         val pagedUrl = if (page > 1) {
-            val skip = (page - 1) * 50
+            val skip = (page - 1) * 20
             if (data.contains("genre=")) data.replace(".json", "&skip=$skip.json")
             else data.replace(".json", "/skip=$skip.json")
         } else data
 
         val res = runCatching { app.get(pagedUrl).text }.getOrDefault("")
-        val isSeries = pagedUrl.contains("/series/")
-        val items = parseCatalogJson(res, defaultType = if (isSeries) "series" else "movie", isAnime = false)
+        val isAnime = pagedUrl.contains("/anime/")
+        val defaultType = when {
+            isAnime -> "series"
+            pagedUrl.contains("/series/") -> "series"
+            else -> "movie"
+        }
+        val items = parseCatalogJson(res, defaultType = defaultType, isAnime = isAnime)
         return newHomePageResponse(request.name, items, items.isNotEmpty())
     }
 
-    private suspend fun fetchFresh(type: String): List<SearchResponse> {
-        val now = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-        val currentYear = now.get(Calendar.YEAR)
-        val cutoffCal = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -200) }
-        val minYear = cutoffCal.get(Calendar.YEAR)
-        val nowMs = now.timeInMillis
-        val cutoffMs = cutoffCal.timeInMillis
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-
-        val collected = LinkedHashMap<String, Pair<String, SearchResponse>>()
-        for (year in currentYear downTo minYear) {
-            for (skip in listOf(0, 50)) {
-                val url = "$CINEMETA/catalog/$type/year/genre=$year${if (skip == 0) "" else "&skip=$skip"}.json"
-                val res = runCatching { app.get(url).text }.getOrNull() ?: continue
-                val metas = runCatching { JSONObject(res).optJSONArray("metas") }.getOrNull() ?: continue
-
-                for (i in 0 until metas.length()) {
-                    val obj = metas.getJSONObject(i)
-                    val id = obj.optString("id")
-                    val title = obj.optString("name")
-                    val released = obj.optString("released")
-                    if (id.isEmpty() || title.isEmpty() || released.length < 10) continue
-
-                    val relMs = runCatching { sdf.parse(released.substring(0, 10))?.time }.getOrNull() ?: continue
-                    if (relMs in cutoffMs..nowMs) {
-                        val poster = obj.optString("poster").replace("/poster/small/", "/poster/medium/")
-                        val tvType = if (type == "series") TvType.TvSeries else TvType.Movie
-                        val item = newMovieSearchResponse(title, "$CINEMETA/meta/$type/$id.json", tvType) {
-                            this.posterUrl = poster.ifEmpty { null }
-                        }
-                        collected.putIfAbsent(id, released to item)
-                    }
-                }
-            }
-        }
-        return collected.values.sortedByDescending { it.first }.map { it.second }
-    }
-
+    // --- Aio.java style catalog parser (_tmdbId, imdb_id, _imdbId) ---
     private fun parseCatalogJson(jsonStr: String, defaultType: String, isAnime: Boolean): List<SearchResponse> {
         if (jsonStr.isBlank()) return emptyList()
         val metas = runCatching { JSONObject(jsonStr).optJSONArray("metas") }.getOrNull() ?: return emptyList()
@@ -598,23 +566,27 @@ class FMHYPlayProvider : MainAPI() {
 
         for (i in 0 until metas.length()) {
             val obj = metas.getJSONObject(i)
-            val id = if (isAnime) obj.optString("imdb_id").ifEmpty { obj.optString("id") } else obj.optString("id")
+            var id = obj.optString("id")
+            if (!id.startsWith("tt")) {
+                id = obj.optString("imdb_id").ifEmpty { obj.optString("_imdbId") }
+            }
+            id = id.replaceFirst(":.*$".toRegex(), "")
             val title = obj.optString("name")
-            if (id.isEmpty() || title.isEmpty() || (isAnime && !id.startsWith("tt"))) continue
+            if (!id.startsWith("tt") || title.isEmpty()) continue
 
-            val typeStr = if (isAnime) {
-                if (obj.optString("type") == "movie") "movie" else "series"
-            } else defaultType
-
+            val typeStr = obj.optString("type").let {
+                if (it == "movie" || it == "series") it else defaultType
+            }
             val poster = obj.optString("poster").replace("/poster/small/", "/poster/medium/")
             val tvType = when {
-                isAnime -> TvType.Anime
+                isAnime || obj.optInt("_malId", 0) > 0 -> TvType.Anime
                 typeStr == "series" -> TvType.TvSeries
                 else -> TvType.Movie
             }
 
+            val metaUrl = "$AIO_BASE/meta/$typeStr/$id.json"
             items.add(
-                newMovieSearchResponse(title, "$CINEMETA/meta/$typeStr/$id.json", tvType) {
+                newMovieSearchResponse(title, metaUrl, tvType) {
                     this.posterUrl = poster.ifEmpty { null }
                 }
             )
@@ -735,13 +707,23 @@ class FMHYPlayProvider : MainAPI() {
             }
         }
 
-        val res = app.get(url).text
-        val meta = JSONObject(res).getJSONObject("meta")
-        val id = meta.optString("id")
-        val type = meta.optString("type", "movie")
-        var tmdbId = meta.optInt("moviedb_id", 0).let { if (it > 0) it.toString() else "" }
+        // Try AIOMetadata first, fallback to Cinemeta
+        var res = runCatching { app.get(url).text }.getOrDefault("")
+        var meta = runCatching { JSONObject(res).optJSONObject("meta") }.getOrNull()
+        if (meta == null && url.startsWith(AIO_BASE)) {
+            val fallbackUrl = url.replace(AIO_BASE, CINEMETA)
+            res = runCatching { app.get(fallbackUrl).text }.getOrDefault("")
+            meta = JSONObject(res).getJSONObject("meta")
+        } else if (meta == null) {
+            meta = JSONObject(res).getJSONObject("meta")
+        }
 
-        // TMDB fallback agar Cinemeta me moviedb_id empty ho
+        val id = meta.optString("id").replaceFirst(":.*$".toRegex(), "")
+        val type = meta.optString("type", "movie")
+        var tmdbId = meta.optInt("_tmdbId", 0)
+            .let { if (it > 0) it else meta.optInt("moviedb_id", 0) }
+            .let { if (it > 0) it.toString() else "" }
+
         if (tmdbId.isEmpty() && id.startsWith("tt")) {
             runCatching {
                 val findJson = app.get(
@@ -862,26 +844,28 @@ class FMHYPlayProvider : MainAPI() {
 
     private suspend fun buildDeeplinkUrls(
         type: String,
+        imdb: String,
         tmdb: String,
         season: Int,
         episode: Int,
         maxSites: Int = 6
     ): List<Pair<String, String>> {
-        if (tmdb.isEmpty()) return emptyList()
-        return getDeeplinkSites()
-            .filter { if (type == "movie") it.movie.isNotEmpty() else it.episode.isNotEmpty() }
-            .take(maxSites)
-            .map { site ->
-                val path = if (type == "movie") {
-                    site.movie.replace("{tmdb}", tmdb)
-                } else {
-                    site.episode
-                        .replace("{tmdb}", tmdb)
-                        .replace("{season}", season.toString())
-                        .replace("{episode}", episode.toString())
-                }
-                site.domain to "https://${site.domain}$path"
-            }
+        val rules = getDeeplinkRules()
+        val params = mapOf(
+            "tmdb" to tmdb,
+            "imdb" to imdb,
+            "season" to season.toString(),
+            "episode" to episode.toString()
+        )
+        val out = mutableListOf<Pair<String, String>>()
+        for ((key, rule) in rules) {
+            if (key.startsWith("~")) continue
+            val tpl = if (type == "movie") rule.movie else rule.episode
+            val built = resolveDeeplinkTemplate(tpl, key, params) ?: continue
+            out.add(key to built)
+            if (out.size >= maxSites) break
+        }
+        return out
     }
 
     // --- Load Links ---
@@ -979,7 +963,7 @@ class FMHYPlayProvider : MainAPI() {
             }
         }
 
-        buildDeeplinkUrls(type, tmdb, season, episode).parallelMap { (_, pageUrl) ->
+        buildDeeplinkUrls(type, imdb, tmdb, season, episode).parallelMap { (_, pageUrl) ->
             runCatching {
                 loadExtractor(pageUrl, pageUrl, subtitleCallback, callback)
                 FMHYStreamExtractor().getUrl(pageUrl, pageUrl, subtitleCallback, callback)
