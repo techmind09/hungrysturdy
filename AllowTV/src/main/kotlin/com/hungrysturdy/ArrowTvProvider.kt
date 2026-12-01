@@ -387,16 +387,20 @@ class ArrowTvProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val parts = data.split("|")
+        // Cloudstream newEpisode() me mainUrl prefix add kar deta hai, use strip karo
+        val cleanData = data.substringAfterLast("/")
+        val parts = cleanData.split("|")
+        val type = parts.firstOrNull()
+
         val punkflixUrl: String
         val subtitleApiUrl: String
 
-        when (parts.firstOrNull()) {
-            "movie" -> {
+        when {
+            type == "movie" && parts.size >= 2 -> {
                 punkflixUrl = "$punkflixBase/movie/${parts[1]}.json"
                 subtitleApiUrl = "$subtitleApiBase/movie/${parts[1]}"
             }
-            "tv" -> {
+            type == "tv" && parts.size >= 4 -> {
                 punkflixUrl = "$punkflixBase/tv/${parts[1]}/${parts[2]}/${parts[3]}.json"
                 subtitleApiUrl = "$subtitleApiBase/tv/${parts[1]}/${parts[2]}/${parts[3]}"
             }
