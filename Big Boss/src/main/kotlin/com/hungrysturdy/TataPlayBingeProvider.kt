@@ -25,148 +25,79 @@ class TataPlayBingeProvider : MainAPI() {
 
     private val rkServer = RKMoviesFallbackClient()
 
-    private val biggBossLanguages = listOf(
-        "Hindi",
-        "Kannada",
-        "Tamil",
-        "Telugu",
-        "Malayalam"
-    )
-
     private fun urlEncode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     override val mainPage = mainPageOf(
-        // Bigg Boss category + multi-language rows
-        "$mainUrl/categories/bigg-boss" to "Bigg Boss (All)",
-        "$mainUrl/search?q=${urlEncode("Bigg Boss Hindi")}" to "Bigg Boss - Hindi",
-        "$mainUrl/search?q=${urlEncode("Bigg Boss Kannada")}" to "Bigg Boss - Kannada",
-        "$mainUrl/search?q=${urlEncode("Bigg Boss Tamil")}" to "Bigg Boss - Tamil",
-        "$mainUrl/search?q=${urlEncode("Bigg Boss Telugu")}" to "Bigg Boss - Telugu",
-        "$mainUrl/search?q=${urlEncode("Bigg Boss Malayalam")}" to "Bigg Boss - Malayalam",
+        // Bigg Boss multi-language categories
+        "rk:search:0:Bigg Boss" to "Bigg Boss (All)",
+        "rk:search:0:Bigg Boss Hindi" to "Bigg Boss - Hindi",
+        "rk:search:0:Bigg Boss Kannada" to "Bigg Boss - Kannada",
+        "rk:search:0:Bigg Boss Tamil" to "Bigg Boss - Tamil",
+        "rk:search:0:Bigg Boss Telugu" to "Bigg Boss - Telugu",
+        "rk:search:0:Bigg Boss Malayalam" to "Bigg Boss - Malayalam",
 
-        // Hydrated Home rails + main categories & lists
-        "$mainUrl/" to "Home Feed",
-        "$mainUrl/list/live-matches/19361" to "Live Matches",
-        "$mainUrl/list/live-news/75524" to "Live News",
-        "$mainUrl/list/best-of-prime-video/18418" to "Best Of Prime Video",
-        "$mainUrl/list/new-on-binge/79667" to "New On Binge",
-        "$mainUrl/list/binge-top-10/79535" to "Binge Top 10",
-        "$mainUrl/list/doomsday-starter-kit/16411" to "Doomsday Starter Kit",
-        "$mainUrl/list/your-kind-of-movies/4946" to "Your Kind Of Movies",
-        "$mainUrl/list/recommended-shows/2246" to "Recommended Shows",
-        "$mainUrl/list/more-from-jiohotstar/14967" to "More From JioHotstar",
+        // Home & Trending rails
+        "rk:trending" to "Trending On Binge",
+        """rk:filter:{"channelId":1,"sort":"Latest"}""" to "New On Binge - Movies",
+        """rk:filter:{"channelId":2,"sort":"Latest"}""" to "New On Binge - Shows",
+        """rk:filter:{"channelId":1,"country":"India","sort":"Hottest"}""" to "Popular Indian Movies",
+        """rk:filter:{"channelId":2,"country":"India","sort":"Hottest"}""" to "Popular Indian Shows",
 
         // Top nav & categories overlay
-        "$mainUrl/movies" to "Movies",
-        "$mainUrl/tv-shows" to "TV Shows",
-        "$mainUrl/sports" to "Sports",
-        "$mainUrl/categories/kids" to "Kids",
-        "$mainUrl/categories/news" to "News",
-        "$mainUrl/categories/reality-tv" to "Reality TV",
-        "$mainUrl/categories/football" to "Football",
-        "$mainUrl/categories/cricket" to "Cricket",
-        "$mainUrl/genre/drama" to "Drama",
-        "$mainUrl/categories/anime" to "Anime",
-        "$mainUrl/genre/action" to "Action",
-        "$mainUrl/categories/formula-1" to "F1",
-        "$mainUrl/genre/comedy" to "Comedy",
-        "$mainUrl/categories/k-drama" to "K-Dramas & More",
-        "$mainUrl/categories/retro" to "Retro",
-        "$mainUrl/categories/devotional" to "Devotional",
+        """rk:filter:{"channelId":1,"sort":"Hottest"}""" to "Movies",
+        """rk:filter:{"channelId":2,"sort":"Hottest"}""" to "TV Shows",
+        "rk:search:0:Sports" to "Sports",
+        """rk:filter:{"channelId":1,"genre":"Family","sort":"Hottest"}""" to "Kids",
+        "rk:search:0:News" to "News",
+        "rk:search:2:Reality" to "Reality TV",
+        "rk:search:0:Football" to "Football",
+        "rk:search:0:Cricket" to "Cricket",
+        """rk:filter:{"channelId":1,"genre":"Drama","sort":"Hottest"}""" to "Drama",
+        """rk:filter:{"channelId":1006,"genre":"Anime","sort":"Hottest"}""" to "Anime",
+        """rk:filter:{"channelId":1,"genre":"Action","sort":"Hottest"}""" to "Action",
+        "rk:search:0:Formula 1" to "F1",
+        """rk:filter:{"channelId":1,"genre":"Comedy","sort":"Hottest"}""" to "Comedy",
+        """rk:filter:{"channelId":2,"country":"Korea","sort":"Hottest"}""" to "K-Dramas & More",
+        "rk:search:1:Classic" to "Retro",
+        "rk:search:0:Devotional" to "Devotional",
 
-        // Movie genres & languages
-        "$mainUrl/movies/genre/action" to "Action Movies",
-        "$mainUrl/movies/genre/horror" to "Horror Movies",
-        "$mainUrl/movies/genre/comedy" to "Comedy Movies",
-        "$mainUrl/movies/genre/romance" to "Romance Movies",
-        "$mainUrl/movies/genre/drama" to "Drama Movies",
-        "$mainUrl/movies/genre/crime" to "Crime Movies",
-        "$mainUrl/movies/genre/thriller" to "Thriller",
-        "$mainUrl/movies/lang/telugu" to "Telugu Movies",
-        "$mainUrl/movies/lang/tamil" to "Tamil Movies",
-        "$mainUrl/movies/lang/hindi" to "Hindi Movies",
-        "$mainUrl/movies/lang/english" to "English Movies",
-        "$mainUrl/movies/lang/punjabi" to "Punjabi Movies",
-        "$mainUrl/movies/lang/malayalam" to "Malayalam Movies",
-        "$mainUrl/movies/lang/kannada" to "Kannada Movies",
+        // Movie genres
+        """rk:filter:{"channelId":1,"genre":"Action","sort":"Latest"}""" to "Action Movies",
+        """rk:filter:{"channelId":1,"genre":"Horror","sort":"Hottest"}""" to "Horror Movies",
+        """rk:filter:{"channelId":1,"genre":"Comedy","sort":"Latest"}""" to "Comedy Movies",
+        """rk:filter:{"channelId":1,"genre":"Romance","sort":"Hottest"}""" to "Romance Movies",
+        """rk:filter:{"channelId":1,"genre":"Drama","sort":"Latest"}""" to "Drama Movies",
+        """rk:filter:{"channelId":1,"genre":"Crime","sort":"Hottest"}""" to "Crime Movies",
+        """rk:filter:{"channelId":1,"genre":"Thriller","sort":"Hottest"}""" to "Thriller",
 
-        // Curated lists & OTT platforms
-        "$mainUrl/list/premier-league-2026/27/14170" to "EPL 2026",
-        "$mainUrl/list/formula-1/17262" to "Formula 1",
-        "$mainUrl/list/laliga-2026-27/17236" to "LaLiga 2026-27",
-        "$mainUrl/list/india-vs-west-indies/12651" to "India vs West Indies T20I",
-        "$mainUrl/list/movies-from-jiohotstar/hotstar/14277" to "JioHotstar Movies",
-        "$mainUrl/list/movies-from-zee5/11654" to "Zee5 Movies",
-        "$mainUrl/list/movies-from-apple-tv/11630" to "Apple TV Movies",
-        "$mainUrl/list/telugu-new-releases/aha/73278" to "Aha Movies",
-        "$mainUrl/list/chaupal-movies/chaupal/74900" to "Chaupal Movies",
-        "$mainUrl/list/latest-movies/71355" to "Latest Hindi Movies",
-        "$mainUrl/list/hollywood-action-movies/72061" to "Latest English Movies",
-        "$mainUrl/list/top-originals/74043" to "Latest Originals"
+        // Movie languages
+        "rk:search:1:Telugu" to "Telugu Movies",
+        "rk:search:1:Tamil" to "Tamil Movies",
+        "rk:search:1:Hindi" to "Hindi Movies",
+        """rk:filter:{"channelId":1,"country":"United States","sort":"Hottest"}""" to "English Movies",
+        "rk:search:1:Punjabi" to "Punjabi Movies",
+        "rk:search:1:Malayalam" to "Malayalam Movies",
+        "rk:search:1:Kannada" to "Kannada Movies"
     )
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val doc = app.get(request.data).document
-
-        if (request.data.trimEnd('/') == mainUrl) {
-            val railContainers = doc.select("li.listing-vertical").filterNot { rail ->
-                val cls = rail.attr("class")
-                cls.contains("rail-16713") || cls.contains("rail-91876")
-            }
-
-            val homeList = railContainers.mapNotNull { rail ->
-                val railTitle = rail.selectFirst("h2 .rail-title-block span, h2")?.text()?.trim()
-                    ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-
-                val items = rail.select("a.listing-block[href*='/watch/']")
-                    .mapNotNull { it.toSearchResponse() }
-                    .distinctBy { it.url }
-
-                if (items.isEmpty()) return@mapNotNull null
-
-                val isLandscape = rail.selectFirst("ul.listing-horizontal")?.hasClass("listing-landscape") == true
-                HomePageList(
-                    name = railTitle,
-                    list = items,
-                    isHorizontalImages = isLandscape
-                )
-            }
-            return newHomePageResponse(homeList, hasNext = false)
+        if (request.data.startsWith("rk:")) {
+            return rkServer.getCategoryPage(page, request)
         }
 
-        val rawItems = doc.select("a.listing-block[href*='/watch/'], a[href*='/watch/']")
+        val doc = app.get(request.data).document
+        val items = doc.select("a.listing-block[href*='/watch/'], a[href*='/watch/']")
             .mapNotNull { it.toSearchResponse() }
             .distinctBy { it.url }
-
-        val matchedLang = biggBossLanguages.firstOrNull { langName ->
-            request.name.equals("Bigg Boss - $langName", ignoreCase = true)
-        }
-        val items = if (matchedLang != null) {
-            val filtered = rawItems.filter { item ->
-                item.name.contains("bigg boss", ignoreCase = true) &&
-                    item.name.contains(matchedLang, ignoreCase = true)
-            }
-            filtered.ifEmpty { rawItems }
-        } else {
-            rawItems
-        }
-
-        val isLandscape = doc.selectFirst("ul.listing-horizontal")?.hasClass("listing-landscape") == true ||
-            request.data.contains("/sports") ||
-            request.data.contains("/live-matches") ||
-            request.data.contains("/live-news") ||
-            request.data.contains("/categories/cricket") ||
-            request.data.contains("/categories/football") ||
-            request.data.contains("/categories/formula-1")
 
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
                 list = items,
-                isHorizontalImages = isLandscape
+                isHorizontalImages = false
             ),
             hasNext = false
         )
@@ -223,13 +154,14 @@ class TataPlayBingeProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
+        val rkItems = rkServer.searchItems(query)
+        if (rkItems.isNotEmpty()) return rkItems
+
         val searchUrl = "$mainUrl/search?q=${urlEncode(query)}"
         val doc = app.get(searchUrl).document
-        val bingeItems = doc.select("a[href*='/watch/']")
+        return doc.select("a[href*='/watch/']")
             .mapNotNull { it.toSearchResponse() }
-
-        val rkItems = rkServer.searchItems(query)
-        return (bingeItems + rkItems).distinctBy { it.url }
+            .distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -503,6 +435,60 @@ class TataPlayBingeProvider : MainAPI() {
                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             )
 
+        suspend fun getCategoryPage(
+            page: Int,
+            request: MainPageRequest
+        ): HomePageResponse {
+            val payload = request.data.removePrefix("rk:")
+            val response = runCatching {
+                when {
+                    payload == "trending" -> {
+                        app.get(
+                            "$apiBase/subject/trending?page=$page&perPage=30",
+                            headers = defaultHeaders
+                        ).parsedSafe<ListApiResponse>()
+                    }
+
+                    payload.startsWith("search:") -> {
+                        val parts = payload.split(":", limit = 3)
+                        val subjectType = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                        val keyword = parts.getOrNull(2).orEmpty()
+                        executeSearch(keyword, page, 30, subjectType)
+                    }
+
+                    payload.startsWith("filter:") -> {
+                        val jsonStr = payload.removePrefix("filter:")
+                        val baseMap = parseJson<MutableMap<String, Any>>(jsonStr)
+                        baseMap["page"] = page
+                        baseMap["perPage"] = 30
+                        val body = baseMap.toJson().toRequestBody(jsonMediaType)
+                        app.post(
+                            "$apiBase/subject/filter",
+                            headers = defaultHeaders,
+                            requestBody = body
+                        ).parsedSafe<ListApiResponse>()
+                    }
+
+                    else -> null
+                }
+            }.getOrNull()
+
+            val data = response?.data
+                ?: return newHomePageResponse(request.name, emptyList())
+
+            val subjects = data.subjectList ?: data.items ?: emptyList()
+            val items = subjects.mapNotNull {
+                it.toSearchResponse(requirePoster = false)
+            }.distinctBy { it.url }
+
+            val hasNext = data.pager?.hasMore ?: (items.size >= 20)
+
+            return newHomePageResponse(
+                list = HomePageList(request.name, items),
+                hasNext = hasNext
+            )
+        }
+
         private suspend fun executeSearch(
             keyword: String,
             page: Int = 1,
@@ -557,7 +543,7 @@ class TataPlayBingeProvider : MainAPI() {
         }
 
         suspend fun searchItems(query: String): List<SearchResponse> {
-            val response = executeSearch(query, page = 1, perPage = 20, subjectType = 0)
+            val response = executeSearch(query, page = 1, perPage = 28, subjectType = 0)
             val data = response?.data ?: return emptyList()
             return (data.items ?: data.subjectList ?: emptyList())
                 .mapNotNull { it.toSearchResponse(requirePoster = false) }
