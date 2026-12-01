@@ -46,7 +46,6 @@ class GoalzenProvider : MainAPI() {
         "highlights" to "Highlights"
     )
 
-    // --- Models ---
     data class SettingsResponse(
         @JsonProperty("live_event_api") val liveEventApi: String? = null,
         @JsonProperty("channel_api") val channelApi: String? = null,
@@ -178,13 +177,13 @@ class GoalzenProvider : MainAPI() {
         val categoryFilter: String? = null
     )
 
-    // --- Base URL & Settings ---
     private suspend fun resolveBaseUrl(): String {
         try {
             val res = app.post(
                 firebaseFetchUrl,
                 headers = mapOf("Content-Type" to "application/json"),
-                json = firebasePayload
+                json = firebasePayload,
+                timeout = 8
             ).text
             val regex = Regex(""""(?:api_base_url|server_api_url|server_url|api_url|base_url)"\s*:\s*"([^"]+)"""")
             val fetched = regex.find(res)?.groupValues?.getOrNull(1)?.trimEnd('/') ?: ""
@@ -197,12 +196,11 @@ class GoalzenProvider : MainAPI() {
         return mainUrl.trimEnd('/')
     }
 
-    private suspend fun getSettings(): SettingsResponse? {
+    private suspend fun getSettings(base: String): SettingsResponse? {
         cachedSettings?.let { return it }
-        val base = resolveBaseUrl()
         val settingsUrl = "${base.trimEnd('/')}/settings"
         return try {
-            val raw = app.get(settingsUrl, headers = apiHeaders).text.trim()
+            val raw = app.get(settingsUrl, headers = apiHeaders, timeout = 8).text.trim()
             val decrypted = decryptIfNeeded(raw)
             val parsed = AppUtils.tryParseJson<SettingsResponse>(decrypted)
             if (parsed != null) cachedSettings = parsed
@@ -216,6 +214,13 @@ class GoalzenProvider : MainAPI() {
         if (pathOrUrl.isNullOrBlank()) return null
         val clean = pathOrUrl.trim()
         return if (clean.startsWith("http")) clean else "${base.trimEnd('/')}/${clean.trimStart('/')}"
+    }
+
+    private fun cleanPosterUrl(url: String?): String? {
+        val trimmed = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return if (trimmed.startsWith("http://", ignoreCase = true)) {
+            trimmed.replaceFirst("http://", "https://", ignoreCase = true)
+        } else trimmed
     }
 
     private fun extractArrayNode(jsonText: String, candidateKeys: List<String>): JsonNode? {
@@ -244,33 +249,65 @@ class GoalzenProvider : MainAPI() {
     }
 
     private fun buildCard(title: String, dataJson: String, poster: String?, isSeries: Boolean = false): SearchResponse {
+        val safePoster = cleanPosterUrl(poster)
         return if (isSeries) {
             newTvSeriesSearchResponse(title, dataJson, TvType.TvSeries) {
-                this.posterUrl = poster
+                this.posterUrl = safePoster
             }
         } else {
             newMovieSearchResponse(title, dataJson, TvType.Live) {
-                this.posterUrl = poster
+                this.posterUrl = safePoster
             }
         }
     }
 
+    private suspend fun fetchFirstValid(urls: List<String>): String? {
+        for (u in urls.distinct()) {
+            try {
+                val raw = app.get(u, headers = apiHeaders, timeout = 10).text.trim()
+                if (raw.isNotBlank()) {
+                    val dec = decryptIfNeeded(raw)
+                    if (dec.startsWith("{") || dec.startsWith("[") || dec.startsWith("#EXT")) {
+                        return dec
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = resolveBaseUrl()
-        val settings = getSettings()
+        val settings = getSettings(base)
 
         val items = when (request.data) {
             "live" -> {
-                val url = buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events"
-                fetchWithAuth(url)?.let { parseLiveEvents(it) } ?: emptyList()
+                val candidates = listOfNotNull(
+                    buildFullUrl(base, settings?.liveEventApi),
+                    "$base/live-events",
+                    "$base/api/live-events",
+                    "$base/events"
+                )
+                fetchFirstValid(candidates)?.let { parseLiveEvents(it) } ?: emptyList()
             }
             "sports" -> {
-                val url = buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
-                fetchWithAuth(url)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
+                val candidates = listOfNotNull(
+                    buildFullUrl(base, settings?.channelApi),
+                    "$base/channels",
+                    "$base/api/channels",
+                    "$base/sports-channels"
+                )
+                fetchFirstValid(candidates)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
             }
             "vip" -> {
-                val url = buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels"
-                fetchWithAuth(url)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
+                val candidates = listOfNotNull(
+                    buildFullUrl(base, settings?.vipChannelApi),
+                    "$base/vip-channels",
+                    "$base/api/vip-channels",
+                    "$base/vip"
+                )
+                fetchFirstValid(candidates)?.let { parseChannelsOrPlaylists(it, onlyPlaylists = false) } ?: emptyList()
             }
             "playlists" -> {
                 val combined = mutableListOf<SearchResponse>()
@@ -278,19 +315,14 @@ class GoalzenProvider : MainAPI() {
                     buildFullUrl(base, settings?.categoryApi),
                     "$base/playlists",
                     "$base/api/playlists"
-                ).distinct()
+                )
+                fetchFirstValid(candidates)?.let { combined.addAll(parsePlaylistItems(it)) }
 
-                for (u in candidates) {
-                    val json = fetchWithAuth(u)
-                    if (!json.isNullOrBlank()) {
-                        combined.addAll(parsePlaylistItems(json))
-                    }
+                fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.vipChannelApi), "$base/vip-channels"))?.let {
+                    combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true))
                 }
-                buildFullUrl(base, settings?.vipChannelApi)?.let { vipUrl ->
-                    fetchWithAuth(vipUrl)?.let { combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true)) }
-                }
-                buildFullUrl(base, settings?.channelApi)?.let { chUrl ->
-                    fetchWithAuth(chUrl)?.let { combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true)) }
+                fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.channelApi), "$base/channels"))?.let {
+                    combined.addAll(parseChannelsOrPlaylists(it, onlyPlaylists = true))
                 }
                 combined.distinctBy { it.name }
             }
@@ -298,8 +330,12 @@ class GoalzenProvider : MainAPI() {
                 getSportsCategories()
             }
             "highlights" -> {
-                val url = buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights"
-                fetchWithAuth(url)?.let { parseHighlights(it) } ?: emptyList()
+                val candidates = listOfNotNull(
+                    buildFullUrl(base, settings?.highlightApi),
+                    "$base/highlights",
+                    "$base/api/highlights"
+                )
+                fetchFirstValid(candidates)?.let { parseHighlights(it) } ?: emptyList()
             }
             else -> emptyList()
         }
@@ -310,29 +346,20 @@ class GoalzenProvider : MainAPI() {
         )
     }
 
-    private suspend fun fetchWithAuth(url: String): String? {
-        return try {
-            val raw = app.get(url, headers = apiHeaders).text.trim()
-            if (raw.isBlank()) null else decryptIfNeeded(raw)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private suspend fun fetchPlaylistContent(url: String, base: String): String? {
         val (cleanUrl, parsedHeaders) = parseStreamHeaders(url)
         if (cleanUrl.startsWith(base, ignoreCase = true) || cleanUrl.contains("goalzen", ignoreCase = true)) {
-            val authRes = fetchWithAuth(cleanUrl)
+            val authRes = fetchFirstValid(listOf(cleanUrl))
             if (!authRes.isNullOrBlank()) return authRes
         }
         try {
-            val raw = app.get(cleanUrl, headers = parsedHeaders).text.trim()
+            val raw = app.get(cleanUrl, headers = parsedHeaders, timeout = 12).text.trim()
             if (raw.isNotBlank() && !raw.startsWith("<!DOCTYPE", true) && !raw.startsWith("<html", true)) {
                 return decryptIfNeeded(raw)
             }
         } catch (_: Exception) {
         }
-        return fetchWithAuth(cleanUrl)
+        return fetchFirstValid(listOf(cleanUrl))
     }
 
     private fun parseLiveEvents(jsonText: String): List<SearchResponse> {
@@ -352,10 +379,8 @@ class GoalzenProvider : MainAPI() {
                 }
             } ?: emptyList()
 
-            if (allLinks.isNotEmpty()) {
-                val dataJson = mapper.writeValueAsString(LoadData(evTitle, poster, allLinks))
-                items.add(buildCard(evTitle, dataJson, poster, isSeries = false))
-            }
+            val dataJson = mapper.writeValueAsString(LoadData(evTitle, poster, allLinks))
+            items.add(buildCard(evTitle, dataJson, poster, isSeries = false))
         }
         return items
     }
@@ -384,7 +409,7 @@ class GoalzenProvider : MainAPI() {
             if (isPl && firstUrl != null) {
                 val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks, playlistUrl = firstUrl))
                 items.add(buildCard(chTitle, dataJson, poster, isSeries = true))
-            } else if (allLinks.isNotEmpty()) {
+            } else {
                 val dataJson = mapper.writeValueAsString(LoadData(chTitle, poster, allLinks))
                 items.add(buildCard(chTitle, dataJson, poster, isSeries = false))
             }
@@ -417,7 +442,7 @@ class GoalzenProvider : MainAPI() {
     private fun getSportsCategories(): List<SearchResponse> {
         val categories = listOf(
             "Cricket" to "https://i.ibb.co/spwHz5x9/cricket-wicket.webp",
-            "Football" to "https://apkfolder.io/wp-content/uploads/2026/01/football-1.png",
+            "Football" to "https://cdn-icons-png.flaticon.com/512/53/53283.png",
             "Tennis" to "https://sportzfys.io/wp-content/uploads/2025/09/tennis-1.png",
             "Motorsport" to "https://cdn-icons-png.flaticon.com/512/2418/2418779.png",
             "Boxing" to "https://sportzfy.io/wp-content/uploads/2025/09/boxing-gloves-1-1.png",
@@ -469,32 +494,30 @@ class GoalzenProvider : MainAPI() {
                 }
             }
 
-            if (collectedLinks.isNotEmpty()) {
-                val dataJson = mapper.writeValueAsString(LoadData(title, poster, collectedLinks))
-                items.add(buildCard(title, dataJson, poster, isSeries = false))
-            }
+            val dataJson = mapper.writeValueAsString(LoadData(title, poster, collectedLinks))
+            items.add(buildCard(title, dataJson, poster, isSeries = false))
         }
         return items
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val base = resolveBaseUrl()
-        val settings = getSettings()
+        val settings = getSettings(base)
         val results = mutableListOf<SearchResponse>()
 
-        fetchWithAuth(buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events")?.let {
+        fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.liveEventApi), "$base/live-events"))?.let {
             results.addAll(parseLiveEvents(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchWithAuth(buildFullUrl(base, settings?.channelApi) ?: "$base/channels")?.let {
+        fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.channelApi), "$base/channels"))?.let {
             results.addAll(parseChannelsOrPlaylists(it, false).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchWithAuth(buildFullUrl(base, settings?.vipChannelApi) ?: "$base/vip-channels")?.let {
+        fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.vipChannelApi), "$base/vip-channels"))?.let {
             results.addAll(parseChannelsOrPlaylists(it, false).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchWithAuth(buildFullUrl(base, settings?.categoryApi) ?: "$base/playlists")?.let {
+        fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.categoryApi), "$base/playlists"))?.let {
             results.addAll(parsePlaylistItems(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
-        fetchWithAuth(buildFullUrl(base, settings?.highlightApi) ?: "$base/highlights")?.let {
+        fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.highlightApi), "$base/highlights"))?.let {
             results.addAll(parseHighlights(it).filter { r -> r.name.contains(query, ignoreCase = true) })
         }
 
@@ -505,7 +528,7 @@ class GoalzenProvider : MainAPI() {
         val parsed = AppUtils.tryParseJson<LoadData>(url)
         val title = parsed?.title ?: "Live Stream"
         val base = resolveBaseUrl()
-        val settings = getSettings()
+        val settings = getSettings(base)
 
         val playlistUrl = parsed?.playlistUrl
         if (!playlistUrl.isNullOrBlank()) {
@@ -522,17 +545,13 @@ class GoalzenProvider : MainAPI() {
                         StreamLinkItem(link = rawLink, name = label)
                     }
                     val epPayload = mapper.writeValueAsString(
-                        LoadData(
-                            title = ch.title,
-                            poster = ch.logo ?: parsed.poster,
-                            links = linkItems
-                        )
+                        LoadData(title = ch.title, poster = cleanPosterUrl(ch.logo ?: parsed.poster), links = linkItems)
                     )
                     episodes.add(
                         newEpisode(epPayload) {
                             this.name = ch.title
                             this.episode = idx + 1
-                            this.posterUrl = ch.logo ?: parsed.poster
+                            this.posterUrl = cleanPosterUrl(ch.logo ?: parsed.poster)
                         }
                     )
                 }
@@ -545,13 +564,13 @@ class GoalzenProvider : MainAPI() {
                         val scLinks = sc.allStreamLinks()
                         if (scLinks.isNotEmpty()) {
                             val epPayload = mapper.writeValueAsString(
-                                LoadData(scName, sc.cleanLogo() ?: parsed.poster, scLinks)
+                                LoadData(scName, cleanPosterUrl(sc.cleanLogo() ?: parsed.poster), scLinks)
                             )
                             episodes.add(
                                 newEpisode(epPayload) {
                                     this.name = scName
                                     this.episode = idx + 1
-                                    this.posterUrl = sc.cleanLogo() ?: parsed.poster
+                                    this.posterUrl = cleanPosterUrl(sc.cleanLogo() ?: parsed.poster)
                                 }
                             )
                         }
@@ -560,7 +579,7 @@ class GoalzenProvider : MainAPI() {
             }
 
             return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-                this.posterUrl = parsed.poster
+                this.posterUrl = cleanPosterUrl(parsed.poster)
             }
         }
 
@@ -569,8 +588,7 @@ class GoalzenProvider : MainAPI() {
             val episodes = mutableListOf<Episode>()
             val keywords = getCategoryKeywords(catFilter)
 
-            val liveUrl = buildFullUrl(base, settings?.liveEventApi) ?: "$base/live-events"
-            fetchWithAuth(liveUrl)?.let { liveJson ->
+            fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.liveEventApi), "$base/live-events"))?.let { liveJson ->
                 val arr = extractArrayNode(liveJson, listOf("events", "data", "items"))
                 if (arr != null) {
                     val events: List<EventItem> = try { mapper.readValue(arr.toString()) } catch (_: Exception) { emptyList() }
@@ -582,24 +600,21 @@ class GoalzenProvider : MainAPI() {
                         }
                     }.forEach { ev ->
                         val evLinks = ev.channelsData?.flatMap { it.resolveLinks() } ?: emptyList()
-                        if (evLinks.isNotEmpty()) {
-                            val epPayload = mapper.writeValueAsString(
-                                LoadData(ev.title ?: catFilter, ev.image ?: parsed.poster, evLinks)
-                            )
-                            episodes.add(
-                                newEpisode(epPayload) {
-                                    this.name = ev.title ?: catFilter
-                                    this.episode = episodes.size + 1
-                                    this.posterUrl = ev.image ?: parsed.poster
-                                }
-                            )
-                        }
+                        val epPayload = mapper.writeValueAsString(
+                            LoadData(ev.title ?: catFilter, cleanPosterUrl(ev.image ?: parsed.poster), evLinks)
+                        )
+                        episodes.add(
+                            newEpisode(epPayload) {
+                                this.name = ev.title ?: catFilter
+                                this.episode = episodes.size + 1
+                                this.posterUrl = cleanPosterUrl(ev.image ?: parsed.poster)
+                            }
+                        )
                     }
                 }
             }
 
-            val chUrl = buildFullUrl(base, settings?.channelApi) ?: "$base/channels"
-            fetchWithAuth(chUrl)?.let { chJson ->
+            fetchFirstValid(listOfNotNull(buildFullUrl(base, settings?.channelApi), "$base/channels"))?.let { chJson ->
                 val arr = extractArrayNode(chJson, listOf("channels", "data", "items"))
                 if (arr != null) {
                     val channels: List<ChannelApiItem> = try { mapper.readValue(arr.toString()) } catch (_: Exception) { emptyList() }
@@ -609,24 +624,22 @@ class GoalzenProvider : MainAPI() {
                     }.forEach { ch ->
                         val chName = ch.cleanName() ?: return@forEach
                         val chLinks = ch.allStreamLinks()
-                        if (chLinks.isNotEmpty()) {
-                            val epPayload = mapper.writeValueAsString(
-                                LoadData(chName, ch.cleanLogo() ?: parsed.poster, chLinks)
-                            )
-                            episodes.add(
-                                newEpisode(epPayload) {
-                                    this.name = chName
-                                    this.episode = episodes.size + 1
-                                    this.posterUrl = ch.cleanLogo() ?: parsed.poster
-                                }
-                            )
-                        }
+                        val epPayload = mapper.writeValueAsString(
+                            LoadData(chName, cleanPosterUrl(ch.cleanLogo() ?: parsed.poster), chLinks)
+                        )
+                        episodes.add(
+                            newEpisode(epPayload) {
+                                this.name = chName
+                                this.episode = episodes.size + 1
+                                this.posterUrl = cleanPosterUrl(ch.cleanLogo() ?: parsed.poster)
+                            }
+                        )
                     }
                 }
             }
 
             return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-                this.posterUrl = parsed.poster
+                this.posterUrl = cleanPosterUrl(parsed.poster)
             }
         }
 
@@ -635,7 +648,7 @@ class GoalzenProvider : MainAPI() {
             url = url,
             dataUrl = url
         ) {
-            this.posterUrl = parsed?.poster
+            this.posterUrl = cleanPosterUrl(parsed?.poster)
         }
     }
 
@@ -667,7 +680,7 @@ class GoalzenProvider : MainAPI() {
             val tokenApiUrl = item.cleanTokenApi()
 
             if (!tokenApiUrl.isNullOrBlank() && tokenApiUrl.startsWith("http")) {
-                val decryptedTokenResp = fetchWithAuth(tokenApiUrl)
+                val decryptedTokenResp = fetchFirstValid(listOf(tokenApiUrl))
                 if (!decryptedTokenResp.isNullOrBlank()) {
                     val urlMatch = Regex("""https?://[^\s"'<>]+""").find(decryptedTokenResp)?.value
                     if (!urlMatch.isNullOrBlank()) {
@@ -686,7 +699,7 @@ class GoalzenProvider : MainAPI() {
 
             if (!looksLikeDirectMedia && cleanStreamUrl.startsWith("http")) {
                 try {
-                    val pageText = app.get(cleanStreamUrl, headers = parsedHeaders).text
+                    val pageText = app.get(cleanStreamUrl, headers = parsedHeaders, timeout = 10).text
                     val extracted = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
                         .find(pageText)?.value
                     if (!extracted.isNullOrBlank()) {
