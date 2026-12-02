@@ -2012,7 +2012,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 for (part in query.split("&")) {
                     val idx = part.indexOf("=")
                     if (idx > 0 && part.substring(0, idx) == "url") {
-                        val decoded = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                        val decoded = URLDecoder.decode(part.substring(idx + 1), Charsets.UTF_8.name())
                         if (decoded.isNotBlank()) return decoded
                     }
                 }
@@ -2241,7 +2241,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 cipher.init(
                     Cipher.DECRYPT_MODE,
                     SecretKeySpec(vidBasicKey.toByteArray(Charsets.UTF_8), "AES"),
-                    IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF__8))
+                    IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF_8))
                 )
                 String(cipher.doFinal(Base64.decode(cipherB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
             } catch (_: Exception) {
@@ -2359,7 +2359,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         ?.firstOrNull { it.startsWith("sub=") }
                         ?.substringAfter("sub=")
                     if (!subParam.isNullOrBlank()) {
-                        val decodedSubParam = URLDecoder.decode(subParam, "UTF-8")
+                        val decodedSubParam = URLDecoder.decode(subParam, Charsets.UTF_8.name())
                         val subUrl = decryptVidBasic(decodedSubParam)?.takeIf { it.startsWith("http") }
                         if (subUrl != null) {
                             subtitleCallback.invoke(newSubtitleFile("English", subUrl))
