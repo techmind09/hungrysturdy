@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
+import java.net.URI
 import java.net.URLEncoder
 
 class AnimeRulz : MainAPI() {
@@ -100,12 +101,12 @@ class AnimeRulz : MainAPI() {
                 )
             }
 
-            val candidateUrls = listOf(
+            val langUrls = listOf(
                 "$dataApiUrl/api/language/$langCode?page=$page&limit=12&filter=latest",
                 "$dataApiUrl/api/language/$langCode?page=$page&limit=12"
             )
 
-            for (langUrl in candidateUrls) {
+            for (langUrl in langUrls) {
                 val response = runCatching {
                     app.get(langUrl, headers = headers)
                 }.getOrNull()
@@ -140,11 +141,7 @@ class AnimeRulz : MainAPI() {
         }
 
         val distinctItems = items.distinctBy { it.url }
-        val hasNext = if (key.startsWith("lang:")) {
-            distinctItems.size >= 12
-        } else {
-            false
-        }
+        val hasNext = key.startsWith("lang:") && distinctItems.size >= 12
 
         return newHomePageResponse(
             list = HomePageList(
@@ -205,22 +202,40 @@ class AnimeRulz : MainAPI() {
             .trim('/')
 
         val urlAnilistId = Regex("""anilist_id=(\d+)""").find(url)?.groupValues?.getOrNull(1)
-        val detailUrl = "$mainUrl/api/reanime/anime/$slug"
+        val detailUrls = buildList {
+            add(
+                buildString {
+                    append("$mainUrl/api/reanime/watch/$slug")
+                    if (!urlAnilistId.isNullOrBlank()) append("?anilist_id=$urlAnilistId")
+                }
+            )
+            add("$mainUrl/api/reanime/anime/$slug")
+        }
 
-        val res = app.get(detailUrl, headers = headers)
-        if (res.code != 200) return null
-        val root = runCatching { parseJson<JsonNode>(res.text) }.getOrNull() ?: return null
+        var root: JsonNode? = null
+        for (detailUrl in detailUrls) {
+            val res = runCatching { app.get(detailUrl, headers = headers) }.getOrNull() ?: continue
+            if (res.code != 200) continue
+            val parsed = runCatching { parseJson<JsonNode>(res.text) }.getOrNull()
+            if (parsed != null && parsed.isObject && parsed.size() > 0) {
+                root = parsed
+                break
+            }
+        }
+        root ?: return null
+
         val data = when {
             root.has("data") && root.path("data").isObject -> root.path("data")
             root.has("anime") && root.path("anime").isObject -> root.path("anime")
             else -> root
         }
 
-        val title = extractTitle(data) ?: return null
+        val title = extractTitle(data) ?: extractTitle(root) ?: return null
         val anilistId = firstNonBlank(
             data.path("anilist_id").asText(""),
             data.path("anilistId").asText(""),
             data.path("idAnilist").asText(""),
+            root.path("anilist_id").asText(""),
             urlAnilistId ?: ""
         )
 
@@ -428,20 +443,52 @@ class AnimeRulz : MainAPI() {
                 subtitleCallback.invoke(SubtitleFile(lang = subLang, url = subUrl))
             }
 
-            for (m3u8Url in extractedDirects) {
-                val isHls = m3u8Url.contains(".m3u8", ignoreCase = true)
+            for (streamLink in extractedDirects) {
+                val isHls = streamLink.contains(".m3u8", ignoreCase = true) || root.path("hls").asBoolean(false)
+                val originHost = resolveOrigin(streamLink)
+                val streamHeaders = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+                    "Referer" to "$originHost/",
+                    "Origin" to originHost
+                )
+
                 callback.invoke(
                     newExtractorLink(
                         source = "$name - ${req.langLabel}",
                         name = "$name [${req.langLabel}]",
-                        url = m3u8Url,
+                        url = streamLink,
                         type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     ) {
-                        this.referer = "$mainUrl/"
+                        this.referer = "$originHost/"
+                        this.headers = streamHeaders
                         this.quality = Qualities.P1080.value
                     }
                 )
                 found = true
+
+                if (streamLink.contains(".m3u8", ignoreCase = true)) {
+                    val playlistText = runCatching {
+                        app.get(streamLink, headers = streamHeaders).text
+                    }.getOrNull()
+
+                    if (!playlistText.isNullOrBlank()) {
+                        val audioTracks = parseHlsAudioTracks(playlistText, streamLink)
+                        for ((trackLabel, trackUrl) in audioTracks) {
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = "$name - $trackLabel",
+                                    name = "$name [$trackLabel]",
+                                    url = trackUrl,
+                                    type = ExtractorLinkType.M3U8
+                                ) {
+                                    this.referer = "$originHost/"
+                                    this.headers = streamHeaders
+                                    this.quality = Qualities.P1080.value
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
             for (embedUrl in extractedEmbeds) {
@@ -454,6 +501,46 @@ class AnimeRulz : MainAPI() {
         }
 
         return found
+    }
+
+    private fun parseHlsAudioTracks(playlist: String, baseUrl: String): List<Pair<String, String>> {
+        val results = mutableListOf<Pair<String, String>>()
+        val uriRegex = Regex("""URI="([^"]+)"""")
+        val nameRegex = Regex("""NAME="([^"]+)"""")
+        val langRegex = Regex("""LANGUAGE="([^"]+)"""")
+
+        for (line in playlist.lineSequence()) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("#EXT-X-MEDIA") || !trimmed.contains("TYPE=AUDIO")) continue
+
+            val rawUri = uriRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: continue
+            val resolvedUrl = resolveRelativeUrl(baseUrl, rawUri)
+            val audioName = nameRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+                ?: langRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+                ?: "Audio"
+
+            results.add(audioName to resolvedUrl)
+        }
+        return results.distinctBy { it.second }
+    }
+
+    private fun resolveRelativeUrl(baseUrl: String, relativeOrAbsolute: String): String {
+        if (relativeOrAbsolute.startsWith("http://") || relativeOrAbsolute.startsWith("https://")) {
+            return relativeOrAbsolute
+        }
+        return runCatching {
+            URI(baseUrl).resolve(relativeOrAbsolute).toString()
+        }.getOrElse {
+            val origin = resolveOrigin(baseUrl)
+            if (relativeOrAbsolute.startsWith("/")) "$origin$relativeOrAbsolute" else "$origin/$relativeOrAbsolute"
+        }
+    }
+
+    private fun resolveOrigin(url: String): String {
+        return runCatching {
+            val uri = URI(url)
+            "${uri.scheme}://${uri.host}"
+        }.getOrElse { "https://ravok.buzz" }
     }
 
     private fun findSectionArray(dataNode: JsonNode, sectionKey: String): JsonNode? {
@@ -605,6 +692,13 @@ class AnimeRulz : MainAPI() {
         }
 
         if (node.isObject) {
+            for (streamKey in listOf("videoSource", "securedLink", "streamUrl", "m3u8", "file")) {
+                val directVal = node.path(streamKey).asText("").trim()
+                if (directVal.startsWith("http://") || directVal.startsWith("https://")) {
+                    directs.add(directVal)
+                }
+            }
+
             val nodeLang = firstNonBlank(
                 node.path("lang").asText(""),
                 node.path("language").asText(""),
@@ -628,6 +722,7 @@ class AnimeRulz : MainAPI() {
             while (fields.hasNext()) {
                 val entry = fields.next()
                 val k = entry.key.lowercase()
+                if (k in setOf("videosource", "securedlink", "videoimage", "ck")) continue
                 val child = entry.value
 
                 if (k in supportedLanguages.keys || k in listOf("sub", "dub", "hi", "ta", "te", "ml", "kn", "bn", "en", "ja")) {
