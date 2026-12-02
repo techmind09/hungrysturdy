@@ -33,8 +33,8 @@ class FlixtendedProvider : MainAPI() {
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
     private val imgBase = "https://image.tmdb.org/t/p/w500"
 
-    // Optional Scraper/IPTV backend base URL
-    private val scraperBaseUrl = ""
+    // Live FlixQuest Scraper & DLHD IPTV API URL
+    private val scraperBaseUrl = "https://scraper.flix.quest"
 
     // Optional Direct Live TV M3U8 Channels: listOf("Channel Name" to "https://...m3u8")
     private val staticLiveChannels: List<Pair<String, String>> = emptyList()
@@ -87,7 +87,7 @@ class FlixtendedProvider : MainAPI() {
     // Payload Encoding / Decoding
     // -----------------------------------------------------------------
     private data class StreamPayload(
-        val mediaType: String,
+        val mediaType: String, // "movie", "tv", or "live"
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -97,7 +97,8 @@ class FlixtendedProvider : MainAPI() {
         val countries: List<String> = emptyList(),
         val genres: List<String> = emptyList(),
         val languages: List<String> = emptyList(),
-        val directUrl: String? = null
+        val directUrl: String? = null,
+        val dlhdId: String? = null
     ) {
         fun encode(): String {
             val json = JSONObject().apply {
@@ -112,6 +113,7 @@ class FlixtendedProvider : MainAPI() {
                 put("genres", genres.joinToString(","))
                 put("languages", languages.joinToString(","))
                 directUrl?.let { put("directUrl", it) }
+                dlhdId?.let { put("dlhdId", it) }
             }.toString()
             return "flixtended://" + Base64.encodeToString(
                 json.toByteArray(Charsets.UTF_8),
@@ -143,7 +145,8 @@ class FlixtendedProvider : MainAPI() {
                             .split(",").map { it.trim() }.filter { it.isNotEmpty() },
                         languages = obj.optString("languages", "")
                             .split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                        directUrl = obj.optString("directUrl", "").takeIf { it.isNotBlank() }
+                        directUrl = obj.optString("directUrl", "").takeIf { it.isNotBlank() },
+                        dlhdId = obj.optString("dlhdId", "").takeIf { it.isNotBlank() }
                     ).takeIf { it.title.isNotBlank() }
                 } catch (_: Exception) {
                     null
@@ -252,9 +255,7 @@ class FlixtendedProvider : MainAPI() {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
 
-        val liveMatches = fetchIptvChannels().filter {
-            it.name.contains(q, ignoreCase = true)
-        }
+        val liveMatches = fetchIptvChannels(searchQuery = q)
 
         val encoded = urlEncode(q)
         val movieUrl = "$tmdbBase/search/movie?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
@@ -270,9 +271,9 @@ class FlixtendedProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse? {
         if (url.startsWith("iptv://")) {
-            val payload = StreamPayload.decode(url.removePrefix("iptv://")) ?: return null
-            val streamUrl = payload.directUrl ?: return null
-            return newLiveStreamLoadResponse(payload.title, url, streamUrl)
+            val encodedPayload = url.removePrefix("iptv://")
+            val payload = StreamPayload.decode(encodedPayload) ?: return null
+            return newLiveStreamLoadResponse(payload.title, url, encodedPayload)
         }
 
         val isTv = url.contains("/tv/")
@@ -373,6 +374,7 @@ class FlixtendedProvider : MainAPI() {
 
         val payload = StreamPayload.decode(data) ?: return false
 
+        // Live TV Stream Resolution (Static M3U8 + DLHD /api/v2/dlhd/channels/{id}/stream)
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -387,20 +389,26 @@ class FlixtendedProvider : MainAPI() {
                     liveFound = true
                 }
             }
-            val matchedChannels = fetchIptvRawChannels().filter {
-                matchTitleScore(payload.title, it.first) >= 40.0
-            }
-            for ((chName, chUrl, _) in matchedChannels) {
-                if (chUrl == payload.directUrl) continue
-                if (emitLink(
-                        callback = callback,
-                        sourceName = "Live TV",
-                        streamName = "Live TV · $chName",
-                        url = chUrl,
-                        isM3u8 = chUrl.contains(".m3u8", ignoreCase = true)
-                    )
-                ) {
+            if (!payload.dlhdId.isNullOrBlank()) {
+                if (resolveDlhdChannelStream(payload.dlhdId, payload.title, callback)) {
                     liveFound = true
+                }
+            }
+            if (!liveFound) {
+                val matched = fetchIptvRawChannels(searchQuery = payload.title)
+                for (ch in matched) {
+                    if (ch.directUrl != null && emitLink(
+                            callback = callback,
+                            sourceName = "Live TV",
+                            streamName = "Live TV · ${ch.name}",
+                            url = ch.directUrl,
+                            isM3u8 = ch.directUrl.contains(".m3u8", ignoreCase = true)
+                        )
+                    ) {
+                        liveFound = true
+                    } else if (ch.dlhdId != null && resolveDlhdChannelStream(ch.dlhdId, ch.name, callback)) {
+                        liveFound = true
+                    }
                 }
             }
             return liveFound
@@ -408,23 +416,28 @@ class FlixtendedProvider : MainAPI() {
 
         var foundAny = false
 
-        // 1. RKMovies Servers (Title + Dub Languages Match)
+        // 1. FlixQuest Scraper API (18 Servers: Karamara, Zeila, Abyssinia, etc.)
+        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
+
+        // 2. RKMovies Servers (Title + Dub Languages Match)
         if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
 
-        // 2. Sflix Servers (Title + Dubs + DASH/HLS/MP4 Match)
+        // 3. Sflix Servers (Title + Dubs + DASH/HLS/MP4 Match)
         if (resolveSflixByTitle(payload, subtitleCallback, callback)) foundAny = true
 
-        // 3. Prmovies Servers (Title + Speedostream/Vidsrc Match)
+        // 4. Prmovies Servers (Title + Speedostream/Vidsrc Match)
         if (resolvePrmoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
 
-        // 4. Flixtended Direct & Scraper Servers
-        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
+        // 5. Direct Providers (Hampi, Nalanda, Dholavira, Travancore, Madurai, VixSrc Direct)
         if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
         if (resolveMxPlayer(payload, callback)) foundAny = true
         if (resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
         if (resolveDramacool(payload, subtitleCallback, callback)) foundAny = true
         if (resolveVixSrc(payload, subtitleCallback, callback)) foundAny = true
+
+        // 6. Combined Scraper Subtitles Search (/api/v2/subtitles/search)
+        fetchScraperSubtitles(payload, subtitleCallback)
 
         return foundAny
     }
@@ -1149,55 +1162,109 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // Live TV / IPTV Channels Helper
+    // Live TV / DLHD Channels & Stream Extractor (/api/v2/dlhd/channels)
     // =================================================================
-    private suspend fun fetchIptvRawChannels(): List<Triple<String, String, String?>> {
-        val list = mutableListOf<Triple<String, String, String?>>()
+    private data class LiveChannelEntry(
+        val name: String,
+        val directUrl: String?,
+        val dlhdId: String?,
+        val poster: String?
+    )
+
+    private suspend fun fetchIptvRawChannels(searchQuery: String? = null): List<LiveChannelEntry> {
+        val list = mutableListOf<LiveChannelEntry>()
         for (channelPair in staticLiveChannels) {
             val chName = channelPair.first
             val chUrl = channelPair.second
             if (chName.isNotBlank() && chUrl.isNotBlank()) {
-                list.add(Triple(chName, chUrl, null))
+                if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
+                    list.add(LiveChannelEntry(chName, chUrl, null, null))
+                }
             }
         }
 
         if (scraperBaseUrl.isNotBlank()) {
             val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
-            val endpoint = "$cleanBase/api/v2/dlhd/channels"
+            val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+            val endpoint = if (!searchQuery.isNullOrBlank()) {
+                "$root/dlhd/channels?search=${urlEncode(searchQuery)}"
+            } else {
+                "$root/dlhd/channels"
+            }
             runCatching {
-                val root = JSONObject(app.get(endpoint).text)
-                val arr: JSONArray = root.optJSONArray("channels")
-                    ?: root.optJSONArray("data")
-                    ?: JSONArray()
+                val rootObj = JSONObject(app.get(endpoint).text)
+                val arr: JSONArray = rootObj.optJSONArray("channels") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val ch = arr.optJSONObject(i) ?: continue
-                    val chName = ch.optString("name", "").ifBlank { ch.optString("title", "") }.trim()
-                    val streamUrl = ch.optString("url", "").ifBlank { ch.optString("streamUrl", "") }.trim()
-                    if (chName.isBlank() || streamUrl.isBlank()) continue
-                    val poster = ch.optString("logo", "").ifBlank { ch.optString("poster", "") }.takeIf { it.isNotBlank() }
-                    list.add(Triple(chName, streamUrl, poster))
+                    val chId = ch.optString("id", "").trim()
+                    val chName = ch.optString("name", "").trim()
+                    if (chName.isBlank()) continue
+                    val direct = ch.optString("url", "").ifBlank { ch.optString("streamUrl", "") }.trim().takeIf { it.isNotBlank() }
+                    if (chId.isNotBlank() || direct != null) {
+                        list.add(LiveChannelEntry(chName, direct, chId.takeIf { it.isNotBlank() }, null))
+                    }
                 }
             }
         }
         return list
     }
 
-    private suspend fun fetchIptvChannels(): List<SearchResponse> {
-        return fetchIptvRawChannels().map { (chName, streamUrl, poster) ->
+    private suspend fun fetchIptvChannels(searchQuery: String? = null): List<SearchResponse> {
+        return fetchIptvRawChannels(searchQuery).map { ch ->
             val encoded = StreamPayload(
                 mediaType = "live",
                 tmdbId = 0,
-                title = chName,
-                directUrl = streamUrl
+                title = ch.name,
+                directUrl = ch.directUrl,
+                dlhdId = ch.dlhdId
             ).encode()
-            newLiveSearchResponse(chName, "iptv://$encoded", TvType.Live) {
-                posterUrl = poster
+            newLiveSearchResponse(ch.name, "iptv://$encoded", TvType.Live) {
+                posterUrl = ch.poster
             }
         }
     }
 
+    private suspend fun resolveDlhdChannelStream(
+        channelId: String,
+        channelName: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (scraperBaseUrl.isBlank()) return false
+        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+
+        return try {
+            val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/stream").text)
+            if (!resObj.optBoolean("success", false)) return false
+            val streamObj = resObj.optJSONObject("stream") ?: return false
+            val m3u8Url = streamObj.optString("url", "").trim()
+            if (m3u8Url.isBlank()) return false
+
+            val headersMap = mutableMapOf<String, String>()
+            streamObj.optJSONObject("headers")?.let { hObj ->
+                val keys = hObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = hObj.optString(k, "")
+                    if (v.isNotBlank()) headersMap[k] = v
+                }
+            }
+
+            emitLink(
+                callback = callback,
+                sourceName = "Live TV",
+                streamName = "Live TV · $channelName",
+                url = m3u8Url,
+                isM3u8 = true,
+                headers = headersMap
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // =================================================================
-    // Scraper API (18 Servers)
+    // Scraper API (18 Servers + Combined Subtitles Search)
     // =================================================================
     private val scraperAliasMap = mapOf(
         "aethoflix" to "Karamara",
@@ -1275,10 +1342,13 @@ class FlixtendedProvider : MainAPI() {
                 if (streamUrl.isBlank()) continue
                 val qualityStr = item.optString("quality", "Auto")
                 val subServer = item.optString("server", "").trim()
-                val audioLang = item.optString("language", "").ifBlank {
-                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
+                val audioLang = item.optString("hlsAudioLanguage", "").ifBlank {
+                    item.optString("language", "").ifBlank {
+                        item.optString("lang", "").ifBlank { item.optString("audio", "") }
+                    }
                 }.trim()
                 val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
+                val isDash = item.optBoolean("isDASH", false) || streamUrl.contains(".mpd", ignoreCase = true)
 
                 val headersMap = mutableMapOf<String, String>()
                 item.optJSONObject("headers")?.let { hObj ->
@@ -1306,6 +1376,7 @@ class FlixtendedProvider : MainAPI() {
                         streamName = streamTitle,
                         url = streamUrl,
                         isM3u8 = isM3u8,
+                        isDash = isDash,
                         headers = headersMap,
                         quality = parseQuality(qualityStr)
                     )
@@ -1325,6 +1396,33 @@ class FlixtendedProvider : MainAPI() {
             }
         }
         return emittedAny
+    }
+
+    private suspend fun fetchScraperSubtitles(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        if (scraperBaseUrl.isBlank() || payload.tmdbId <= 0) return
+        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+        val subUrl = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+            "$root/subtitles/search?tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}"
+        } else {
+            "$root/subtitles/search?tmdbId=${payload.tmdbId}"
+        }
+
+        runCatching {
+            val resObj = JSONObject(app.get(subUrl).text)
+            if (!resObj.optBoolean("success", false)) return
+            val arr = resObj.optJSONArray("subtitles") ?: return
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val fileUrl = item.optString("url", "").trim()
+                if (fileUrl.isBlank()) continue
+                val label = item.optString("display", "").ifBlank { item.optString("language", "Subtitle") }
+                subtitleCallback.invoke(newSubtitleFile(label, fileUrl))
+            }
+        }
     }
 
     // =================================================================
@@ -1547,7 +1645,7 @@ class FlixtendedProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (payload.tmdbId <= 0) return false
-        val bases = listOf("https://net79.cc", "https://net27.cc")
+        val bases = listOf("https://net27.cc", "https://net79.cc")
         val headers = mapOf(
             "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
             "Accept" to "application/json"
