@@ -25,7 +25,6 @@ class AnimeRulz : MainAPI() {
         "Accept" to "application/json, text/plain, */*"
     )
 
-    // AnimeRulz ki saari languages (slug -> Display Label)
     private val supportedLanguages = linkedMapOf(
         "hindi" to "Hindi",
         "tamil" to "Tamil",
@@ -101,7 +100,6 @@ class AnimeRulz : MainAPI() {
             val baseTitle = ep.title?.takeIf { it.isNotBlank() } ?: "Episode $epNum"
             val epThumb = ep.thumbnail
 
-            // Episode ke available languages normalize karna
             val rawLangs = ep.languages
                 ?.map { it.trim().lowercase() }
                 ?.filter { it.isNotBlank() }
@@ -186,8 +184,9 @@ class AnimeRulz : MainAPI() {
                 if (!req.anilistId.isNullOrBlank()) append("&anilist_id=${req.anilistId}")
             }
 
-            val streamRes = app.get(streamApiUrl, headers = headers).parsedSafe<WatchServerResponse>()
-            val embedUrl = streamRes?.embedUrl ?: streamRes?.iframeUrl ?: continue
+            // Null check yahin karne se streamRes non-null smart-cast ho jata hai
+            val streamRes = app.get(streamApiUrl, headers = headers)
+                .parsedSafe<WatchServerResponse>() ?: continue
 
             val sourceLabel = "$name - ${req.langLabel} (${server.uppercase()})"
 
@@ -217,24 +216,11 @@ class AnimeRulz : MainAPI() {
                 }
             }
 
-            // Custom callback taaki extracted links par bhi language aur server name dikhe
-            val wrappedCallback: (ExtractorLink) -> Unit = { link ->
-                callback.invoke(
-                    newExtractorLink(
-                        source = sourceLabel,
-                        name = "${link.name} [${req.langLabel} - ${server.uppercase()}]",
-                        url = link.url,
-                        type = link.type
-                    ) {
-                        this.referer = link.referer
-                        this.quality = link.quality
-                        this.headers = link.headers
-                    }
-                )
-            }
-
-            if (loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, wrappedCallback)) {
-                found = true
+            val embedUrl = streamRes.embedUrl ?: streamRes.iframeUrl
+            if (!embedUrl.isNullOrBlank()) {
+                if (loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)) {
+                    found = true
+                }
             }
         }
 
@@ -343,3 +329,4 @@ class AnimeRulz : MainAPI() {
         @JsonProperty("url") val url: String? = null
     )
 }
+
