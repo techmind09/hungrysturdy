@@ -9,9 +9,12 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -22,6 +25,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
@@ -316,36 +320,20 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             fun decode(raw: String): StreamPayload? {
                 return try {
                     val trimmed = raw.trim()
-                    if (trimmed.startsWith("{")) {
-                        val obj = JSONObject(trimmed)
-                        val t = when (obj.optString("mediaType", "movie").lowercase()) {
-                            "tv", "series", "show" -> "tv"
-                            "live", "iptv" -> "live"
-                            else -> "movie"
+                    val jsonStr = when {
+                        trimmed.contains("flixtended://") -> {
+                            val b64 = trimmed.substringAfter("flixtended://")
+                                .substringBefore("?")
+                                .substringBefore("#")
+                                .trim()
+                            String(
+                                Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP),
+                                Charsets.UTF_8
+                            )
                         }
-                        return StreamPayload(
-                            mediaType = t,
-                            tmdbId = obj.optInt("tmdbId", 0),
-                            title = obj.optString("title", ""),
-                            season = obj.optInt("season", -1).takeIf { it > 0 },
-                            episode = obj.optInt("episode", -1).takeIf { it > 0 },
-                            releaseYear = obj.optInt("releaseYear", -1).takeIf { it > 0 },
-                            runtimeMinutes = obj.optInt("runtimeMinutes", -1).takeIf { it > 0 },
-                            countries = obj.optString("countries", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                            genres = obj.optString("genres", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                            languages = obj.optString("languages", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                            directUrl = obj.optString("directUrl", "").takeIf { it.isNotBlank() },
-                            dlhdId = obj.optString("dlhdId", "").takeIf { it.isNotBlank() }
-                        ).takeIf { it.title.isNotBlank() }
+                        trimmed.startsWith("{") -> trimmed
+                        else -> return null
                     }
-
-                    val cleanRaw = if (trimmed.startsWith("iptv://")) trimmed.removePrefix("iptv://") else trimmed
-                    if (!cleanRaw.startsWith("flixtended://")) return null
-                    val b64 = cleanRaw.removePrefix("flixtended://")
-                    val jsonStr = String(
-                        Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP),
-                        Charsets.UTF_8
-                    )
                     val obj = JSONObject(jsonStr)
                     val parsedType = when (obj.optString("mediaType", "movie").lowercase()) {
                         "tv", "series", "show" -> "tv"
@@ -485,10 +473,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        if (url.startsWith("iptv://")) {
-            val encodedPayload = url.removePrefix("iptv://")
-            val payload = StreamPayload.decode(encodedPayload) ?: return null
-            return newLiveStreamLoadResponse(payload.title, url, encodedPayload)
+        if (url.contains("flixtended://")) {
+            val payload = StreamPayload.decode(url) ?: return null
+            return newLiveStreamLoadResponse(payload.title, url, payload.encode())
         }
 
         val isTv = url.contains("/tv/")
@@ -621,9 +608,24 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val payload = StreamPayload.decode(data) ?: return false
+        // Always decode flixtended:// payload FIRST (handles Cloudstream's mainUrl prefix)
+        val payload = StreamPayload.decode(data)
+        if (payload == null) {
+            val trimmed = data.trim()
+            if ((trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+                !trimmed.contains("themoviedb.org", ignoreCase = true)
+            ) {
+                return emitLink(
+                    callback = callback,
+                    sourceName = "Live TV",
+                    streamName = "Live TV",
+                    url = trimmed,
+                    isM3u8 = trimmed.contains(".m3u8", ignoreCase = true)
+                )
+            }
+            return false
+        }
 
-        // Live TV channels only run when mediaType == "live"
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -663,21 +665,79 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        // Movies & TV Series: never emit Live TV channels
-        var foundAny = false
-        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveSflixByTitle(payload, subtitleCallback, callback)) foundAny = true
-        if (resolvePrmoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveMxPlayer(payload, callback)) foundAny = true
-        if (payload.mediaType == "movie" && resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveDramacool(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveVixSrc(payload, subtitleCallback, callback)) foundAny = true
-        fetchScraperSubtitles(payload, subtitleCallback)
+        // Movies & TV Series: run all providers in parallel with safe timeouts
+        val foundAny = AtomicBoolean(false)
+        coroutineScope {
+            launch {
+                val ok = withTimeoutOrNull(25_000L) {
+                    resolveScraperApi(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveCastle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveNetMirror(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveMxPlayer(payload, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveDramacool(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveVixSrc(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveRKMoviesByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSflixByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolvePrmoviesByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            if (payload.mediaType == "movie") {
+                launch {
+                    val ok = withTimeoutOrNull(15_000L) {
+                        resolveYouTube(payload, subtitleCallback, callback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+            }
+            launch {
+                withTimeoutOrNull(10_000L) {
+                    fetchScraperSubtitles(payload, subtitleCallback)
+                }
+            }
+        }
 
-        return foundAny
+        return foundAny.get()
     }
 
     private suspend fun emitLink(
@@ -1451,7 +1511,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 directUrl = ch.directUrl,
                 dlhdId = ch.dlhdId
             ).encode()
-            newLiveSearchResponse(ch.name, "iptv://$encoded", TvType.Live) {
+            newLiveSearchResponse(ch.name, encoded, TvType.Live) {
                 posterUrl = ch.poster
             }
         }
@@ -1497,22 +1557,40 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Scraper API + Subtitles (With Series Raw Fallback)
+    // Scraper API + Subtitles (Parallel + Default Priority Order)
     // =================================================================
     private val scraperAliasMap = mapOf(
-        "aethoflix" to "Karamara",
         "movy" to "Zeila",
         "cinejoy" to "Abyssinia",
+        "vidup" to "Gura",
+        "aethoflix" to "Karamara",
         "reelix" to "Entoto",
         "animekai" to "Lalibela",
         "animeyy" to "Magdala",
         "animepahe" to "Maychew",
+        "stellar" to "Debre Tabor",
+        "viv" to "Kaffa",
         "asiaflix" to "Adulis",
         "aether" to "Yeha",
         "kisskh" to "Chelenqo",
         "yoturkish" to "Sebastopol",
         "metemma" to "Metemma"
     )
+
+    private val scraperPriorityOrder = listOf(
+        "movy", "cinejoy", "vidup", "aethoflix", "reelix",
+        "animekai", "animeyy", "animepahe", "stellar", "viv",
+        "asiaflix", "aether", "kisskh", "yoturkish", "metemma"
+    )
+
+    private fun extractScraperLinksArray(body: JSONObject): JSONArray? {
+        return body.optJSONArray("links")
+            ?: body.optJSONArray("streams")
+            ?: body.optJSONArray("sources")
+            ?: body.optJSONObject("data")?.let { d ->
+                d.optJSONArray("links") ?: d.optJSONArray("streams") ?: d.optJSONArray("sources")
+            }
+    }
 
     private suspend fun resolveScraperApi(
         payload: StreamPayload,
@@ -1540,100 +1618,106 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         .ifBlank { id }
                     out.add(id to label)
                 }
-                out
+                out.sortedBy { (id, _) ->
+                    val idx = scraperPriorityOrder.indexOf(id.lowercase())
+                    if (idx >= 0) idx else Int.MAX_VALUE
+                }
             }
         } catch (_: Exception) {
             emptyList()
         }
 
         if (providers.isEmpty()) return false
-        var emittedAny = false
+        val emittedAny = AtomicBoolean(false)
 
-        for ((provId, provLabel) in providers) {
-            val isTvEpisode = payload.mediaType == "tv" && payload.season != null && payload.episode != null
-            val baseParams = if (isTvEpisode) {
-                "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(provId)}"
-            } else {
-                "tmdbId=${payload.tmdbId}&provider=${urlEncode(provId)}"
-            }
-            val path = if (isTvEpisode) "stream-tv" else "stream-movie"
+        coroutineScope {
+            for ((provId, provLabel) in providers) {
+                launch {
+                    withTimeoutOrNull(14_000L) {
+                        val isTvEpisode = payload.mediaType == "tv" && payload.season != null && payload.episode != null
+                        val baseParams = if (isTvEpisode) {
+                            "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(provId)}"
+                        } else {
+                            "tmdbId=${payload.tmdbId}&provider=${urlEncode(provId)}"
+                        }
+                        val path = if (isTvEpisode) "stream-tv" else "stream-movie"
 
-            var body = try {
-                JSONObject(app.get("$root/$path?$baseParams").text)
-            } catch (_: Exception) {
-                continue
-            }
-            var linksArr = body.optJSONArray("links")
-            if (!body.optBoolean("success", false) || linksArr == null || linksArr.length() == 0) {
-                body = try {
-                    JSONObject(app.get("$root/$path?$baseParams&proxy=false&noProxy=true").text)
-                } catch (_: Exception) {
-                    continue
-                }
-                linksArr = body.optJSONArray("links")
-            }
-            if (!body.optBoolean("success", false) || linksArr == null) continue
+                        var body = runCatching {
+                            JSONObject(app.get("$root/$path?$baseParams").text)
+                        }.getOrNull() ?: return@withTimeoutOrNull
 
-            for (i in 0 until linksArr.length()) {
-                val item = linksArr.optJSONObject(i) ?: continue
-                val streamUrl = item.optString("url", "")
-                if (streamUrl.isBlank()) continue
-                val qualityStr = item.optString("quality", "Auto")
-                val subServer = item.optString("server", "").trim()
-                val audioLang = item.optString("hlsAudioLanguage", "").ifBlank {
-                    item.optString("language", "").ifBlank {
-                        item.optString("lang", "").ifBlank { item.optString("audio", "") }
-                    }
-                }.trim()
-                val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
-                val isDash = item.optBoolean("isDASH", false) || streamUrl.contains(".mpd", ignoreCase = true)
+                        var linksArr = extractScraperLinksArray(body)
+                        if (!body.optBoolean("success", false) || linksArr == null || linksArr.length() == 0) {
+                            body = runCatching {
+                                JSONObject(app.get("$root/$path?$baseParams&proxy=false&noProxy=true").text)
+                            }.getOrNull() ?: return@withTimeoutOrNull
+                            linksArr = extractScraperLinksArray(body)
+                        }
+                        if (!body.optBoolean("success", false) || linksArr == null) return@withTimeoutOrNull
 
-                val headersMap = mutableMapOf<String, String>()
-                item.optJSONObject("headers")?.let { hObj ->
-                    val keys = hObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val v = hObj.optString(k, "")
-                        if (v.isNotBlank()) headersMap[k] = v
-                    }
-                }
+                        for (i in 0 until linksArr.length()) {
+                            val item = linksArr.optJSONObject(i) ?: continue
+                            val streamUrl = item.optString("url", "")
+                            if (streamUrl.isBlank()) continue
+                            val qualityStr = item.optString("quality", "Auto")
+                            val subServer = item.optString("server", "").trim()
+                            val audioLang = item.optString("hlsAudioLanguage", "").ifBlank {
+                                item.optString("language", "").ifBlank {
+                                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
+                                }
+                            }.trim()
+                            val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
+                            val isDash = item.optBoolean("isDASH", false) || streamUrl.contains(".mpd", ignoreCase = true)
 
-                val streamTitle = buildString {
-                    append(provLabel)
-                    if (subServer.isNotBlank() && !subServer.equals(provLabel, ignoreCase = true)) {
-                        append(" ($subServer)")
-                    }
-                    append(" · ")
-                    append(qualityStr)
-                    if (audioLang.isNotBlank()) append(" [$audioLang]")
-                }
+                            val headersMap = mutableMapOf<String, String>()
+                            item.optJSONObject("headers")?.let { hObj ->
+                                val keys = hObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = hObj.optString(k, "")
+                                    if (v.isNotBlank()) headersMap[k] = v
+                                }
+                            }
 
-                if (emitLink(
-                        callback = callback,
-                        sourceName = provLabel,
-                        streamName = streamTitle,
-                        url = streamUrl,
-                        isM3u8 = isM3u8,
-                        isDash = isDash,
-                        headers = headersMap,
-                        quality = parseQuality(qualityStr)
-                    )
-                ) {
-                    emittedAny = true
-                }
+                            val streamTitle = buildString {
+                                append(provLabel)
+                                if (subServer.isNotBlank() && !subServer.equals(provLabel, ignoreCase = true)) {
+                                    append(" ($subServer)")
+                                }
+                                append(" · ")
+                                append(qualityStr)
+                                if (audioLang.isNotBlank()) append(" [$audioLang]")
+                            }
 
-                item.optJSONArray("subtitles")?.let { subsArr ->
-                    for (j in 0 until subsArr.length()) {
-                        val sub = subsArr.optJSONObject(j) ?: continue
-                        val subFile = sub.optString("file", "").ifBlank { sub.optString("url", "") }
-                        if (subFile.isBlank()) continue
-                        val lang = sub.optString("label", "").ifBlank { sub.optString("lang", "Unknown") }
-                        subtitleCallback.invoke(newSubtitleFile(lang, subFile))
+                            if (emitLink(
+                                    callback = callback,
+                                    sourceName = provLabel,
+                                    streamName = streamTitle,
+                                    url = streamUrl,
+                                    isM3u8 = isM3u8,
+                                    isDash = isDash,
+                                    headers = headersMap,
+                                    quality = parseQuality(qualityStr)
+                                )
+                            ) {
+                                emittedAny.set(true)
+                            }
+
+                            item.optJSONArray("subtitles")?.let { subsArr ->
+                                for (j in 0 until subsArr.length()) {
+                                    val sub = subsArr.optJSONObject(j) ?: continue
+                                    val subFile = sub.optString("file", "").ifBlank { sub.optString("url", "") }
+                                    if (subFile.isBlank()) continue
+                                    val lang = sub.optString("label", "").ifBlank { sub.optString("lang", "Unknown") }
+                                    subtitleCallback.invoke(newSubtitleFile(lang, subFile))
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        return emittedAny
+        return emittedAny.get()
     }
 
     private suspend fun fetchScraperSubtitles(
@@ -2767,4 +2851,3 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
-
