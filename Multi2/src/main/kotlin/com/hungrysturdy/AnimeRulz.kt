@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
@@ -17,6 +18,15 @@ class AnimeRulz : MainAPI() {
         TvType.AnimeMovie,
         TvType.OVA
     )
+
+    companion object {
+        // index-YTDJlLzG.js ya Reqable se exact API paths milne par sirf in 5 paths ko update karein
+        private const val API_HOME = "/api/home"
+        private const val API_LANGUAGE = "/api/anime/language"
+        private const val API_SEARCH = "/api/search"
+        private const val API_DETAIL = "/api/anime"
+        private const val API_WATCH = "/api/watch"
+    }
 
     private val headers = mapOf(
         "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
@@ -37,18 +47,18 @@ class AnimeRulz : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/api/home/fresh-drops" to "Fresh Hi / Ta / Te Drops",
-        "$mainUrl/api/home/latest-episodes" to "Latest Episodes",
-        "$mainUrl/api/home/new-on-site" to "New on Site",
-        "$mainUrl/api/anime/language/hindi" to "Anime in Hindi",
-        "$mainUrl/api/anime/language/tamil" to "Anime in Tamil",
-        "$mainUrl/api/anime/language/telugu" to "Anime in Telugu",
-        "$mainUrl/api/anime/language/malayalam" to "Anime in Malayalam",
-        "$mainUrl/api/anime/language/kannada" to "Anime in Kannada",
-        "$mainUrl/api/anime/language/bengali" to "Anime in Bengali",
-        "$mainUrl/api/anime/language/english" to "Anime in English (Dub)",
-        "$mainUrl/api/anime/language/japanese" to "Anime in Japanese (Sub)",
-        "$mainUrl/api/home/trending" to "Top 10 Trending"
+        "$mainUrl$API_HOME/fresh-drops" to "Fresh Hi / Ta / Te Drops",
+        "$mainUrl$API_HOME/latest-episodes" to "Latest Episodes",
+        "$mainUrl$API_HOME/new-on-site" to "New on Site",
+        "$mainUrl$API_LANGUAGE/hindi" to "Anime in Hindi",
+        "$mainUrl$API_LANGUAGE/tamil" to "Anime in Tamil",
+        "$mainUrl$API_LANGUAGE/telugu" to "Anime in Telugu",
+        "$mainUrl$API_LANGUAGE/malayalam" to "Anime in Malayalam",
+        "$mainUrl$API_LANGUAGE/kannada" to "Anime in Kannada",
+        "$mainUrl$API_LANGUAGE/bengali" to "Anime in Bengali",
+        "$mainUrl$API_LANGUAGE/english" to "Anime in English (Dub)",
+        "$mainUrl$API_LANGUAGE/japanese" to "Anime in Japanese (Sub)",
+        "$mainUrl$API_HOME/trending" to "Top 10 Trending"
     )
 
     override suspend fun getMainPage(
@@ -56,8 +66,16 @@ class AnimeRulz : MainAPI() {
         request: MainPageRequest
     ): HomePageResponse {
         val url = "${request.data}?page=$page"
-        val res = app.get(url, headers = headers).parsedSafe<AnimeListResponse>()
-        val items = res?.data?.mapNotNull { it.toSearchResponse() } ?: emptyList()
+        val responseText = app.get(url, headers = headers).text
+
+        // Agar API direct JSON array [...] bheje ya object { "data": [...] } bheje, dono handle honge
+        val rawItems = if (responseText.trimStart().startsWith("[")) {
+            parseJson<List<AnimeCardItem>>(responseText)
+        } else {
+            parseJson<AnimeListResponse>(responseText).data ?: emptyList()
+        }
+
+        val items = rawItems.mapNotNull { it.toSearchResponse() }
 
         return newHomePageResponse(
             list = HomePageList(
@@ -71,9 +89,16 @@ class AnimeRulz : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val url = "$mainUrl/api/search?q=$encoded"
-        val res = app.get(url, headers = headers).parsedSafe<AnimeListResponse>()
-        return res?.data?.mapNotNull { it.toSearchResponse() } ?: emptyList()
+        val url = "$mainUrl$API_SEARCH?q=$encoded"
+        val responseText = app.get(url, headers = headers).text
+
+        val rawItems = if (responseText.trimStart().startsWith("[")) {
+            parseJson<List<AnimeCardItem>>(responseText)
+        } else {
+            parseJson<AnimeListResponse>(responseText).data ?: emptyList()
+        }
+
+        return rawItems.mapNotNull { it.toSearchResponse() }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -84,7 +109,7 @@ class AnimeRulz : MainAPI() {
 
         val anilistId = Regex("""anilist_id=(\d+)""").find(url)?.groupValues?.getOrNull(1)
         val detailUrl = buildString {
-            append("$mainUrl/api/anime/$slug")
+            append("$mainUrl$API_DETAIL/$slug")
             if (!anilistId.isNullOrBlank()) append("?anilist_id=$anilistId")
         }
 
@@ -180,11 +205,10 @@ class AnimeRulz : MainAPI() {
 
         for (server in servers) {
             val streamApiUrl = buildString {
-                append("$mainUrl/api/watch/${req.slug}?ep=${req.ep}&lang=${req.lang}&server=$server")
+                append("$mainUrl$API_WATCH/${req.slug}?ep=${req.ep}&lang=${req.lang}&server=$server")
                 if (!req.anilistId.isNullOrBlank()) append("&anilist_id=${req.anilistId}")
             }
 
-            // Null check yahin karne se streamRes non-null smart-cast ho jata hai
             val streamRes = app.get(streamApiUrl, headers = headers)
                 .parsedSafe<WatchServerResponse>() ?: continue
 
@@ -278,55 +302,111 @@ class AnimeRulz : MainAPI() {
     )
 
     data class AnimeListResponse(
-        @JsonProperty("data") val data: List<AnimeCardItem>? = null
+        @JsonProperty("data")
+        @JsonAlias("results", "items", "animes", "list")
+        val data: List<AnimeCardItem>? = null
     )
 
     data class AnimeCardItem(
-        @JsonProperty("slug") val slug: String? = null,
-        @JsonProperty("anilist_id") val anilistId: String? = null,
-        @JsonProperty("title") val title: String? = null,
-        @JsonProperty("coverImage") val coverImage: String? = null,
+        @JsonProperty("slug")
+        @JsonAlias("id", "animeSlug")
+        val slug: String? = null,
+        @JsonProperty("anilist_id")
+        @JsonAlias("anilistId")
+        val anilistId: String? = null,
+        @JsonProperty("title")
+        @JsonAlias("name", "englishTitle", "romajiTitle")
+        val title: String? = null,
+        @JsonProperty("coverImage")
+        @JsonAlias("cover", "image", "thumbnail")
+        val coverImage: String? = null,
         @JsonProperty("poster") val poster: String? = null,
-        @JsonProperty("format") val format: String? = null,
-        @JsonProperty("subCount") val subEpisodes: Int? = null,
-        @JsonProperty("dubCount") val dubEpisodes: Int? = null
+        @JsonProperty("format")
+        @JsonAlias("type")
+        val format: String? = null,
+        @JsonProperty("subCount")
+        @JsonAlias("sub", "subEpisodes")
+        val subEpisodes: Int? = null,
+        @JsonProperty("dubCount")
+        @JsonAlias("dub", "dubEpisodes")
+        val dubEpisodes: Int? = null
     )
 
     data class AnimeDetailResponse(
-        @JsonProperty("title") val title: String? = null,
-        @JsonProperty("anilist_id") val anilistId: String? = null,
-        @JsonProperty("description") val description: String? = null,
-        @JsonProperty("coverImage") val coverImage: String? = null,
-        @JsonProperty("bannerImage") val bannerImage: String? = null,
+        @JsonProperty("title")
+        @JsonAlias("name")
+        val title: String? = null,
+        @JsonProperty("anilist_id")
+        @JsonAlias("anilistId")
+        val anilistId: String? = null,
+        @JsonProperty("description")
+        @JsonAlias("synopsis", "overview")
+        val description: String? = null,
+        @JsonProperty("coverImage")
+        @JsonAlias("cover", "poster", "image")
+        val coverImage: String? = null,
+        @JsonProperty("bannerImage")
+        @JsonAlias("banner")
+        val bannerImage: String? = null,
         @JsonProperty("genres") val genres: List<String>? = null,
-        @JsonProperty("format") val format: String? = null,
+        @JsonProperty("format")
+        @JsonAlias("type")
+        val format: String? = null,
         @JsonProperty("status") val status: String? = null,
-        @JsonProperty("year") val year: Int? = null,
-        @JsonProperty("subCount") val subCount: Int? = null,
-        @JsonProperty("dubCount") val dubCount: Int? = null,
-        @JsonProperty("languages") val availableLanguages: List<String>? = null,
+        @JsonProperty("year")
+        @JsonAlias("releaseYear", "seasonYear")
+        val year: Int? = null,
+        @JsonProperty("subCount")
+        @JsonAlias("sub")
+        val subCount: Int? = null,
+        @JsonProperty("dubCount")
+        @JsonAlias("dub")
+        val dubCount: Int? = null,
+        @JsonProperty("languages")
+        @JsonAlias("availableLanguages", "audioLanguages")
+        val availableLanguages: List<String>? = null,
         @JsonProperty("episodes") val episodes: List<EpisodeItem>? = null
     )
 
     data class EpisodeItem(
-        @JsonProperty("number") val number: Int? = null,
-        @JsonProperty("title") val title: String? = null,
-        @JsonProperty("thumbnail") val thumbnail: String? = null,
+        @JsonProperty("number")
+        @JsonAlias("ep", "episode", "episodeNumber")
+        val number: Int? = null,
+        @JsonProperty("title")
+        @JsonAlias("name")
+        val title: String? = null,
+        @JsonProperty("thumbnail")
+        @JsonAlias("image", "poster")
+        val thumbnail: String? = null,
         @JsonProperty("hasSub") val hasSub: Boolean? = null,
         @JsonProperty("hasDub") val hasDub: Boolean? = null,
-        @JsonProperty("languages") val languages: List<String>? = null
+        @JsonProperty("languages")
+        @JsonAlias("audios", "langs")
+        val languages: List<String>? = null
     )
 
     data class WatchServerResponse(
-        @JsonProperty("embedUrl") val embedUrl: String? = null,
-        @JsonProperty("iframeUrl") val iframeUrl: String? = null,
-        @JsonProperty("streamUrl") val streamUrl: String? = null,
-        @JsonProperty("subtitles") val subtitles: List<SubtitleItem>? = null
+        @JsonProperty("embedUrl")
+        @JsonAlias("embed", "url", "link")
+        val embedUrl: String? = null,
+        @JsonProperty("iframeUrl")
+        @JsonAlias("iframe")
+        val iframeUrl: String? = null,
+        @JsonProperty("streamUrl")
+        @JsonAlias("stream", "file", "m3u8")
+        val streamUrl: String? = null,
+        @JsonProperty("subtitles")
+        @JsonAlias("tracks")
+        val subtitles: List<SubtitleItem>? = null
     )
 
     data class SubtitleItem(
-        @JsonProperty("lang") val lang: String? = null,
-        @JsonProperty("url") val url: String? = null
+        @JsonProperty("lang")
+        @JsonAlias("label", "language")
+        val lang: String? = null,
+        @JsonProperty("url")
+        @JsonAlias("file", "src")
+        val url: String? = null
     )
 }
 
