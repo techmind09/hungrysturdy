@@ -63,3 +63,4 @@ class Plugin : Plugin() {
         registerExtractorAPI(StapeFunExtractor())
     }
 }
+
