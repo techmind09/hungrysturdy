@@ -586,8 +586,8 @@ class FlixtendedProvider : MainAPI() {
         var workingBase: String? = null
         for (b in bases) {
             try {
-                val test = app.get("$b/api/embed-tmdb/857598", headers = headers).parsedSafe>()
-                if (test?.get("ok") == true) {
+                val test = JSONObject(app.get("$b/api/embed-tmdb/857598", headers = headers).text)
+                if (test.optBoolean("ok", false)) {
                     workingBase = b
                     break
                 }
