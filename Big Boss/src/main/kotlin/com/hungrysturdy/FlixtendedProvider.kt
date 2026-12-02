@@ -278,7 +278,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     )
 
     private data class StreamPayload(
-        val mediaType: String, // strictly "movie", "tv", or "live"
+        val mediaType: String,
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -315,7 +315,31 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         companion object {
             fun decode(raw: String): StreamPayload? {
                 return try {
-                    val cleanRaw = if (raw.startsWith("iptv://")) raw.removePrefix("iptv://") else raw
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith("{")) {
+                        val obj = JSONObject(trimmed)
+                        val t = when (obj.optString("mediaType", "movie").lowercase()) {
+                            "tv", "series", "show" -> "tv"
+                            "live", "iptv" -> "live"
+                            else -> "movie"
+                        }
+                        return StreamPayload(
+                            mediaType = t,
+                            tmdbId = obj.optInt("tmdbId", 0),
+                            title = obj.optString("title", ""),
+                            season = obj.optInt("season", -1).takeIf { it > 0 },
+                            episode = obj.optInt("episode", -1).takeIf { it > 0 },
+                            releaseYear = obj.optInt("releaseYear", -1).takeIf { it > 0 },
+                            runtimeMinutes = obj.optInt("runtimeMinutes", -1).takeIf { it > 0 },
+                            countries = obj.optString("countries", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                            genres = obj.optString("genres", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                            languages = obj.optString("languages", "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                            directUrl = obj.optString("directUrl", "").takeIf { it.isNotBlank() },
+                            dlhdId = obj.optString("dlhdId", "").takeIf { it.isNotBlank() }
+                        ).takeIf { it.title.isNotBlank() }
+                    }
+
+                    val cleanRaw = if (trimmed.startsWith("iptv://")) trimmed.removePrefix("iptv://") else trimmed
                     if (!cleanRaw.startsWith("flixtended://")) return null
                     val b64 = cleanRaw.removePrefix("flixtended://")
                     val jsonStr = String(
@@ -599,7 +623,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     ): Boolean {
         val payload = StreamPayload.decode(data) ?: return false
 
-        // Strictly handle Live TV only for mediaType == "live"
+        // Live TV channels only run when mediaType == "live"
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -639,13 +663,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        // For Movies & TV Series ("movie" or "tv"): never emit Live TV channels
+        // Movies & TV Series: never emit Live TV channels
         var foundAny = false
         if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
+        if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveSflixByTitle(payload, subtitleCallback, callback)) foundAny = true
         if (resolvePrmoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
-        if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
         if (resolveMxPlayer(payload, callback)) foundAny = true
         if (payload.mediaType == "movie" && resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
@@ -1473,7 +1497,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Scraper API + Subtitles
+    // Scraper API + Subtitles (With Series Raw Fallback)
     // =================================================================
     private val scraperAliasMap = mapOf(
         "aethoflix" to "Karamara",
@@ -1534,13 +1558,21 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
             val path = if (isTvEpisode) "stream-tv" else "stream-movie"
 
-            val body = try {
+            var body = try {
                 JSONObject(app.get("$root/$path?$baseParams").text)
             } catch (_: Exception) {
                 continue
             }
-            if (!body.optBoolean("success", false)) continue
-            val linksArr = body.optJSONArray("links") ?: continue
+            var linksArr = body.optJSONArray("links")
+            if (!body.optBoolean("success", false) || linksArr == null || linksArr.length() == 0) {
+                body = try {
+                    JSONObject(app.get("$root/$path?$baseParams&proxy=false&noProxy=true").text)
+                } catch (_: Exception) {
+                    continue
+                }
+                linksArr = body.optJSONArray("links")
+            }
+            if (!body.optBoolean("success", false) || linksArr == null) continue
 
             for (i in 0 until linksArr.length()) {
                 val item = linksArr.optJSONObject(i) ?: continue
@@ -2209,7 +2241,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 cipher.init(
                     Cipher.DECRYPT_MODE,
                     SecretKeySpec(vidBasicKey.toByteArray(Charsets.UTF_8), "AES"),
-                    IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF_8))
+                    IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF__8))
                 )
                 String(cipher.doFinal(Base64.decode(cipherB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
             } catch (_: Exception) {
