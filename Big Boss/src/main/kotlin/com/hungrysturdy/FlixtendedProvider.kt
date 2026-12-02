@@ -1,16 +1,34 @@
 package com.hungrysturdy
 
+import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.lagradost.cloudstream3.utils.AppUtils.toJson
+import com.lagradost.nicehttp.NiceResponse
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -19,11 +37,13 @@ class FlixtendedProvider : MainAPI() {
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
     private val imgBase = "https://image.tmdb.org/t/p/w500"
 
-    // Apne repo ke lib/constants/api_constants.dart se Scraper API URL yahan dalein
-    // Jab ye URL set hoga to Karamara, Zeila, Abyssinia, Entoto, Gumma, Beta Samati,
-    // Lalibela, Magdala, Maychew, Gondar, Adulis, Yeha, Axum, Melazo, Zalambessa,
-    // Chelenqo, Sebastopol, aur Metemma bhi show honge.
+    // Optional Scraper/IPTV backend base URL
     private val scraperBaseUrl = ""
+
+    // Optional Direct Live TV M3U8 Channels (Name to Stream URL)
+    private val staticLiveChannels = listOf(
+        // "Sony Ten 1 HD" to "https://example.com/live.m3u8"
+    )
 
     override var mainUrl = "https://www.themoviedb.org"
     override var name = "Flixtended"
@@ -37,70 +57,43 @@ class FlixtendedProvider : MainAPI() {
         TvType.Live
     )
 
+    private val mapper = jacksonObjectMapper()
+    private val random = SecureRandom()
+    private val deviceId: String = ByteArray(16).apply { random.nextBytes(this) }
+        .joinToString("") { String.format("%02x", it) }
+
     override val mainPage = mainPageOf(
+        "iptv://channels" to "Live TV",
         "$tmdbBase/trending/tv/day?api_key=$tmdbApiKey&language=en-US" to "Top 10 series today",
         "$tmdbBase/trending/tv/week?api_key=$tmdbApiKey&language=en-US" to "Trending series",
         "$tmdbBase/trending/movie/week?api_key=$tmdbApiKey&language=en-US" to "Trending movies",
         "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
         "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
         "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam movies",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi movies",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam movies",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil series",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=te" to "Top 10 Telugu series",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
         "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
         "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
         "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=18" to "Drama",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=14" to "Fantasy",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=18" to "Drama",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
 
-    private val scraperAliasMap = mapOf(
-        "aethoflix" to "Karamara",
-        "movy" to "Zeila",
-        "cinejoy" to "Abyssinia",
-        "reelix" to "Entoto",
-        "animekai" to "Lalibela",
-        "animeyy" to "Magdala",
-        "animepahe" to "Maychew",
-        "asiaflix" to "Adulis",
-        "aether" to "Yeha",
-        "kisskh" to "Chelenqo",
-        "yoturkish" to "Sebastopol",
-        "metemma" to "Metemma"
-    )
-
-    private val scraperPreferredOrder = listOf(
-        "aethoflix", // Karamara
-        "movy",      // Zeila
-        "cinejoy",   // Abyssinia
-        "reelix",    // Entoto
-        "gumma",     // Gumma
-        "betasamati",// Beta Samati
-        "animekai",  // Lalibela
-        "animeyy",   // Magdala
-        "animepahe", // Maychew
-        "gondar",    // Gondar
-        "asiaflix",  // Adulis
-        "aether",    // Yeha
-        "axum",      // Axum
-        "melazo",    // Melazo
-        "zalambessa",// Zalambessa
-        "kisskh",    // Chelenqo
-        "yoturkish", // Sebastopol
-        "metemma"    // Metemma
-    )
-
+    // -----------------------------------------------------------------
+    // Payload Encoding / Decoding
+    // -----------------------------------------------------------------
     private data class StreamPayload(
-        val mediaType: String,
+        val mediaType: String, // "movie", "tv", or "live"
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -165,6 +158,9 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
+    // -----------------------------------------------------------------
+    // TMDB Data Models
+    // -----------------------------------------------------------------
     data class TmdbNamedItem(
         @JsonProperty("name") val name: String? = null,
         @JsonProperty("iso_3166_1") val isoCountry: String? = null,
@@ -227,10 +223,25 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
+    // -----------------------------------------------------------------
+    // Main Page, Search, and Detail Load
+    // -----------------------------------------------------------------
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        if (request.data == "iptv://channels") {
+            val channels = fetchIptvChannels()
+            return newHomePageResponse(
+                list = HomePageList(
+                    name = request.name,
+                    list = channels,
+                    isHorizontalImages = true
+                ),
+                hasNext = false
+            )
+        }
+
         val sep = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${sep}page=$page"
         val res = app.get(url).parsedSafe<TmdbSearchResponse>()
@@ -247,6 +258,10 @@ class FlixtendedProvider : MainAPI() {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
 
+        val liveMatches = fetchIptvChannels().filter {
+            it.name.contains(q, ignoreCase = true)
+        }
+
         val encoded = urlEncode(q)
         val movieUrl = "$tmdbBase/search/movie?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
         val tvUrl = "$tmdbBase/search/tv?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
@@ -256,10 +271,16 @@ class FlixtendedProvider : MainAPI() {
         val tvShows = app.get(tvUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
             .mapNotNull { it.toSearchResponse(TvType.TvSeries) }
 
-        return movies + tvShows
+        return liveMatches + movies + tvShows
     }
 
     override suspend fun load(url: String): LoadResponse? {
+        if (url.startsWith("iptv://")) {
+            val payload = StreamPayload.decode(url.removePrefix("iptv://")) ?: return null
+            val streamUrl = payload.directUrl ?: return null
+            return newLiveStreamLoadResponse(payload.title, url, streamUrl)
+        }
+
         val isTv = url.contains("/tv/")
         val detailsUrl = "$url?api_key=$tmdbApiKey&language=en-US"
         val details = app.get(detailsUrl).parsedSafe<TmdbItem>() ?: return null
@@ -337,21 +358,75 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
+    // -----------------------------------------------------------------
+    // Load Links — Matches Title across RKMovies, Sflix, Prmovies + Flixtended Servers
+    // -----------------------------------------------------------------
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        if (data.startsWith("http://") || data.startsWith("https://")) {
+            return emitLink(
+                callback = callback,
+                sourceName = "Live TV",
+                streamName = "Live TV",
+                url = data,
+                isM3u8 = data.contains(".m3u8", ignoreCase = true)
+            )
+        }
+
         val payload = StreamPayload.decode(data) ?: return false
+
+        // Live TV Stream Handling
+        if (payload.mediaType == "live") {
+            var liveFound = false
+            if (!payload.directUrl.isNullOrBlank()) {
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Live TV",
+                        streamName = "Live TV · ${payload.title}",
+                        url = payload.directUrl,
+                        isM3u8 = payload.directUrl.contains(".m3u8", ignoreCase = true)
+                    )
+                ) {
+                    liveFound = true
+                }
+            }
+            // Also match title against available IPTV channels
+            val matchedChannels = fetchIptvRawChannels().filter {
+                matchTitleScore(payload.title, it.first) >= 40.0
+            }
+            for ((chName, chUrl, _) in matchedChannels) {
+                if (chUrl == payload.directUrl) continue
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Live TV",
+                        streamName = "Live TV · $chName",
+                        url = chUrl,
+                        isM3u8 = chUrl.contains(".m3u8", ignoreCase = true)
+                    )
+                ) {
+                    liveFound = true
+                }
+            }
+            return liveFound
+        }
+
         var foundAny = false
 
-        // 1. All 18 Scraper API Servers (Karamara, Zeila, Abyssinia, Entoto, Gumma, Beta Samati,
-        //    Lalibela, Magdala, Maychew, Gondar, Adulis, Yeha, Axum, Melazo, Zalambessa,
-        //    Chelenqo, Sebastopol, Metemma)
-        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
+        // 1. RKMovies Servers (Title + Dub Languages Match)
+        if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
 
-        // 2. All 6 Direct Servers (Hampi, Nalanda, Dholavira, Travancore, Madurai, VixSrc Direct)
+        // 2. Sflix Servers (Title + Dubs + DASH/HLS/MP4 Match)
+        if (resolveSflixByTitle(payload, subtitleCallback, callback)) foundAny = true
+
+        // 3. Prmovies Servers (Title + Speedostream/Vidsrc Match)
+        if (resolvePrmoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
+
+        // 4. Flixtended Direct & Scraper Servers
+        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
         if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
         if (resolveMxPlayer(payload, callback)) foundAny = true
@@ -368,14 +443,15 @@ class FlixtendedProvider : MainAPI() {
         streamName: String,
         url: String,
         isM3u8: Boolean,
+        isDash: Boolean = false,
         headers: Map<String, String> = emptyMap(),
         quality: Int = Qualities.Unknown.value
     ): Boolean {
         if (url.isBlank()) return false
-        val linkType = if (isM3u8 || url.contains(".m3u8", ignoreCase = true)) {
-            ExtractorLinkType.M3U8
-        } else {
-            ExtractorLinkType.VIDEO
+        val linkType = when {
+            isDash || url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+            isM3u8 || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+            else -> ExtractorLinkType.VIDEO
         }
         callback.invoke(
             newExtractorLink(
@@ -392,41 +468,757 @@ class FlixtendedProvider : MainAPI() {
         return true
     }
 
-    // -----------------------------------------------------------------
-    // Scraper API (18 Servers: Karamara, Zeila, Abyssinia, Entoto, etc.)
-    // -----------------------------------------------------------------
-    private data class EnabledScraperProvider(
-        val id: String,
-        val displayName: String
+    // =================================================================
+    // SERVER GROUP A: RKMovies (Title Match -> All Dubs & Streams)
+    // =================================================================
+    private data class RKListResponse(@JsonProperty("data") val data: RKListData? = null)
+    private data class RKListData(
+        @JsonProperty("subjectList") val subjectList: List<RKSubject>? = null,
+        @JsonProperty("items") val items: List<RKSubject>? = null
+    )
+    private data class RKDetailResponse(@JsonProperty("data") val data: RKDetailData? = null)
+    private data class RKDetailData(
+        @JsonProperty("subject") val subject: RKSubject? = null
+    )
+    private data class RKSubject(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("releaseDate") val releaseDate: String? = null,
+        @JsonProperty("subjectType") val subjectType: Int? = null,
+        @JsonProperty("dubs") val dubs: List<RKDubItem>? = null
+    )
+    private data class RKDubItem(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null
+    )
+    private data class RKPlayResponse(@JsonProperty("data") val data: RKPlayData? = null)
+    private data class RKPlayData(
+        @JsonProperty("streams") val streams: List<RKStreamItem>? = null,
+        @JsonProperty("hls") val hls: List<RKStreamItem>? = null
+    )
+    private data class RKStreamItem(
+        @JsonProperty("id") val id: String? = null,
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("resolutions") val resolutions: String? = null,
+        @JsonProperty("format") val format: String? = null,
+        @JsonProperty("vipLocked") val vipLocked: Boolean? = null
+    )
+    private data class RKCaptionResponse(@JsonProperty("data") val data: RKCaptionData? = null)
+    private data class RKCaptionData(@JsonProperty("captions") val captions: List<RKCaptionItem>? = null)
+    private data class RKCaptionItem(
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("lan") val lan: String? = null
     )
 
-    private suspend fun fetchEnabledScraperProviders(root: String): List<EnabledScraperProvider> {
-        return try {
-            val body = JSONObject(app.get("$root/providers").text)
-            if (!body.optBoolean("success", false)) return emptyList()
-            val arr = body.optJSONArray("providers") ?: return emptyList()
-            val list = mutableListOf<EnabledScraperProvider>()
-            for (i in 0 until arr.length()) {
-                val p = arr.optJSONObject(i) ?: continue
-                if (!p.optBoolean("enabled", false)) continue
-                val id = p.optString("id", "").trim()
-                if (id.isEmpty()) continue
-                val rawAlias = p.optString("alias", "").trim()
-                val rawName = p.optString("name", "").trim()
-                val label = rawAlias
-                    .ifBlank { scraperAliasMap[id.lowercase()] ?: "" }
-                    .ifBlank { rawName }
-                    .ifBlank { id }
-                list.add(EnabledScraperProvider(id = id, displayName = label))
+    private suspend fun resolveRKMoviesByTitle(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val rkBase = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
+        val rkHeaders = mapOf(
+            "Accept" to "application/json",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "https://movie-box.co/",
+            "Origin" to "https://movie-box.co",
+            "X-Client-Info" to """{"timezone":"Asia/Kolkata"}""",
+            "X-Request-Lang" to "en",
+            "X-Forwarded-For" to "34.80.0.1",
+            "X-Real-IP" to "34.80.0.1",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+
+        val wantType = if (payload.mediaType == "tv") 2 else 1
+        val searchRes = runCatching {
+            app.post(
+                "$rkBase/subject/search",
+                headers = rkHeaders,
+                json = mapOf(
+                    "keyword" to payload.title,
+                    "page" to 1,
+                    "perPage" to 24,
+                    "subjectType" to wantType
+                )
+            ).parsedSafe<RKListResponse>()
+        }.getOrNull() ?: runCatching {
+            app.post(
+                "$rkBase/subject/search",
+                headers = rkHeaders,
+                json = mapOf("keyword" to payload.title, "page" to 1, "perPage" to 24)
+            ).parsedSafe<RKListResponse>()
+        }.getOrNull()
+
+        val candidates = (searchRes?.data?.items ?: searchRes?.data?.subjectList).orEmpty()
+        if (candidates.isEmpty()) return false
+
+        var bestSubject: RKSubject? = null
+        var bestScore = 0.0
+        for (item in candidates) {
+            val candTitle = item.title?.trim().orEmpty()
+            if (candTitle.isBlank()) continue
+            var score = matchTitleScore(payload.title, candTitle)
+            if (score <= 0.0) continue
+            val candYear = item.releaseDate?.take(4)?.toIntOrNull()
+            if (payload.releaseYear != null && candYear != null && payload.releaseYear == candYear) {
+                score += 15.0
             }
-            list.sortedBy { prov ->
-                val idx = scraperPreferredOrder.indexOf(prov.id.lowercase())
-                if (idx >= 0) idx else 999
+            if ((item.subjectType ?: 1) == wantType) {
+                score += 10.0
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestSubject = item
+            }
+        }
+
+        val matched = bestSubject ?: return false
+        if (bestScore < 35.0) return false
+        val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
+
+        val detailRes = runCatching {
+            app.get(
+                "$rkBase/detail?detailPath=${urlEncode(detailPath)}",
+                headers = rkHeaders
+            ).parsedSafe<RKDetailResponse>()
+        }.getOrNull()
+
+        val subject = detailRes?.data?.subject ?: matched
+        val primarySid = subject.subjectId?.takeIf { it.isNotBlank() } ?: return false
+        val finalDp = subject.detailPath?.takeIf { it.isNotBlank() } ?: detailPath
+
+        data class DubTarget(val subjectId: String?, val detailPath: String, val lanName: String)
+
+        val targets = mutableListOf<DubTarget>()
+        val primaryDub = subject.dubs?.find { it.detailPath == finalDp }
+        targets.add(DubTarget(primarySid, finalDp, primaryDub?.lanName?.takeIf { it.isNotBlank() } ?: "Original"))
+        subject.dubs.orEmpty().forEach { d ->
+            val dp = d.detailPath?.trim().orEmpty()
+            if (dp.isNotBlank() && dp != finalDp) {
+                targets.add(DubTarget(d.subjectId, dp, d.lanName?.takeIf { it.isNotBlank() } ?: "Audio"))
+            }
+        }
+
+        val sortedTargets = targets.sortedByDescending { it.lanName.contains("hindi", ignoreCase = true) }
+        val se = if (payload.mediaType == "tv") (payload.season ?: 1) else 0
+        val ep = if (payload.mediaType == "tv") (payload.episode ?: 1) else 0
+
+        val usedSubs = mutableSetOf<String>()
+        val usedUrls = mutableSetOf<String>()
+        var emitted = false
+
+        for (target in sortedTargets) {
+            val sid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
+                app.get("$rkBase/detail?detailPath=${urlEncode(target.detailPath)}", headers = rkHeaders)
+                    .parsedSafe<RKDetailResponse>()?.data?.subject?.subjectId
+            }.getOrNull() ?: continue
+
+            val playHeaders = rkHeaders + mapOf("Referer" to "https://movie-box.co/movies/${target.detailPath}")
+            val playUrl = "$rkBase/subject/play?subjectId=${urlEncode(sid)}&se=$se&ep=$ep&detailPath=${urlEncode(target.detailPath)}"
+            val playRes = runCatching {
+                app.get(playUrl, headers = playHeaders).parsedSafe<RKPlayResponse>()
+            }.getOrNull() ?: continue
+
+            val playData = playRes.data ?: continue
+            val streams = (playData.streams.orEmpty() + playData.hls.orEmpty())
+                .filter { it.vipLocked != true && !it.url.isNullOrBlank() }
+                .distinctBy { it.url }
+
+            if (streams.isEmpty()) continue
+
+            streams.firstOrNull()?.id?.takeIf { it.isNotBlank() }?.let { streamId ->
+                val capUrl = "$rkBase/subject/caption?id=${urlEncode(streamId)}&subjectId=${urlEncode(sid)}&detailPath=${urlEncode(target.detailPath)}"
+                runCatching {
+                    app.get(capUrl, headers = playHeaders).parsedSafe<RKCaptionResponse>()
+                }.getOrNull()?.data?.captions.orEmpty().forEach { cap ->
+                    val sUrl = cap.url?.takeIf { it.isNotBlank() } ?: return@forEach
+                    if (usedSubs.add(sUrl)) {
+                        subtitleCallback.invoke(newSubtitleFile(cap.lanName ?: cap.lan ?: "Subtitle", sUrl))
+                    }
+                }
+            }
+
+            for (s in streams) {
+                val sUrl = s.url?.takeIf { it.isNotBlank() } ?: continue
+                if (!usedUrls.add(sUrl)) continue
+                val isM3u8 = s.format.equals("HLS", ignoreCase = true) || sUrl.contains(".m3u8", ignoreCase = true)
+                val resLabel = s.resolutions?.takeIf { it.isNotBlank() && it != "0" }?.let { "${it}p" } ?: "Auto"
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "RKMovies",
+                        streamName = "RKMovies [${target.lanName}] · $resLabel",
+                        url = sUrl,
+                        isM3u8 = isM3u8,
+                        headers = mapOf("Referer" to "https://movie-box.co/"),
+                        quality = parseQuality(resLabel)
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+
+        return emitted
+    }
+
+    // =================================================================
+    // SERVER GROUP B: Sflix (Title Match -> Dubs + DASH/HLS/MP4)
+    // =================================================================
+    private suspend fun resolveSflixByTitle(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val sflixMain = "https://sflix.film"
+        val playerDomain = "https://mzfi.me"
+        val webDomains = listOf(
+            "https://sflix.film",
+            "https://h5-api.aoneroom.com",
+            "https://movie-box.co",
+            "https://123moviesfree.club"
+        )
+        val webUa = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
+        val userCookies = "sflix_i18n_lang=en; _ga=GA1.1.622965780.1794742147; " +
+            "sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; " +
+            "vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; " +
+            "dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724"
+        val reqHeaders = mapOf(
+            "Referer" to "$sflixMain/",
+            "User-Agent" to webUa,
+            "Cookie" to userCookies,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        )
+
+        val searchUrl = "$sflixMain/search-result?keyword=${urlEncode(payload.title)}"
+        val searchDoc = runCatching {
+            val res = app.get(searchUrl, headers = reqHeaders)
+            if (res.code == 429 || res.text.contains("robot", true)) {
+                delay(800L)
+                app.get(searchUrl, headers = reqHeaders).document
+            } else {
+                res.document
+            }
+        }.getOrNull() ?: return false
+
+        data class SflixHit(val title: String, val url: String, val subjectId: String, val detailPath: String)
+        val hits = mutableListOf<SflixHit>()
+
+        for (a in searchDoc.select("a.video-item, a[href*='/detail/']")) {
+            val rawHref = a.attr("href")
+            if (rawHref.isBlank() || !rawHref.contains("/detail/")) continue
+            val t = a.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
+                ?.ifEmpty { a.attr("title").removePrefix("go to ").removeSuffix(" detail page").trim() }
+                .orEmpty()
+            if (t.isBlank()) continue
+            val fullUrl = if (rawHref.startsWith("http")) rawHref else "$sflixMain${if (rawHref.startsWith("/")) "" else "/"}$rawHref"
+            val dp = rawHref.substringAfter("/detail/").substringBefore("?")
+            val sid = Regex("""[?&]id=(\d+)""").find(rawHref)?.groupValues?.get(1).orEmpty()
+            hits.add(SflixHit(t, fullUrl, sid, dp))
+        }
+
+        if (hits.isEmpty()) {
+            val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
+            if (!nuxtRaw.isNullOrBlank()) {
+                runCatching {
+                    val arr = JSONArray(nuxtRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        if (!obj.has("title") || !obj.has("detailPath")) continue
+                        val tIdx = obj.optInt("title", -1)
+                        val pIdx = obj.optInt("detailPath", -1)
+                        if (tIdx < 0 || pIdx < 0) continue
+                        val t = arr.optString(tIdx).trim()
+                        val dp = arr.optString(pIdx).trim()
+                        if (t.isBlank() || dp.isBlank() || t.contains("{movietitle}")) continue
+                        val sid = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { arr.optString(it) }.orEmpty()
+                        val u = if (sid.isNotEmpty()) "$sflixMain/detail/$dp?id=$sid" else "$sflixMain/detail/$dp"
+                        hits.add(SflixHit(t, u, sid, dp))
+                    }
+                }
+            }
+        }
+
+        val bestHit = hits.maxByOrNull { matchTitleScore(payload.title, it.title) } ?: return false
+        if (matchTitleScore(payload.title, bestHit.title) < 35.0) return false
+
+        val detailDoc = runCatching { app.get(bestHit.url, headers = reqHeaders).document }.getOrNull() ?: return false
+        var subjectId = bestHit.subjectId
+        var detailPath = bestHit.detailPath
+
+        data class SflixServer(val label: String, val id: String, val path: String)
+        val servers = mutableListOf<SflixServer>()
+
+        val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data()
+        if (!nuxtRaw.isNullOrBlank()) {
+            runCatching {
+                val nuxtArr = JSONArray(nuxtRaw)
+                var rootObj: JSONObject? = null
+                for (i in 0 until nuxtArr.length()) {
+                    val obj = nuxtArr.optJSONObject(i) ?: continue
+                    if (obj.has("subject") && obj.has("resource")) {
+                        rootObj = obj
+                        break
+                    }
+                }
+                val subjectObj = rootObj?.optInt("subject", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
+                if (subjectObj != null) {
+                    subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
+                        val v = nuxtArr.optString(it)
+                        if (v.isNotEmpty()) subjectId = v
+                    }
+                    subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
+                        val v = nuxtArr.optString(it)
+                        if (v.isNotEmpty()) detailPath = v
+                    }
+                    val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
+                    if (dubsArr != null) {
+                        for (d in 0 until dubsArr.length()) {
+                            val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
+                            val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
+                            val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "Dub ${d + 1}"
+                            val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
+                            servers.add(SflixServer(lanName, dubId, dubPath))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (subjectId.isNotEmpty() && servers.none { it.id == subjectId }) {
+            servers.add(0, SflixServer("Original", subjectId, detailPath))
+        }
+        if (servers.isEmpty()) return false
+
+        val isSeries = payload.mediaType == "tv"
+        val season = if (isSeries) (payload.season ?: 1).coerceAtLeast(1) else 0
+        val episode = if (isSeries) (payload.episode ?: 1).coerceAtLeast(1) else 0
+
+        var anyFound = false
+        val emittedUrls = mutableSetOf<String>()
+
+        for (srv in servers) {
+            for (domain in webDomains) {
+                try {
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${srv.id}" +
+                        "&se=$season&ep=$episode&detailPath=${srv.path}" +
+                        "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                    val referer = "$playerDomain/spa/videoPlayPage/movies/${srv.path}?id=${srv.id}&type=/movie/detail&lang=en"
+                    val webHeaders = mapOf(
+                        "User-Agent" to webUa,
+                        "Referer" to referer,
+                        "Origin" to playerDomain,
+                        "Accept" to "application/json",
+                        "Cookie" to userCookies,
+                        "x-client-info" to """{"timezone":"Asia/Calcutta"}""",
+                        "x-request-lang" to "en",
+                        "x-vip-restrict" to "0",
+                        "x-no-high-risk-restrict" to "0"
+                    )
+
+                    val resp = app.get(playUrl, headers = webHeaders)
+                    if (resp.code != 200) continue
+                    val dataNode = mapper.readTree(resp.text).get("data") ?: continue
+
+                    suspend fun emitSflixItem(item: JsonNode, kind: String) {
+                        val streamUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return
+                        if (!emittedUrls.add(streamUrl)) return
+
+                        val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
+                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
+                        val resolutions = item.get("resolutions")?.asText().orEmpty()
+                        val streamId = item.get("id")?.asText() ?: srv.id
+
+                        val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
+                        val isHls = kind == "HLS" || streamUrl.contains(".m3u8", true)
+                        val maxRes = resolutions.split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 480
+                        val qLabel = if (isDash && resolutions.contains(",")) "1080p/720p/480p Auto" else "${maxRes}p"
+
+                        val streamHeaders = mutableMapOf(
+                            "Origin" to playerDomain,
+                            "Referer" to "$playerDomain/",
+                            "User-Agent" to webUa,
+                            "Accept" to "*/*"
+                        )
+                        if (signCookie != null) {
+                            streamHeaders[signHeaderKey] = signCookie
+                            streamHeaders["Cookie"] = signCookie
+                        }
+
+                        if (emitLink(
+                                callback = callback,
+                                sourceName = "Sflix",
+                                streamName = "Sflix [${srv.label}] · $kind $qLabel",
+                                url = streamUrl,
+                                isM3u8 = isHls,
+                                isDash = isDash,
+                                headers = streamHeaders,
+                                quality = maxRes
+                            )
+                        ) {
+                            anyFound = true
+                        }
+
+                        loadSflixCaptions(streamId, srv.label, srv.id, subtitleCallback)
+                    }
+
+                    dataNode.get("dash")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "DASH") }
+                    dataNode.get("hls")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "HLS") }
+                    dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "MP4") }
+
+                    if (anyFound) break
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+
+        return anyFound
+    }
+
+    private suspend fun loadSflixCaptions(
+        streamId: String,
+        languageLabel: String,
+        subjectId: String,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val secretB64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
+        val modernUa = "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+        val clientInfo = """{"package_name":"com.community.mbox.in","version_name":"4.0.03.0920.03","version_code":50020130,"os":"android","os_version":"14","device_id":"$deviceId","install_store":"official","gaid":"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d","brand":"Google","model":"Pixel 8","system_language":"en","net":"NETWORK_WIFI","region":"IN","timezone":"Asia/Calcutta","sp_code":""}"""
+
+        try {
+            val subLink = "https://api6.aoneroom.com/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$subjectId&streamId=$streamId"
+            val ts = System.currentTimeMillis()
+            val parsed = URI(subLink)
+            val query = parsed.rawQuery.orEmpty().split("&").mapNotNull {
+                val p = it.split("=")
+                if (p.isEmpty()) null else p[0] to (p.getOrNull(1) ?: "")
+            }.sortedBy { it.first }.joinToString("&") { "${it.first}=${it.second}" }
+            val canonicalUrl = if (query.isNotEmpty()) "${parsed.path}?$query" else parsed.path.orEmpty()
+            val canonical = "GET\napplication/json\napplication/json\n\n$ts\n\n$canonicalUrl"
+            val secretBytes = java.util.Base64.getDecoder().decode(String(java.util.Base64.getDecoder().decode(secretB64)))
+            val mac = Mac.getInstance("HmacMD5").apply { init(SecretKeySpec(secretBytes, "HmacMD5")) }
+            val sig = java.util.Base64.getEncoder().encodeToString(mac.doFinal(canonical.toByteArray()))
+            val clientToken = "$ts,${MessageDigest.getInstance("MD5").digest(ts.toString().reversed().toByteArray()).joinToString("") { String.format("%02x", it) }}"
+
+            val headers = mapOf(
+                "user-agent" to modernUa,
+                "accept" to "application/json",
+                "content-type" to "application/json",
+                "x-client-token" to clientToken,
+                "x-tr-signature" to "$ts|2|$sig",
+                "x-client-info" to clientInfo,
+                "x-client-status" to "0"
+            )
+            val subResponse = app.get(subLink, headers = headers)
+            val subRoot = mapper.readTree(subResponse.text).get("data")?.get("extCaptions")
+            if (subRoot != null && subRoot.isArray) {
+                for (caption in subRoot) {
+                    val u = caption.get("url")?.asText()?.takeUnless { it.isBlank() } ?: continue
+                    val rawLang = caption.get("lanName")?.asText()?.takeUnless { it.isBlank() }
+                        ?: caption.get("language")?.asText()?.takeUnless { it.isBlank() }
+                        ?: "English"
+                    subtitleCallback.invoke(newSubtitleFile("$rawLang ($languageLabel)", u))
+                }
             }
         } catch (_: Exception) {
-            emptyList()
         }
     }
+
+    // =================================================================
+    // SERVER GROUP C: Prmovies (Title Match -> Speedostream & Vidsrc)
+    // =================================================================
+    private val prMirrors = listOf(
+        "https://prmovies.com.cv",
+        "https://prmovies.kids",
+        "https://prmovies.coupons",
+        "https://prmovies.com"
+    )
+    private val prUa = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
+    private val prHeaders = mapOf(
+        "User-Agent" to prUa,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Cookie" to "_ga=GA1.1.1629448397.1794059276; domain-alert=1; fpestid=qKEJFcR_c3RLFa6Kn--eeRQW2dShUUkgk5lB1Hx76DaGCwYwnn5wDmCy7qWmMUlFPnD5Zw; _ga_7BWGJ9MXSS=GS2.1.s1794059275\$o1\$g1\$t1794059680\$j60\$l0\$h0"
+    )
+    private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
+    private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
+
+    private suspend fun prFetchSingle(targetUrl: String, referer: String? = null): NiceResponse? {
+        return try {
+            val response = app.get(targetUrl, headers = prHeaders, referer = referer)
+            val resolved = if (response.code !in listOf(403, 503)) {
+                response
+            } else {
+                val hostKey = try { Uri.parse(targetUrl).host ?: targetUrl } catch (_: Exception) { targetUrl }
+                val mutex = cfMutexMap.getOrPut(hostKey) { Mutex() }
+                mutex.withLock {
+                    val killer = cfKillerMap.getOrPut(hostKey) { CloudflareKiller() }
+                    val retry = app.get(targetUrl, headers = prHeaders, interceptor = killer, referer = referer)
+                    if (retry.code in listOf(403, 503)) {
+                        killer.savedCookies.clear()
+                        app.get(targetUrl, headers = prHeaders, interceptor = killer, referer = referer)
+                    } else {
+                        retry
+                    }
+                }
+            }
+            if (resolved.code in 200..299) resolved else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun prGetPage(url: String, referer: String? = null): NiceResponse? {
+        val matchedDomain = prMirrors.firstOrNull { url.startsWith(it, ignoreCase = true) }
+            ?: return prFetchSingle(url, referer)
+
+        for (domain in prMirrors) {
+            val candidateUrl = domain + url.substring(matchedDomain.length)
+            val resp = prFetchSingle(candidateUrl, referer)
+            if (resp != null) return resp
+        }
+        return null
+    }
+
+    private suspend fun resolvePrmoviesByTitle(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val query = payload.title.trim().replace(" ", "+")
+        val searchHtml = prGetPage("${prMirrors.first()}/?s=$query")?.text ?: return false
+        val searchDoc = Jsoup.parse(searchHtml)
+
+        var bestUrl: String? = null
+        var bestScore = 0.0
+        for (card in searchDoc.select(".ml-item")) {
+            val a = card.selectFirst("a.ml-mask") ?: continue
+            val href = a.attr("href").trim()
+            if (href.isBlank()) continue
+            val candTitle = (a.attr("oldtitle")
+                ?: a.attr("title")
+                ?: card.selectFirst(".mli-info h2")?.text()
+                ?: card.selectFirst("img.mli-thumb")?.attr("alt"))
+                ?.trim().orEmpty()
+            if (candTitle.isBlank()) continue
+
+            var score = matchTitleScore(payload.title, candTitle)
+            if (score <= 0.0) continue
+            val isSeriesUrl = href.contains("/series/", true)
+            if ((payload.mediaType == "tv") == isSeriesUrl) score += 10.0
+            if (payload.releaseYear != null && candTitle.contains(payload.releaseYear.toString())) {
+                score += 15.0
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestUrl = href
+            }
+        }
+
+        val itemUrl = bestUrl ?: return false
+        if (bestScore < 35.0) return false
+        val itemHtml = prGetPage(itemUrl)?.text ?: return false
+        val itemDoc = Jsoup.parse(itemHtml)
+
+        val targetPageUrl: String = if (payload.mediaType == "tv" && itemUrl.contains("/series/", true)) {
+            val targetSeason = payload.season ?: 1
+            val targetEp = payload.episode ?: 1
+            var matchedEpUrl: String? = null
+
+            for (tvseason in itemDoc.select("#seasons .tvseason")) {
+                val seasonTitle = tvseason.selectFirst(".les-title strong")?.text() ?: "Season 1"
+                val sNum = Regex("""(?i)\bseason\s*(\d+)""").find(seasonTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                if (sNum != targetSeason) continue
+                for (a in tvseason.select(".les-content a[href]")) {
+                    val label = a.text().trim()
+                    val epNum = Regex("""(?i)\bepisode\s*[-:]?\s*(\d+)""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+                    if (epNum == targetEp) {
+                        matchedEpUrl = a.attr("href").trim()
+                        break
+                    }
+                }
+                if (matchedEpUrl != null) break
+            }
+            matchedEpUrl ?: return false
+        } else {
+            itemUrl
+        }
+
+        val playerHtml = if (targetPageUrl == itemUrl) itemHtml else (prGetPage(targetPageUrl, referer = itemUrl)?.text ?: return false)
+        val playerDoc = Jsoup.parse(playerHtml)
+
+        val tabLabels = mutableMapOf<String, String>()
+        for (li in playerDoc.select(".player_nav .idTabs li")) {
+            val anchor = li.selectFirst("a[href^=#]") ?: continue
+            val tabId = anchor.attr("href").removePrefix("#")
+            val label = li.selectFirst(".les-content")?.text()?.trim()
+            if (tabId.isNotBlank() && !label.isNullOrBlank()) tabLabels[tabId] = label
+        }
+
+        var found = false
+        for (iframe in playerDoc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
+            val src = iframe.attr("src").trim()
+            if (src.isBlank()) continue
+            val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
+            val label = tabLabels[tabId] ?: "Prmovies"
+
+            when {
+                src.contains("speedostream", true) && src.contains("embed-") -> {
+                    if (resolvePrSpeedostream(src, label, callback)) found = true
+                }
+                src.contains("vidsrc", true) -> {
+                    if (resolvePrVidsrc(src, targetPageUrl, callback)) found = true
+                }
+                else -> {
+                    runCatching {
+                        loadExtractor(src, targetPageUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                }
+            }
+        }
+
+        if (!found) {
+            for (a in playerDoc.select("#list-downloads a[href*=speedostream]")) {
+                val href = a.attr("href").trim()
+                if (href.isBlank() || href.contains("embed-")) continue
+                val label = a.selectFirst(".serv_tit")?.text()?.ifBlank { null } ?: "Prmovies"
+                if (resolvePrSpeedostream(href, "$label · Download", callback)) found = true
+            }
+        }
+
+        return found
+    }
+
+    private suspend fun resolvePrSpeedostream(
+        embedUrl: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val clean = if (embedUrl.startsWith("//")) "https:$embedUrl" else embedUrl
+            if (!clean.startsWith("http")) return false
+            val host = try { Uri.parse(clean).host ?: "speedostream1.com" } catch (_: Exception) { "speedostream1.com" }
+            val r = prGetPage(clean, referer = "https://$host/") ?: return false
+            val text = r.text
+            if (text.contains("Embeds disabled", true)) return false
+
+            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
+                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+            if (m3u8.isNullOrBlank()) return false
+
+            emitLink(
+                callback = callback,
+                sourceName = "Prmovies",
+                streamName = "Prmovies · ${label.take(36).ifBlank { "Speedostream" }}",
+                url = m3u8,
+                isM3u8 = true,
+                headers = mapOf("User-Agent" to prUa, "Referer" to "https://$host/")
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolvePrVidsrc(
+        embedUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val clean = if (embedUrl.startsWith("//")) "https:$embedUrl" else embedUrl
+            if (!clean.startsWith("http")) return false
+            val r1 = prGetPage(clean, referer = referer) ?: return false
+            val d1 = Jsoup.parse(r1.text)
+            val playerUrl = d1.selectFirst("iframe[src]")?.attr("src")?.trim()?.let {
+                if (it.startsWith("//")) "https:$it" else it
+            } ?: return false
+            if (!playerUrl.startsWith("http")) return false
+
+            val r2 = prGetPage(playerUrl, referer = clean) ?: return false
+            val text = r2.text
+            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
+                ?: Regex("""https:[^"' ]+\.m3u8[^"' ]*""").find(text)?.groupValues?.get(0)
+            if (m3u8.isNullOrBlank()) return false
+
+            emitLink(
+                callback = callback,
+                sourceName = "Prmovies",
+                streamName = "Prmovies · VidSrc",
+                url = m3u8,
+                isM3u8 = true,
+                headers = mapOf("User-Agent" to prUa, "Referer" to playerUrl)
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // =================================================================
+    // Live TV / IPTV Channels Helper
+    // =================================================================
+    private suspend fun fetchIptvRawChannels(): List<Triple<String, String, String?>> {
+        val list = mutableListOf<Triple<String, String, String?>>()
+        staticLiveChannels.forEach { (chName, chUrl) ->
+            if (chName.isNotBlank() && chUrl.isNotBlank()) {
+                list.add(Triple(chName, chUrl, null))
+            }
+        }
+
+        if (scraperBaseUrl.isNotBlank()) {
+            val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+            val endpoint = "$cleanBase/api/v2/dlhd/channels"
+            runCatching {
+                val root = JSONObject(app.get(endpoint).text)
+                val arr: JSONArray = root.optJSONArray("channels")
+                    ?: root.optJSONArray("data")
+                    ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val ch = arr.optJSONObject(i) ?: continue
+                    val chName = ch.optString("name", "").ifBlank { ch.optString("title", "") }.trim()
+                    val streamUrl = ch.optString("url", "").ifBlank { ch.optString("streamUrl", "") }.trim()
+                    if (chName.isBlank() || streamUrl.isBlank()) continue
+                    val poster = ch.optString("logo", "").ifBlank { ch.optString("poster", "") }.takeIf { it.isNotBlank() }
+                    list.add(Triple(chName, streamUrl, poster))
+                }
+            }
+        }
+        return list
+    }
+
+    private suspend fun fetchIptvChannels(): List<SearchResponse> {
+        return fetchIptvRawChannels().map { (chName, streamUrl, poster) ->
+            val encoded = StreamPayload(
+                mediaType = "live",
+                tmdbId = 0,
+                title = chName,
+                directUrl = streamUrl
+            ).encode()
+            newLiveSearchResponse(chName, "iptv://$encoded", TvType.Live) {
+                posterUrl = poster
+            }
+        }
+    }
+
+    // =================================================================
+    // Scraper API (18 Servers)
+    // =================================================================
+    private val scraperAliasMap = mapOf(
+        "aethoflix" to "Karamara",
+        "movy" to "Zeila",
+        "cinejoy" to "Abyssinia",
+        "reelix" to "Entoto",
+        "animekai" to "Lalibela",
+        "animeyy" to "Magdala",
+        "animepahe" to "Maychew",
+        "asiaflix" to "Adulis",
+        "aether" to "Yeha",
+        "kisskh" to "Chelenqo",
+        "yoturkish" to "Sebastopol",
+        "metemma" to "Metemma"
+    )
 
     private suspend fun resolveScraperApi(
         payload: StreamPayload,
@@ -437,15 +1229,37 @@ class FlixtendedProvider : MainAPI() {
         val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
         val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
 
-        val providers = fetchEnabledScraperProviders(root)
-        if (providers.isEmpty()) return false
+        val providers = try {
+            val body = JSONObject(app.get("$root/providers").text)
+            if (!body.optBoolean("success", false)) emptyList()
+            else {
+                val arr = body.optJSONArray("providers") ?: JSONArray()
+                val out = mutableListOf<Pair<String, String>>()
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    if (!p.optBoolean("enabled", false)) continue
+                    val id = p.optString("id", "").trim()
+                    if (id.isEmpty()) continue
+                    val label = p.optString("alias", "").trim()
+                        .ifBlank { scraperAliasMap[id.lowercase()] ?: "" }
+                        .ifBlank { p.optString("name", "").trim() }
+                        .ifBlank { id }
+                    out.add(id to label)
+                }
+                out
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
 
+        if (providers.isEmpty()) return false
         var emittedAny = false
-        for (prov in providers) {
+
+        for ((provId, provLabel) in providers) {
             val baseParams = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
-                "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(prov.id)}"
+                "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(provId)}"
             } else {
-                "tmdbId=${payload.tmdbId}&provider=${urlEncode(prov.id)}"
+                "tmdbId=${payload.tmdbId}&provider=${urlEncode(provId)}"
             }
             val path = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
                 "stream-tv"
@@ -458,7 +1272,6 @@ class FlixtendedProvider : MainAPI() {
             } catch (_: Exception) {
                 continue
             }
-
             if (!body.optBoolean("success", false)) continue
             val linksArr = body.optJSONArray("links") ?: continue
 
@@ -484,8 +1297,8 @@ class FlixtendedProvider : MainAPI() {
                 }
 
                 val streamTitle = buildString {
-                    append(prov.displayName)
-                    if (subServer.isNotBlank() && !subServer.equals(prov.displayName, ignoreCase = true)) {
+                    append(provLabel)
+                    if (subServer.isNotBlank() && !subServer.equals(provLabel, ignoreCase = true)) {
                         append(" ($subServer)")
                     }
                     append(" · ")
@@ -495,7 +1308,7 @@ class FlixtendedProvider : MainAPI() {
 
                 if (emitLink(
                         callback = callback,
-                        sourceName = prov.displayName,
+                        sourceName = provLabel,
                         streamName = streamTitle,
                         url = streamUrl,
                         isM3u8 = isM3u8,
@@ -520,9 +1333,9 @@ class FlixtendedProvider : MainAPI() {
         return emittedAny
     }
 
-    // -----------------------------------------------------------------
-    // Direct 1: Hampi (Castle) — All Audio Languages + 1080p/720p/480p
-    // -----------------------------------------------------------------
+    // =================================================================
+    // Direct 1: Hampi (Castle)
+    // =================================================================
     private suspend fun resolveCastle(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -555,15 +1368,8 @@ class FlixtendedProvider : MainAPI() {
                 val material = keyBytes + pepper.toByteArray(Charsets.UTF_8)
                 val aesBytes = material.copyOfRange(0, 16)
                 val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    SecretKeySpec(aesBytes, "AES"),
-                    IvParameterSpec(aesBytes)
-                )
-                val plain = String(
-                    cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)),
-                    Charsets.UTF_8
-                )
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesBytes, "AES"), IvParameterSpec(aesBytes))
+                val plain = String(cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
                 val outer = JSONObject(plain)
                 outer.optJSONObject("data") ?: outer
             } catch (_: Exception) {
@@ -670,14 +1476,11 @@ class FlixtendedProvider : MainAPI() {
             for (i in 0 until rawTracks.length()) {
                 val t = rawTracks.optJSONObject(i) ?: continue
                 val langId = t.optString("languageId", "").takeIf { it.isNotBlank() }
-                val langName = t.optString("languageName", "").trim()
-                    .ifBlank { t.optString("abbreviate", "").trim() }
+                val langName = t.optString("languageName", "").trim().ifBlank { t.optString("abbreviate", "").trim() }
                 trackPlans.add(langId to langName)
             }
         }
-        if (trackPlans.isEmpty()) {
-            trackPlans.add(null to "")
-        }
+        if (trackPlans.isEmpty()) trackPlans.add(null to "")
 
         val videoEndpoint = "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
         val resolutions = listOf(3 to "1080p", 2 to "720p", 1 to "480p")
@@ -713,9 +1516,7 @@ class FlixtendedProvider : MainAPI() {
                             val s = subs.optJSONObject(i) ?: continue
                             val subUrl = s.optString("url", "")
                             if (subUrl.isBlank()) continue
-                            val subLang = s.optString("abbreviate", "").ifBlank {
-                                s.optString("title", "").ifBlank { "Unknown" }
-                            }
+                            val subLang = s.optString("abbreviate", "").ifBlank { s.optString("title", "").ifBlank { "Unknown" } }
                             subtitleCallback.invoke(newSubtitleFile(subLang, subUrl))
                         }
                     }
@@ -743,9 +1544,9 @@ class FlixtendedProvider : MainAPI() {
         return emitted
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Direct 2: Nalanda (NetMirror)
-    // -----------------------------------------------------------------
+    // =================================================================
     private suspend fun resolveNetMirror(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -892,9 +1693,9 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Direct 3: Dholavira (MX Player)
-    // -----------------------------------------------------------------
+    // =================================================================
     private suspend fun resolveMxPlayer(
         payload: StreamPayload,
         callback: (ExtractorLink) -> Unit
@@ -1083,9 +1884,9 @@ class FlixtendedProvider : MainAPI() {
         return out
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Direct 4: Madurai (Dramacool)
-    // -----------------------------------------------------------------
+    // =================================================================
     private suspend fun resolveDramacool(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -1208,11 +2009,7 @@ class FlixtendedProvider : MainAPI() {
                 val playerHtml = try {
                     app.get(
                         resolvedServer,
-                        headers = mapOf(
-                            "User-Agent" to ua,
-                            "Referer" to embedUrl,
-                            "Origin" to vidBasicOrigin
-                        )
+                        headers = mapOf("User-Agent" to ua, "Referer" to embedUrl, "Origin" to vidBasicOrigin)
                     ).text
                 } catch (_: Exception) {
                     continue
@@ -1247,11 +2044,7 @@ class FlixtendedProvider : MainAPI() {
                         streamName = "Madurai · VidBasic",
                         url = streamUrl,
                         isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
-                        headers = mapOf(
-                            "Referer" to "$vidBasicOrigin/",
-                            "Origin" to vidBasicOrigin,
-                            "User-Agent" to ua
-                        )
+                        headers = mapOf("Referer" to "$vidBasicOrigin/", "Origin" to vidBasicOrigin, "User-Agent" to ua)
                     )
                 ) {
                     emittedAny = true
@@ -1287,9 +2080,9 @@ class FlixtendedProvider : MainAPI() {
         return emittedAny
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Direct 5: Travancore (YouTube — Movies)
-    // -----------------------------------------------------------------
+    // =================================================================
     private suspend fun resolveYouTube(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -1326,10 +2119,7 @@ class FlixtendedProvider : MainAPI() {
             "review", "narration", "narrated", "trailer", "teaser", "songs",
             "scenes", "climax", "comedy scenes"
         )
-        val blockedRegexes = blockedPhrases.map {
-            Regex("\\b${Regex.escape(it)}\\b", RegexOption.IGNORE_CASE)
-        }
-
+        val blockedRegexes = blockedPhrases.map { Regex("\\b${Regex.escape(it)}\\b", RegexOption.IGNORE_CASE) }
         fun isBlocked(text: String): Boolean = blockedRegexes.any { it.containsMatchIn(text) }
 
         fun runsText(node: JSONObject?): String {
@@ -1382,13 +2172,7 @@ class FlixtendedProvider : MainAPI() {
             return false
         }
 
-        data class YtCand(
-            val videoId: String,
-            val title: String,
-            val durationSec: Int,
-            val channelId: String,
-            val description: String
-        )
+        data class YtCand(val videoId: String, val title: String, val durationSec: Int, val channelId: String, val description: String)
 
         val candidates = mutableListOf<YtCand>()
         val sections = searchJson
@@ -1456,10 +2240,10 @@ class FlixtendedProvider : MainAPI() {
             var rank = 0
             if (officialChannels.contains(cand.channelId)) rank += 100
             if (tokenize(cand.title).joinToString(" ").startsWith(wantedNorm)) rank += 10
-            if (runtimeSec != null) {
-                rank -= kotlin.math.abs(cand.durationSec - runtimeSec) / 60
+            rank -= if (runtimeSec != null) {
+                kotlin.math.abs(cand.durationSec - runtimeSec) / 60
             } else {
-                rank -= kotlin.math.abs(cand.durationSec - 7200) / 60
+                kotlin.math.abs(cand.durationSec - 7200) / 60
             }
             cand to rank
         }.sortedByDescending { it.second }.map { it.first }
@@ -1494,14 +2278,11 @@ class FlixtendedProvider : MainAPI() {
                 continue
             }
 
-            val status = playerJson.optJSONObject("playabilityStatus")?.optString("status", "")
-            if (status != "OK") continue
+            if (playerJson.optJSONObject("playabilityStatus")?.optString("status", "") != "OK") continue
 
             val isOfficial = officialChannels.contains(cand.channelId)
             val shortDesc = playerJson.optJSONObject("videoDetails")?.optString("shortDescription", "").orEmpty()
-            if (!isOfficial && shortDesc.isNotBlank() && isBlocked("${cand.title} $shortDesc")) {
-                continue
-            }
+            if (!isOfficial && shortDesc.isNotBlank() && isBlocked("${cand.title} $shortDesc")) continue
 
             val formats = playerJson.optJSONObject("streamingData")?.optJSONArray("formats") ?: continue
             var bestUrl = ""
@@ -1530,9 +2311,7 @@ class FlixtendedProvider : MainAPI() {
                     val tr = captionTracks.optJSONObject(i) ?: continue
                     val baseSubUrl = tr.optString("baseUrl", "")
                     if (baseSubUrl.isBlank()) continue
-                    val lang = runsText(tr.optJSONObject("name")).ifBlank {
-                        tr.optString("languageCode", "Unknown")
-                    }
+                    val lang = runsText(tr.optJSONObject("name")).ifBlank { tr.optString("languageCode", "Unknown") }
                     subtitleCallback.invoke(newSubtitleFile(lang, "$baseSubUrl&fmt=vtt"))
                 }
             }
@@ -1554,9 +2333,9 @@ class FlixtendedProvider : MainAPI() {
         return emittedAny
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Direct 6: VixSrc Direct (vixsrc.to)
-    // -----------------------------------------------------------------
+    // =================================================================
     private suspend fun resolveVixSrc(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -1610,9 +2389,9 @@ class FlixtendedProvider : MainAPI() {
         )
     }
 
-    // -----------------------------------------------------------------
+    // =================================================================
     // Helpers
-    // -----------------------------------------------------------------
+    // =================================================================
     private fun tokenize(input: String): List<String> = input
         .lowercase()
         .replace(Regex("[^a-z0-9]+"), " ")
