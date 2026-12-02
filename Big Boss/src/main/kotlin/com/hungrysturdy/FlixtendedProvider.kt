@@ -534,7 +534,7 @@ class FlixtendedProvider : MainAPI() {
         return emittedAny
     }
 
-    private fun emitLink(
+    private suspend fun emitLink(
         callback: (ExtractorLink) -> Unit,
         sourceName: String,
         streamName: String,
