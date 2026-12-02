@@ -34,12 +34,17 @@ class AnimeRulz : MainAPI() {
     private suspend fun getHomeJsonCached(): String? {
         val now = System.currentTimeMillis()
         val existing = cachedHomeJson
-        if (existing != null && (now - cachedHomeTime) < 30_000L) {
-            return existing
-        }
-        val res = app.get("$mainUrl/api/reanime/home", headers = headers)
-        if (res.code != 200) return existing
-        val body = res.text
+        if (existing != null && now - cachedHomeTime < 30_000L) return existing
+
+        val response = runCatching {
+            app.get("$mainUrl/api/reanime/home", headers = headers)
+        }.getOrNull() ?: return existing
+
+        if (response.code != 200) return existing
+        val body = response.text.trim()
+        if (body.isBlank() || (!body.startsWith("{") && !body.startsWith("["))) return existing
+
+        runCatching { parseJson<JsonNode>(body) }.getOrNull() ?: return existing
         cachedHomeJson = body
         cachedHomeTime = now
         return body
@@ -57,6 +62,11 @@ class AnimeRulz : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
+        "home:fresh" to "Fresh Hi / Ta / Te Drops",
+        "home:latest" to "Latest Episodes",
+        "home:new" to "New on Site",
+        "home:trending" to "Top 10 Trending",
+        "home:upcoming" to "Upcoming Anime",
         "lang:hindi" to "Anime in Hindi",
         "lang:tamil" to "Anime in Tamil",
         "lang:telugu" to "Anime in Telugu",
@@ -64,12 +74,7 @@ class AnimeRulz : MainAPI() {
         "lang:kannada" to "Anime in Kannada",
         "lang:bengali" to "Anime in Bengali",
         "lang:english" to "Anime in English (Dub)",
-        "lang:japanese" to "Anime in Japanese (Sub)",
-        "home:fresh" to "Fresh Hi / Ta / Te Drops",
-        "home:latest" to "Latest Episodes",
-        "home:new" to "New on Site",
-        "home:trending" to "Top 10 Trending",
-        "home:upcoming" to "Upcoming Anime"
+        "lang:japanese" to "Anime in Japanese (Sub)"
     )
 
     override suspend fun getMainPage(
@@ -79,49 +84,95 @@ class AnimeRulz : MainAPI() {
         val key = request.data
         val items = mutableListOf<SearchResponse>()
 
+        if (page < 1) {
+            return newHomePageResponse(
+                HomePageList(request.name, emptyList()),
+                hasNext = false
+            )
+        }
+
         if (key.startsWith("lang:")) {
             val langCode = key.removePrefix("lang:")
-            val langUrl = "$dataApiUrl/api/language/$langCode?page=$page&limit=12&filter=latest"
-            val res = app.get(langUrl, headers = headers)
-            if (res.code == 200) {
-                val text = res.text.trim()
-                if (text.startsWith("{") || text.startsWith("[")) {
-                    val root = runCatching { parseJson<JsonNode>(text) }.getOrNull()
+            if (langCode !in supportedLanguages.keys) {
+                return newHomePageResponse(
+                    HomePageList(request.name, emptyList()),
+                    hasNext = false
+                )
+            }
+
+            val candidateUrls = listOf(
+                "$dataApiUrl/api/language/$langCode?page=$page&limit=12&filter=latest",
+                "$dataApiUrl/api/language/$langCode?page=$page&limit=12"
+            )
+
+            for (langUrl in candidateUrls) {
+                val response = runCatching {
+                    app.get(langUrl, headers = headers)
+                }.getOrNull()
+
+                if (response != null && response.code == 200) {
+                    val root = runCatching { parseJson<JsonNode>(response.text) }.getOrNull()
                     if (root != null) {
-                        collectAnimeNodes(root, items)
+                        val listNode = findListNode(root)
+                        if (listNode != null) collectAnimeNodes(listNode, items)
+                        if (items.isEmpty()) collectAnimeNodes(root, items)
                     }
                 }
+                if (items.isNotEmpty()) break
             }
         } else if (key.startsWith("home:")) {
             if (page > 1) {
-                return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+                return newHomePageResponse(
+                    HomePageList(request.name, emptyList()),
+                    hasNext = false
+                )
             }
+
             val sectionKey = key.removePrefix("home:")
-            val resText = getHomeJsonCached()
-            val root = resText?.let { runCatching { parseJson<JsonNode>(it) }.getOrNull() }
+            val root = getHomeJsonCached()?.let {
+                runCatching { parseJson<JsonNode>(it) }.getOrNull()
+            }
 
             if (root != null) {
-                val dataNode = if (root.has("data") && root.path("data").isObject) root.path("data") else root
-                val targetArray = findSectionArray(dataNode, sectionKey)
-                if (targetArray != null && targetArray.isArray) {
-                    for (node in targetArray) {
-                        node.toAnimeSearchResponse()?.let { items.add(it) }
-                    }
-                } else {
-                    collectAnimeNodes(dataNode, items)
-                }
+                val section = findSectionArray(root, sectionKey)
+                if (section != null) collectAnimeNodes(section, items)
             }
         }
 
         val distinctItems = items.distinctBy { it.url }
+        val hasNext = if (key.startsWith("lang:")) {
+            distinctItems.size >= 12
+        } else {
+            false
+        }
+
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
                 list = distinctItems,
                 isHorizontalImages = false
             ),
-            hasNext = key.startsWith("lang:") && distinctItems.isNotEmpty()
+            hasNext = hasNext
         )
+    }
+
+    private fun findListNode(root: JsonNode): JsonNode? {
+        val keys = listOf("items", "results", "anime", "animes", "list", "data")
+
+        if (root.isArray) return root
+        if (!root.isObject) return null
+
+        for (key in keys) {
+            val value = root.path(key)
+            if (value.isArray) return value
+            if (value.isObject) {
+                for (nestedKey in keys) {
+                    val nested = value.path(nestedKey)
+                    if (nested.isArray) return nested
+                }
+            }
+        }
+        return null
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -406,26 +457,55 @@ class AnimeRulz : MainAPI() {
     }
 
     private fun findSectionArray(dataNode: JsonNode, sectionKey: String): JsonNode? {
-        val candidateKeys = when (sectionKey) {
-            "fresh" -> listOf("freshDrops", "fresh_drops", "fresh", "dubDrops", "regionalDrops")
-            "latest" -> listOf("latestEpisodes", "latest_episodes", "latest", "recentEpisodes")
-            "new" -> listOf("newOnSite", "new_on_site", "newReleases", "new", "recentlyAdded")
-            "trending" -> listOf("top10", "trending", "popular", "topToday")
-            "upcoming" -> listOf("upcoming", "upcomingAnime", "upcoming_anime")
-            else -> emptyList()
+        val aliases = when (sectionKey) {
+            "fresh" -> setOf("freshdrops", "fresh", "freshdub", "freshdubbed", "dubdrops", "regionaldrops", "newdubepisodes")
+            "latest" -> setOf("latestepisodes", "latest", "recentepisodes", "recent", "episodes")
+            "new" -> setOf("newonsite", "newreleases", "new", "recentlyadded", "latestanime")
+            "trending" -> setOf("top10", "trending", "popular", "populartoday", "toptoday")
+            "upcoming" -> setOf("upcoming", "upcominganime", "upcomingreleases")
+            else -> return null
         }
 
-        for (k in candidateKeys) {
-            val node = dataNode.path(k)
-            if (node.isArray && node.size() > 0) return node
+        fun normalize(value: String): String = value.lowercase()
+            .replace("_", "")
+            .replace("-", "")
+            .replace(" ", "")
+
+        fun unwrapArray(node: JsonNode): JsonNode? {
+            if (node.isArray) return node
             if (node.isObject) {
-                for (subKey in listOf("today", "items", "data", "list")) {
-                    val sub = node.path(subKey)
-                    if (sub.isArray && sub.size() > 0) return sub
+                for (key in listOf("items", "data", "list", "results", "anime", "animes")) {
+                    val child = node.path(key)
+                    if (child.isArray) return child
                 }
             }
+            return null
         }
-        return null
+
+        fun walk(node: JsonNode, depth: Int): JsonNode? {
+            if (depth > 8) return null
+            if (node.isObject) {
+                val fields = node.fields()
+                while (fields.hasNext()) {
+                    val entry = fields.next()
+                    val child = entry.value
+                    if (normalize(entry.key) in aliases) {
+                        val found = unwrapArray(child)
+                        if (found != null) return found
+                    }
+                    val nested = walk(child, depth + 1)
+                    if (nested != null) return nested
+                }
+            } else if (node.isArray) {
+                for (child in node) {
+                    val nested = walk(child, depth + 1)
+                    if (nested != null) return nested
+                }
+            }
+            return null
+        }
+
+        return walk(dataNode, 0)
     }
 
     private fun collectAnimeNodes(node: JsonNode, out: MutableList<SearchResponse>) {
@@ -454,10 +534,21 @@ class AnimeRulz : MainAPI() {
 
     private fun JsonNode.toAnimeSearchResponse(): SearchResponse? {
         if (!this.isObject) return null
+        val rawUrl = firstNonBlank(
+            this.path("url").asText(""),
+            this.path("link").asText(""),
+            this.path("href").asText("")
+        )
+        val urlSlug = when {
+            rawUrl.contains("/watch/") -> rawUrl.substringAfter("/watch/").substringBefore("?").trim('/')
+            rawUrl.contains("/anime/") -> rawUrl.substringAfter("/anime/").substringBefore("?").trim('/')
+            else -> ""
+        }
         val slug = firstNonBlank(
             this.path("slug").asText(""),
             this.path("animeSlug").asText(""),
-            this.path("url").asText("").substringAfter("/watch/").substringAfter("/anime/").substringBefore("?")
+            this.path("anime_slug").asText(""),
+            urlSlug
         )
         val title = extractTitle(this) ?: return null
         if (slug.isBlank()) return null
@@ -471,7 +562,10 @@ class AnimeRulz : MainAPI() {
             if (anilistId.isNotBlank()) append("?anilist_id=$anilistId")
         }
 
-        val poster = extractImageUrl(this, listOf("coverImage", "poster", "image", "cover", "thumbnail"))
+        val poster = extractImageUrl(
+            this,
+            listOf("coverImage", "cover_image", "poster", "posterUrl", "poster_url", "image", "imageUrl", "thumbnail", "cover")
+        )
         val format = firstNonBlank(this.path("format").asText(""), this.path("type").asText(""))
         val tvType = if (format.equals("MOVIE", ignoreCase = true)) TvType.AnimeMovie else TvType.Anime
 
@@ -561,8 +655,12 @@ class AnimeRulz : MainAPI() {
         val flat = firstNonBlank(
             titleNode.asText(""),
             node.path("englishTitle").asText(""),
+            node.path("english_title").asText(""),
             node.path("romajiTitle").asText(""),
-            node.path("name").asText("")
+            node.path("romaji_title").asText(""),
+            node.path("name").asText(""),
+            node.path("animeTitle").asText(""),
+            node.path("anime_title").asText("")
         )
         return flat.ifBlank { null }
     }
