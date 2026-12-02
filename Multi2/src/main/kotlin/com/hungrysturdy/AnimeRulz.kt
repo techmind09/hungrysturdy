@@ -63,11 +63,11 @@ class AnimeRulz : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "home:fresh" to "Fresh Hi / Ta / Te Drops",
-        "home:latest" to "Latest Episodes",
-        "home:new" to "New on Site",
-        "home:trending" to "Top 10 Trending",
-        "home:upcoming" to "Upcoming Anime",
+        "home:indian_fresh_drops" to "Fresh Hi / Ta / Te Drops",
+        "home:latest_episodes" to "Latest Episodes",
+        "home:new_on_site" to "New on Site",
+        "home:hero" to "Spotlight & Trending",
+        "home:schedule" to "Weekly Schedule",
         "lang:hindi" to "Anime in Hindi",
         "lang:tamil" to "Anime in Tamil",
         "lang:telugu" to "Anime in Telugu",
@@ -84,6 +84,7 @@ class AnimeRulz : MainAPI() {
     ): HomePageResponse {
         val key = request.data
         val items = mutableListOf<SearchResponse>()
+        var apiHasNext = false
 
         if (page < 1) {
             return newHomePageResponse(
@@ -114,6 +115,9 @@ class AnimeRulz : MainAPI() {
                 if (response != null && response.code == 200) {
                     val root = runCatching { parseJson<JsonNode>(response.text) }.getOrNull()
                     if (root != null) {
+                        apiHasNext = root.path("has_next").asBoolean(
+                            root.path("hasNext").asBoolean(false)
+                        )
                         val listNode = findListNode(root)
                         if (listNode != null) collectAnimeNodes(listNode, items)
                         if (items.isEmpty()) collectAnimeNodes(root, items)
@@ -135,13 +139,33 @@ class AnimeRulz : MainAPI() {
             }
 
             if (root != null) {
-                val section = findSectionArray(root, sectionKey)
-                if (section != null) collectAnimeNodes(section, items)
+                if (sectionKey == "schedule") {
+                    val daysArray = root.path("schedule").path("schedule")
+                    if (daysArray.isArray) {
+                        for (dayObj in daysArray) {
+                            val epsArray = dayObj.path("episodes")
+                            if (epsArray.isArray) {
+                                for (epObj in epsArray) {
+                                    epObj.toAnimeSearchResponse()?.let { items.add(it) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val sectionNode = root.path(sectionKey)
+                    if (sectionNode.isArray) {
+                        for (node in sectionNode) {
+                            node.toAnimeSearchResponse()?.let { items.add(it) }
+                        }
+                    } else if (sectionNode.isObject) {
+                        collectAnimeNodes(sectionNode, items)
+                    }
+                }
             }
         }
 
         val distinctItems = items.distinctBy { it.url }
-        val hasNext = key.startsWith("lang:") && distinctItems.size >= 12
+        val hasNext = key.startsWith("lang:") && distinctItems.isNotEmpty() && apiHasNext
 
         return newHomePageResponse(
             list = HomePageList(
@@ -182,7 +206,7 @@ class AnimeRulz : MainAPI() {
 
         val items = mutableListOf<SearchResponse>()
         for (url in candidateUrls) {
-            val res = app.get(url, headers = headers)
+            val res = runCatching { app.get(url, headers = headers) }.getOrNull() ?: continue
             if (res.code != 200) continue
             val text = res.text.trim()
             if (!text.startsWith("{") && !text.startsWith("[")) continue
@@ -230,7 +254,7 @@ class AnimeRulz : MainAPI() {
             else -> root
         }
 
-        val title = extractTitle(data) ?: extractTitle(root) ?: return null
+        val title = extractTitle(data) ?: extractTitle(root) ?: slugToTitle(slug)
         val anilistId = firstNonBlank(
             data.path("anilist_id").asText(""),
             data.path("anilistId").asText(""),
@@ -239,8 +263,14 @@ class AnimeRulz : MainAPI() {
             urlAnilistId ?: ""
         )
 
-        val poster = extractImageUrl(data, listOf("coverImage", "poster", "image", "cover"))
-        val banner = extractImageUrl(data, listOf("bannerImage", "banner", "backdrop"))
+        val poster = extractImageUrl(
+            data,
+            listOf("coverImage", "cover_image_url", "image_url", "poster", "image", "cover")
+        )
+        val banner = extractImageUrl(
+            data,
+            listOf("bannerImage", "banner_image_url", "desktop_background_url", "banner", "backdrop")
+        )
         val description = firstNonBlank(
             data.path("description").asText(""),
             data.path("synopsis").asText(""),
@@ -258,10 +288,12 @@ class AnimeRulz : MainAPI() {
 
         val format = firstNonBlank(
             data.path("format").asText(""),
+            data.path("media_type").asText(""),
             data.path("type").asText("")
         )
         val status = data.path("status").asText("")
-        val year = data.path("seasonYear").asInt(0).takeIf { it > 0 }
+        val year = data.path("season_year").asInt(0).takeIf { it > 0 }
+            ?: data.path("seasonYear").asInt(0).takeIf { it > 0 }
             ?: data.path("year").asInt(0).takeIf { it > 0 }
 
         val animeLangs = mutableListOf<String>()
@@ -275,8 +307,18 @@ class AnimeRulz : MainAPI() {
             }
         }
 
-        val subCount = data.path("subCount").asInt(data.path("sub").asInt(0))
-        val dubCount = data.path("dubCount").asInt(data.path("dub").asInt(0))
+        val subCount = maxOf(
+            data.path("subCount").asInt(0),
+            data.path("subbed_episodes").asInt(0),
+            data.path("subbed").asInt(0),
+            data.path("sub").asInt(0)
+        )
+        val dubCount = maxOf(
+            data.path("dubCount").asInt(0),
+            data.path("dubbed_episodes").asInt(0),
+            data.path("dubbed").asInt(0),
+            data.path("dub").asInt(0)
+        )
 
         val subEpisodes = mutableListOf<Episode>()
         val dubEpisodes = mutableListOf<Episode>()
@@ -291,6 +333,7 @@ class AnimeRulz : MainAPI() {
         if (episodesNode != null && episodesNode.size() > 0) {
             for (epNode in episodesNode) {
                 val epNum = epNode.path("number").asInt(0).takeIf { it > 0 }
+                    ?: epNode.path("episode_number").asInt(0).takeIf { it > 0 }
                     ?: epNode.path("ep").asInt(0).takeIf { it > 0 }
                     ?: epNode.path("episode").asInt(0).takeIf { it > 0 }
                     ?: continue
@@ -300,7 +343,7 @@ class AnimeRulz : MainAPI() {
                     epNode.path("name").asText("")
                 ).ifBlank { "Episode $epNum" }
 
-                val epThumb = extractImageUrl(epNode, listOf("thumbnail", "image", "poster"))
+                val epThumb = extractImageUrl(epNode, listOf("thumbnail", "image_url", "image", "poster"))
 
                 val epLangs = mutableListOf<String>()
                 for (lf in listOf("languages", "audios", "langs")) {
@@ -317,7 +360,7 @@ class AnimeRulz : MainAPI() {
                     epLangs.distinct()
                 } else {
                     buildList {
-                        if (epNode.path("hasSub").asBoolean(false) || subCount >= epNum || subCount == 0) {
+                        if (epNode.path("hasSub").asBoolean(false) || subCount >= epNum || (subCount == 0 && dubCount == 0)) {
                             add("sub")
                         }
                         val dubs = animeLangs.filter { it !in listOf("sub", "japanese", "raw") }
@@ -352,6 +395,7 @@ class AnimeRulz : MainAPI() {
             }
         } else {
             val totalEps = maxOf(
+                data.path("total_episodes").asInt(0),
                 data.path("totalEpisodes").asInt(0),
                 data.path("episodes").asInt(0),
                 subCount,
@@ -359,9 +403,10 @@ class AnimeRulz : MainAPI() {
                 1
             )
             val fallbackLangs = buildList {
-                add("sub")
-                addAll(animeLangs.filter { it !in listOf("sub", "japanese", "raw") })
-            }.distinct()
+                if (subCount > 0 || dubCount == 0) add("sub")
+                val dubs = animeLangs.filter { it !in listOf("sub", "japanese", "raw") }
+                if (dubs.isNotEmpty()) addAll(dubs) else if (dubCount > 0) add("dub")
+            }.distinct().ifEmpty { listOf("sub") }
 
             for (epNum in 1..totalEps) {
                 for (langCode in fallbackLangs) {
@@ -429,7 +474,7 @@ class AnimeRulz : MainAPI() {
         }.distinct()
 
         for (streamUrl in candidateStreamUrls) {
-            val res = app.get(streamUrl, headers = headers)
+            val res = runCatching { app.get(streamUrl, headers = headers) }.getOrNull() ?: continue
             if (res.code != 200) continue
             val root = runCatching { parseJson<JsonNode>(res.text) }.getOrNull() ?: continue
 
@@ -543,58 +588,6 @@ class AnimeRulz : MainAPI() {
         }.getOrElse { "https://ravok.buzz" }
     }
 
-    private fun findSectionArray(dataNode: JsonNode, sectionKey: String): JsonNode? {
-        val aliases = when (sectionKey) {
-            "fresh" -> setOf("freshdrops", "fresh", "freshdub", "freshdubbed", "dubdrops", "regionaldrops", "newdubepisodes")
-            "latest" -> setOf("latestepisodes", "latest", "recentepisodes", "recent", "episodes")
-            "new" -> setOf("newonsite", "newreleases", "new", "recentlyadded", "latestanime")
-            "trending" -> setOf("top10", "trending", "popular", "populartoday", "toptoday")
-            "upcoming" -> setOf("upcoming", "upcominganime", "upcomingreleases")
-            else -> return null
-        }
-
-        fun normalize(value: String): String = value.lowercase()
-            .replace("_", "")
-            .replace("-", "")
-            .replace(" ", "")
-
-        fun unwrapArray(node: JsonNode): JsonNode? {
-            if (node.isArray) return node
-            if (node.isObject) {
-                for (key in listOf("items", "data", "list", "results", "anime", "animes")) {
-                    val child = node.path(key)
-                    if (child.isArray) return child
-                }
-            }
-            return null
-        }
-
-        fun walk(node: JsonNode, depth: Int): JsonNode? {
-            if (depth > 8) return null
-            if (node.isObject) {
-                val fields = node.fields()
-                while (fields.hasNext()) {
-                    val entry = fields.next()
-                    val child = entry.value
-                    if (normalize(entry.key) in aliases) {
-                        val found = unwrapArray(child)
-                        if (found != null) return found
-                    }
-                    val nested = walk(child, depth + 1)
-                    if (nested != null) return nested
-                }
-            } else if (node.isArray) {
-                for (child in node) {
-                    val nested = walk(child, depth + 1)
-                    if (nested != null) return nested
-                }
-            }
-            return null
-        }
-
-        return walk(dataNode, 0)
-    }
-
     private fun collectAnimeNodes(node: JsonNode, out: MutableList<SearchResponse>) {
         if (node.isArray) {
             for (item in node) {
@@ -621,7 +614,9 @@ class AnimeRulz : MainAPI() {
 
     private fun JsonNode.toAnimeSearchResponse(): SearchResponse? {
         if (!this.isObject) return null
+
         val rawUrl = firstNonBlank(
+            this.path("watch_url").asText(""),
             this.path("url").asText(""),
             this.path("link").asText(""),
             this.path("href").asText("")
@@ -632,17 +627,21 @@ class AnimeRulz : MainAPI() {
             else -> ""
         }
         val slug = firstNonBlank(
+            this.path("reanime_id").asText(""),
+            this.path("anime_id").asText(""),
             this.path("slug").asText(""),
             this.path("animeSlug").asText(""),
             this.path("anime_slug").asText(""),
             urlSlug
         )
-        val title = extractTitle(this) ?: return null
         if (slug.isBlank()) return null
+
+        val title = extractTitle(this) ?: slugToTitle(slug)
 
         val anilistId = firstNonBlank(
             this.path("anilist_id").asText(""),
-            this.path("anilistId").asText("")
+            this.path("anilistId").asText(""),
+            Regex("""anilist_id=(\d+)""").find(rawUrl)?.groupValues?.getOrNull(1) ?: ""
         )
         val link = buildString {
             append("$mainUrl/watch/$slug")
@@ -651,18 +650,61 @@ class AnimeRulz : MainAPI() {
 
         val poster = extractImageUrl(
             this,
-            listOf("coverImage", "cover_image", "poster", "posterUrl", "poster_url", "image", "imageUrl", "thumbnail", "cover")
+            listOf(
+                "cover_image_url",
+                "image_url",
+                "mobile_background_url",
+                "coverImage",
+                "cover_image",
+                "poster",
+                "posterUrl",
+                "poster_url",
+                "image",
+                "imageUrl",
+                "thumbnail",
+                "cover"
+            )
         )
-        val format = firstNonBlank(this.path("format").asText(""), this.path("type").asText(""))
+        val format = firstNonBlank(
+            this.path("media_type").asText(""),
+            this.path("format").asText(""),
+            this.path("type").asText("")
+        )
         val tvType = if (format.equals("MOVIE", ignoreCase = true)) TvType.AnimeMovie else TvType.Anime
 
-        val subEps = this.path("subCount").asInt(this.path("sub").asInt(1))
-        val dubEps = this.path("dubCount").asInt(this.path("dub").asInt(0))
+        val subEps = maxOf(
+            this.path("subbed_episodes").asInt(0),
+            this.path("subbed").asInt(0),
+            this.path("subCount").asInt(0),
+            this.path("sub").asInt(0)
+        )
+        val dubEps = maxOf(
+            this.path("dubbed_episodes").asInt(0),
+            this.path("dubbed").asInt(0),
+            this.path("dubCount").asInt(0),
+            this.path("dub").asInt(0)
+        )
+
+        val langsArray = this.path("languages")
+        val hasLangList = langsArray.isArray && langsArray.size() > 0
+
+        val hasSub = subEps > 0 || (dubEps == 0 && !hasLangList && this.path("air_type").asText("") != "dub")
+        val hasDub = dubEps > 0 || hasLangList || this.path("air_type").asText("") == "dub"
 
         return newAnimeSearchResponse(title, link, tvType) {
             this.posterUrl = poster
-            addDubStatus(dubExist = dubEps > 0, subExist = subEps > 0)
+            addDubStatus(dubExist = hasDub, subExist = hasSub)
         }
+    }
+
+    private fun slugToTitle(slug: String): String {
+        val withoutSuffix = slug.replace(Regex("""-[a-z0-9]{5,8}$""", RegexOption.IGNORE_CASE), "")
+        val cleaned = withoutSuffix.ifBlank { slug }
+        return cleaned.split("-")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
     }
 
     private fun collectStreamUrls(
