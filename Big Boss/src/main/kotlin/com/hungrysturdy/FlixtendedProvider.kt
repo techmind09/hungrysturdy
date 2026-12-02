@@ -8,14 +8,10 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -40,10 +36,8 @@ class FlixtendedProvider : MainAPI() {
     // Optional Scraper/IPTV backend base URL
     private val scraperBaseUrl = ""
 
-    // Optional Direct Live TV M3U8 Channels (Name to Stream URL)
-    private val staticLiveChannels = listOf(
-        // "Sony Ten 1 HD" to "https://example.com/live.m3u8"
-    )
+    // Optional Direct Live TV M3U8 Channels: listOf("Channel Name" to "https://...m3u8")
+    private val staticLiveChannels: List<Pair<String, String>> = emptyList()
 
     override var mainUrl = "https://www.themoviedb.org"
     override var name = "Flixtended"
@@ -93,7 +87,7 @@ class FlixtendedProvider : MainAPI() {
     // Payload Encoding / Decoding
     // -----------------------------------------------------------------
     private data class StreamPayload(
-        val mediaType: String, // "movie", "tv", or "live"
+        val mediaType: String,
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -379,7 +373,6 @@ class FlixtendedProvider : MainAPI() {
 
         val payload = StreamPayload.decode(data) ?: return false
 
-        // Live TV Stream Handling
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -394,7 +387,6 @@ class FlixtendedProvider : MainAPI() {
                     liveFound = true
                 }
             }
-            // Also match title against available IPTV channels
             val matchedChannels = fetchIptvRawChannels().filter {
                 matchTitleScore(payload.title, it.first) >= 40.0
             }
@@ -1161,7 +1153,9 @@ class FlixtendedProvider : MainAPI() {
     // =================================================================
     private suspend fun fetchIptvRawChannels(): List<Triple<String, String, String?>> {
         val list = mutableListOf<Triple<String, String, String?>>()
-        staticLiveChannels.forEach { (chName, chUrl) ->
+        for (channelPair in staticLiveChannels) {
+            val chName = channelPair.first
+            val chUrl = channelPair.second
             if (chName.isNotBlank() && chUrl.isNotBlank()) {
                 list.add(Triple(chName, chUrl, null))
             }
