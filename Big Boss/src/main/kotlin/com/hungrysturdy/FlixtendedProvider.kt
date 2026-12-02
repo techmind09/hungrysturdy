@@ -33,12 +33,28 @@ class FlixtendedProvider : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "$tmdbBase/trending/movie/week?api_key=$tmdbApiKey&language=en-US" to "Trending Movies",
+        "$tmdbBase/trending/tv/day?api_key=$tmdbApiKey&language=en-US" to "Top 10 series today",
+        "$tmdbBase/trending/tv/week?api_key=$tmdbApiKey&language=en-US" to "Trending series",
+        "$tmdbBase/trending/movie/week?api_key=$tmdbApiKey&language=en-US" to "Trending movies",
         "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
-        "$tmdbBase/trending/tv/day?api_key=$tmdbApiKey&language=en-US" to "New episodes",
+        "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
+        "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi movies",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix"
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil series",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=te" to "Top 10 Telugu series",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
+        "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
+        "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
+        "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=14" to "Fantasy",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=18" to "Drama",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
 
     private data class StreamPayload(
@@ -332,8 +348,8 @@ class FlixtendedProvider : MainAPI() {
         for (providerKey in order) {
             val added = when (providerKey) {
                 "scraper" -> resolveScraperApi(payload, subtitleCallback, callback)
-                "netmirror" -> resolveNetMirror(payload, subtitleCallback, callback)
                 "castle" -> resolveCastle(payload, subtitleCallback, callback)
+                "netmirror" -> resolveNetMirror(payload, subtitleCallback, callback)
                 "mxplayer" -> resolveMxPlayer(payload, callback)
                 "dramacool" -> resolveDramacool(payload, subtitleCallback, callback)
                 "youtube" -> resolveYouTube(payload, subtitleCallback, callback)
@@ -497,6 +513,9 @@ class FlixtendedProvider : MainAPI() {
                 if (streamUrl.isBlank()) continue
                 val qualityStr = item.optString("quality", "unknown quality")
                 val server = item.optString("server", "").trim().ifBlank { prov.displayName }
+                val audioLang = item.optString("language", "").ifBlank {
+                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
+                }.trim()
                 val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
                 val headersMap = mutableMapOf<String, String>()
                 item.optJSONObject("headers")?.let { hObj ->
@@ -507,10 +526,16 @@ class FlixtendedProvider : MainAPI() {
                         if (v.isNotBlank()) headersMap[k] = v
                     }
                 }
+                val streamTitle = buildString {
+                    append(server)
+                    append(" · ")
+                    append(qualityStr)
+                    if (audioLang.isNotBlank()) append(" [$audioLang]")
+                }
                 if (emitLink(
                         callback = callback,
                         sourceName = server,
-                        streamName = "$server · $qualityStr",
+                        streamName = streamTitle,
                         url = streamUrl,
                         isM3u8 = isM3u8,
                         headers = headersMap,
@@ -615,7 +640,7 @@ class FlixtendedProvider : MainAPI() {
         if (!obj.optBoolean("ok", false)) return false
 
         var emitted = false
-        val seenLabels = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
 
         val streamsArr = obj.optJSONArray("streams")
         if (streamsArr != null) {
@@ -628,12 +653,18 @@ class FlixtendedProvider : MainAPI() {
                 val u = s.optString("url", "")
                 if (u.isBlank()) continue
                 val res = s.optString("resolution", "")
-                val label = if (res.isNotBlank()) "${res}p" else "NetMirror"
-                if (!seenLabels.add(label)) continue
+                val audioLang = s.optString("language", "").ifBlank {
+                    s.optString("lang", "").ifBlank {
+                        s.optString("audio", "").ifBlank { s.optString("title", "") }
+                    }
+                }.trim()
+                val resLabel = if (res.isNotBlank()) "${res}p" else "Auto"
+                val label = if (audioLang.isNotBlank()) "$resLabel [$audioLang]" else resLabel
+                if (!seenKeys.add("$label|$u")) continue
                 if (emitLink(
                         callback = callback,
                         sourceName = "Nalanda",
-                        streamName = "Nalanda $label",
+                        streamName = "Nalanda · $label",
                         url = u,
                         isM3u8 = u.contains("m3u8", ignoreCase = true),
                         headers = streamHeaders,
@@ -651,15 +682,15 @@ class FlixtendedProvider : MainAPI() {
             if (u.startsWith("/")) u = "$base$u"
             val label = if (pair.first == "mp4") {
                 val r = obj.optString("resolution", "")
-                if (r.isNotBlank()) "${r}p" else "NetMirror"
+                if (r.isNotBlank()) "${r}p" else "MP4"
             } else {
                 "HLS"
             }
-            if (!seenLabels.add(label)) continue
+            if (!seenKeys.add("$label|$u")) continue
             if (emitLink(
                     callback = callback,
                     sourceName = "Nalanda",
-                    streamName = "Nalanda $label",
+                    streamName = "Nalanda · $label",
                     url = u,
                     isM3u8 = u.contains("m3u8", ignoreCase = true),
                     headers = streamHeaders,
@@ -681,9 +712,7 @@ class FlixtendedProvider : MainAPI() {
                 val lang = cap.optString("name", "").trim().ifBlank {
                     cap.optString("lang", "").trim().ifBlank { "Unknown" }
                 }
-                subtitleCallback.invoke(
-                    newSubtitleFile(lang, subUrl)
-                )
+                subtitleCallback.invoke(newSubtitleFile(lang, subUrl))
             }
         }
 
@@ -710,7 +739,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // -----------------------------------------------------------------
-    // 2. Castle (Hampi)
+    // 2. Castle (Hampi) — Fetches ALL audio language tracks & resolutions
     // -----------------------------------------------------------------
     private suspend fun resolveCastle(
         payload: StreamPayload,
@@ -853,36 +882,25 @@ class FlixtendedProvider : MainAPI() {
         val episodeId = epObj.optString("id", "")
         if (episodeId.isBlank()) return false
 
+        // Always iterate ALL language tracks so every audio language is exposed
         val rawTracks = epObj.optJSONArray("tracks")
-        val trackList = mutableListOf<JSONObject>()
-        var hasIndividual = false
-        if (rawTracks != null) {
+        val trackPlans = mutableListOf<Pair<String?, String>>()
+        if (rawTracks != null && rawTracks.length() > 0) {
             for (i in 0 until rawTracks.length()) {
                 val t = rawTracks.optJSONObject(i) ?: continue
-                trackList.add(t)
-                if (t.optBoolean("existIndividualVideo", false)) {
-                    hasIndividual = true
-                }
-            }
-        }
-
-        val trackPlans = mutableListOf<Pair<String?, String>>()
-        if (hasIndividual) {
-            for (t in trackList) {
                 val langId = t.optString("languageId", "").takeIf { it.isNotBlank() }
-                val langName = t.optString("languageName", "").ifBlank { t.optString("abbreviate", "") }
+                val langName = t.optString("languageName", "").trim()
+                    .ifBlank { t.optString("abbreviate", "").trim() }
                 trackPlans.add(langId to langName)
             }
-        } else if (trackList.isNotEmpty()) {
-            val langId = trackList[0].optString("languageId", "").takeIf { it.isNotBlank() }
-            trackPlans.add(langId to "")
-        } else {
+        }
+        if (trackPlans.isEmpty()) {
             trackPlans.add(null to "")
         }
 
         val videoEndpoint = "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
         val resolutions = listOf(3 to "1080p", 2 to "720p", 1 to "480p")
-        val seenLabels = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
         var subsCollected = false
         var emitted = false
 
@@ -923,13 +941,14 @@ class FlixtendedProvider : MainAPI() {
                     subsCollected = true
                 }
 
-                val label = if (langName.isNotBlank()) "$resLabel · $langName" else resLabel
-                if (!seenLabels.add(label)) continue
+                val label = if (langName.isNotBlank()) "$resLabel [$langName]" else resLabel
+                // Deduplicate identical URL+label pairs while preserving all distinct audio tracks
+                if (!seenKeys.add("$label|$videoUrl")) continue
 
                 if (emitLink(
                         callback = callback,
                         sourceName = "Hampi",
-                        streamName = "Hampi $label",
+                        streamName = "Hampi · $label",
                         url = videoUrl,
                         isM3u8 = videoUrl.contains("m3u8", ignoreCase = true),
                         headers = mapOf("Referer" to "$base/", "User-Agent" to ua),
@@ -1019,15 +1038,33 @@ class FlixtendedProvider : MainAPI() {
         val streamObj = detailObj.optJSONObject("stream") ?: return false
         if (streamObj.length() == 0 || streamObj.optBoolean("drmProtect", false)) return false
 
-        val hlsUrl = resolveMxHls(streamObj) ?: return false
-        return emitLink(
-            callback = callback,
-            sourceName = "Dholavira",
-            streamName = "Dholavira · $label",
-            url = hlsUrl,
-            isM3u8 = true,
-            headers = mapOf("Referer" to "https://www.mxplayer.in/")
-        )
+        val audioLangs = mutableListOf<String>()
+        detailObj.optJSONArray("languages")?.let { langsArr ->
+            for (i in 0 until langsArr.length()) {
+                val l = langsArr.optString(i, "").trim()
+                if (l.isNotBlank()) audioLangs.add(l)
+            }
+        }
+        val langTag = if (audioLangs.isNotEmpty()) " [${audioLangs.joinToString("/")}]" else ""
+
+        val hlsUrls = resolveAllMxHls(streamObj)
+        if (hlsUrls.isEmpty()) return false
+
+        var emitted = false
+        for ((tier, hlsUrl) in hlsUrls) {
+            if (emitLink(
+                    callback = callback,
+                    sourceName = "Dholavira",
+                    streamName = "Dholavira · $label ($tier)$langTag",
+                    url = hlsUrl,
+                    isM3u8 = true,
+                    headers = mapOf("Referer" to "https://www.mxplayer.in/")
+                )
+            ) {
+                emitted = true
+            }
+        }
+        return emitted
     }
 
     private suspend fun findMxEpisodeId(
@@ -1088,34 +1125,37 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
-    private fun resolveMxHls(stream: JSONObject): String? {
+    private fun resolveAllMxHls(stream: JSONObject): List<Pair<String, String>> {
         val cdnBase = "https://d3sgzbosmwirao.cloudfront.net/"
         fun norm(u: String?): String {
             if (u.isNullOrBlank()) return ""
             return if (u.startsWith("http")) u else "$cdnBase${u.replaceFirst(Regex("^/+"), "")}"
         }
 
+        val out = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+
         stream.optJSONObject("hls")?.let { hls ->
             for (k in listOf("high", "base", "main")) {
                 val u = norm(hls.optString(k, ""))
-                if (u.isNotBlank()) return u
+                if (u.isNotBlank() && seen.add(u)) out.add(k.uppercase() to u)
             }
         }
         stream.optJSONObject("thirdParty")?.let { third ->
             val u = norm(third.optString("hlsUrl", ""))
-            if (u.isNotBlank()) return u
+            if (u.isNotBlank() && seen.add(u)) out.add("3RD" to u)
         }
         stream.optJSONObject("mxplay")?.optJSONObject("hls")?.let { hls2 ->
             for (k in listOf("high", "base", "main")) {
                 val u = norm(hls2.optString(k, ""))
-                if (u.isNotBlank()) return u
+                if (u.isNotBlank() && seen.add(u)) out.add("MX-${k.uppercase()}" to u)
             }
         }
-        return null
+        return out
     }
 
     // -----------------------------------------------------------------
-    // 4. Dramacool (Madurai)
+    // 4. Dramacool (Madurai) — Exposes VidBasic + Direct Servers
     // -----------------------------------------------------------------
     private suspend fun resolveDramacool(
         payload: StreamPayload,
@@ -1227,90 +1267,95 @@ class FlixtendedProvider : MainAPI() {
             return false
         }
 
-        var thirdPlayer: String? = null
-        var directMedia: String? = null
-        val serverRegex = Regex("""<li[^>]*data-video="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
+        var emittedAny = false
+        val serverRegex = Regex("""<li[^>]*data-video="([^"]+)"[^>]*>(.*?)</li>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         for (m in serverRegex.findAll(embedHtml)) {
-            val v = m.groupValues[1]
+            val v = m.groupValues[1].trim()
             if (v.isBlank()) continue
+            val serverLabel = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim().ifBlank { "Server" }
+            val resolvedServer = resolveUrl(v, vidBasicOrigin)
+
             if (v.contains("3rdplayer")) {
-                thirdPlayer = v
-                break
-            }
-            val lowerPath = try {
-                java.net.URI(resolveUrl(v, vidBasicOrigin)).path?.lowercase().orEmpty()
-            } catch (_: Exception) {
-                ""
-            }
-            if (directMedia == null && (lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".mp4"))) {
-                directMedia = resolveUrl(v, vidBasicOrigin)
-            }
-        }
+                val playerHtml = try {
+                    app.get(
+                        resolvedServer,
+                        headers = mapOf(
+                            "User-Agent" to ua,
+                            "Referer" to embedUrl,
+                            "Origin" to vidBasicOrigin
+                        )
+                    ).text
+                } catch (_: Exception) {
+                    continue
+                }
 
-        if (thirdPlayer != null) {
-            val playerUrl = resolveUrl(thirdPlayer, vidBasicOrigin)
-            val playerHtml = try {
-                app.get(
-                    playerUrl,
-                    headers = mapOf(
-                        "User-Agent" to ua,
-                        "Referer" to embedUrl,
-                        "Origin" to vidBasicOrigin
-                    )
-                ).text
-            } catch (_: Exception) {
-                return false
-            }
-
-            val crypto = Regex("""data-name=['"]crypto['"][^>]*data-value=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
-                .find(playerHtml)?.groupValues?.get(1)
-                ?: Regex("""data-value=['"]([^'"]+)['"][^>]*data-name=['"]crypto['"]""", RegexOption.IGNORE_CASE)
+                val crypto = Regex("""data-name=['"]crypto['"][^>]*data-value=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
                     .find(playerHtml)?.groupValues?.get(1)
-                ?: return false
+                    ?: Regex("""data-value=['"]([^'"]+)['"][^>]*data-name=['"]crypto['"]""", RegexOption.IGNORE_CASE)
+                        .find(playerHtml)?.groupValues?.get(1)
+                    ?: continue
 
-            val streamUrl = decryptVidBasic(crypto)?.takeIf { it.startsWith("http") } ?: return false
+                val streamUrl = decryptVidBasic(crypto)?.takeIf { it.startsWith("http") } ?: continue
 
-            try {
-                val subParam = java.net.URI(playerUrl).rawQuery
-                    ?.split("&")
-                    ?.firstOrNull { it.startsWith("sub=") }
-                    ?.substringAfter("sub=")
-                if (!subParam.isNullOrBlank()) {
-                    val decodedSubParam = java.net.URLDecoder.decode(subParam, "UTF-8")
-                    val subUrl = decryptVidBasic(decodedSubParam)?.takeIf { it.startsWith("http") }
-                    if (subUrl != null) {
-                        subtitleCallback.invoke(newSubtitleFile("English", subUrl))
+                try {
+                    val subParam = java.net.URI(resolvedServer).rawQuery
+                        ?.split("&")
+                        ?.firstOrNull { it.startsWith("sub=") }
+                        ?.substringAfter("sub=")
+                    if (!subParam.isNullOrBlank()) {
+                        val decodedSubParam = java.net.URLDecoder.decode(subParam, "UTF-8")
+                        val subUrl = decryptVidBasic(decodedSubParam)?.takeIf { it.startsWith("http") }
+                        if (subUrl != null) {
+                            subtitleCallback.invoke(newSubtitleFile("English", subUrl))
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Madurai",
+                        streamName = "Madurai · VidBasic",
+                        url = streamUrl,
+                        isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
+                        headers = mapOf(
+                            "Referer" to "$vidBasicOrigin/",
+                            "Origin" to vidBasicOrigin,
+                            "User-Agent" to ua
+                        )
+                    )
+                ) {
+                    emittedAny = true
+                }
+            } else {
+                val lowerPath = try {
+                    java.net.URI(resolvedServer).path?.lowercase().orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".mp4")) {
+                    if (emitLink(
+                            callback = callback,
+                            sourceName = "Madurai",
+                            streamName = "Madurai · $serverLabel",
+                            url = resolvedServer,
+                            isM3u8 = lowerPath.endsWith(".m3u8"),
+                            headers = mapOf("Referer" to embedUrl, "User-Agent" to ua)
+                        )
+                    ) {
+                        emittedAny = true
+                    }
+                } else {
+                    try {
+                        loadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
+                        emittedAny = true
+                    } catch (_: Exception) {
                     }
                 }
-            } catch (_: Exception) {
             }
-
-            return emitLink(
-                callback = callback,
-                sourceName = "Madurai",
-                streamName = "Madurai · VidBasic",
-                url = streamUrl,
-                isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
-                headers = mapOf(
-                    "Referer" to "$vidBasicOrigin/",
-                    "Origin" to vidBasicOrigin,
-                    "User-Agent" to ua
-                )
-            )
         }
 
-        if (directMedia != null) {
-            return emitLink(
-                callback = callback,
-                sourceName = "Madurai",
-                streamName = "Madurai",
-                url = directMedia,
-                isM3u8 = directMedia.contains(".m3u8", ignoreCase = true),
-                headers = mapOf("Referer" to embedUrl, "User-Agent" to ua)
-            )
-        }
-
-        return false
+        return emittedAny
     }
 
     // -----------------------------------------------------------------
@@ -1490,6 +1535,7 @@ class FlixtendedProvider : MainAPI() {
             cand to rank
         }.sortedByDescending { it.second }.map { it.first }
 
+        var emittedAny = false
         for (cand in ranked.take(5)) {
             val playerBody = JSONObject().apply {
                 put("context", JSONObject().put("client", JSONObject().apply {
@@ -1572,11 +1618,11 @@ class FlixtendedProvider : MainAPI() {
                     quality = parseQuality(bestLabel)
                 )
             ) {
-                return true
+                emittedAny = true
             }
         }
 
-        return false
+        return emittedAny
     }
 
     // -----------------------------------------------------------------
