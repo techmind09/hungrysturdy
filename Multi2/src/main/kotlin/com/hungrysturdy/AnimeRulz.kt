@@ -19,12 +19,31 @@ class AnimeRulz : MainAPI() {
         TvType.OVA
     )
 
+    private val dataApiUrl = "https://data.streamindia.co.in"
+
     private val headers = mapOf(
         "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
         "Referer" to "$mainUrl/",
         "Origin" to mainUrl,
         "Accept" to "application/json, text/plain, */*"
     )
+
+    @Volatile private var cachedHomeJson: String? = null
+    @Volatile private var cachedHomeTime: Long = 0L
+
+    private suspend fun getHomeJsonCached(): String? {
+        val now = System.currentTimeMillis()
+        val existing = cachedHomeJson
+        if (existing != null && (now - cachedHomeTime) < 30_000L) {
+            return existing
+        }
+        val res = app.get("$mainUrl/api/reanime/home", headers = headers)
+        if (res.code != 200) return existing
+        val body = res.text
+        cachedHomeJson = body
+        cachedHomeTime = now
+        return body
+    }
 
     private val supportedLanguages = linkedMapOf(
         "hindi" to "Hindi",
@@ -38,9 +57,6 @@ class AnimeRulz : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "home:fresh" to "Fresh Hi / Ta / Te Drops",
-        "home:latest" to "Latest Episodes",
-        "home:new" to "New on Site",
         "lang:hindi" to "Anime in Hindi",
         "lang:tamil" to "Anime in Tamil",
         "lang:telugu" to "Anime in Telugu",
@@ -49,6 +65,9 @@ class AnimeRulz : MainAPI() {
         "lang:bengali" to "Anime in Bengali",
         "lang:english" to "Anime in English (Dub)",
         "lang:japanese" to "Anime in Japanese (Sub)",
+        "home:fresh" to "Fresh Hi / Ta / Te Drops",
+        "home:latest" to "Latest Episodes",
+        "home:new" to "New on Site",
         "home:trending" to "Top 10 Trending",
         "home:upcoming" to "Upcoming Anime"
     )
@@ -60,13 +79,26 @@ class AnimeRulz : MainAPI() {
         val key = request.data
         val items = mutableListOf<SearchResponse>()
 
-        if (key.startsWith("home:")) {
+        if (key.startsWith("lang:")) {
+            val langCode = key.removePrefix("lang:")
+            val langUrl = "$dataApiUrl/api/language/$langCode?page=$page&limit=12&filter=latest"
+            val res = app.get(langUrl, headers = headers)
+            if (res.code == 200) {
+                val text = res.text.trim()
+                if (text.startsWith("{") || text.startsWith("[")) {
+                    val root = runCatching { parseJson<JsonNode>(text) }.getOrNull()
+                    if (root != null) {
+                        collectAnimeNodes(root, items)
+                    }
+                }
+            }
+        } else if (key.startsWith("home:")) {
             if (page > 1) {
                 return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
             }
             val sectionKey = key.removePrefix("home:")
-            val resText = app.get("$mainUrl/api/reanime/home", headers = headers).text
-            val root = runCatching { parseJson<JsonNode>(resText) }.getOrNull()
+            val resText = getHomeJsonCached()
+            val root = resText?.let { runCatching { parseJson<JsonNode>(it) }.getOrNull() }
 
             if (root != null) {
                 val dataNode = if (root.has("data") && root.path("data").isObject) root.path("data") else root
@@ -78,24 +110,6 @@ class AnimeRulz : MainAPI() {
                 } else {
                     collectAnimeNodes(dataNode, items)
                 }
-            }
-        } else if (key.startsWith("lang:")) {
-            val langCode = key.removePrefix("lang:")
-            val candidateUrls = listOf(
-                "$mainUrl/api/reanime/language/$langCode?page=$page",
-                "$mainUrl/api/reanime/anime?language=$langCode&page=$page",
-                "$mainUrl/api/reanime/explore?language=$langCode&page=$page"
-            )
-
-            for (url in candidateUrls) {
-                val res = app.get(url, headers = headers)
-                if (res.code != 200) continue
-                val text = res.text.trim()
-                if (!text.startsWith("{") && !text.startsWith("[")) continue
-
-                val root = runCatching { parseJson<JsonNode>(text) }.getOrNull() ?: continue
-                collectAnimeNodes(root, items)
-                if (items.isNotEmpty()) break
             }
         }
 
@@ -113,9 +127,9 @@ class AnimeRulz : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val candidateUrls = listOf(
+            "$dataApiUrl/api/search?q=$encoded&page=1&limit=20",
             "$mainUrl/api/reanime/search?q=$encoded",
-            "$mainUrl/api/reanime/anime?search=$encoded",
-            "$mainUrl/api/reanime/explore?q=$encoded"
+            "$mainUrl/api/reanime/anime?search=$encoded"
         )
 
         val items = mutableListOf<SearchResponse>()
@@ -335,13 +349,18 @@ class AnimeRulz : MainAPI() {
         val req = parseJson<EpisodeLoadData>(data)
         var found = false
 
+        val servers = listOf("multi-1", "hd-2", "hd-1", "megaplay")
+
         val candidateStreamUrls = buildList {
             if (req.anilistId.isNotBlank()) {
-                add("$mainUrl/api/reanime/stream?anilist_id=${req.anilistId}&episode=${req.ep}")
                 add("$mainUrl/api/reanime/stream?anilist_id=${req.anilistId}&episode=${req.ep}&lang=${req.lang}")
+                add("$mainUrl/api/reanime/stream?anilist_id=${req.anilistId}&episode=${req.ep}")
+                for (srv in servers) {
+                    add("$mainUrl/api/reanime/stream?anilist_id=${req.anilistId}&episode=${req.ep}&lang=${req.lang}&server=$srv")
+                }
             }
-            add("$mainUrl/api/reanime/stream?slug=${req.slug}&episode=${req.ep}")
-        }
+            add("$mainUrl/api/reanime/stream?slug=${req.slug}&episode=${req.ep}&lang=${req.lang}")
+        }.distinct()
 
         for (streamUrl in candidateStreamUrls) {
             val res = app.get(streamUrl, headers = headers)
