@@ -278,7 +278,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     )
 
     private data class StreamPayload(
-        val mediaType: String,
+        val mediaType: String, // strictly "movie", "tv", or "live"
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -323,8 +323,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         Charsets.UTF_8
                     )
                     val obj = JSONObject(jsonStr)
+                    val parsedType = when (obj.optString("mediaType", "movie").lowercase()) {
+                        "tv", "series", "show" -> "tv"
+                        "live", "iptv" -> "live"
+                        else -> "movie"
+                    }
                     StreamPayload(
-                        mediaType = obj.optString("mediaType", "movie"),
+                        mediaType = parsedType,
                         tmdbId = obj.optInt("tmdbId", 0),
                         title = obj.optString("title", ""),
                         season = obj.optInt("season", -1).takeIf { it > 0 },
@@ -482,15 +487,17 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         return if (isTv) {
             val episodes = mutableListOf<Episode>()
-            details.seasons.orEmpty()
-                .filter { (it.seasonNumber ?: 0) > 0 }
-                .forEach { season ->
-                    val sNum = season.seasonNumber ?: return@forEach
-                    val seasonUrl = "$url/season/$sNum?api_key=$tmdbApiKey&language=en-US"
-                    val seasonData = app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>()
+            val validSeasons = details.seasons.orEmpty().filter { (it.seasonNumber ?: 0) > 0 }
 
-                    seasonData?.episodes.orEmpty().forEach { ep ->
-                        val epNum = ep.episodeNumber ?: return@forEach
+            for (season in validSeasons) {
+                val sNum = season.seasonNumber ?: continue
+                val seasonUrl = "$url/season/$sNum?api_key=$tmdbApiKey&language=en-US"
+                val seasonData = runCatching { app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
+                val epList = seasonData?.episodes.orEmpty()
+
+                if (epList.isNotEmpty()) {
+                    for (ep in epList) {
+                        val epNum = ep.episodeNumber ?: continue
                         val payloadData = StreamPayload(
                             mediaType = "tv",
                             tmdbId = tmdbId,
@@ -512,7 +519,52 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                             }
                         )
                     }
+                } else {
+                    val count = (season.episodeCount ?: 1).coerceAtLeast(1)
+                    for (epNum in 1..count) {
+                        val payloadData = StreamPayload(
+                            mediaType = "tv",
+                            tmdbId = tmdbId,
+                            title = itemTitle,
+                            season = sNum,
+                            episode = epNum,
+                            releaseYear = year,
+                            countries = countries,
+                            genres = genres,
+                            languages = languages
+                        ).encode()
+
+                        episodes.add(
+                            newEpisode(payloadData) {
+                                name = "Episode $epNum"
+                                this.season = sNum
+                                this.episode = epNum
+                            }
+                        )
+                    }
                 }
+            }
+
+            if (episodes.isEmpty()) {
+                val fallbackData = StreamPayload(
+                    mediaType = "tv",
+                    tmdbId = tmdbId,
+                    title = itemTitle,
+                    season = 1,
+                    episode = 1,
+                    releaseYear = year,
+                    countries = countries,
+                    genres = genres,
+                    languages = languages
+                ).encode()
+                episodes.add(
+                    newEpisode(fallbackData) {
+                        name = "Episode 1"
+                        this.season = 1
+                        this.episode = 1
+                    }
+                )
+            }
 
             newTvSeriesLoadResponse(itemTitle, url, TvType.TvSeries, episodes) {
                 posterUrl = poster
@@ -545,19 +597,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        if (data.startsWith("http://") || data.startsWith("https://")) {
-            return emitLink(
-                callback = callback,
-                sourceName = "Live TV",
-                streamName = "Live TV",
-                url = data,
-                isM3u8 = data.contains(".m3u8", ignoreCase = true)
-            )
-        }
-
         val payload = StreamPayload.decode(data) ?: return false
 
-        // Live TV channels only run when mediaType == "live"
+        // Strictly handle Live TV only for mediaType == "live"
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -597,7 +639,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        // Movies & TV Series: never emit Live TV links
+        // For Movies & TV Series ("movie" or "tv"): never emit Live TV channels
         var foundAny = false
         if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
         if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
@@ -606,7 +648,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
         if (resolveMxPlayer(payload, callback)) foundAny = true
-        if (resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
+        if (payload.mediaType == "movie" && resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
         if (resolveDramacool(payload, subtitleCallback, callback)) foundAny = true
         if (resolveVixSrc(payload, subtitleCallback, callback)) foundAny = true
         fetchScraperSubtitles(payload, subtitleCallback)
@@ -1484,16 +1526,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         var emittedAny = false
 
         for ((provId, provLabel) in providers) {
-            val baseParams = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+            val isTvEpisode = payload.mediaType == "tv" && payload.season != null && payload.episode != null
+            val baseParams = if (isTvEpisode) {
                 "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(provId)}"
             } else {
                 "tmdbId=${payload.tmdbId}&provider=${urlEncode(provId)}"
             }
-            val path = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
-                "stream-tv"
-            } else {
-                "stream-movie"
-            }
+            val path = if (isTvEpisode) "stream-tv" else "stream-movie"
 
             val body = try {
                 JSONObject(app.get("$root/$path?$baseParams").text)
@@ -2340,7 +2379,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Direct 5: Travancore (YouTube — Movies)
+    // Direct 5: Travancore (YouTube — Movies only)
     // =================================================================
     private suspend fun resolveYouTube(
         payload: StreamPayload,
