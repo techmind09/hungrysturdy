@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.UUID
 import javax.crypto.Cipher
@@ -17,7 +19,10 @@ class FlixtendedProvider : MainAPI() {
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
     private val imgBase = "https://image.tmdb.org/t/p/w500"
 
-    // Optional Scraper/IPTV backend base URL (e.g. "https://scraper.example")
+    // Apne repo ke lib/constants/api_constants.dart se Scraper API URL yahan dalein
+    // Jab ye URL set hoga to Karamara, Zeila, Abyssinia, Entoto, Gumma, Beta Samati,
+    // Lalibela, Magdala, Maychew, Gondar, Adulis, Yeha, Axum, Melazo, Zalambessa,
+    // Chelenqo, Sebastopol, aur Metemma bhi show honge.
     private val scraperBaseUrl = ""
 
     override var mainUrl = "https://www.themoviedb.org"
@@ -39,6 +44,7 @@ class FlixtendedProvider : MainAPI() {
         "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
         "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
         "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam movies",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi movies",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi series",
@@ -57,8 +63,44 @@ class FlixtendedProvider : MainAPI() {
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
 
+    private val scraperAliasMap = mapOf(
+        "aethoflix" to "Karamara",
+        "movy" to "Zeila",
+        "cinejoy" to "Abyssinia",
+        "reelix" to "Entoto",
+        "animekai" to "Lalibela",
+        "animeyy" to "Magdala",
+        "animepahe" to "Maychew",
+        "asiaflix" to "Adulis",
+        "aether" to "Yeha",
+        "kisskh" to "Chelenqo",
+        "yoturkish" to "Sebastopol",
+        "metemma" to "Metemma"
+    )
+
+    private val scraperPreferredOrder = listOf(
+        "aethoflix", // Karamara
+        "movy",      // Zeila
+        "cinejoy",   // Abyssinia
+        "reelix",    // Entoto
+        "gumma",     // Gumma
+        "betasamati",// Beta Samati
+        "animekai",  // Lalibela
+        "animeyy",   // Magdala
+        "animepahe", // Maychew
+        "gondar",    // Gondar
+        "asiaflix",  // Adulis
+        "aether",    // Yeha
+        "axum",      // Axum
+        "melazo",    // Melazo
+        "zalambessa",// Zalambessa
+        "kisskh",    // Chelenqo
+        "yoturkish", // Sebastopol
+        "metemma"    // Metemma
+    )
+
     private data class StreamPayload(
-        val mediaType: String, // "movie", "tv", or "live"
+        val mediaType: String,
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -189,18 +231,6 @@ class FlixtendedProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        if (request.data == "iptv://channels") {
-            val channels = fetchIptvChannels()
-            return newHomePageResponse(
-                list = HomePageList(
-                    name = request.name,
-                    list = channels,
-                    isHorizontalImages = true
-                ),
-                hasNext = false
-            )
-        }
-
         val sep = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${sep}page=$page"
         val res = app.get(url).parsedSafe<TmdbSearchResponse>()
@@ -230,14 +260,6 @@ class FlixtendedProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        if (url.startsWith("iptv://")) {
-            val payload = StreamPayload.decode(url.removePrefix("iptv://"))
-            val streamUrl = payload?.directUrl ?: return null
-            return newLiveStreamLoadResponse(payload.title, url, streamUrl) {
-                posterUrl = null
-            }
-        }
-
         val isTv = url.contains("/tv/")
         val detailsUrl = "$url?api_key=$tmdbApiKey&language=en-US"
         val details = app.get(detailsUrl).parsedSafe<TmdbItem>() ?: return null
@@ -321,242 +343,23 @@ class FlixtendedProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        if (data.startsWith("http://") || data.startsWith("https://")) {
-            return emitLink(
-                callback = callback,
-                sourceName = "IPTV",
-                streamName = "IPTV Live",
-                url = data,
-                isM3u8 = data.contains(".m3u8", ignoreCase = true)
-            )
-        }
-
         val payload = StreamPayload.decode(data) ?: return false
-        if (payload.mediaType == "live" && !payload.directUrl.isNullOrBlank()) {
-            return emitLink(
-                callback = callback,
-                sourceName = "IPTV",
-                streamName = "IPTV · ${payload.title}",
-                url = payload.directUrl,
-                isM3u8 = payload.directUrl.contains(".m3u8", ignoreCase = true)
-            )
-        }
-
         var foundAny = false
-        val order = orderedProviders(payload)
 
-        for (providerKey in order) {
-            val added = when (providerKey) {
-                "scraper" -> resolveScraperApi(payload, subtitleCallback, callback)
-                "castle" -> resolveCastle(payload, subtitleCallback, callback)
-                "netmirror" -> resolveNetMirror(payload, subtitleCallback, callback)
-                "mxplayer" -> resolveMxPlayer(payload, callback)
-                "dramacool" -> resolveDramacool(payload, subtitleCallback, callback)
-                "youtube" -> resolveYouTube(payload, subtitleCallback, callback)
-                else -> false
-            }
-            if (added) {
-                foundAny = true
-            }
-        }
+        // 1. All 18 Scraper API Servers (Karamara, Zeila, Abyssinia, Entoto, Gumma, Beta Samati,
+        //    Lalibela, Magdala, Maychew, Gondar, Adulis, Yeha, Axum, Melazo, Zalambessa,
+        //    Chelenqo, Sebastopol, Metemma)
+        if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
+
+        // 2. All 6 Direct Servers (Hampi, Nalanda, Dholavira, Travancore, Madurai, VixSrc Direct)
+        if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
+        if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
+        if (resolveMxPlayer(payload, callback)) foundAny = true
+        if (resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
+        if (resolveDramacool(payload, subtitleCallback, callback)) foundAny = true
+        if (resolveVixSrc(payload, subtitleCallback, callback)) foundAny = true
 
         return foundAny
-    }
-
-    private fun orderedProviders(payload: StreamPayload): List<String> {
-        val baseOrder = buildList {
-            if (scraperBaseUrl.isNotBlank()) add("scraper")
-            addAll(listOf("castle", "netmirror", "mxplayer", "youtube", "dramacool"))
-        }
-        val countrySet = payload.countries.map { it.lowercase() }.toSet()
-        val genreSet = payload.genres.map { it.lowercase() }.toSet()
-        val langSet = payload.languages.map { it.lowercase() }.toSet()
-
-        val priority = when {
-            countrySet.contains("india") || countrySet.contains("in") ->
-                buildList {
-                    if (scraperBaseUrl.isNotBlank()) add("scraper")
-                    addAll(listOf("castle", "netmirror", "mxplayer", "youtube"))
-                }
-            genreSet.contains("animation") && (
-                countrySet.contains("japan") || countrySet.contains("jp") ||
-                    langSet.contains("japanese") || langSet.contains("ja")
-            ) -> buildList {
-                if (scraperBaseUrl.isNotBlank()) add("scraper")
-                addAll(listOf("dramacool", "netmirror", "castle"))
-            }
-            countrySet.any { it.contains("korea") || it.contains("china") || it.contains("japan") } ||
-                genreSet.any { it.contains("drama") } ->
-                buildList {
-                    if (scraperBaseUrl.isNotBlank()) add("scraper")
-                    addAll(listOf("dramacool", "netmirror", "castle"))
-                }
-            else -> baseOrder
-        }
-
-        return (priority + baseOrder).distinct()
-    }
-
-    private suspend fun fetchIptvChannels(): List<SearchResponse> {
-        if (scraperBaseUrl.isBlank()) return emptyList()
-        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
-        val endpoint = "$cleanBase/api/v2/dlhd/channels"
-        return try {
-            val raw = app.get(endpoint).text
-            val root = JSONObject(raw)
-            val arr: JSONArray = root.optJSONArray("channels")
-                ?: root.optJSONArray("data")
-                ?: JSONArray()
-            val out = mutableListOf<SearchResponse>()
-            for (i in 0 until arr.length()) {
-                val ch = arr.optJSONObject(i) ?: continue
-                val chName = ch.optString("name", "").ifBlank { ch.optString("title", "") }.trim()
-                val streamUrl = ch.optString("url", "").ifBlank { ch.optString("streamUrl", "") }.trim()
-                if (chName.isBlank() || streamUrl.isBlank()) continue
-                val poster = ch.optString("logo", "").ifBlank { ch.optString("poster", "") }.takeIf { it.isNotBlank() }
-                val encoded = StreamPayload(
-                    mediaType = "live",
-                    tmdbId = 0,
-                    title = chName,
-                    directUrl = streamUrl
-                ).encode()
-                out.add(
-                    newLiveSearchResponse(chName, "iptv://$encoded", TvType.Live) {
-                        posterUrl = poster
-                    }
-                )
-            }
-            out
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    private data class EnabledScraperProvider(
-        val id: String,
-        val displayName: String
-    )
-
-    private suspend fun fetchEnabledScraperProviders(root: String): List<EnabledScraperProvider> {
-        return try {
-            val body = JSONObject(app.get("$root/providers").text)
-            if (!body.optBoolean("success", false)) return emptyList()
-            val arr = body.optJSONArray("providers") ?: return emptyList()
-            val list = mutableListOf<EnabledScraperProvider>()
-            for (i in 0 until arr.length()) {
-                val p = arr.optJSONObject(i) ?: continue
-                if (!p.optBoolean("enabled", false)) continue
-                val id = p.optString("id", "").trim()
-                if (id.isEmpty()) continue
-                val label = p.optString("alias", "").trim()
-                    .ifBlank { p.optString("name", "").trim() }
-                    .ifBlank { id }
-                list.add(EnabledScraperProvider(id = id, displayName = label))
-            }
-            list
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    private suspend fun resolveScraperApi(
-        payload: StreamPayload,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        if (scraperBaseUrl.isBlank() || payload.tmdbId <= 0) return false
-        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
-        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
-
-        val providers = fetchEnabledScraperProviders(root)
-        val targets = if (providers.isNotEmpty()) {
-            providers
-        } else {
-            listOf(EnabledScraperProvider(id = "vidsrc", displayName = "Scraper"))
-        }
-
-        var emittedAny = false
-        for (prov in targets) {
-            val baseParams = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
-                "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(prov.id)}"
-            } else {
-                "tmdbId=${payload.tmdbId}&provider=${urlEncode(prov.id)}"
-            }
-            val path = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
-                "stream-tv"
-            } else {
-                "stream-movie"
-            }
-
-            var body = try {
-                JSONObject(app.get("$root/$path?$baseParams").text)
-            } catch (_: Exception) {
-                continue
-            }
-
-            if (!body.optBoolean("success", false) &&
-                body.optString("error", "").contains("Full stream collection is disabled", ignoreCase = true)
-            ) {
-                body = try {
-                    JSONObject(app.get("$root/$path?$baseParams").text)
-                } catch (_: Exception) {
-                    continue
-                }
-            }
-
-            if (!body.optBoolean("success", false)) continue
-            val linksArr = body.optJSONArray("links") ?: continue
-
-            for (i in 0 until linksArr.length()) {
-                val item = linksArr.optJSONObject(i) ?: continue
-                val streamUrl = item.optString("url", "")
-                if (streamUrl.isBlank()) continue
-                val qualityStr = item.optString("quality", "unknown quality")
-                val server = item.optString("server", "").trim().ifBlank { prov.displayName }
-                val audioLang = item.optString("language", "").ifBlank {
-                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
-                }.trim()
-                val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
-                val headersMap = mutableMapOf<String, String>()
-                item.optJSONObject("headers")?.let { hObj ->
-                    val keys = hObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val v = hObj.optString(k, "")
-                        if (v.isNotBlank()) headersMap[k] = v
-                    }
-                }
-                val streamTitle = buildString {
-                    append(server)
-                    append(" · ")
-                    append(qualityStr)
-                    if (audioLang.isNotBlank()) append(" [$audioLang]")
-                }
-                if (emitLink(
-                        callback = callback,
-                        sourceName = server,
-                        streamName = streamTitle,
-                        url = streamUrl,
-                        isM3u8 = isM3u8,
-                        headers = headersMap,
-                        quality = parseQuality(qualityStr)
-                    )
-                ) {
-                    emittedAny = true
-                }
-
-                item.optJSONArray("subtitles")?.let { subsArr ->
-                    for (j in 0 until subsArr.length()) {
-                        val sub = subsArr.optJSONObject(j) ?: continue
-                        val subFile = sub.optString("file", "").ifBlank { sub.optString("url", "") }
-                        if (subFile.isBlank()) continue
-                        val lang = sub.optString("label", "").ifBlank { sub.optString("lang", "Unknown") }
-                        subtitleCallback.invoke(newSubtitleFile(lang, subFile))
-                    }
-                }
-            }
-        }
-        return emittedAny
     }
 
     private suspend fun emitLink(
@@ -590,156 +393,135 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // -----------------------------------------------------------------
-    // 1. NetMirror (Nalanda)
+    // Scraper API (18 Servers: Karamara, Zeila, Abyssinia, Entoto, etc.)
     // -----------------------------------------------------------------
-    private suspend fun resolveNetMirror(
+    private data class EnabledScraperProvider(
+        val id: String,
+        val displayName: String
+    )
+
+    private suspend fun fetchEnabledScraperProviders(root: String): List<EnabledScraperProvider> {
+        return try {
+            val body = JSONObject(app.get("$root/providers").text)
+            if (!body.optBoolean("success", false)) return emptyList()
+            val arr = body.optJSONArray("providers") ?: return emptyList()
+            val list = mutableListOf<EnabledScraperProvider>()
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                if (!p.optBoolean("enabled", false)) continue
+                val id = p.optString("id", "").trim()
+                if (id.isEmpty()) continue
+                val rawAlias = p.optString("alias", "").trim()
+                val rawName = p.optString("name", "").trim()
+                val label = rawAlias
+                    .ifBlank { scraperAliasMap[id.lowercase()] ?: "" }
+                    .ifBlank { rawName }
+                    .ifBlank { id }
+                list.add(EnabledScraperProvider(id = id, displayName = label))
+            }
+            list.sortedBy { prov ->
+                val idx = scraperPreferredOrder.indexOf(prov.id.lowercase())
+                if (idx >= 0) idx else 999
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun resolveScraperApi(
         payload: StreamPayload,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        if (payload.tmdbId <= 0) return false
-        val bases = listOf("https://net79.cc", "https://net27.cc")
-        val headers = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
-            "Accept" to "application/json"
-        )
-        val streamHeaders = mapOf(
-            "Referer" to "https://videodownloader.site/",
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
-        )
+        if (scraperBaseUrl.isBlank() || payload.tmdbId <= 0) return false
+        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
 
-        var workingBase: String? = null
-        for (b in bases) {
-            try {
-                val test = JSONObject(app.get("$b/api/embed-tmdb/857598", headers = headers).text)
-                if (test.optBoolean("ok", false)) {
-                    workingBase = b
-                    break
-                }
+        val providers = fetchEnabledScraperProviders(root)
+        if (providers.isEmpty()) return false
+
+        var emittedAny = false
+        for (prov in providers) {
+            val baseParams = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+                "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(prov.id)}"
+            } else {
+                "tmdbId=${payload.tmdbId}&provider=${urlEncode(prov.id)}"
+            }
+            val path = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+                "stream-tv"
+            } else {
+                "stream-movie"
+            }
+
+            val body = try {
+                JSONObject(app.get("$root/$path?$baseParams").text)
             } catch (_: Exception) {
+                continue
             }
-        }
-        val base = workingBase ?: return false
 
-        val endpoint = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
-            "$base/api/embed-tmdb/${payload.tmdbId}?type=tv&s=${payload.season}&e=${payload.episode}"
-        } else {
-            "$base/api/embed-tmdb/${payload.tmdbId}"
-        }
+            if (!body.optBoolean("success", false)) continue
+            val linksArr = body.optJSONArray("links") ?: continue
 
-        val jsonStr = try {
-            app.get(endpoint, headers = headers).text
-        } catch (_: Exception) {
-            return false
-        }
-        val obj = try {
-            JSONObject(jsonStr)
-        } catch (_: Exception) {
-            return false
-        }
-        if (!obj.optBoolean("ok", false)) return false
-
-        var emitted = false
-        val seenKeys = mutableSetOf<String>()
-
-        val streamsArr = obj.optJSONArray("streams")
-        if (streamsArr != null) {
-            val list = mutableListOf<JSONObject>()
-            for (i in 0 until streamsArr.length()) {
-                streamsArr.optJSONObject(i)?.let { list.add(it) }
-            }
-            list.sortByDescending { it.optInt("resolution", 0) }
-            for (s in list) {
-                val u = s.optString("url", "")
-                if (u.isBlank()) continue
-                val res = s.optString("resolution", "")
-                val audioLang = s.optString("language", "").ifBlank {
-                    s.optString("lang", "").ifBlank {
-                        s.optString("audio", "").ifBlank { s.optString("title", "") }
-                    }
+            for (i in 0 until linksArr.length()) {
+                val item = linksArr.optJSONObject(i) ?: continue
+                val streamUrl = item.optString("url", "")
+                if (streamUrl.isBlank()) continue
+                val qualityStr = item.optString("quality", "Auto")
+                val subServer = item.optString("server", "").trim()
+                val audioLang = item.optString("language", "").ifBlank {
+                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
                 }.trim()
-                val resLabel = if (res.isNotBlank()) "${res}p" else "Auto"
-                val label = if (audioLang.isNotBlank()) "$resLabel [$audioLang]" else resLabel
-                if (!seenKeys.add("$label|$u")) continue
+                val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
+
+                val headersMap = mutableMapOf<String, String>()
+                item.optJSONObject("headers")?.let { hObj ->
+                    val keys = hObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = hObj.optString(k, "")
+                        if (v.isNotBlank()) headersMap[k] = v
+                    }
+                }
+
+                val streamTitle = buildString {
+                    append(prov.displayName)
+                    if (subServer.isNotBlank() && !subServer.equals(prov.displayName, ignoreCase = true)) {
+                        append(" ($subServer)")
+                    }
+                    append(" · ")
+                    append(qualityStr)
+                    if (audioLang.isNotBlank()) append(" [$audioLang]")
+                }
+
                 if (emitLink(
                         callback = callback,
-                        sourceName = "Nalanda",
-                        streamName = "Nalanda · $label",
-                        url = u,
-                        isM3u8 = u.contains("m3u8", ignoreCase = true),
-                        headers = streamHeaders,
-                        quality = parseQuality(res)
+                        sourceName = prov.displayName,
+                        streamName = streamTitle,
+                        url = streamUrl,
+                        isM3u8 = isM3u8,
+                        headers = headersMap,
+                        quality = parseQuality(qualityStr)
                     )
                 ) {
-                    emitted = true
+                    emittedAny = true
                 }
-            }
-        }
 
-        for (pair in listOf("mp4" to obj.optString("mp4", ""), "fallbackHls" to obj.optString("fallbackHls", ""))) {
-            var u = pair.second
-            if (u.isBlank()) continue
-            if (u.startsWith("/")) u = "$base$u"
-            val label = if (pair.first == "mp4") {
-                val r = obj.optString("resolution", "")
-                if (r.isNotBlank()) "${r}p" else "MP4"
-            } else {
-                "HLS"
-            }
-            if (!seenKeys.add("$label|$u")) continue
-            if (emitLink(
-                    callback = callback,
-                    sourceName = "Nalanda",
-                    streamName = "Nalanda · $label",
-                    url = u,
-                    isM3u8 = u.contains("m3u8", ignoreCase = true),
-                    headers = streamHeaders,
-                    quality = parseQuality(label)
-                )
-            ) {
-                emitted = true
-            }
-        }
-
-        val captionsArr = obj.optJSONArray("captions")
-        if (captionsArr != null) {
-            for (i in 0 until captionsArr.length()) {
-                val cap = captionsArr.optJSONObject(i) ?: continue
-                var subUrl = cap.optString("url", "")
-                if (subUrl.isBlank()) continue
-                if (subUrl.startsWith("/")) subUrl = "$base$subUrl"
-                subUrl = unwrapNetMirrorSubtitle(subUrl)
-                val lang = cap.optString("name", "").trim().ifBlank {
-                    cap.optString("lang", "").trim().ifBlank { "Unknown" }
-                }
-                subtitleCallback.invoke(newSubtitleFile(lang, subUrl))
-            }
-        }
-
-        return emitted
-    }
-
-    private fun unwrapNetMirrorSubtitle(url: String): String {
-        return try {
-            val uri = java.net.URI(url)
-            if (uri.path?.contains("/api/proxy/video") == true) {
-                val query = uri.rawQuery ?: return url
-                for (part in query.split("&")) {
-                    val idx = part.indexOf("=")
-                    if (idx > 0 && part.substring(0, idx) == "url") {
-                        val decoded = java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8")
-                        if (decoded.isNotBlank()) return decoded
+                item.optJSONArray("subtitles")?.let { subsArr ->
+                    for (j in 0 until subsArr.length()) {
+                        val sub = subsArr.optJSONObject(j) ?: continue
+                        val subFile = sub.optString("file", "").ifBlank { sub.optString("url", "") }
+                        if (subFile.isBlank()) continue
+                        val lang = sub.optString("label", "").ifBlank { sub.optString("lang", "Unknown") }
+                        subtitleCallback.invoke(newSubtitleFile(lang, subFile))
                     }
                 }
             }
-            url
-        } catch (_: Exception) {
-            url
         }
+        return emittedAny
     }
 
     // -----------------------------------------------------------------
-    // 2. Castle (Hampi) — Fetches ALL audio language tracks & resolutions
+    // Direct 1: Hampi (Castle) — All Audio Languages + 1080p/720p/480p
     // -----------------------------------------------------------------
     private suspend fun resolveCastle(
         payload: StreamPayload,
@@ -882,7 +664,6 @@ class FlixtendedProvider : MainAPI() {
         val episodeId = epObj.optString("id", "")
         if (episodeId.isBlank()) return false
 
-        // Always iterate ALL language tracks so every audio language is exposed
         val rawTracks = epObj.optJSONArray("tracks")
         val trackPlans = mutableListOf<Pair<String?, String>>()
         if (rawTracks != null && rawTracks.length() > 0) {
@@ -942,7 +723,6 @@ class FlixtendedProvider : MainAPI() {
                 }
 
                 val label = if (langName.isNotBlank()) "$resLabel [$langName]" else resLabel
-                // Deduplicate identical URL+label pairs while preserving all distinct audio tracks
                 if (!seenKeys.add("$label|$videoUrl")) continue
 
                 if (emitLink(
@@ -964,7 +744,156 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // -----------------------------------------------------------------
-    // 3. MX Player (Dholavira)
+    // Direct 2: Nalanda (NetMirror)
+    // -----------------------------------------------------------------
+    private suspend fun resolveNetMirror(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (payload.tmdbId <= 0) return false
+        val bases = listOf("https://net79.cc", "https://net27.cc")
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
+            "Accept" to "application/json"
+        )
+        val streamHeaders = mapOf(
+            "Referer" to "https://videodownloader.site/",
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
+        )
+
+        var workingBase: String? = null
+        for (b in bases) {
+            try {
+                val test = JSONObject(app.get("$b/api/embed-tmdb/857598", headers = headers).text)
+                if (test.optBoolean("ok", false)) {
+                    workingBase = b
+                    break
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val base = workingBase ?: return false
+
+        val endpoint = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+            "$base/api/embed-tmdb/${payload.tmdbId}?type=tv&s=${payload.season}&e=${payload.episode}"
+        } else {
+            "$base/api/embed-tmdb/${payload.tmdbId}"
+        }
+
+        val jsonStr = try {
+            app.get(endpoint, headers = headers).text
+        } catch (_: Exception) {
+            return false
+        }
+        val obj = try {
+            JSONObject(jsonStr)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!obj.optBoolean("ok", false)) return false
+
+        var emitted = false
+        val seenKeys = mutableSetOf<String>()
+
+        val streamsArr = obj.optJSONArray("streams")
+        if (streamsArr != null) {
+            val list = mutableListOf<JSONObject>()
+            for (i in 0 until streamsArr.length()) {
+                streamsArr.optJSONObject(i)?.let { list.add(it) }
+            }
+            list.sortByDescending { it.optInt("resolution", 0) }
+            for (s in list) {
+                val u = s.optString("url", "")
+                if (u.isBlank()) continue
+                val res = s.optString("resolution", "")
+                val audioLang = s.optString("language", "").ifBlank {
+                    s.optString("lang", "").ifBlank {
+                        s.optString("audio", "").ifBlank { s.optString("title", "") }
+                    }
+                }.trim()
+                val resLabel = if (res.isNotBlank()) "${res}p" else "Auto"
+                val label = if (audioLang.isNotBlank()) "$resLabel [$audioLang]" else resLabel
+                if (!seenKeys.add("$label|$u")) continue
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Nalanda",
+                        streamName = "Nalanda · $label",
+                        url = u,
+                        isM3u8 = u.contains("m3u8", ignoreCase = true),
+                        headers = streamHeaders,
+                        quality = parseQuality(res)
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+
+        for (pair in listOf("mp4" to obj.optString("mp4", ""), "fallbackHls" to obj.optString("fallbackHls", ""))) {
+            var u = pair.second
+            if (u.isBlank()) continue
+            if (u.startsWith("/")) u = "$base$u"
+            val label = if (pair.first == "mp4") {
+                val r = obj.optString("resolution", "")
+                if (r.isNotBlank()) "${r}p" else "MP4"
+            } else {
+                "HLS"
+            }
+            if (!seenKeys.add("$label|$u")) continue
+            if (emitLink(
+                    callback = callback,
+                    sourceName = "Nalanda",
+                    streamName = "Nalanda · $label",
+                    url = u,
+                    isM3u8 = u.contains("m3u8", ignoreCase = true),
+                    headers = streamHeaders,
+                    quality = parseQuality(label)
+                )
+            ) {
+                emitted = true
+            }
+        }
+
+        val captionsArr = obj.optJSONArray("captions")
+        if (captionsArr != null) {
+            for (i in 0 until captionsArr.length()) {
+                val cap = captionsArr.optJSONObject(i) ?: continue
+                var subUrl = cap.optString("url", "")
+                if (subUrl.isBlank()) continue
+                if (subUrl.startsWith("/")) subUrl = "$base$subUrl"
+                subUrl = unwrapNetMirrorSubtitle(subUrl)
+                val lang = cap.optString("name", "").trim().ifBlank {
+                    cap.optString("lang", "").trim().ifBlank { "Unknown" }
+                }
+                subtitleCallback.invoke(newSubtitleFile(lang, subUrl))
+            }
+        }
+
+        return emitted
+    }
+
+    private fun unwrapNetMirrorSubtitle(url: String): String {
+        return try {
+            val uri = URI(url)
+            if (uri.path?.contains("/api/proxy/video") == true) {
+                val query = uri.rawQuery ?: return url
+                for (part in query.split("&")) {
+                    val idx = part.indexOf("=")
+                    if (idx > 0 && part.substring(0, idx) == "url") {
+                        val decoded = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                        if (decoded.isNotBlank()) return decoded
+                    }
+                }
+            }
+            url
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Direct 3: Dholavira (MX Player)
     // -----------------------------------------------------------------
     private suspend fun resolveMxPlayer(
         payload: StreamPayload,
@@ -1155,7 +1084,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // -----------------------------------------------------------------
-    // 4. Dramacool (Madurai) — Exposes VidBasic + Direct Servers
+    // Direct 4: Madurai (Dramacool)
     // -----------------------------------------------------------------
     private suspend fun resolveDramacool(
         payload: StreamPayload,
@@ -1298,12 +1227,12 @@ class FlixtendedProvider : MainAPI() {
                 val streamUrl = decryptVidBasic(crypto)?.takeIf { it.startsWith("http") } ?: continue
 
                 try {
-                    val subParam = java.net.URI(resolvedServer).rawQuery
+                    val subParam = URI(resolvedServer).rawQuery
                         ?.split("&")
                         ?.firstOrNull { it.startsWith("sub=") }
                         ?.substringAfter("sub=")
                     if (!subParam.isNullOrBlank()) {
-                        val decodedSubParam = java.net.URLDecoder.decode(subParam, "UTF-8")
+                        val decodedSubParam = URLDecoder.decode(subParam, "UTF-8")
                         val subUrl = decryptVidBasic(decodedSubParam)?.takeIf { it.startsWith("http") }
                         if (subUrl != null) {
                             subtitleCallback.invoke(newSubtitleFile("English", subUrl))
@@ -1329,7 +1258,7 @@ class FlixtendedProvider : MainAPI() {
                 }
             } else {
                 val lowerPath = try {
-                    java.net.URI(resolvedServer).path?.lowercase().orEmpty()
+                    URI(resolvedServer).path?.lowercase().orEmpty()
                 } catch (_: Exception) {
                     ""
                 }
@@ -1359,7 +1288,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // -----------------------------------------------------------------
-    // 5. YouTube (Travancore — Movies only)
+    // Direct 5: Travancore (YouTube — Movies)
     // -----------------------------------------------------------------
     private suspend fun resolveYouTube(
         payload: StreamPayload,
@@ -1623,6 +1552,62 @@ class FlixtendedProvider : MainAPI() {
         }
 
         return emittedAny
+    }
+
+    // -----------------------------------------------------------------
+    // Direct 6: VixSrc Direct (vixsrc.to)
+    // -----------------------------------------------------------------
+    private suspend fun resolveVixSrc(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (payload.tmdbId <= 0) return false
+        val baseUrl = "https://vixsrc.to"
+        val ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+        val pageUrl = if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
+            "$baseUrl/tv/${payload.tmdbId}/${payload.season}/${payload.episode}"
+        } else {
+            "$baseUrl/movie/${payload.tmdbId}"
+        }
+
+        val html = try {
+            app.get(pageUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$baseUrl/")).text
+        } catch (_: Exception) {
+            return false
+        }
+
+        val urlMatch = Regex("""window\.masterPlaylist\s*=\s*\{[\s\S]*?url:\s*['"]([^'"]+)['"]""").find(html)
+        val tokenMatch = Regex("""['"]token['"]\s*:\s*['"]([^'"]+)['"]""").find(html)
+        val expiresMatch = Regex("""['"]expires['"]\s*:\s*['"]([^'"]+)['"]""").find(html)
+
+        if (urlMatch == null || tokenMatch == null || expiresMatch == null) {
+            return try {
+                loadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val rawMaster = urlMatch.groupValues[1].let {
+            when {
+                it.startsWith("http") -> it
+                it.startsWith("//") -> "https:$it"
+                else -> "$baseUrl${if (it.startsWith("/")) "" else "/"}$it"
+            }
+        }
+        val sep = if (rawMaster.contains("?")) "&" else "?"
+        val masterUrl = "${rawMaster}${sep}token=${urlEncode(tokenMatch.groupValues[1])}&expires=${urlEncode(expiresMatch.groupValues[1])}&h=1&lang=en"
+
+        return emitLink(
+            callback = callback,
+            sourceName = "VixSrc Direct",
+            streamName = "VixSrc Direct · Auto",
+            url = masterUrl,
+            isM3u8 = true,
+            headers = mapOf("Referer" to pageUrl, "Origin" to baseUrl, "User-Agent" to ua)
+        )
     }
 
     // -----------------------------------------------------------------
