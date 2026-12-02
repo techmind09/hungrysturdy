@@ -23,7 +23,7 @@ class Plugin : Plugin() {
         registerExtractorAPI(VegaDriveExtractor())
         registerExtractorAPI(DotflixExtractor())
         registerExtractorAPI(FlixCloud())
-
+        registerExtractorAPI(RavokBuzz())
         // LuluStream Extractors
         registerExtractorAPI(LuluVidExtractor())
         registerExtractorAPI(LuluStreamAltExtractor())
