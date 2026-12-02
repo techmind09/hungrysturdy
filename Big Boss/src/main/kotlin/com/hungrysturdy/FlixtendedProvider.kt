@@ -20,7 +20,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
@@ -33,11 +32,206 @@ class FlixtendedProvider : MainAPI() {
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
     private val imgBase = "https://image.tmdb.org/t/p/w500"
 
-    // Live FlixQuest Scraper & DLHD IPTV API URL
     private val scraperBaseUrl = "https://scraper.flix.quest"
 
-    // Optional Direct Live TV M3U8 Channels: listOf("Channel Name" to "https://...m3u8")
-    private val staticLiveChannels: List<Pair<String, String>> = emptyList()
+    private val rawM3uPlaylist = """
+#EXTM3U
+#EXTINF:-1 tvg-id="DDNational.in@HD" tvg-logo="https://ltsk-cdn.s3.eu-west-1.amazonaws.com/jumpstart/Temp_Live/cdn/HLS/Channel/transparentImages/DD%20National.png" group-title="Entertainment",DD National HD
+https://fta.ektv.in/live/15/master.m3u8
+#EXTINF:-1 tvg-id="DDIndia.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s158251_ld_h15_aa.png?lock=720x540" group-title="General",DD India
+https://fta.ektv.in/live/119/119_0.m3u8
+#EXTINF:-1 tvg-id="DDNews.in@SD" tvg-logo="https://ltsk-cdn.s3.eu-west-1.amazonaws.com/jumpstart/Temp_Live/cdn/HLS/Channel/transparentImages/DD%20News%20HD.png" group-title="News",DD News
+https://mumbai-edge.smartplaytv.in/DDNews/index.m3u8
+#EXTINF:-1 tvg-id="DDBharati.in@SD" tvg-logo="https://i.imgur.com/4tfUIEo.png" group-title="Culture",DD Bharati
+https://cdn.pishow.tv/ott/live/10/master.m3u8
+#EXTINF:-1 tvg-id="DDUrdu.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_DD_URDU/images/LOGO_HD/image.png" group-title="General",DD Urdu
+https://cdn.pishow.tv/ott/live/8/master.m3u8
+#EXTINF:-1 tvg-id="DDSports.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s158255_ld_h15_aa.png?lock=720x540" group-title="Sports",DD Sports
+https://d3qs3d2rkhfqrt.cloudfront.net/out/v1/b17adfe543354fdd8d189b110617cddd/index.m3u8
+#EXTINF:-1 tvg-id="DDSports.in@HD" tvg-logo="https://dtil.tmsimg.com/assets/s158255_ld_h15_aa.png?lock=720x540" group-title="Sports",DD Sports HD
+https://cdn.pishow.tv/ott/live/1161/master.m3u8
+#EXTINF:-1 tvg-id="ABPNews.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s158138_ld_h15_aa.png?lock=720x540" group-title="News",ABP News
+https://abpmitv.akamaized.net/hls/live/2042842/abpnews/master.m3u8
+#EXTINF:-1 tvg-id="CNNNews18.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s142747_ld_h15_aa.png?lock=720x540" group-title="News",CNN News18
+https://n18syndication.akamaized.net/bpk-tv/CNN_News18_NW18_MOB/output01/master.m3u8
+#EXTINF:-1 tvg-id="IndiaToday.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_INDIA_TODAY/images/LOGO_HD/image.png" group-title="News",India Today
+https://d2lk5u59tns74c.cloudfront.net/out/v1/d4435039c7d1433d9b9d0b6cdc9dd4ff/index.m3u8
+#EXTINF:-1 tvg-id="NDTV24x7.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s154895_ld_h15_aa.png?lock=720x540" group-title="News",NDTV 24x7
+https://raw.githubusercontent.com/amazeyourself/adaptive-streams/refs/heads/main/streams/in/YuppTV/NDTV24x7.m3u8
+#EXTINF:-1 tvg-id="ManoramaNews.in@SD" tvg-logo="https://i.imgur.com/adjRrVx.png" group-title="News",Manorama News
+https://mmtvlive3.akamaized.net/v1/master/673630b269b766886555eebfddd4f27f3de3ab50/mmtvAdCampaign3/index.m3u8
+#EXTINF:-1 tvg-id="MathrubhumiNews.in@SD" tvg-logo="https://i.imgur.com/diQftzP.png" group-title="News",Mathrubhumi News
+https://dn5yap910rvbg.cloudfront.net/live/mbnews/master.m3u8
+#EXTINF:-1 tvg-id="B4UMovies.in@India" tvg-logo="https://i.imgur.com/M9kMFJl.png" group-title="Movies",B4U Movies
+https://amg00877-b4unew-amg00877c2-xiaomi-in-5489.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-id="B4UKadak.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s142695_ld_h15_aa.png?lock=720x540" group-title="Movies",B4U Kadak
+https://amg00877-b4unew-amg00877c4-xiaomi-in-5473.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-id="B4UBhojpuri.in@SD" tvg-logo="https://i.imgur.com/NwOQUDp.png" group-title="Movies",B4U Bhojpuri
+https://cdnb4u.wiseplayout.com/B4U_Bhojpuri/master.m3u8
+#EXTINF:-1 tvg-id="ShemarooJosh.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/GNLZZGG00297P3E.png?lock=720x540" group-title="Movies",Shemaroo Josh
+https://cdn.pishow.tv/ott/live/337/master.m3u8
+#EXTINF:-1 tvg-id="TheMovieClub.in@HD" tvg-logo="https://tvpnlogopus.samsungcloud.tv/platform/image/sourcelogo/vc/00/02/34/IN38000072R_20260325T012318SQUARE.png" group-title="Movies",The Movie Club
+https://mumbai-edge.smartplaytv.in/TheMovieClub/index.m3u8
+#EXTINF:-1 tvg-id="Pitaara.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_PITAARA/images/LOGO_HD/image.png" group-title="Movies",Pitaara
+https://d2lk5u59tns74c.cloudfront.net/out/v1/500a6b45f5ae41dda445d912b59eaa09/index.m3u8
+#EXTINF:-1 tvg-id="MahaMovie.in@SD" tvg-logo="https://jiotvimages.cdn.jio.com/dare_images/images/Maha_Movies.png" group-title="Movies",Maha Movie
+https://fta.ektv.in/live/48/48_0.m3u8
+#EXTINF:-1 tvg-id="9XJalwa.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_9X_JALWA/images/LOGO_HD/image.png" group-title="Music",9X Jalwa
+https://wiselp.wiseplayout.com/9X_Jalwa/master.m3u8
+#EXTINF:-1 tvg-id="9XTashan.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_9X_TASHAN/images/LOGO_HD/image.png" group-title="Music",9X Tashan
+https://amg01281-9xmediapvtltd-9xtashan-samsungin-xz1sd.amagi.tv/playlist/amg01281-9xmediapvtltd-9xtashan-samsungin/playlist.m3u8
+#EXTINF:-1 tvg-id="9XJhakaas.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s90012_ld_h15_aa.png?lock=720x540" group-title="Music",9X Jhakaas
+https://amg01281-9xmediapvtltd-9xjhakaas-samsungin-ci2cs.amagi.tv/playlist/amg01281-9xmediapvtltd-9xjhakaas-samsungin/playlist.m3u8
+#EXTINF:-1 tvg-id="7SMusic.in@SD" tvg-logo="https://i.imgur.com/zDiIhdN.png" group-title="Music",7S Music
+https://cdn.pishow.tv/ott/live/1257/master.m3u8
+#EXTINF:-1 tvg-id="Kabaddi24x7.in@SD" tvg-logo="https://papaji.freetvindia.com/media/kabaddi_24x7.png" group-title="Sports",Kabaddi 24x7
+https://samitaorigin.tangotv.in/KABADDI24X7/SAMITAORIGIN/index.m3u8
+#EXTINF:-1 tvg-id="News18Kerala.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_NEWS18_KERALA/images/LOGO_HD/image.png" group-title="News",News18 Kerala
+https://n18syndication.akamaized.net/bpk-tv/News18_Kerala_NW18_MOB/output01/master.m3u8
+#EXTINF:-1 tvg-id="AsianetNews.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_ASIANET_NEWS/images/LOGO_HD/image.png" group-title="News",Asianet News
+https://amg13737-amg13737c1-amgplt0016.playout.now3.amagi.tv/playlist/amg13737-amg13737c1-amgplt0016/playlist.m3u8
+#EXTINF:-1 tvg-id="AsianetSuvarnaNews.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s142682_ld_h15_aa.png?lock=720x540" group-title="News",Asianet Suvarna News
+https://asianet-prasarbharati.vgcdn.net/out/v1/bd05c931d9d94d288bbe455cc0f7e229/playlist.m3u8
+#EXTINF:-1 tvg-id="KappaTV.in@SD" tvg-logo="https://jiotvimages.cdn.jio.com/dare_images/images/Kappa_TV.png" group-title="Lifestyle",Kappa TV
+https://d1msejlow1t3l4.cloudfront.net/fta/kappatv/playlist.m3u8
+#EXTINF:-1 tvg-id="KaumudyTV.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s143259_ld_h15_aa.png?lock=720x540" group-title="General",Kaumudy TV
+https://oqgdrkxby4rm-hls-live.5centscdn.com/kaumudytv/live.stream/playlist.m3u8
+#EXTINF:-1 tvg-id="AmritaTV.in@SD" tvg-logo="https://i.imgur.com/WdSjlPl.png" group-title="Entertainment",Amrita TV
+https://ddash74r36xqp.cloudfront.net/master.m3u8
+#EXTINF:-1 tvg-id="MediaOne.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_MEDIA_ONE/images/LOGO_HD/image.png" group-title="News",Media One
+https://cdn.pishow.tv/ott/live/1481/master.m3u8
+#EXTINF:-1 tvg-id="ReporterTV.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s85096_ld_h15_aa.png?lock=720x540" group-title="News",Reporter TV
+https://cdn.pishow.tv/ott/live/1510/master.m3u8
+#EXTINF:-1 tvg-id="SafariTV.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_SAFARI_TV/images/LOGO_HD/image.png" group-title="Documentary",Safari TV
+https://fta.ektv.in/live/410/master.m3u8
+#EXTINF:-1 tvg-id="Asianet.in@HD" tvg-logo="https://i.imgur.com/Wv7MOzg.png" group-title="Entertainment",Asianet HD
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:starasianet.smil/chunklist_b1928000.m3u8
+#EXTINF:-1 tvg-id="AsianetMovies.in@SD" tvg-logo="https://i.imgur.com/cps67hs.png" group-title="Movies",Asianet Movies
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:asianetmovies.smil/chunklist_b1928000.m3u8
+#EXTINF:-1 tvg-id="SunSurya.in@HD" tvg-logo="https://jiotvimages.cdn.jio.com/dare_images/images/Surya_HD.png" group-title="Entertainment",Sun Surya HD
+https://d3dt6rg724ecr3.cloudfront.net/SuryaTv/SuryaTV-HDR10-IN-index.m3u8
+#EXTINF:-1 tvg-id="MazhavilManorama.in@SD" tvg-logo="https://i.imgur.com/fjgzW20.png" group-title="Entertainment",Mazhavil Manorama SD
+https://cdn.pishow.tv/ott/live/1479/master.m3u8
+#EXTINF:-1 tvg-id="KairaliTV.in@SD" tvg-logo="https://upload.wikimedia.org/wikipedia/en/thumb/6/6e/Kairali_TV.svg/500px-Kairali_TV.svg.png" group-title="General",Kairali TV
+https://mumt01.tangotv.in/O5aw8Zn3KAIRALI/index.m3u8
+#EXTINF:-1 tvg-id="KairaliWe.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_KAIRALI_WE/images/LOGO_HD/image.png" group-title="Movies",Kairali We
+https://mumt01.tangotv.in/O5aw8Zn3WETV/index.m3u8
+#EXTINF:-1 tvg-id="JeevanTV.in@SD" tvg-logo="https://jiotvimages.cdn.jio.com/dare_images/images/Jeevan_TV.png" group-title="General",Jeevan TV
+https://raw.githubusercontent.com/amazeyourself/adaptive-streams/refs/heads/main/streams/in/YuppTV/JeevanTV.m3u8
+#EXTINF:-1 tvg-id="FlowersTVUSA.in@SD" group-title="Entertainment",Flowers TV USA
+https://yuppmedtaorire.akamaized.net/v1/master/a0d007312bfd99c47f76b77ae26b1ccdaae76cb1/flowers_nim_https/050522/flowers/playlist.m3u8
+#EXTINF:-1 tvg-id="SuriyaTV.in@SD" tvg-logo="https://jiotvimages.cdn.jio.com/dare_images/images/suryatvtamil.png" group-title="Entertainment",Suriya TV
+https://stream.ottlive.co.in/suryatvtamil/index.m3u8
+#EXTINF:-1 tvg-id="SuriyanTV.in@SD" tvg-logo="https://ltsk-cdn.s3.eu-west-1.amazonaws.com/jumpstart/Temp_Live/cdn/HLS/Channel/transparentImages/Suriyan-tv-logo_2000_X_1125_Transpharent.png" group-title="Movies",Suriyan TV
+https://hlslive.olidigital.in/suriyantv/suriyantv/index.m3u8
+#EXTINF:-1 tvg-id="MakkalTV.in@SD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_MAKKAL_TV/images/LOGO_HD/image.png" group-title="General",Makkal TV
+https://5k8q87azdy4v-hls-live.wmncdn.net/MAKKAL/271ddf829afeece44d8732757fba1a66.sdp/playlist.m3u8
+#EXTINF:-1 tvg-id="ColorsTamil.in@HD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_COLORS_TAMIL/images/LOGO_HD/image.png" group-title="Entertainment",Colors Tamil HD
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:colorstamilhd11.smil/playlist.m3u8
+#EXTINF:-1 tvg-id="StarVijayUK.in@SD" group-title="Entertainment",Star Vijay UK
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:starvijayuk.smil/playlist.m3u8
+#EXTINF:-1 tvg-id="KalaignarTV.in@SD" tvg-logo="https://ltsk-cdn.s3.eu-west-1.amazonaws.com/jumpstart/Temp_Live/cdn/HLS/Channel/transparentImages/Kalaignar%20TV.png" group-title="General",Kalaignar TV
+https://segment.yuppcdn.net/240122/kalaignartv/playlist.m3u8
+#EXTINF:-1 tvg-id="PolimerTV.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s143665_ld_h15_aa.png?lock=720x540" group-title="Entertainment",Polimer TV
+https://cdn.pishow.tv/ott/live/1241/master.m3u8
+#EXTINF:-1 tvg-id="PolimerNews.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s143664_ld_h9_aa.png?lock=720x540" group-title="News",Polimer News
+https://cdn.pishow.tv/ott/live/1245/master.m3u8
+#EXTINF:-1 tvg-id="StarMaa.in@HD" tvg-logo="https://i.imgur.com/5c9PVS0.png" group-title="Entertainment",Star Maa HD
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:starmaa1.smil/chunklist_b2628000.m3u8
+#EXTINF:-1 tvg-id="StarMaaMovies.in@HD" tvg-logo="https://dtil.tmsimg.com/assets/s143826_ld_h15_aa.png?lock=720x540" group-title="Movies",Star Maa Movies HD
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:maamovies.smil/chunklist_b2628000.m3u8
+#EXTINF:-1 tvg-id="ZeeTelugu.in@HD" tvg-logo="https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_ZEE_TELUGU/images/LOGO_HD/LOGO_HD_image.png" group-title="Entertainment",Zee Telugu HD
+https://listas-m3u8.github.io/iptv/128.19.173.10:8888/ZEETELUGUHD.m3u8
+#EXTINF:-1 tvg-id="SunGemini.in@SD" tvg-logo="https://sund-images.sunnxt.com/194396/300x300_SunGemini_194396_22c18c1e-7eb9-4855-9c4e-12e109911559.png" group-title="General",Sun Gemini
+http://ptuf.ridsys.in/riptv/live/GEMINI_TV/index.m3u8
+#EXTINF:-1 tvg-id="TV9Telugu.te@SD" group-title="News",TV9 Telugu
+https://amg01106-amg01106c4-amgplt0747.playout.now3.amagi.tv/amg01106c4/hls.m3u8
+#EXTINF:-1 tvg-id="SakshiTV.te@SD" group-title="News",Sakshi TV
+https://stream.ottlive.co.in/sakshitv/index.m3u8
+#EXTINF:-1 tvg-id="NTVTelugu.te@SD" group-title="News",NTV Telugu
+https://cdn.pishow.tv/ott/live/383/master.m3u8
+#EXTINF:-1 tvg-id="ETVTeluguHD.te@HD" group-title="Entertainment",ETV Telugu HD
+https://d1qkhu31k9gfli.cloudfront.net/v1/a801314f85894ba289029d23aae579a7/airt16KSW.m3u8
+#EXTINF:-1 tvg-id="ETVCinemaHD.te@HD" group-title="Movies",ETV Cinema HD
+https://d1z9okhs5q5o80.cloudfront.net/e8903f8e970841deb594cc7c7f11bc8a/etv6N316.m3u8
+#EXTINF:-1 tvg-id="SonyYay.in@SD" tvg-logo="https://dtil.tmsimg.com/assets/s159100_ld_h15_aa.png?lock=720x540" group-title="Animation",Sony Yay!
+https://r2.amml.in/sony-yay/live.m3u8
+#EXTINF:-1 tvg-id="StarBharatUK.gb@SD" group-title="Entertainment",Star Bharat UK
+https://raw.githubusercontent.com/amazeyourself/adaptive-streams/refs/heads/main/streams/gb/YuppTV/UtsavBharat.m3u8
+#EXTINF:-1 tvg-id="StarPlusUK.gb@SD" group-title="Entertainment",Star Plus UK
+https://d1rc86nwwc9fag.cloudfront.net/260723/starplusuk_2500/chunks.m3u8
+#EXTINF:-1 tvg-id="StarJalsha.in@SD" group-title="Entertainment",Star Jalsha
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:starjalsha.smil/chunklist_b1928000.m3u8
+#EXTINF:-1 tvg-id="StarPravahHD.in@HD" group-title="Entertainment",Star Pravah HD
+https://da86m1sqpm3o0.cloudfront.net/28072023/smil:starpravah.smil/chunklist_b1928000.m3u8
+#EXTINF:-1 tvg-id="SonySETHD.in@HD" group-title="Entertainment",Sony SET HD
+http://38.96.178.205/SONYHD/index.m3u8
+#EXTINF:-1 tvg-id="SonyKALHindi.hi@SD" group-title="Movies",Sony KAL Hindi
+https://wurlsonypicturestv.global.transmit.live/hls/68deeb1c0238cda82df543dd/v1/spt_sonykal_1/lg_us/latest/main/hls/playlist.m3u8
+#EXTINF:-1 tvg-id="SonySportsTen3Hindi.hi@SD" group-title="Sports",Sony Sports Ten 3 Hindi
+https://r2.amml.in/sony-ten-3-hd/live.m3u8
+#EXTINF:-1 tvg-id="SonyMax.hi@SD" group-title="Movies",Sony Max
+https://drk6xq0vhn.gpcdn.net/hls/set_max_m4fb8dz2wp6kr9s_720/index.m3u8
+#EXTINF:-1 tvg-id="GoldminesAction.hi@SD" group-title="Movies",Goldmines Action
+https://fta.ektv.in/live/584/master.m3u8
+#EXTINF:-1 tvg-id="AajTak.hi@SD" group-title="News",Aaj Tak
+https://d1rc86nwwc9fag.cloudfront.net/vglive-sk-791258/master.m3u8
+#EXTINF:-1 tvg-id="AajTakHD.hi@HD" group-title="News",Aaj Tak HD
+https://feeds.intoday.in/aajtak/api/aajtakhd/master.m3u8
+#EXTINF:-1 tvg-id="ZeeNews.hi@SD" group-title="News",Zee News
+https://dknttpxmr0dwf.cloudfront.net/index_57.m3u8
+#EXTINF:-1 tvg-id="NDTVIndia.hi@SD" group-title="News",NDTV India
+https://backupndtvindiaelemarchana.akamaized.net/hls/live/2004134/ndtvindia/master_1.m3u8
+#EXTINF:-1 tvg-id="IndiaTV.hi@SD" group-title="News",India TV
+https://vg-indiatv-waves.vgcdn.net/vglive-sk-394591/playlist.m3u8
+#EXTINF:-1 tvg-id="News18India.hi@SD" group-title="News",News18 India
+https://n18syndication.akamaized.net/bpk-tv/News18_India_NW18_MOB/output01/master.m3u8
+#EXTINF:-1 tvg-id="TCMEastUS.us@SD" group-title="Movies",TCM East US
+https://turnerlive.warnermediacdn.com/hls/live/2023186/tcmeast/noslate/VIDEO_1_5128000.m3u8
+#EXTINF:-1 tvg-id="TCMWestUS.us@SD" group-title="Movies",TCM West US
+https://turnerlive.warnermediacdn.com/hls/live/2023187/tcmwest/noslate/VIDEO_1_5128000.m3u8
+#EXTINF:-1 tvg-id="PBSKidsUS.us@SD" group-title="Kids",PBS Kids US
+https://livestream.pbskids.org/out/v1/14507d931bbe48a69287e4850e53443c/est.m3u8
+#EXTINF:-1 tvg-id="MrBeanAnimated.gb@SD" group-title="Animation",Mr Bean Animated
+https://amg00627-amg00627c23-samsung-gb-3927.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-id="MoonbugKids.int@SD" group-title="Kids",Moonbug Kids
+https://moonbug-rokuus.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-id="GreenGoldTV.int@SD" group-title="Animation",Green Gold TV
+https://cc-szrmqvu8zkg16.akamaized.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-szrmqvu8zkg16/greengold/stream/grngld/playlist.m3u8
+#EXTINF:-1 tvg-id="TheJungleBook.int@SD" group-title="Animation",The Jungle Book
+https://cc-4bhi5osabejc9.akamaized.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-4bhi5osabejc9/junglebook.m3u8
+#EXTINF:-1 tvg-id="SonicTV.int@SD" group-title="Animation",Sonic TV
+https://stream-us-east-1.getpublica.com/playlist.m3u8?network_id=2260
+#EXTINF:-1 tvg-id="CartoonNetworkCEEUkraine.ua@SD" group-title="Animation",Cartoon Network CEE Ukraine
+http://45.132.87.69:8080/cartoon_network/index.m3u8
+#EXTINF:-1 tvg-id="DisneyChannelLatinAmerica.latam@SD" group-title="Kids",Disney Channel Latin America
+http://45.134.141.161:2200/ARG/Disney_Channel/index.m3u8
+#EXTINF:-1 tvg-id="NicktoonsFrance.fr@SD" group-title="Animation",Nicktoons France
+https://r.eu.cdn-redge.media/livehls/oeu/mt/live/nicktoons/live.livx/playlist.m3u8
+#EXTINF:-1 tvg-id="BabyTV.int@SD" group-title="Kids",BabyTV
+http://138.121.15.230:9002/BABY-TV/index.m3u8
+""".trimIndent()
+
+    private val parsedPlaylistChannels: List<Triple<String, String, String?>> by lazy {
+        val result = mutableListOf<Triple<String, String, String?>>()
+        var pendingName: String? = null
+        var pendingLogo: String? = null
+        for (rawLine in rawM3uPlaylist.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                pendingLogo = Regex("""tvg-logo="([^"]+)"""").find(line)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+                pendingName = line.substringAfterLast(",", "").trim().takeIf { it.isNotBlank() }
+            } else if (!line.startsWith("#") && pendingName != null) {
+                if (line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true)) {
+                    result.add(Triple(pendingName, line, pendingLogo))
+                }
+                pendingName = null
+                pendingLogo = null
+            }
+        }
+        result
+    }
 
     override var mainUrl = "https://www.themoviedb.org"
     override var name = "Flixtended"
@@ -83,11 +277,8 @@ class FlixtendedProvider : MainAPI() {
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
 
-    // -----------------------------------------------------------------
-    // Payload Encoding / Decoding
-    // -----------------------------------------------------------------
     private data class StreamPayload(
-        val mediaType: String, // "movie", "tv", or "live"
+        val mediaType: String,
         val tmdbId: Int,
         val title: String,
         val season: Int? = null,
@@ -124,8 +315,9 @@ class FlixtendedProvider : MainAPI() {
         companion object {
             fun decode(raw: String): StreamPayload? {
                 return try {
-                    if (!raw.startsWith("flixtended://")) return null
-                    val b64 = raw.removePrefix("flixtended://")
+                    val cleanRaw = if (raw.startsWith("iptv://")) raw.removePrefix("iptv://") else raw
+                    if (!cleanRaw.startsWith("flixtended://")) return null
+                    val b64 = cleanRaw.removePrefix("flixtended://")
                     val jsonStr = String(
                         Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP),
                         Charsets.UTF_8
@@ -155,9 +347,6 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
-    // -----------------------------------------------------------------
-    // TMDB Data Models
-    // -----------------------------------------------------------------
     data class TmdbNamedItem(
         @JsonProperty("name") val name: String? = null,
         @JsonProperty("iso_3166_1") val isoCountry: String? = null,
@@ -220,9 +409,6 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
-    // -----------------------------------------------------------------
-    // Main Page, Search, and Detail Load
-    // -----------------------------------------------------------------
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -353,9 +539,6 @@ class FlixtendedProvider : MainAPI() {
         }
     }
 
-    // -----------------------------------------------------------------
-    // Load Links — Matches Title across RKMovies, Sflix, Prmovies + Flixtended Servers
-    // -----------------------------------------------------------------
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -374,7 +557,7 @@ class FlixtendedProvider : MainAPI() {
 
         val payload = StreamPayload.decode(data) ?: return false
 
-        // Live TV Stream Resolution (Static M3U8 + DLHD /api/v2/dlhd/channels/{id}/stream)
+        // Live TV channels only run when mediaType == "live"
         if (payload.mediaType == "live") {
             var liveFound = false
             if (!payload.directUrl.isNullOrBlank()) {
@@ -414,29 +597,18 @@ class FlixtendedProvider : MainAPI() {
             return liveFound
         }
 
+        // Movies & TV Series: never emit Live TV links
         var foundAny = false
-
-        // 1. FlixQuest Scraper API (18 Servers: Karamara, Zeila, Abyssinia, etc.)
         if (resolveScraperApi(payload, subtitleCallback, callback)) foundAny = true
-
-        // 2. RKMovies Servers (Title + Dub Languages Match)
         if (resolveRKMoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
-
-        // 3. Sflix Servers (Title + Dubs + DASH/HLS/MP4 Match)
         if (resolveSflixByTitle(payload, subtitleCallback, callback)) foundAny = true
-
-        // 4. Prmovies Servers (Title + Speedostream/Vidsrc Match)
         if (resolvePrmoviesByTitle(payload, subtitleCallback, callback)) foundAny = true
-
-        // 5. Direct Providers (Hampi, Nalanda, Dholavira, Travancore, Madurai, VixSrc Direct)
         if (resolveCastle(payload, subtitleCallback, callback)) foundAny = true
         if (resolveNetMirror(payload, subtitleCallback, callback)) foundAny = true
         if (resolveMxPlayer(payload, callback)) foundAny = true
         if (resolveYouTube(payload, subtitleCallback, callback)) foundAny = true
         if (resolveDramacool(payload, subtitleCallback, callback)) foundAny = true
         if (resolveVixSrc(payload, subtitleCallback, callback)) foundAny = true
-
-        // 6. Combined Scraper Subtitles Search (/api/v2/subtitles/search)
         fetchScraperSubtitles(payload, subtitleCallback)
 
         return foundAny
@@ -474,7 +646,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // SERVER GROUP A: RKMovies (Title Match -> All Dubs & Streams)
+    // SERVER GROUP A: RKMovies
     // =================================================================
     private data class RKListResponse(@JsonProperty("data") val data: RKListData? = null)
     private data class RKListData(
@@ -482,9 +654,7 @@ class FlixtendedProvider : MainAPI() {
         @JsonProperty("items") val items: List<RKSubject>? = null
     )
     private data class RKDetailResponse(@JsonProperty("data") val data: RKDetailData? = null)
-    private data class RKDetailData(
-        @JsonProperty("subject") val subject: RKSubject? = null
-    )
+    private data class RKDetailData(@JsonProperty("subject") val subject: RKSubject? = null)
     private data class RKSubject(
         @JsonProperty("subjectId") val subjectId: String? = null,
         @JsonProperty("detailPath") val detailPath: String? = null,
@@ -584,10 +754,8 @@ class FlixtendedProvider : MainAPI() {
         val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
 
         val detailRes = runCatching {
-            app.get(
-                "$rkBase/detail?detailPath=${urlEncode(detailPath)}",
-                headers = rkHeaders
-            ).parsedSafe<RKDetailResponse>()
+            app.get("$rkBase/detail?detailPath=${urlEncode(detailPath)}", headers = rkHeaders)
+                .parsedSafe<RKDetailResponse>()
         }.getOrNull()
 
         val subject = detailRes?.data?.subject ?: matched
@@ -669,7 +837,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // SERVER GROUP B: Sflix (Title Match -> Dubs + DASH/HLS/MP4)
+    // SERVER GROUP B: Sflix
     // =================================================================
     private suspend fun resolveSflixByTitle(
         payload: StreamPayload,
@@ -932,7 +1100,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // SERVER GROUP C: Prmovies (Title Match -> Speedostream & Vidsrc)
+    // SERVER GROUP C: Prmovies
     // =================================================================
     private val prMirrors = listOf(
         "https://prmovies.com.cv",
@@ -1162,7 +1330,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // Live TV / DLHD Channels & Stream Extractor (/api/v2/dlhd/channels)
+    // Live TV / Playlist + DLHD Channels
     // =================================================================
     private data class LiveChannelEntry(
         val name: String,
@@ -1173,13 +1341,12 @@ class FlixtendedProvider : MainAPI() {
 
     private suspend fun fetchIptvRawChannels(searchQuery: String? = null): List<LiveChannelEntry> {
         val list = mutableListOf<LiveChannelEntry>()
-        for (channelPair in staticLiveChannels) {
-            val chName = channelPair.first
-            val chUrl = channelPair.second
-            if (chName.isNotBlank() && chUrl.isNotBlank()) {
-                if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
-                    list.add(LiveChannelEntry(chName, chUrl, null, null))
-                }
+        for (channel in parsedPlaylistChannels) {
+            val chName = channel.first
+            val chUrl = channel.second
+            val chLogo = channel.third
+            if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
+                list.add(LiveChannelEntry(chName, chUrl, null, chLogo))
             }
         }
 
@@ -1264,7 +1431,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // Scraper API (18 Servers + Combined Subtitles Search)
+    // Scraper API + Subtitles
     // =================================================================
     private val scraperAliasMap = mapOf(
         "aethoflix" to "Karamara",
@@ -2426,7 +2593,7 @@ class FlixtendedProvider : MainAPI() {
     }
 
     // =================================================================
-    // Direct 6: VixSrc Direct (vixsrc.to)
+    // Direct 6: VixSrc Direct
     // =================================================================
     private suspend fun resolveVixSrc(
         payload: StreamPayload,
