@@ -73,7 +73,10 @@ class AnimeRulz : MainAPI() {
                     n.path("reanime_id").asText(""),
                     n.path("slug").asText("")
                 )
-                val anilist = firstNonBlank(n.path("anilist_id").asText(""), n.path("anilistId").asText(""))
+                val anilist = firstNonBlank(
+                    n.path("anilist_id").asText(""),
+                    n.path("anilistId").asText("")
+                )
                 val img = extractImageUrl(
                     n,
                     listOf(
@@ -395,7 +398,12 @@ class AnimeRulz : MainAPI() {
             ?: data?.path("seasonYear")?.asInt(0)?.takeIf { it > 0 }
             ?: data?.path("year")?.asInt(0)?.takeIf { it > 0 }
 
-        val statsNode = data?.path("stats")
+        val statsNode = data?.path("stats") ?: root?.path("stats")
+        val episodeCountField = maxOf(
+            root?.path("episode_count")?.asInt(0) ?: 0,
+            data?.path("episode_count")?.asInt(0) ?: 0,
+            data?.path("latest_episode")?.asInt(0) ?: 0
+        )
         val subCount = maxOf(
             statsNode?.path("Subbed")?.asText("0")?.toIntOrNull() ?: 0,
             statsNode?.path("subbed")?.asText("0")?.toIntOrNull() ?: 0,
@@ -428,9 +436,9 @@ class AnimeRulz : MainAPI() {
         val dubEpisodes = mutableListOf<Episode>()
 
         val episodesNode = when {
+            root?.path("episodes")?.isArray == true -> root.path("episodes")
             data?.path("episodes")?.isArray == true -> data.path("episodes")
             data?.path("episodeList")?.isArray == true -> data.path("episodeList")
-            root?.path("episodes")?.isArray == true -> root.path("episodes")
             else -> null
         }
 
@@ -442,12 +450,17 @@ class AnimeRulz : MainAPI() {
                     ?: epNode.path("episode").asInt(0).takeIf { it > 0 }
                     ?: continue
 
+                val titleObj = epNode.path("titles")
+                val customTitle = if (titleObj.isObject) {
+                    firstNonBlank(titleObj.path("english").asText(""), titleObj.path("romaji").asText(""))
+                } else ""
                 val baseTitle = firstNonBlank(
                     epNode.path("title").asText(""),
-                    epNode.path("name").asText("")
+                    epNode.path("name").asText(""),
+                    customTitle
                 ).ifBlank { "Episode $epNum" }
 
-                val epThumb = extractImageUrl(epNode, listOf("thumbnail", "image_url", "image", "poster"))
+                val epThumb = extractImageUrl(epNode, listOf("img", "thumbnail", "image_url", "image", "poster"))
 
                 val payload = EpisodeLoadData(
                     slug = slug,
@@ -465,7 +478,14 @@ class AnimeRulz : MainAPI() {
                     }
                 )
 
-                if (dubCount >= epNum || epNode.path("hasDub").asBoolean(false)) {
+                val hasDubNode = epNode.path("hasDub")
+                val addDub = if (!hasDubNode.isMissingNode && !hasDubNode.isNull) {
+                    hasDubNode.asBoolean(false)
+                } else {
+                    dubCount >= epNum
+                }
+
+                if (addDub) {
                     val dubLang = animeLangs.firstOrNull { it !in listOf("sub", "japanese", "raw") } ?: "dub"
                     val dubLabel = getLanguageDisplayName(dubLang)
                     val dubPayload = EpisodeLoadData(
@@ -491,8 +511,8 @@ class AnimeRulz : MainAPI() {
                 data?.path("episodes")?.asText("") ?: ""
             )
             val totalEps = maxOf(
+                episodeCountField,
                 totalEpisodesText.toIntOrNull() ?: 0,
-                data?.path("latest_episode")?.asInt(0) ?: 0,
                 data?.path("total_episodes")?.asInt(0) ?: 0,
                 data?.path("totalEpisodes")?.asInt(0) ?: 0,
                 subCount,
