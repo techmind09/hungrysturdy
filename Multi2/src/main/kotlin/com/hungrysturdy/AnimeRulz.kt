@@ -21,6 +21,7 @@ class AnimeRulz : MainAPI() {
     )
 
     private val dataApiUrl = "https://data.streamindia.co.in"
+    private val watchDataUrl = "https://animerulz.watch/data/anime_details.json"
 
     private val headers = mapOf(
         "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
@@ -31,6 +32,8 @@ class AnimeRulz : MainAPI() {
 
     @Volatile private var cachedHomeJson: String? = null
     @Volatile private var cachedHomeTime: Long = 0L
+    @Volatile private var posterByAnimeId: Map<String, String> = emptyMap()
+    @Volatile private var posterByAnilistId: Map<String, String> = emptyMap()
 
     private suspend fun getHomeJsonCached(): String? {
         val now = System.currentTimeMillis()
@@ -45,10 +48,71 @@ class AnimeRulz : MainAPI() {
         val body = response.text.trim()
         if (body.isBlank() || (!body.startsWith("{") && !body.startsWith("["))) return existing
 
-        runCatching { parseJson<JsonNode>(body) }.getOrNull() ?: return existing
+        val root = runCatching { parseJson<JsonNode>(body) }.getOrNull() ?: return existing
+        indexPosters(root)
+
+        val localFeed = runCatching { app.get(watchDataUrl, headers = headers).text }.getOrNull()
+        if (!localFeed.isNullOrBlank()) {
+            runCatching { parseJson<JsonNode>(localFeed) }.getOrNull()?.let { indexPosters(it) }
+        }
+
         cachedHomeJson = body
         cachedHomeTime = now
         return body
+    }
+
+    private fun indexPosters(node: JsonNode) {
+        val byId = posterByAnimeId.toMutableMap()
+        val byAnilist = posterByAnilistId.toMutableMap()
+
+        fun scan(n: JsonNode, depth: Int) {
+            if (depth > 8) return
+            if (n.isObject) {
+                val id = firstNonBlank(
+                    n.path("anime_id").asText(""),
+                    n.path("reanime_id").asText(""),
+                    n.path("slug").asText("")
+                )
+                val anilist = firstNonBlank(n.path("anilist_id").asText(""), n.path("anilistId").asText(""))
+                val img = extractImageUrl(
+                    n,
+                    listOf(
+                        "cover_image_url",
+                        "image_url",
+                        "mobile_background_url",
+                        "desktop_background_url",
+                        "cover_image",
+                        "coverImage",
+                        "poster",
+                        "image",
+                        "cover"
+                    )
+                )
+                if (!img.isNullOrBlank()) {
+                    if (id.isNotBlank()) byId.putIfAbsent(id, img)
+                    if (anilist.isNotBlank()) byAnilist.putIfAbsent(anilist, img)
+                }
+                val fields = n.fields()
+                while (fields.hasNext()) {
+                    scan(fields.next().value, depth + 1)
+                }
+            } else if (n.isArray) {
+                for (item in n) {
+                    scan(item, depth + 1)
+                }
+            }
+        }
+
+        scan(node, 0)
+        posterByAnimeId = byId
+        posterByAnilistId = byAnilist
+    }
+
+    private suspend fun lookupPoster(slug: String, anilistId: String): String? {
+        if (posterByAnimeId.isEmpty() && posterByAnilistId.isEmpty()) {
+            getHomeJsonCached()
+        }
+        return posterByAnimeId[slug] ?: posterByAnilistId[anilistId]
     }
 
     private val supportedLanguages = linkedMapOf(
@@ -64,6 +128,7 @@ class AnimeRulz : MainAPI() {
 
     override val mainPage = mainPageOf(
         "home:indian_fresh_drops" to "Fresh Hi / Ta / Te Drops",
+        "category:latest-aired" to "Latest Aired",
         "home:latest_episodes" to "Latest Episodes",
         "home:new_on_site" to "New on Site",
         "home:hero" to "Spotlight & Trending",
@@ -94,6 +159,7 @@ class AnimeRulz : MainAPI() {
         }
 
         if (key.startsWith("lang:")) {
+            getHomeJsonCached()
             val langCode = key.removePrefix("lang:")
             if (langCode !in supportedLanguages.keys) {
                 return newHomePageResponse(
@@ -124,6 +190,24 @@ class AnimeRulz : MainAPI() {
                     }
                 }
                 if (items.isNotEmpty()) break
+            }
+        } else if (key.startsWith("category:")) {
+            val catSlug = key.removePrefix("category:")
+            val catUrl = "$mainUrl/api/reanime/category/$catSlug?page=$page"
+            val response = runCatching {
+                app.get(catUrl, headers = headers)
+            }.getOrNull()
+
+            if (response != null && response.code == 200) {
+                val root = runCatching { parseJson<JsonNode>(response.text) }.getOrNull()
+                if (root != null) {
+                    apiHasNext = root.path("has_next").asBoolean(
+                        root.path("has_more").asBoolean(false)
+                    )
+                    val listNode = findListNode(root)
+                    if (listNode != null) collectAnimeNodes(listNode, items)
+                    if (items.isEmpty()) collectAnimeNodes(root, items)
+                }
             }
         } else if (key.startsWith("home:")) {
             if (page > 1) {
@@ -165,7 +249,8 @@ class AnimeRulz : MainAPI() {
         }
 
         val distinctItems = items.distinctBy { it.url }
-        val hasNext = key.startsWith("lang:") && distinctItems.isNotEmpty() && apiHasNext
+        val hasNext = (key.startsWith("lang:") || key.startsWith("category:")) &&
+            distinctItems.isNotEmpty() && apiHasNext
 
         return newHomePageResponse(
             list = HomePageList(
@@ -228,20 +313,23 @@ class AnimeRulz : MainAPI() {
 
         val urlAnilistId = Regex("""anilist_id=(\d+)""").find(url)?.groupValues?.getOrNull(1)
         val detailUrls = buildList {
+            add("$mainUrl/api/reanime/anime/$slug")
             add(
                 buildString {
                     append("$mainUrl/api/reanime/watch/$slug")
                     if (!urlAnilistId.isNullOrBlank()) append("?anilist_id=$urlAnilistId")
                 }
             )
-            add("$mainUrl/api/reanime/anime/$slug")
+            add("https://reanime.streamindia.co.in/anime/$slug")
         }
 
         var root: JsonNode? = null
         for (detailUrl in detailUrls) {
             val res = runCatching { app.get(detailUrl, headers = headers) }.getOrNull() ?: continue
             if (res.code != 200) continue
-            val parsed = runCatching { parseJson<JsonNode>(res.text) }.getOrNull()
+            val text = res.text.trim()
+            if (!text.startsWith("{") && !text.startsWith("[")) continue
+            val parsed = runCatching { parseJson<JsonNode>(text) }.getOrNull()
             if (parsed != null && parsed.isObject && parsed.size() > 0) {
                 root = parsed
                 break
@@ -271,15 +359,17 @@ class AnimeRulz : MainAPI() {
         val poster = data?.let {
             extractImageUrl(
                 it,
-                listOf("coverImage", "cover_image_url", "image_url", "mobile_background_url", "poster", "image", "cover")
+                listOf("cover_image_url", "coverImage", "image_url", "mobile_background_url", "poster", "image", "cover")
             )
-        }
+        } ?: lookupPoster(slug, anilistId)
+
         val banner = data?.let {
             extractImageUrl(
                 it,
-                listOf("bannerImage", "banner_image_url", "desktop_background_url", "banner", "backdrop")
+                listOf("banner_image_url", "bannerImage", "desktop_background_url", "banner", "backdrop")
             )
         }
+
         val description = firstNonBlank(
             data?.path("description")?.asText("") ?: "",
             data?.path("synopsis")?.asText("") ?: "",
@@ -296,14 +386,30 @@ class AnimeRulz : MainAPI() {
         }
 
         val format = firstNonBlank(
+            data?.path("type")?.asText("") ?: "",
             data?.path("format")?.asText("") ?: "",
-            data?.path("media_type")?.asText("") ?: "",
-            data?.path("type")?.asText("") ?: ""
+            data?.path("media_type")?.asText("") ?: ""
         )
         val status = data?.path("status")?.asText("") ?: ""
         val year = data?.path("season_year")?.asInt(0)?.takeIf { it > 0 }
             ?: data?.path("seasonYear")?.asInt(0)?.takeIf { it > 0 }
             ?: data?.path("year")?.asInt(0)?.takeIf { it > 0 }
+
+        val statsNode = data?.path("stats")
+        val subCount = maxOf(
+            statsNode?.path("Subbed")?.asText("0")?.toIntOrNull() ?: 0,
+            statsNode?.path("subbed")?.asText("0")?.toIntOrNull() ?: 0,
+            data?.path("subbed_episodes")?.asInt(0) ?: 0,
+            data?.path("subbed")?.asInt(0) ?: 0,
+            data?.path("subCount")?.asInt(0) ?: 0
+        )
+        val dubCount = maxOf(
+            statsNode?.path("Dubbed")?.asText("0")?.toIntOrNull() ?: 0,
+            statsNode?.path("dubbed")?.asText("0")?.toIntOrNull() ?: 0,
+            data?.path("dubbed_episodes")?.asInt(0) ?: 0,
+            data?.path("dubbed")?.asInt(0) ?: 0,
+            data?.path("dubCount")?.asInt(0) ?: 0
+        )
 
         val animeLangs = mutableListOf<String>()
         if (data != null) {
@@ -317,19 +423,6 @@ class AnimeRulz : MainAPI() {
                 }
             }
         }
-
-        val subCount = maxOf(
-            data?.path("subCount")?.asInt(0) ?: 0,
-            data?.path("subbed_episodes")?.asInt(0) ?: 0,
-            data?.path("subbed")?.asInt(0) ?: 0,
-            data?.path("sub")?.asInt(0) ?: 0
-        )
-        val dubCount = maxOf(
-            data?.path("dubCount")?.asInt(0) ?: 0,
-            data?.path("dubbed_episodes")?.asInt(0) ?: 0,
-            data?.path("dubbed")?.asInt(0) ?: 0,
-            data?.path("dub")?.asInt(0) ?: 0
-        )
 
         val subEpisodes = mutableListOf<Episode>()
         val dubEpisodes = mutableListOf<Episode>()
@@ -356,86 +449,98 @@ class AnimeRulz : MainAPI() {
 
                 val epThumb = extractImageUrl(epNode, listOf("thumbnail", "image_url", "image", "poster"))
 
-                val epLangs = mutableListOf<String>()
-                for (lf in listOf("languages", "audios", "langs")) {
-                    val arr = epNode.path(lf)
-                    if (arr.isArray) {
-                        for (l in arr) {
-                            val code = if (l.isTextual) l.asText() else l.path("code").asText(l.path("name").asText(""))
-                            if (code.isNotBlank()) epLangs.add(normalizeLangCode(code))
-                        }
-                    }
-                }
+                val payload = EpisodeLoadData(
+                    slug = slug,
+                    anilistId = anilistId,
+                    ep = epNum,
+                    lang = "sub",
+                    langLabel = "Japanese (Sub)"
+                ).toJson()
 
-                val effectiveLangs = if (epLangs.isNotEmpty()) {
-                    epLangs.distinct()
-                } else {
-                    buildList {
-                        if (epNode.path("hasSub").asBoolean(false) || subCount >= epNum || (subCount == 0 && dubCount == 0)) {
-                            add("sub")
-                        }
-                        val dubs = animeLangs.filter { it !in listOf("sub", "japanese", "raw") }
-                        if (dubs.isNotEmpty()) {
-                            addAll(dubs)
-                        } else if (epNode.path("hasDub").asBoolean(false) || dubCount >= epNum) {
-                            add("dub")
-                        }
-                    }.distinct()
-                }
-
-                for (langCode in effectiveLangs) {
-                    val langDisplay = getLanguageDisplayName(langCode)
-                    val isSub = langCode in listOf("sub", "japanese", "raw")
-
-                    val payload = EpisodeLoadData(
-                        slug = slug,
-                        anilistId = anilistId,
-                        ep = epNum,
-                        lang = langCode,
-                        langLabel = langDisplay
-                    ).toJson()
-
-                    val epObj = newEpisode(payload) {
-                        this.name = if (isSub) baseTitle else "$baseTitle [$langDisplay]"
+                subEpisodes.add(
+                    newEpisode(payload) {
+                        this.name = baseTitle
                         this.episode = epNum
                         this.posterUrl = epThumb
                     }
+                )
 
-                    if (isSub) subEpisodes.add(epObj) else dubEpisodes.add(epObj)
+                if (dubCount >= epNum || epNode.path("hasDub").asBoolean(false)) {
+                    val dubLang = animeLangs.firstOrNull { it !in listOf("sub", "japanese", "raw") } ?: "dub"
+                    val dubLabel = getLanguageDisplayName(dubLang)
+                    val dubPayload = EpisodeLoadData(
+                        slug = slug,
+                        anilistId = anilistId,
+                        ep = epNum,
+                        lang = dubLang,
+                        langLabel = dubLabel
+                    ).toJson()
+
+                    dubEpisodes.add(
+                        newEpisode(dubPayload) {
+                            this.name = "$baseTitle [$dubLabel]"
+                            this.episode = epNum
+                            this.posterUrl = epThumb
+                        }
+                    )
                 }
             }
         } else {
+            val totalEpisodesText = firstNonBlank(
+                statsNode?.path("Episodes")?.asText("") ?: "",
+                data?.path("episodes")?.asText("") ?: ""
+            )
             val totalEps = maxOf(
+                totalEpisodesText.toIntOrNull() ?: 0,
+                data?.path("latest_episode")?.asInt(0) ?: 0,
                 data?.path("total_episodes")?.asInt(0) ?: 0,
                 data?.path("totalEpisodes")?.asInt(0) ?: 0,
-                data?.path("episodes")?.asInt(0) ?: 0,
                 subCount,
                 dubCount,
                 1
             )
-            val fallbackLangs = buildList {
-                if (subCount > 0 || dubCount == 0) add("sub")
-                val dubs = animeLangs.filter { it !in listOf("sub", "japanese", "raw") }
-                if (dubs.isNotEmpty()) addAll(dubs) else if (dubCount > 0) add("dub")
-            }.distinct().ifEmpty { listOf("sub") }
 
-            for (epNum in 1..totalEps) {
-                for (langCode in fallbackLangs) {
-                    val langDisplay = getLanguageDisplayName(langCode)
-                    val isSub = langCode in listOf("sub", "japanese", "raw")
+            val effectiveSubCount = when {
+                subCount > 0 -> subCount
+                dubCount > 0 -> 0
+                else -> totalEps
+            }
+
+            if (effectiveSubCount > 0) {
+                for (epNum in 1..effectiveSubCount) {
                     val payload = EpisodeLoadData(
                         slug = slug,
                         anilistId = anilistId,
                         ep = epNum,
-                        lang = langCode,
-                        langLabel = langDisplay
+                        lang = "sub",
+                        langLabel = "Japanese (Sub)"
                     ).toJson()
+                    subEpisodes.add(
+                        newEpisode(payload) {
+                            this.name = "Episode $epNum"
+                            this.episode = epNum
+                        }
+                    )
+                }
+            }
 
-                    val epObj = newEpisode(payload) {
-                        this.name = if (isSub) "Episode $epNum" else "Episode $epNum [$langDisplay]"
-                        this.episode = epNum
-                    }
-                    if (isSub) subEpisodes.add(epObj) else dubEpisodes.add(epObj)
+            if (dubCount > 0) {
+                val dubLang = animeLangs.firstOrNull { it !in listOf("sub", "japanese", "raw") } ?: "dub"
+                val dubLabel = getLanguageDisplayName(dubLang)
+                for (epNum in 1..dubCount) {
+                    val payload = EpisodeLoadData(
+                        slug = slug,
+                        anilistId = anilistId,
+                        ep = epNum,
+                        lang = dubLang,
+                        langLabel = dubLabel
+                    ).toJson()
+                    dubEpisodes.add(
+                        newEpisode(payload) {
+                            this.name = "Episode $epNum [$dubLabel]"
+                            this.episode = epNum
+                        }
+                    )
                 }
             }
         }
@@ -665,8 +770,8 @@ class AnimeRulz : MainAPI() {
                 "cover_image_url",
                 "image_url",
                 "mobile_background_url",
-                "coverImage",
                 "cover_image",
+                "coverImage",
                 "poster",
                 "posterUrl",
                 "poster_url",
@@ -675,7 +780,8 @@ class AnimeRulz : MainAPI() {
                 "thumbnail",
                 "cover"
             )
-        )
+        ) ?: posterByAnimeId[slug] ?: posterByAnilistId[anilistId]
+
         val format = firstNonBlank(
             this.path("media_type").asText(""),
             this.path("format").asText(""),
