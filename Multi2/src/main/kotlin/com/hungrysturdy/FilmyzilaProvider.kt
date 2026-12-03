@@ -6,7 +6,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class FilmyzilaProvider : MainAPI() {
-    override var mainUrl = "https://gfilmyzilla.in"
+    override var mainUrl = "https://www.filmyzilla09.com"
     override var name = "FilmyZilla"
     override val hasMainPage = true
     override var lang = "hi"
