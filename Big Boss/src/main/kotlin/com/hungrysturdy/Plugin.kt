@@ -7,6 +7,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
+     DlhdLocalProxy.appContext = context.applicationContext
+        
         // Main Provider
         registerMainAPI(FlixtendedProvider())
 
