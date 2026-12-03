@@ -496,7 +496,7 @@ class CinevoodProvider : MainAPI() {
         return true
     }
 
-    private fun wrapWithQuality(
+    private suspend fun wrapWithQuality(
         link: ExtractorLink,
         qualityLabel: String
     ): ExtractorLink {
