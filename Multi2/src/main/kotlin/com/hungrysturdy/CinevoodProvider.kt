@@ -38,6 +38,7 @@ class CinevoodProvider : MainAPI() {
         "$mainUrl/category/anime-series/page/" to "Anime Series"
     )
 
+    // Custom extractors declared in Extractors.kt
     private val mCloudExtractor by lazy { MCloudExtractor() }
     private val vegaDriveExtractor by lazy { VegaDriveExtractor() }
     private val dotflixExtractor by lazy { DotflixExtractor() }
@@ -47,12 +48,25 @@ class CinevoodProvider : MainAPI() {
     private val pixeldrainExtractor by lazy { PixeldrainExtractor() }
     private val streamTapeExtractor by lazy { StreamTapeExtractor() }
     private val voeExtractor by lazy { VoeExtractor() }
+    private val vidPrimeExtractor by lazy { VidPrimeExtractor() }
+    private val nitroxExtractor by lazy { NitroxExtractor() }
+    private val nxStreamHubExtractor by lazy { NxStreamHubExtractor() }
+    private val vibuxerExtractor by lazy { VibuxerExtractor() }
+    private val luluVidExtractor by lazy { LuluVidExtractor() }
+    private val vidaraExtractor by lazy { VidaraExtractor() }
+    private val rabbitstreamExtractor by lazy { RabbitstreamExtractor() }
+    private val upCloudExtractor by lazy { UpCloudExtractor() }
+    private val megaCloudExtractor by lazy { MegaCloudExtractor() }
+    private val streamWishExtractor by lazy { StreamWishExtractor() }
+    private val filemoonExtractor by lazy { FilemoonExtractor() }
+    private val earnVidsExtractor by lazy { EarnVidsExtractor() }
+    private val upBoltExtractor by lazy { UpBoltExtractor() }
+    private val abyssExtractor by lazy { AbyssExtractor() }
+    private val lPlayGoExtractor by lazy { LPlayGoExtractor() }
+    private val vidMolyExtractor by lazy { VidMolyExtractor() }
+    private val flixCloudExtractor by lazy { FlixCloud() }
+    private val ravokBuzzExtractor by lazy { RavokBuzz() }
 
-    private fun isCinevoodDomain(url: String): Boolean {
-        return mirrorUrls.any { mirror ->
-            url.contains(mirror.removePrefix("https://").removePrefix("http://"), ignoreCase = true)
-        } || url.contains("cinevood", ignoreCase = true)
-    }
 
     private suspend fun fetchDocumentWithFallback(url: String, referer: String? = null): Pair<Document, String> {
         val candidates = mutableListOf<String>()
@@ -304,7 +318,7 @@ class CinevoodProvider : MainAPI() {
         val fallbackAnchors = document.select("div.entry-content a[href], div.single_post a[href]")
             .mapNotNull { a ->
                 val link = fixUrlNull(a.attr("href"))
-                if (link == null || isIgnoredLink(link) || isCinevoodDomain(link)) null
+                if (link == null || isIgnoredLink(link)) null
                 else Pair(a.text().trim(), link)
             }
             .distinctBy { it.second }
@@ -346,7 +360,7 @@ class CinevoodProvider : MainAPI() {
                     val gLinks = group.select("a.mfx-download-link[href], a[href]")
                         .mapNotNull { a ->
                             val link = fixUrlNull(a.attr("href"))
-                            if (link == null || isIgnoredLink(link) || isCinevoodDomain(link)) null
+                            if (link == null || isIgnoredLink(link)) null
                             else Pair(a.text().replace(Regex("""\s+"""), " ").trim().ifBlank { gTitle }, link)
                         }
                         .distinctBy { it.second }
@@ -451,7 +465,7 @@ class CinevoodProvider : MainAPI() {
                 val qualityLabel = group.selectFirst(".mfx-quality-title")?.text()?.trim() ?: ""
                 group.select("a.mfx-download-link[href], a[href]").forEach { aTag ->
                     val link = fixUrlNull(aTag.attr("href"))
-                    if (link != null && !isIgnoredLink(link) && !isCinevoodDomain(link)) {
+                    if (link != null && !isIgnoredLink(link)) {
                         val label = qualityLabel.ifBlank { aTag.text().trim() }
                         allLinks.add("$label###$link")
                     }
@@ -485,13 +499,17 @@ class CinevoodProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val entries = data.split("|").filter { it.isNotBlank() }
+        val emittedUrls = linkedSetOf<String>()
+        val safeCallback: (ExtractorLink) -> Unit = { link ->
+            if (emittedUrls.add(link.url)) callback.invoke(link)
+        }
 
         entries.forEach { entry ->
             val parts = entry.split("###")
             val qualityLabel = if (parts.size > 1) parts[0] else ""
             val rawLink = if (parts.size > 1) parts[1] else parts[0]
 
-            resolveLink(rawLink, qualityLabel, mainUrl, subtitleCallback, callback, depth = 0)
+            resolveLink(rawLink, qualityLabel, mainUrl, subtitleCallback, safeCallback, depth = 0)
         }
         return true
     }
@@ -503,48 +521,65 @@ class CinevoodProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val lower = url.lowercase()
+        val host = runCatching {
+            java.net.URI(url).host.orEmpty().lowercase()
+        }.getOrDefault("")
         val collected = mutableListOf<ExtractorLink>()
-        var foundAny = false
 
+        // Route URLs to the matching custom class from Extractors.kt.
+        // Unknown domains still fall through to CloudStream's loadExtractor().
         val matchedExtractor: ExtractorApi? = when {
-            lower.contains("mcloud") -> mCloudExtractor
-            lower.contains("vegadrive") -> vegaDriveExtractor
-            lower.contains("dotflix") -> dotflixExtractor
-            lower.contains("gdflix") -> gdFlixExtractor
-            lower.contains("hubcloud") -> hubCloudExtractor
-            lower.contains("drive.google.com") || lower.contains("docs.google.com") -> gDriveExtractor
-            lower.contains("pixeldrain.") -> pixeldrainExtractor
-            lower.contains("streamtape.") || lower.contains("shavetape.") ||
-                lower.contains("strcloud.") || lower.contains("strtape.") ||
-                lower.contains("stape.fun") -> streamTapeExtractor
-            lower.contains("voe.") -> voeExtractor
+            "mcloud" in host -> mCloudExtractor
+            "vegadrive" in host || "skydrop" in host -> vegaDriveExtractor
+            "dotflix" in host -> dotflixExtractor
+            "gdflix" in host -> gdFlixExtractor
+            "hubcloud" in host || "gpdl" in host -> hubCloudExtractor
+            "drive.google.com" in host || "docs.google.com" in host -> gDriveExtractor
+            "pixeldrain." in host -> pixeldrainExtractor
+            listOf("streamtape.", "shavetape.", "strcloud.", "strtape.", "stape.fun").any { it in host } -> streamTapeExtractor
+            listOf("voe.sx", "voe.to", "voe.co").any { it in host } -> voeExtractor
+            "vidprime.top" in host -> vidPrimeExtractor
+            "itsnitrox.tech" in host -> nitroxExtractor
+            "nxstreamhub.workers.dev" in host -> nxStreamHubExtractor
+            "vibuxer.com" in host -> vibuxerExtractor
+            listOf("luluvid.com", "lulustream.com", "luluvdo.com").any { it in host } -> luluVidExtractor
+            listOf("vidara.to", "vidara.so").any { it in host } -> vidaraExtractor
+            "rabbitstream.net" in host -> rabbitstreamExtractor
+            "upcloud.to" in host -> upCloudExtractor
+            listOf("megacloud.tv", "megacloud.club").any { it in host } -> megaCloudExtractor
+            "streamwish.to" in host -> streamWishExtractor
+            "filemoon.sx" in host -> filemoonExtractor
+            listOf("earnvids.com", "dingtezuni.com").any { it in host } -> earnVidsExtractor
+            listOf("upbolt.to", "upbolt.tv").any { it in host } -> upBoltExtractor
+            listOf("abyssplayer.com", "abysscdn.com", "short.icu").any { it in host } -> abyssExtractor
+            "lplaygo.com" in host -> lPlayGoExtractor
+            listOf("vidmoly.me", "sw.vidmoly.me", "vidmoly.to").any { it in host } -> vidMolyExtractor
+            "flixcloud.cc" in host -> flixCloudExtractor
+            "ravok.buzz" in host -> ravokBuzzExtractor
             else -> null
         }
 
         if (matchedExtractor != null) {
             try {
                 matchedExtractor.getUrl(url, referer, subtitleCallback) { extLink ->
-                    foundAny = true
                     collected.add(extLink)
                 }
             } catch (_: Exception) {
+                // Try CloudStream's registered extractor if the custom parser fails.
             }
         }
 
-        if (!foundAny) {
+        if (collected.isEmpty()) {
             try {
-                val loaded = loadExtractor(url, referer, subtitleCallback) { extLink ->
-                    foundAny = true
+                loadExtractor(url, referer, subtitleCallback) { extLink ->
                     collected.add(extLink)
                 }
-                if (loaded) foundAny = true
             } catch (_: Exception) {
             }
         }
 
         val parsedQuality = getQualityFromName(qualityLabel)
-        for (extLink in collected) {
+        collected.distinctBy { it.url }.forEach { extLink ->
             val effectiveQuality = if (parsedQuality != Qualities.Unknown.value) parsedQuality else extLink.quality
             val customName = if (qualityLabel.isNotBlank() && !extLink.name.contains(qualityLabel, ignoreCase = true)) {
                 "${extLink.name} - $qualityLabel"
@@ -567,7 +602,7 @@ class CinevoodProvider : MainAPI() {
             )
         }
 
-        return foundAny
+        return collected.isNotEmpty()
     }
 
     private suspend fun resolveLink(
@@ -749,4 +784,5 @@ class CinevoodProvider : MainAPI() {
         }
     }
 }
+
 
