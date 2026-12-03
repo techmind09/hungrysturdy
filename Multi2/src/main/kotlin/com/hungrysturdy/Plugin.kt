@@ -14,14 +14,30 @@ class Plugin : Plugin() {
         registerMainAPI(OlaMoviesProvider())
         registerMainAPI(CinevoodProvider())
         registerMainAPI(FilmyzilaProvider())
-        
-        // HubCloud & GDFlix Extractors
+
+        // HubCloud, GDFlix & Drive Extractors
         registerExtractorAPI(HubCloudExtractor())
         registerExtractorAPI(GDFlixExtractor())
         registerExtractorAPI(MCloudExtractor())
         registerExtractorAPI(VegaDriveExtractor())
         registerExtractorAPI(DotflixExtractor())
-    
+        registerExtractorAPI(GDriveExtractor())
+        registerExtractorAPI(PixeldrainExtractor())
+        registerExtractorAPI(PixeldrainDevExtractor())
+
+        // Voe Extractors
+        registerExtractorAPI(VoeExtractor())
+        registerExtractorAPI(VoeToExtractor())
+        registerExtractorAPI(VoeCoExtractor())
+
+        // Custom / Anime / Stream Extractors
+        registerExtractorAPI(VidPrimeExtractor())
+        registerExtractorAPI(NitroxExtractor())
+        registerExtractorAPI(NxStreamHubExtractor())
+        registerExtractorAPI(VibuxerExtractor())
+        registerExtractorAPI(FlixCloud())
+        registerExtractorAPI(RavokBuzz())
+
         // LuluStream Extractors
         registerExtractorAPI(LuluVidExtractor())
         registerExtractorAPI(LuluStreamAltExtractor())
@@ -34,6 +50,16 @@ class Plugin : Plugin() {
         // Vidara Extractors
         registerExtractorAPI(VidaraExtractor())
         registerExtractorAPI(VidaraAltExtractor())
+
+        // Rabbitstream, UpCloud & MegaCloud Extractors
+        registerExtractorAPI(RabbitstreamExtractor())
+        registerExtractorAPI(UpCloudExtractor())
+        registerExtractorAPI(MegaCloudExtractor())
+        registerExtractorAPI(MegaCloudClubExtractor())
+
+        // StreamWish & Filemoon Extractors
+        registerExtractorAPI(StreamWishExtractor())
+        registerExtractorAPI(FilemoonExtractor())
 
         // UpBolt Extractors
         registerExtractorAPI(UpBoltExtractor())
