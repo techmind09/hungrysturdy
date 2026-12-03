@@ -294,7 +294,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val genres: List<String> = emptyList(),
         val languages: List<String> = emptyList(),
         val directUrl: String? = null,
-        val dlhdId: String? = null
+        val dlhdId: String? = null,
+        val poster: String? = null,
+        val playerUrl: String? = null
     ) {
         fun encode(): String {
             val json = JSONObject().apply {
@@ -310,6 +312,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 put("languages", languages.joinToString(","))
                 directUrl?.let { put("directUrl", it) }
                 dlhdId?.let { put("dlhdId", it) }
+                poster?.let { put("poster", it) }
+                playerUrl?.let { put("playerUrl", it) }
             }.toString()
             return "flixtended://" + Base64.encodeToString(
                 json.toByteArray(Charsets.UTF_8),
@@ -356,7 +360,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         languages = obj.optString("languages", "")
                             .split(",").map { it.trim() }.filter { it.isNotEmpty() },
                         directUrl = obj.optString("directUrl", "").takeIf { it.isNotBlank() },
-                        dlhdId = obj.optString("dlhdId", "").takeIf { it.isNotBlank() }
+                        dlhdId = obj.optString("dlhdId", "").takeIf { it.isNotBlank() },
+                        poster = obj.optString("poster", "").takeIf { it.isNotBlank() },
+                        playerUrl = obj.optString("playerUrl", "").takeIf { it.isNotBlank() }
                     ).takeIf { it.title.isNotBlank() }
                 } catch (_: Exception) {
                     null
@@ -479,7 +485,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     override suspend fun load(url: String): LoadResponse? {
         if (url.contains("flixtended://")) {
             val payload = StreamPayload.decode(url) ?: return null
-            return newLiveStreamLoadResponse(payload.title, url, payload.encode())
+            return newLiveStreamLoadResponse(payload.title, url, payload.encode()) {
+                posterUrl = payload.poster
+                plot = "Live TV Channel · ${payload.title}"
+            }
         }
 
         val isTv = url.contains("/tv/")
@@ -644,7 +653,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
             if (!payload.dlhdId.isNullOrBlank()) {
-                if (resolveDlhdChannelStream(payload.dlhdId, payload.title, callback)) {
+                if (resolveDlhdChannelStream(payload.dlhdId, payload.title, callback, payload.playerUrl)) {
                     liveFound = true
                 }
             }
@@ -660,7 +669,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         )
                     ) {
                         liveFound = true
-                    } else if (ch.dlhdId != null && resolveDlhdChannelStream(ch.dlhdId, ch.name, callback)) {
+                    } else if (ch.dlhdId != null && resolveDlhdChannelStream(ch.dlhdId, ch.name, callback, ch.playerUrl)) {
                         liveFound = true
                     }
                 }
@@ -1479,14 +1488,29 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Live TV / Indian (Ganga) + International (DLHD)
+    // Live TV / Indian (Ganga) + International (DLHD + Local Proxy)
     // =================================================================
+    private val dlhdBrowserUa =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+
     private data class LiveChannelEntry(
         val name: String,
         val directUrl: String?,
         val dlhdId: String?,
-        val poster: String?
+        val poster: String?,
+        val playerUrl: String? = null
     )
+
+    private data class DlhdPlayerTarget(
+        val label: String,
+        val url: String,
+        val referer: String? = null
+    )
+
+    private fun buildChannelPoster(channelName: String): String {
+        val encoded = urlEncode(channelName.take(28))
+        return "https://ui-avatars.com/api/?name=$encoded&size=512&background=14141f&color=ffffff&bold=true&length=2&format=png"
+    }
 
     private suspend fun fetchIptvRawChannels(
         searchQuery: String? = null,
@@ -1498,9 +1522,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             for (channel in parsedPlaylistChannels) {
                 val chName = channel.first
                 val chUrl = channel.second
-                val chLogo = channel.third
+                val chLogo = channel.third ?: buildChannelPoster(chName)
                 if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
-                    list.add(LiveChannelEntry(chName, chUrl, null, chLogo))
+                    list.add(LiveChannelEntry(chName, chUrl, null, chLogo, null))
                 }
             }
         }
@@ -1514,7 +1538,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 "$root/dlhd/channels"
             }
             runCatching {
-                val rootObj = JSONObject(app.get(endpoint).text)
+                val rootObj = JSONObject(app.get(endpoint, timeout = 25).text)
                 val arr: JSONArray = rootObj.optJSONArray("channels") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val ch = arr.optJSONObject(i) ?: continue
@@ -1522,8 +1546,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     val chName = ch.optString("name", "").trim()
                     if (chName.isBlank()) continue
                     val direct = ch.optString("url", "").ifBlank { ch.optString("streamUrl", "") }.trim().takeIf { it.isNotBlank() }
+                    val logo = ch.optString("logo", "").ifBlank { ch.optString("poster", "") }.trim().ifBlank { buildChannelPoster(chName) }
+                    val pUrl = ch.optString("watchUrl", "").ifBlank { ch.optString("playerUrl", "") }.trim().takeIf { it.isNotBlank() }
                     if (chId.isNotBlank() || direct != null) {
-                        list.add(LiveChannelEntry(chName, direct, chId.takeIf { it.isNotBlank() }, null))
+                        list.add(LiveChannelEntry(chName, direct, chId.takeIf { it.isNotBlank() }, logo, pUrl))
                     }
                 }
             }
@@ -1541,7 +1567,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 tmdbId = 0,
                 title = ch.name,
                 directUrl = ch.directUrl,
-                dlhdId = ch.dlhdId
+                dlhdId = ch.dlhdId,
+                poster = ch.poster,
+                playerUrl = ch.playerUrl
             ).encode()
             newLiveSearchResponse(ch.name, encoded, TvType.Live) {
                 posterUrl = ch.poster
@@ -1552,39 +1580,324 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private suspend fun resolveDlhdChannelStream(
         channelId: String,
         channelName: String,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        watchUrlHint: String? = null
     ): Boolean {
-        if (scraperBaseUrl.isBlank()) return false
-        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
-        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+        val watchUrl = watchUrlHint?.takeIf { it.isNotBlank() }
+            ?: "https://dlhd.st/watch.php?id=${urlEncode(channelId)}"
+        val emittedUrls = mutableSetOf<String>()
+        var foundAny = false
 
+        // Step 1: Local Watch Page Walk
+        val watchPlayers = fetchDlhdWatchPlayers(watchUrl)
+        if (watchPlayers.isNotEmpty()) {
+            for (player in watchPlayers) {
+                if (walkDlhdEmbedChain(player, watchUrl, channelName, emittedUrls, callback)) {
+                    foundAny = true
+                    break
+                }
+            }
+        }
+        if (foundAny) return true
+
+        // Step 2: Scraper /embeds Fallback -> Local Embed Walk
+        if (scraperBaseUrl.isNotBlank()) {
+            val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+            val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+
+            val scraperEmbeds = runCatching {
+                val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/embeds", timeout = 15).text)
+                val arr = resObj.optJSONArray("embeds") ?: JSONArray()
+                val list = mutableListOf<DlhdPlayerTarget>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val eUrl = obj.optString("embedUrl", "").trim()
+                    if (eUrl.isNotBlank()) {
+                        list.add(
+                            DlhdPlayerTarget(
+                                label = "Stream ${list.size + 1}",
+                                url = eUrl,
+                                referer = obj.optString("referer", "").trim().takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }
+                }
+                list
+            }.getOrDefault(emptyList())
+
+            for (player in scraperEmbeds) {
+                if (walkDlhdEmbedChain(player, watchUrl, channelName, emittedUrls, callback)) {
+                    foundAny = true
+                    break
+                }
+            }
+            if (foundAny) return true
+
+            // Step 3: Scraper /stream Fallback
+            runCatching {
+                val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/stream", timeout = 25).text)
+                val streamObj = resObj.optJSONObject("stream") ?: resObj.optJSONObject("data") ?: resObj
+                val embedUrl = streamObj.optString("embedUrl", "").trim()
+                val directUrl = streamObj.optString("url", "")
+                    .ifBlank { streamObj.optString("proxyUrl", "") }
+                    .trim()
+
+                val apiHeaders = mutableMapOf<String, String>()
+                streamObj.optJSONObject("headers")?.let { hObj ->
+                    val keys = hObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = hObj.optString(k, "").trim()
+                        if (v.isNotBlank()) apiHeaders[k] = v
+                    }
+                }
+
+                if (embedUrl.isNotBlank()) {
+                    if (walkDlhdEmbedChain(
+                            DlhdPlayerTarget("Stream 1", embedUrl),
+                            watchUrl,
+                            channelName,
+                            emittedUrls,
+                            callback,
+                            apiHeaders
+                        )
+                    ) {
+                        foundAny = true
+                    }
+                }
+
+                if (!foundAny && directUrl.isNotBlank() && emittedUrls.add(directUrl)) {
+                    if (emitLink(
+                            callback = callback,
+                            sourceName = "Live",
+                            streamName = "Live · $channelName",
+                            url = directUrl,
+                            isM3u8 = true,
+                            headers = apiHeaders
+                        )
+                    ) {
+                        foundAny = true
+                    }
+                }
+            }
+        }
+
+        return foundAny
+    }
+
+    private suspend fun fetchDlhdWatchPlayers(watchUrl: String): List<DlhdPlayerTarget> {
         return try {
-            val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/stream").text)
-            if (!resObj.optBoolean("success", false)) return false
-            val streamObj = resObj.optJSONObject("stream") ?: return false
-            val m3u8Url = streamObj.optString("url", "").trim()
-            if (m3u8Url.isBlank()) return false
+            val res = app.get(
+                watchUrl,
+                headers = mapOf(
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "en-US,en;q=0.9",
+                    "Referer" to "https://dlhd.st/",
+                    "User-Agent" to dlhdBrowserUa
+                ),
+                timeout = 15
+            )
+            if (res.code !in 200..299) return emptyList()
+            val html = res.text
+            val finalUrl = res.url.ifBlank { watchUrl }
+            val doc = Jsoup.parse(html, finalUrl)
 
-            val headersMap = mutableMapOf<String, String>()
-            streamObj.optJSONObject("headers")?.let { hObj ->
-                val keys = hObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = hObj.optString(k, "")
-                    if (v.isNotBlank()) headersMap[k] = v
+            val players = mutableListOf<DlhdPlayerTarget>()
+            for (btn in doc.select("button.player-btn[data-url]")) {
+                val rawUrl = btn.attr("data-url").trim()
+                val absUrl = resolveAbsoluteHttpUrl(rawUrl, finalUrl) ?: continue
+                val rawTitle = btn.attr("title").trim()
+                val label = if (rawTitle.isBlank()) {
+                    "Stream ${players.size + 1}"
+                } else {
+                    rawTitle.replaceFirst(Regex("(?i)^player"), "Stream")
+                }
+                players.add(DlhdPlayerTarget(label, absUrl, finalUrl))
+            }
+            if (players.isNotEmpty()) return players
+
+            val firstFrame = extractDlhdIframeUrls(html, finalUrl).firstOrNull()
+            if (firstFrame != null) listOf(DlhdPlayerTarget("Stream 1", firstFrame, finalUrl)) else emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun walkDlhdEmbedChain(
+        player: DlhdPlayerTarget,
+        defaultReferer: String,
+        channelName: String,
+        emittedUrls: MutableSet<String>,
+        callback: (ExtractorLink) -> Unit,
+        fallbackHeaders: Map<String, String> = emptyMap()
+    ): Boolean {
+        data class QueueItem(val url: String, val referer: String, val depth: Int)
+        val queue = ArrayDeque<QueueItem>()
+        queue.add(QueueItem(player.url, player.referer ?: defaultReferer, 0))
+        val visited = mutableSetOf<String>()
+        var emitted = false
+
+        while (queue.isNotEmpty() && visited.size < 16) {
+            val page = queue.removeFirst()
+            if (!visited.add(page.url)) continue
+
+            val res = try {
+                app.get(
+                    page.url,
+                    headers = mapOf(
+                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language" to "en-US,en;q=0.9",
+                        "Referer" to page.referer,
+                        "User-Agent" to dlhdBrowserUa
+                    ),
+                    timeout = 15
+                )
+            } catch (_: Exception) {
+                continue
+            }
+            if (res.code !in 200..299) continue
+
+            val finalUrl = res.url.ifBlank { page.url }
+            val html = res.text
+            val embedHeaders = buildDlhdEmbedHeaders(finalUrl, fallbackHeaders)
+
+            val localProxyUrl = DlhdLocalProxy.startFromEmbed(html, finalUrl, embedHeaders)
+            if (!localProxyUrl.isNullOrBlank()) {
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Live",
+                        streamName = "Live · $channelName (${player.label})",
+                        url = localProxyUrl,
+                        isM3u8 = true,
+                        headers = emptyMap()
+                    )
+                ) {
+                    return true
                 }
             }
 
-            emitLink(
-                callback = callback,
-                sourceName = "Live",
-                streamName = "Live · $channelName",
-                url = m3u8Url,
-                isM3u8 = true,
-                headers = headersMap
-            )
+            val m3u8Candidates = extractDlhdM3u8Urls(html, finalUrl)
+            for (candidate in m3u8Candidates) {
+                if (!emittedUrls.add(candidate)) continue
+                if (emitLink(
+                        callback = callback,
+                        sourceName = "Live",
+                        streamName = "Live · $channelName (${player.label})",
+                        url = candidate,
+                        isM3u8 = true,
+                        headers = embedHeaders
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+            if (emitted) return true
+
+            if (page.depth < 3) {
+                val frames = extractDlhdIframeUrls(html, finalUrl).sortedBy {
+                    if (it.contains("/premiumtv/", ignoreCase = true)) 0 else 1
+                }
+                for (frameUrl in frames) {
+                    queue.add(QueueItem(frameUrl, finalUrl, page.depth + 1))
+                }
+            }
+        }
+        return emitted
+    }
+
+    private fun buildDlhdEmbedHeaders(
+        embedUrl: String,
+        fallback: Map<String, String>
+    ): Map<String, String> {
+        val origin = try {
+            val u = URI(embedUrl)
+            "${u.scheme}://${u.authority}"
         } catch (_: Exception) {
-            false
+            "https://dlhd.st"
+        }
+        return fallback + mapOf(
+            "Accept" to "*/*",
+            "Origin" to origin,
+            "Referer" to embedUrl,
+            "User-Agent" to (fallback["User-Agent"] ?: dlhdBrowserUa)
+        )
+    }
+
+    private fun decodeDlhdEconfig(encoded: String): List<String> {
+        return try {
+            val raw = String(Base64.decode(encoded.trim(), Base64.DEFAULT), Charsets.ISO_8859_1)
+            val partLen = raw.length / 4
+            if (partLen < 4 || raw.length % 4 != 0) return emptyList()
+            val order = intArrayOf(2, 0, 3, 1)
+            val parts = Array(4) { "" }
+            for (i in 0 until 4) {
+                val part = raw.substring(i * partLen, (i + 1) * partLen)
+                val stripped = part.substring(0, 3) + part.substring(4)
+                parts[order[i]] = String(Base64.decode(stripped, Base64.DEFAULT), Charsets.ISO_8859_1)
+            }
+            val jsonStr = String(Base64.decode(parts.joinToString(""), Base64.DEFAULT), Charsets.UTF_8)
+            val obj = JSONObject(jsonStr)
+            listOf(obj.optString("stream_url", ""), obj.optString("stream_url_nop2p", ""))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun extractDlhdM3u8Urls(html: String, pageUrl: String): List<String> {
+        val candidates = mutableListOf<String>()
+
+        val econfigRegex = Regex("""window(?:\._econfig|\[['"]_econfig['"]\])\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+        for (m in econfigRegex.findAll(html)) {
+            candidates.addAll(decodeDlhdEconfig(m.groupValues[1]))
+        }
+
+        val atobRegex = Regex("""atob\(\s*['"]([^'"]+)['"]\s*\)""", RegexOption.IGNORE_CASE)
+        for (m in atobRegex.findAll(html)) {
+            runCatching {
+                val decoded = String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.UTF_8).trim()
+                if (decoded.isNotBlank()) candidates.add(decoded)
+            }
+        }
+
+        val unescaped = html
+            .replace("\\/", "/")
+            .replace("&amp;", "&")
+            .replace("\\u0026", "&")
+        val rawUrlRegex = Regex("""(?:https?:)?//[^\s'"<>]+\.m3u8(?:\?[^\s'"<>]*)?""", RegexOption.IGNORE_CASE)
+        for (m in rawUrlRegex.findAll(unescaped)) {
+            candidates.add(m.value)
+        }
+
+        val m3u8Check = Regex("""\.m3u8(?:$|[?#])""", RegexOption.IGNORE_CASE)
+        return candidates
+            .mapNotNull { resolveAbsoluteHttpUrl(it, pageUrl) }
+            .filter { m3u8Check.containsMatchIn(it) }
+            .distinct()
+    }
+
+    private fun extractDlhdIframeUrls(html: String, pageUrl: String): List<String> {
+        val doc = Jsoup.parse(html, pageUrl)
+        return doc.select("iframe[src]")
+            .mapNotNull { resolveAbsoluteHttpUrl(it.attr("src"), pageUrl) }
+            .distinct()
+    }
+
+    private fun resolveAbsoluteHttpUrl(raw: String, baseUrl: String): String? {
+        return try {
+            val clean = raw.trim()
+                .replace("&amp;", "&")
+                .replace("&#x2F;", "/")
+            if (clean.isBlank()) return null
+            val resolved = URI(baseUrl).resolve(clean)
+            if ((resolved.scheme == "http" || resolved.scheme == "https") && !resolved.host.isNullOrBlank()) {
+                resolved.toString()
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
