@@ -14,7 +14,6 @@ class Plugin : Plugin() {
         registerMainAPI(OlaMoviesProvider())
         registerMainAPI(CinevoodProvider())
         registerMainAPI(FilmyzilaProvider())
-        registerMainAPI(AnimeRulz())
         
         // HubCloud & GDFlix Extractors
         registerExtractorAPI(HubCloudExtractor())
@@ -22,8 +21,7 @@ class Plugin : Plugin() {
         registerExtractorAPI(MCloudExtractor())
         registerExtractorAPI(VegaDriveExtractor())
         registerExtractorAPI(DotflixExtractor())
-        registerExtractorAPI(FlixCloud())
-        registerExtractorAPI(RavokBuzz())
+    
         // LuluStream Extractors
         registerExtractorAPI(LuluVidExtractor())
         registerExtractorAPI(LuluStreamAltExtractor())
