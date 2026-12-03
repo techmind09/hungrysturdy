@@ -1,20 +1,15 @@
 package com.hungrysturdy
 
 import android.util.Base64
-import com.lagradost.cloudstream3.SubtitleFile
-import com.lagradost.cloudstream3.app
-import com.lagradost.cloudstream3.newSubtitleFile
-import com.lagradost.cloudstream3.utils.ExtractorApi
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.JsUnpacker
-import com.lagradost.cloudstream3.utils.Qualities
-import com.lagradost.cloudstream3.utils.loadExtractor
-import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.fasterxml.jackson.databind.JsonNode
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLDecoder
 import java.util.Calendar
 
 open class BaseJWPExtractor : ExtractorApi() {
@@ -738,4 +733,595 @@ class LPlayGoExtractor : BaseJWPExtractor() { override var name = "LPlayGo"; ove
 class VidMolyExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://vidmoly.me" }
 class SwVidMolyExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://sw.vidmoly.me" }
 class VidMolyToExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://vidmoly.to" }
+
+// ==========================================
+// FlixCloud Extractor
+// ==========================================
+class FlixCloud : ExtractorApi() {
+    override val name = "FlixCloud"
+    override val mainUrl = "https://flixcloud.cc"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val embedHeaders = mapOf(
+            "Referer" to (referer ?: "https://animerulz.co.in/"),
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+        )
+
+        val response = app.get(url, headers = embedHeaders).text
+
+        // 1. Direct .m3u8 master playlist URLs extract karna
+        val m3u8Regex = Regex("""(https?://[^\s"'<>\\]+?\.m3u8[^\s"'<>\\]*)""")
+        m3u8Regex.findAll(response).map { it.groupValues[1] }.distinct().forEach { m3u8Url ->
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = name,
+                    url = m3u8Url,
+                    type = ExtractorLinkType.M3U8
+                ) {
+                    this.referer = "$mainUrl/"
+                    this.quality = Qualities.Unknown.value
+                }
+            )
+        }
+
+        // 2. .vtt / .srt subtitle tracks extract karna
+        val subRegex = Regex("""(https?://[^\s"'<>\\]+?\.(?:vtt|srt)[^\s"'<>\\]*)""")
+        subRegex.findAll(response).map { it.groupValues[1] }.distinct().forEachIndexed { idx, subUrl ->
+            subtitleCallback.invoke(
+                SubtitleFile(
+                    lang = "English ${idx + 1}",
+                    url = subUrl
+                )
+            )
+        }
+    }
+}
+
+// ==========================================
+// GDFlix Extractor
+// ==========================================
+open class GDFlixExtractor : ExtractorApi() {
+    override val name = "GDFlix"
+    override val mainUrl = "https://gdflix.vip"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val links = collectLinks(url, referer, subtitleCallback)
+        for (link in links) {
+            callback.invoke(link)
+        }
+    }
+
+    internal suspend fun collectLinks(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ): List<ExtractorLink> {
+        val results = mutableListOf<ExtractorLink>()
+        val seenUrls = linkedSetOf<String>()
+
+        val pageUrl: String = resolveUrl(url, mainUrl)
+        val response = app.get(pageUrl, referer = referer ?: mainUrl)
+        val basePageUrl: String = response.url.ifBlank { pageUrl }
+        val doc = response.document
+
+        val fileTitle: String = doc.selectFirst("ul.list-group li")
+            ?.text()
+            ?.substringAfter(":", "")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.title().substringAfter("|", "").trim().ifBlank { name }
+
+        val baseQuality: Int = detectQualityFromText(fileTitle)
+
+        val buttons = doc.select(".card-body a.btn[href], .card-body a[href]")
+            .mapNotNull { el ->
+                val rawHref: String = el.attr("href").trim()
+                if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) {
+                    return@mapNotNull null
+                }
+                val resolved: String = resolveUrl(rawHref, basePageUrl)
+                val label: String = el.text().replace(Regex("""\s+"""), " ").trim().ifBlank { "Mirror" }
+                label to resolved
+            }
+            .distinctBy { it.second }
+
+        for ((label, targetUrl) in buttons) {
+            if (targetUrl.contains("/login", ignoreCase = true) ||
+                targetUrl.contains("t.me/", ignoreCase = true) ||
+                targetUrl.contains("filesgram.xyz", ignoreCase = true) ||
+                targetUrl.contains("movies4u.foo", ignoreCase = true)
+            ) {
+                continue
+            }
+
+            when {
+                label.contains("Instant DL", ignoreCase = true) ||
+                    label.contains("DIRECT SERVER", ignoreCase = true) ||
+                    targetUrl.contains(".mkv", ignoreCase = true) ||
+                    targetUrl.contains(".mp4", ignoreCase = true) ||
+                    targetUrl.contains(".m3u8", ignoreCase = true) -> {
+                    if (seenUrls.add(targetUrl)) {
+                        val streamType = if (targetUrl.contains(".m3u8", ignoreCase = true)) {
+                            ExtractorLinkType.M3U8
+                        } else {
+                            ExtractorLinkType.VIDEO
+                        }
+                        results.add(
+                            newExtractorLink(
+                                source = name,
+                                name = "$name - $label",
+                                url = targetUrl,
+                                type = streamType
+                            ) {
+                                this.referer = basePageUrl
+                                this.quality = baseQuality
+                            }
+                        )
+                    }
+                }
+
+                targetUrl.contains("/cloud/", ignoreCase = true) ||
+                    label.contains("FAST CLOUD", ignoreCase = true) ||
+                    label.contains("ZIPDISK", ignoreCase = true) -> {
+                    val cloudLinks = extractFromCloudPage(targetUrl, basePageUrl, baseQuality, subtitleCallback)
+                    for (cl in cloudLinks) {
+                        if (seenUrls.add(cl.url)) {
+                            results.add(cl)
+                        }
+                    }
+                }
+
+                else -> {
+                    if (seenUrls.add(targetUrl)) {
+                        loadExtractor(targetUrl, basePageUrl, subtitleCallback) { extLink ->
+                            results.add(extLink)
+                        }
+                    }
+                }
+            }
+        }
+
+        return results
+    }
+
+    private suspend fun extractFromCloudPage(
+        cloudUrl: String,
+        refererUrl: String,
+        fallbackQuality: Int,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ): List<ExtractorLink> {
+        val out = mutableListOf<ExtractorLink>()
+        val cloudDoc = try {
+            app.get(cloudUrl, referer = refererUrl).document
+        } catch (_: Exception) {
+            return out
+        }
+
+        val cloudLinks = cloudDoc.select("a[href], source[src], video[src]")
+            .mapNotNull { el ->
+                val raw: String = if (el.tagName().equals("a", ignoreCase = true)) {
+                    el.attr("href").trim()
+                } else {
+                    el.attr("src").trim()
+                }
+                if (raw.isBlank() || raw.startsWith("#") || raw.startsWith("javascript:")) {
+                    null
+                } else {
+                    resolveUrl(raw, cloudUrl)
+                }
+            }
+            .distinct()
+
+        for (link in cloudLinks) {
+            if (link.contains(".mp4", ignoreCase = true) ||
+                link.contains(".mkv", ignoreCase = true) ||
+                link.contains(".m3u8", ignoreCase = true)
+            ) {
+                out.add(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name - Fast Cloud",
+                        url = link,
+                        type = if (link.contains(".m3u8", ignoreCase = true)) {
+                            ExtractorLinkType.M3U8
+                        } else {
+                            ExtractorLinkType.VIDEO
+                        }
+                    ) {
+                        this.referer = cloudUrl
+                        this.quality = detectQualityFromText(link).let {
+                            if (it != Qualities.Unknown.value) it else fallbackQuality
+                        }
+                    }
+                )
+            } else if (!link.contains("gdflix", ignoreCase = true)) {
+                loadExtractor(link, cloudUrl, subtitleCallback) { extLink ->
+                    out.add(extLink)
+                }
+            }
+        }
+
+        return out
+    }
+
+    private fun resolveUrl(rawUrl: String, baseUrl: String): String {
+        val trimmed: String = rawUrl.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> {
+                val origin: String = Regex("""^(https?://[^/]+)""").find(baseUrl)?.groupValues?.getOrNull(1)
+                    ?: mainUrl
+                "$origin/${trimmed.trimStart('/')}"
+            }
+        }
+    }
+
+    private fun detectQualityFromText(text: String): Int = when {
+        text.contains("2160p", ignoreCase = true) || text.contains("4k", ignoreCase = true) -> Qualities.P2160.value
+        text.contains("1080p", ignoreCase = true) -> Qualities.P1080.value
+        text.contains("720p", ignoreCase = true) -> Qualities.P720.value
+        text.contains("480p", ignoreCase = true) -> Qualities.P480.value
+        else -> Qualities.Unknown.value
+    }
+}
+
+// ==========================================
+// HubCloud Extractor
+// ==========================================
+open class HubCloudExtractor : ExtractorApi() {
+    override val name = "HubCloud"
+    override val mainUrl = "https://hubcloud.mov"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val links = collectLinks(url, referer, subtitleCallback)
+        for (link in links) {
+            callback.invoke(link)
+        }
+    }
+
+    internal suspend fun collectLinks(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ): List<ExtractorLink> {
+        val results = mutableListOf<ExtractorLink>()
+        val seenUrls = linkedSetOf<String>()
+
+        val pageUrl: String = resolveUrl(url, mainUrl)
+        val response = app.get(pageUrl, referer = referer ?: mainUrl)
+        val basePageUrl: String = response.url.ifBlank { pageUrl }
+        val doc = response.document
+        val html: String = response.text
+
+        val titleText: String = doc.selectFirst(".card-header")
+            ?.text()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.title().trim().ifBlank { name }
+
+        val episodeTag: String? = Regex("""\bS\d+E\d+\b""", RegexOption.IGNORE_CASE)
+            .find(titleText)?.value?.uppercase()
+        val labelPrefix: String = if (episodeTag != null) "$name $episodeTag" else name
+        val baseQuality: Int = detectQualityFromText(titleText)
+
+        suspend fun addDirectLink(serverLabel: String, rawMediaUrl: String, refUrl: String = basePageUrl) {
+            val cleanUrl: String = unescapeUrl(rawMediaUrl).trim()
+            if (cleanUrl.isBlank() || !seenUrls.add(cleanUrl)) return
+
+            val linkType = if (cleanUrl.contains(".m3u8", ignoreCase = true)) {
+                ExtractorLinkType.M3U8
+            } else {
+                ExtractorLinkType.VIDEO
+            }
+
+            val resolvedQuality: Int = detectQualityFromText(cleanUrl).let { detected ->
+                if (detected != Qualities.Unknown.value) detected else baseQuality
+            }
+
+            results.add(
+                newExtractorLink(
+                    source = name,
+                    name = "$labelPrefix - $serverLabel",
+                    url = cleanUrl,
+                    type = linkType
+                ) {
+                    this.referer = refUrl
+                    this.quality = resolvedQuality
+                }
+            )
+        }
+
+        // 1. Page anchors
+        val anchors = doc.select("a[href]")
+        for (el in anchors) {
+            val hrefRaw: String = el.attr("href").trim()
+            if (hrefRaw.isBlank() || hrefRaw.startsWith("#") || hrefRaw.startsWith("javascript:")) {
+                continue
+            }
+
+            val fullHref: String = resolveUrl(hrefRaw, basePageUrl)
+            val btnText: String = el.text().replace(Regex("""\s+"""), " ").trim()
+
+            when {
+                fullHref.contains("r2.cloudflarestorage.com", ignoreCase = true) ||
+                    fullHref.contains(".mkv", ignoreCase = true) ||
+                    fullHref.contains(".mp4", ignoreCase = true) ||
+                    fullHref.contains(".m3u8", ignoreCase = true) -> {
+                    val serverName: String = btnText.ifBlank { "Direct Server" }
+                    addDirectLink(serverName, fullHref)
+                }
+
+                fullHref.contains("hbplay.pages.dev", ignoreCase = true) -> {
+                    val decoded: String? = decodeBase64ParamU(fullHref)
+                    if (!decoded.isNullOrBlank()) {
+                        addDirectLink("Watch Online", decoded)
+                    }
+                }
+
+                fullHref.contains("pixel.hubcloud", ignoreCase = true) ||
+                    fullHref.contains("gpdl.hubcloud", ignoreCase = true) -> {
+                    val serverName: String = btnText.ifBlank { "10Gbps Server" }
+                    val subLinks = extractServerLinks(fullHref, basePageUrl, labelPrefix, serverName, baseQuality)
+                    for (sub in subLinks) {
+                        if (seenUrls.add(sub.url)) {
+                            results.add(sub)
+                        }
+                    }
+                }
+
+                fullHref.contains("fuckingfast.net", ignoreCase = true) ||
+                    fullHref.contains("pixeldrain.dev", ignoreCase = true) -> {
+                    if (seenUrls.add(fullHref)) {
+                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                            results.add(extLink)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Regional R2 mirror array `L=[...]`
+        val lMatch = Regex("""L\s*=\s*\[(.*?)]""", setOf(RegexOption.DOT_MATCHES_ALL)).find(html)
+        val arrayBody: String = lMatch?.groupValues?.getOrNull(1).orEmpty()
+        if (arrayBody.isNotBlank()) {
+            val mirrorMatches = Regex("""https?://[^\s"']+r2\.cloudflarestorage\.com[^\s"']*""")
+                .findAll(arrayBody)
+                .map { it.value.trim() }
+                .filter { it.isNotBlank() }
+                .toList()
+
+            mirrorMatches.forEachIndexed { index, mirrorUrl ->
+                addDirectLink("T3 Mirror ${index + 1}", mirrorUrl)
+            }
+        }
+
+        // 3. `var pxl = "..."` fallback
+        val pxlMatch = Regex("""var\s+pxl\s*=\s*["']([^"']+)["']""").find(html)
+        val pxlRaw: String = pxlMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (pxlRaw.isNotBlank()) {
+            val fixedPxl: String = resolveUrl(pxlRaw, basePageUrl)
+            if (seenUrls.add(fixedPxl)) {
+                loadExtractor(fixedPxl, basePageUrl, subtitleCallback) { extLink ->
+                    results.add(extLink)
+                }
+            }
+        }
+
+        return results
+    }
+
+    private suspend fun extractServerLinks(
+        serverUrl: String,
+        refererUrl: String,
+        labelPrefix: String,
+        serverLabel: String,
+        baseQuality: Int
+    ): List<ExtractorLink> {
+        val out = mutableListOf<ExtractorLink>()
+        val doc = try {
+            app.get(serverUrl, referer = refererUrl).document
+        } catch (_: Exception) {
+            return out
+        }
+
+        val candidates = mutableListOf<String>()
+        for (el in doc.select("a[href], source[src], video[src]")) {
+            val raw: String = if (el.tagName().equals("a", ignoreCase = true)) {
+                el.attr("href").trim()
+            } else {
+                el.attr("src").trim()
+            }
+            if (raw.isNotBlank() && !raw.startsWith("#") && !raw.startsWith("javascript:")) {
+                val fixed: String = resolveUrl(raw, serverUrl)
+                if (!candidates.contains(fixed)) {
+                    candidates.add(fixed)
+                }
+            }
+        }
+
+        for (link in candidates) {
+            if (link.contains("r2.cloudflarestorage.com", ignoreCase = true) ||
+                link.contains(".mkv", ignoreCase = true) ||
+                link.contains(".mp4", ignoreCase = true) ||
+                link.contains(".m3u8", ignoreCase = true)
+            ) {
+                val clean: String = unescapeUrl(link)
+                val linkType = if (clean.contains(".m3u8", ignoreCase = true)) {
+                    ExtractorLinkType.M3U8
+                } else {
+                    ExtractorLinkType.VIDEO
+                }
+                val resolvedQuality: Int = detectQualityFromText(clean).let { q ->
+                    if (q != Qualities.Unknown.value) q else baseQuality
+                }
+                out.add(
+                    newExtractorLink(
+                        source = name,
+                        name = "$labelPrefix - $serverLabel",
+                        url = clean,
+                        type = linkType
+                    ) {
+                        this.referer = serverUrl
+                        this.quality = resolvedQuality
+                    }
+                )
+            }
+        }
+
+        return out
+    }
+
+    private fun resolveUrl(rawUrl: String, baseUrl: String): String {
+        val trimmed: String = rawUrl.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> {
+                val origin: String = Regex("""^(https?://[^/]+)""").find(baseUrl)?.groupValues?.getOrNull(1)
+                    ?: mainUrl
+                "$origin/${trimmed.trimStart('/')}"
+            }
+        }
+    }
+
+    private fun decodeBase64ParamU(url: String): String? {
+        return try {
+            val query: String = URI(url).rawQuery ?: return null
+            val encodedPart: String = query.split("&")
+                .firstOrNull { it.startsWith("u=", ignoreCase = true) }
+                ?.substringAfter("=")
+                ?: return null
+            val decodedParam: String = URLDecoder.decode(encodedPart, "UTF-8")
+            val bytes = Base64.decode(decodedParam, Base64.DEFAULT)
+            val decodedStr: String = String(bytes, Charsets.UTF_8).trim()
+            if (decodedStr.startsWith("http", ignoreCase = true)) decodedStr else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun unescapeUrl(input: String): String {
+        return input.replace("\\u0026", "&").replace("&amp;", "&")
+    }
+
+    private fun detectQualityFromText(text: String): Int = when {
+        text.contains("2160p", ignoreCase = true) || text.contains("4k", ignoreCase = true) -> Qualities.P2160.value
+        text.contains("1080p", ignoreCase = true) -> Qualities.P1080.value
+        text.contains("720p", ignoreCase = true) -> Qualities.P720.value
+        text.contains("480p", ignoreCase = true) -> Qualities.P480.value
+        else -> Qualities.Unknown.value
+    }
+}
+
+// ==========================================
+// RavokBuzz Extractor
+// ==========================================
+class RavokBuzz : ExtractorApi() {
+    override val name = "RavokBuzz"
+    override val mainUrl = "https://ravok.buzz"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val ref = referer ?: "https://animerulz.co.in/"
+        val ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+
+        val pageHeaders = mapOf(
+            "Referer" to ref,
+            "User-Agent" to ua
+        )
+
+        val html = app.get(url, headers = pageHeaders).text.replace("\\/", "/")
+        val foundStreams = linkedSetOf<String>()
+
+        // 1. Direct .m3u8 / .mp4 check in page HTML/JS
+        val streamRegex = Regex("""(https?://[^\s"'<>]+?\.(?:m3u8|mp4)[^\s"'<>]*)""")
+        for (match in streamRegex.findAll(html)) {
+            foundStreams.add(match.groupValues[1])
+        }
+
+        // 2. FirePlayer POST endpoint (/player/index.php?data={hash}&do=getVideo)
+        val videoHash = url.substringAfter("/video/").substringBefore("?").trim('/')
+        if (foundStreams.isEmpty() && videoHash.isNotBlank()) {
+            val apiHeaders = mapOf(
+                "Referer" to url,
+                "Origin" to mainUrl,
+                "User-Agent" to ua,
+                "X-Requested-With" to "XMLHttpRequest"
+            )
+            val postRes = app.post(
+                "$mainUrl/player/index.php?data=$videoHash&do=getVideo",
+                headers = apiHeaders,
+                data = mapOf(
+                    "hash" to videoHash,
+                    "r" to ref
+                )
+            ).text.replace("\\/", "/")
+
+            val json = runCatching { parseJson<JsonNode>(postRes) }.getOrNull()
+            if (json != null) {
+                for (key in listOf("videoSource", "securedLink", "file", "url", "hls")) {
+                    val v = json.path(key).asText("")
+                    if (v.startsWith("http")) foundStreams.add(v)
+                }
+            }
+            for (match in streamRegex.findAll(postRes)) {
+                foundStreams.add(match.groupValues[1])
+            }
+        }
+
+        for (streamUrl in foundStreams) {
+            val isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true)
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = "$name (Multi)",
+                    url = streamUrl,
+                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = "$mainUrl/"
+                    this.quality = Qualities.Unknown.value
+                }
+            )
+        }
+
+        // Subtitles (.vtt / .srt)
+        val subRegex = Regex("""(https?://[^\s"'<>]+?\.(?:vtt|srt)[^\s"'<>]*)""")
+        val subLinks = subRegex.findAll(html).map { it.groupValues[1] }.distinct().toList()
+        for ((idx, subUrl) in subLinks.withIndex()) {
+            subtitleCallback.invoke(
+                SubtitleFile(
+                    lang = "English ${idx + 1}",
+                    url = subUrl
+                )
+            )
+        }
+    }
+}
 
