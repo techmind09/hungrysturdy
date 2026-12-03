@@ -16,7 +16,6 @@ class Plugin : Plugin() {
         registerMainAPI(ToonPlayProvider())
         registerMainAPI(SkymoviesHD())
 
-
         // Extractors Registration
         registerExtractorAPI(GokuHDExtractor())
         registerExtractorAPI(KatFastDlServer())
@@ -41,6 +40,12 @@ class Plugin : Plugin() {
         registerExtractorAPI(KatGoFlixExtractor())
         registerExtractorAPI(Filemoon())
 
+        // SkymoviesHD Extractors
+        registerExtractorAPI(SkyMultiCloudExtractor())
+        registerExtractorAPI(SkyMultiCloudNew3())
+        registerExtractorAPI(SkyDlInstantExtractor())
+        registerExtractorAPI(SkyHowBlogsExtractor())
+
         // ToonPlay Extractors
         registerExtractorAPI(FlixCloudExtractor())
         registerExtractorAPI(AbyssPlayerExtractor())
@@ -55,3 +60,4 @@ class Plugin : Plugin() {
         }
     }
 }
+
