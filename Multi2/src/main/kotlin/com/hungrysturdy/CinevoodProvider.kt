@@ -12,6 +12,10 @@ import org.jsoup.nodes.Element
 
 class CinevoodProvider : MainAPI() {
     override var mainUrl = "https://one.1cinevood.baby"
+    private val mirrorUrls = listOf(
+        "https://one.1cinevood.baby",
+        "https://cinevood.cheap"
+    )
     override var name = "CineVood"
     override val hasMainPage = true
     override var lang = "hi"
@@ -34,12 +38,56 @@ class CinevoodProvider : MainAPI() {
         "$mainUrl/category/anime-series/page/" to "Anime Series"
     )
 
+    private fun isCinevoodDomain(url: String): Boolean {
+        return mirrorUrls.any { mirror ->
+            url.contains(mirror.removePrefix("https://").removePrefix("http://"), ignoreCase = true)
+        } || url.contains("cinevood", ignoreCase = true)
+    }
+
+    private suspend fun fetchDocumentWithFallback(url: String, referer: String? = null): Pair<Document, String> {
+        val candidates = mutableListOf<String>()
+        candidates.add(url)
+
+        mirrorUrls.forEach { mirror ->
+            val currentHost = mirrorUrls.firstOrNull {
+                url.contains(it.removePrefix("https://").removePrefix("http://"), ignoreCase = true)
+            }
+            if (currentHost != null) {
+                val switched = url.replace(currentHost, mirror, ignoreCase = true)
+                if (switched !in candidates) candidates.add(switched)
+            } else {
+                val hostPart = url.substringAfter("://", "").substringBefore("/")
+                if (hostPart.isNotBlank()) {
+                    val switched = url.replaceFirst(hostPart, mirror.removePrefix("https://"), ignoreCase = true)
+                    if (switched !in candidates) candidates.add(switched)
+                }
+            }
+        }
+
+        var lastDoc: Document? = null
+        var lastUrl = url
+
+        for (target in candidates) {
+            try {
+                val res = app.get(target, referer = referer)
+                lastUrl = res.url.ifBlank { target }
+                lastDoc = res.document
+                if (res.isSuccessful && lastDoc.body().text().isNotBlank()) {
+                    return lastDoc to lastUrl
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        return (lastDoc ?: Jsoup.parse("", lastUrl)) to lastUrl
+    }
+
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
         val url = "${request.data}$page/"
-        val document = app.get(url).document
+        val (document, _) = fetchDocumentWithFallback(url)
         val home = document.select("div.post-cards article.latestpost").mapNotNull {
             it.toSearchResult()
         }
@@ -94,7 +142,7 @@ class CinevoodProvider : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val searchUrl = "$mainUrl/?s=${query.replace(" ", "+")}"
-        val document = app.get(searchUrl).document
+        val (document, _) = fetchDocumentWithFallback(searchUrl)
         return document.select("div.post-cards article.latestpost").mapNotNull {
             it.toSearchResult()
         }
@@ -134,11 +182,9 @@ class CinevoodProvider : MainAPI() {
         defaultSeason: Int,
         qualityHint: String
     ): List<Triple<Int, String, List<Pair<String, String>>>> {
-        // Returns list of Triple(episodeNumber, episodeTitle, listOf(label to href))
         val epHeadingRegex = Regex("""(?:Episodes?|Ep|E)\s*[:\-]?\s*0*(\d+)""", RegexOption.IGNORE_CASE)
         val result = mutableListOf<Triple<Int, String, List<Pair<String, String>>>>()
 
-        // Structure like mobilejsr: <h4>-:Episodes: 01:-</h4> followed by <p><a href="...">...</a></p>
         val headings = doc.select("h1, h2, h3, h4, h5, h6, strong, b").filter { el ->
             epHeadingRegex.containsMatchIn(el.text())
         }
@@ -188,7 +234,7 @@ class CinevoodProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url).document
+        val (document, activeUrl) = fetchDocumentWithFallback(url)
 
         val rawTitle = document.selectFirst("h1.entry-title")?.text()?.trim()
             ?: document.selectFirst(".mfx-main-title")?.text()?.trim()
@@ -248,7 +294,7 @@ class CinevoodProvider : MainAPI() {
         val fallbackAnchors = document.select("div.entry-content a[href], div.single_post a[href]")
             .mapNotNull { a ->
                 val link = fixUrlNull(a.attr("href"))
-                if (link == null || isIgnoredLink(link) || link.contains(mainUrl, true)) null
+                if (link == null || isIgnoredLink(link) || isCinevoodDomain(link)) null
                 else Pair(a.text().trim(), link)
             }
             .distinctBy { it.second }
@@ -265,7 +311,6 @@ class CinevoodProvider : MainAPI() {
             val seasonRegex = Regex("""(?:Season|S)\s*0?(\d+)""", RegexOption.IGNORE_CASE)
             val epRegex = Regex("""(?:Ep|Episode|E)\s*0?(\d+)""", RegexOption.IGNORE_CASE)
 
-            // Map: season -> episodeNumber -> mutableListOf(label to href)
             val groupedEpisodes = LinkedHashMap<Int, LinkedHashMap<Int, MutableList<Pair<String, String>>>>()
             val qualityFallbackEpisodes = mutableListOf<Episode>()
 
@@ -291,7 +336,7 @@ class CinevoodProvider : MainAPI() {
                     val gLinks = group.select("a.mfx-download-link[href], a[href]")
                         .mapNotNull { a ->
                             val link = fixUrlNull(a.attr("href"))
-                            if (link == null || isIgnoredLink(link) || link.contains(mainUrl, true)) null
+                            if (link == null || isIgnoredLink(link) || isCinevoodDomain(link)) null
                             else Pair(a.text().replace(Regex("""\s+"""), " ").trim().ifBlank { gTitle }, link)
                         }
                         .distinctBy { it.second }
@@ -307,7 +352,6 @@ class CinevoodProvider : MainAPI() {
             sourceGroups.forEachIndexed { idx, (gSeason, gTitle, gLinks) ->
                 if (gLinks.isEmpty()) return@forEachIndexed
 
-                // Check if this group's links are intermediate pages (like mobilejsr.best) containing individual episodes
                 val intermediateLinks = gLinks.filter { (_, href) ->
                     href.contains("mobilejsr", true) ||
                         href.contains("genxfm", true) ||
@@ -320,7 +364,7 @@ class CinevoodProvider : MainAPI() {
                 if (intermediateLinks.isNotEmpty()) {
                     intermediateLinks.forEach { (_, interUrl) ->
                         try {
-                            val res = app.get(interUrl, referer = url)
+                            val res = app.get(interUrl, referer = activeUrl)
                             val expandedHtml = decodeEncodedEpisodeHtml(res.text)
                             val parsedDoc = Jsoup.parse(expandedHtml, res.url.ifBlank { interUrl })
                             val extractedEps = extractEpisodesFromDocument(parsedDoc, gSeason, gTitle)
@@ -350,7 +394,6 @@ class CinevoodProvider : MainAPI() {
                             )
                         }
                     } else {
-                        // Keep quality/batch entry (e.g. 480p / 720p / 1080p)
                         val epNum = epRegex.find(gTitle)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (idx + 1)
                         val payload = gLinks.joinToString("|") { "$gTitle - ${it.first}###${it.second}" }
                         qualityFallbackEpisodes.add(
@@ -382,7 +425,7 @@ class CinevoodProvider : MainAPI() {
                 episodes.addAll(qualityFallbackEpisodes)
             }
 
-            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            return newTvSeriesLoadResponse(title, activeUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.year = year
                 this.plot = plot
@@ -398,7 +441,7 @@ class CinevoodProvider : MainAPI() {
                 val qualityLabel = group.selectFirst(".mfx-quality-title")?.text()?.trim() ?: ""
                 group.select("a.mfx-download-link[href], a[href]").forEach { aTag ->
                     val link = fixUrlNull(aTag.attr("href"))
-                    if (link != null && !isIgnoredLink(link) && !link.contains(mainUrl, true)) {
+                    if (link != null && !isIgnoredLink(link) && !isCinevoodDomain(link)) {
                         val label = qualityLabel.ifBlank { aTag.text().trim() }
                         allLinks.add("$label###$link")
                     }
@@ -411,7 +454,7 @@ class CinevoodProvider : MainAPI() {
                 }
             }
 
-            return newMovieLoadResponse(title, url, TvType.Movie, allLinks.distinct().joinToString("|")) {
+            return newMovieLoadResponse(title, activeUrl, TvType.Movie, allLinks.distinct().joinToString("|")) {
                 this.posterUrl = poster
                 this.year = year
                 this.plot = plot
@@ -453,7 +496,6 @@ class CinevoodProvider : MainAPI() {
     ) {
         if (depth > 4 || url.isBlank()) return
 
-        // 0. MirrorServerExtractor (mCloud, VegaDrive, DOTFLIX)
         if (url.contains("mcloud", ignoreCase = true) ||
             url.contains("vegadrive", ignoreCase = true) ||
             url.contains("dotflix", ignoreCase = true)
@@ -467,7 +509,6 @@ class CinevoodProvider : MainAPI() {
             return
         }
 
-        // 1. Direct video file / Googleusercontent stream check
         if (url.contains("video-downloads.googleusercontent.com") ||
             url.matches(Regex(""".*\.(mkv|mp4|m3u8)(\?.*)?$""", RegexOption.IGNORE_CASE))
         ) {
@@ -484,17 +525,14 @@ class CinevoodProvider : MainAPI() {
             return
         }
 
-        // 2. Try built-in & custom CloudStream extractors
         if (loadExtractor(url, referer, subtitleCallback, callback)) return
 
-        // 3. Fetch intermediate page (handles mobilejsr -> fastdl.rest / filebee.live / mcloud / vegadrive / dotflix)
         try {
             val res = app.get(url, referer = referer)
             val expandedHtml = decodeEncodedEpisodeHtml(res.text)
-            val currentUrl = res.url.ifBlank { url }
+            val currentUrl = res.url
             val doc = Jsoup.parse(expandedHtml, currentUrl)
 
-            // If this page has episode blocks and we arrived at episode level, extract all download anchors inside it
             val hasEpisodeBlocks = doc.select("h1, h2, h3, h4, h5, h6, strong, b").any {
                 Regex("""(?:Episodes?|Ep|E)\s*[:\-]?\s*0*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(it.text())
             }
@@ -516,7 +554,6 @@ class CinevoodProvider : MainAPI() {
                 }
             }
 
-            // Case A: FastDL Server page -> div.vd a#vd
             val fastDlAnchor = doc.selectFirst("div.vd a#vd[href], a#vd[href]")
             if (fastDlAnchor != null) {
                 val directHref = fixUrlNull(fastDlAnchor.attr("href"))
@@ -539,7 +576,6 @@ class CinevoodProvider : MainAPI() {
                 }
             }
 
-            // Case B: mCloud / HubCloud mirror page -> div.mirrors-container a[href]
             val mirrorLinks = doc.select("div.mirrors-container a[href]")
             if (mirrorLinks.isNotEmpty()) {
                 val fileTitle = doc.selectFirst("div.card-header")?.text()?.trim() ?: qualityLabel
@@ -599,7 +635,6 @@ class CinevoodProvider : MainAPI() {
                 return
             }
 
-            // Case C: Intermediate shortener / gateway page
             val metaRedirect = doc.selectFirst("meta[http-equiv=refresh]")?.attr("content")
                 ?.substringAfter("url=", "")?.trim()?.trim('\'', '"')
             val jsRedirect = Regex("""(?:window\.location(?:\.href)?|location\.replace)\s*(?:=|\()\s*['"](https?://[^'"]+)['"]""")
@@ -622,7 +657,6 @@ class CinevoodProvider : MainAPI() {
                 return
             }
 
-            // Case D: Fallback to candidate anchors/iframes on gateway pages
             doc.select("a[href], iframe[src]").forEach { el ->
                 val target = fixUrlNull(
                     if (el.tagName() == "iframe") el.attr("src") else el.attr("href")
