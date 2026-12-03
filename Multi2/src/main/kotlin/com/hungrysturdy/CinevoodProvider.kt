@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URI
 
 class CinevoodProvider : MainAPI() {
     override var mainUrl = "https://cinevood.cheap"
@@ -38,7 +39,6 @@ class CinevoodProvider : MainAPI() {
         "$mainUrl/category/anime-series/page/" to "Anime Series"
     )
 
-    // Custom extractors declared in Extractors.kt
     private val mCloudExtractor by lazy { MCloudExtractor() }
     private val vegaDriveExtractor by lazy { VegaDriveExtractor() }
     private val dotflixExtractor by lazy { DotflixExtractor() }
@@ -66,7 +66,6 @@ class CinevoodProvider : MainAPI() {
     private val vidMolyExtractor by lazy { VidMolyExtractor() }
     private val flixCloudExtractor by lazy { FlixCloud() }
     private val ravokBuzzExtractor by lazy { RavokBuzz() }
-
 
     private suspend fun fetchDocumentWithFallback(url: String, referer: String? = null): Pair<Document, String> {
         val candidates = mutableListOf<String>()
@@ -184,6 +183,26 @@ class CinevoodProvider : MainAPI() {
             lower.contains("youtube.com") ||
             lower.contains("youtu.be") ||
             lower.contains("#")
+    }
+
+    private fun isDirectPlayableUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("video-downloads.googleusercontent.com") ||
+            lower.contains("r2.cloudflarestorage.com") ||
+            lower.contains(".r2.dev") ||
+            lower.contains("/api/file/") && lower.contains("pixeldrain") ||
+            lower.matches(Regex("""^https?://[^\s"'<>]+?\.(mp4|mkv|m3u8|webm|avi|ts)(\?[^\s"'<>]*)?$""", RegexOption.IGNORE_CASE))
+    }
+
+    private fun cleanQualityTag(rawLabel: String): String {
+        val cleaned = rawLabel.replace(Regex("""https?://\S+"""), "").trim()
+        return when {
+            cleaned.contains("2160p", true) || cleaned.contains("4k", true) -> "2160p"
+            cleaned.contains("1080p", true) -> "1080p"
+            cleaned.contains("720p", true) -> "720p"
+            cleaned.contains("480p", true) -> "480p"
+            else -> ""
+        }
     }
 
     private fun decodeEncodedEpisodeHtml(rawHtml: String): String {
@@ -419,7 +438,7 @@ class CinevoodProvider : MainAPI() {
                         }
                     } else {
                         val epNum = epRegex.find(gTitle)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: (idx + 1)
-                        val payload = gLinks.joinToString("|") { "$gTitle - ${it.first}###${it.second}" }
+                        val payload = gLinks.joinToString("|") { "${cleanQualityTag("$gTitle ${it.first}")}###${it.second}" }
                         qualityFallbackEpisodes.add(
                             newEpisode(payload) {
                                 this.name = gTitle
@@ -434,7 +453,7 @@ class CinevoodProvider : MainAPI() {
             val episodes = mutableListOf<Episode>()
             groupedEpisodes.forEach { (seasonNum, epMap) ->
                 epMap.toSortedMap().forEach { (epNum, pairs) ->
-                    val payload = pairs.joinToString("|") { "${it.first}###${it.second}" }
+                    val payload = pairs.joinToString("|") { "${cleanQualityTag(it.first)}###${it.second}" }
                     episodes.add(
                         newEpisode(payload) {
                             this.name = "Episode $epNum"
@@ -466,15 +485,15 @@ class CinevoodProvider : MainAPI() {
                 group.select("a.mfx-download-link[href], a[href]").forEach { aTag ->
                     val link = fixUrlNull(aTag.attr("href"))
                     if (link != null && !isIgnoredLink(link)) {
-                        val label = qualityLabel.ifBlank { aTag.text().trim() }
-                        allLinks.add("$label###$link")
+                        val qTag = cleanQualityTag("$qualityLabel ${aTag.text()}")
+                        allLinks.add("$qTag###$link")
                     }
                 }
             }
 
             if (allLinks.isEmpty()) {
                 fallbackAnchors.forEach { (btnText, link) ->
-                    allLinks.add("$btnText###$link")
+                    allLinks.add("${cleanQualityTag(btnText)}###$link")
                 }
             }
 
@@ -500,34 +519,34 @@ class CinevoodProvider : MainAPI() {
     ): Boolean {
         val entries = data.split("|").filter { it.isNotBlank() }
         val emittedUrls = linkedSetOf<String>()
-        val safeCallback: (ExtractorLink) -> Unit = { link ->
-            if (emittedUrls.add(link.url)) callback.invoke(link)
+        val safeCallback: suspend (ExtractorLink) -> Unit = { link ->
+            if (link.url.isNotBlank() && emittedUrls.add(link.url)) {
+                callback.invoke(link)
+            }
         }
 
         entries.forEach { entry ->
             val parts = entry.split("###")
-            val qualityLabel = if (parts.size > 1) parts[0] else ""
+            val qualityTag = if (parts.size > 1) cleanQualityTag(parts[0]) else ""
             val rawLink = if (parts.size > 1) parts[1] else parts[0]
 
-            resolveLink(rawLink, qualityLabel, mainUrl, subtitleCallback, safeCallback, depth = 0)
+            resolveLink(rawLink, qualityTag, mainUrl, subtitleCallback, safeCallback, depth = 0)
         }
         return true
     }
 
     private suspend fun tryKnownExtractor(
         url: String,
-        qualityLabel: String,
+        qualityTag: String,
         referer: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        emitLink: suspend (ExtractorLink) -> Unit
     ): Boolean {
         val host = runCatching {
-            java.net.URI(url).host.orEmpty().lowercase()
+            URI(url).host.orEmpty().lowercase()
         }.getOrDefault("")
         val collected = mutableListOf<ExtractorLink>()
 
-        // Route URLs to the matching custom class from Extractors.kt.
-        // Unknown domains still fall through to CloudStream's loadExtractor().
         val matchedExtractor: ExtractorApi? = when {
             "mcloud" in host -> mCloudExtractor
             "vegadrive" in host || "skydrop" in host -> vegaDriveExtractor
@@ -565,7 +584,6 @@ class CinevoodProvider : MainAPI() {
                     collected.add(extLink)
                 }
             } catch (_: Exception) {
-                // Try CloudStream's registered extractor if the custom parser fails.
             }
         }
 
@@ -578,19 +596,23 @@ class CinevoodProvider : MainAPI() {
             }
         }
 
-        val parsedQuality = getQualityFromName(qualityLabel)
-        collected.distinctBy { it.url }.forEach { extLink ->
+        val parsedQuality = getQualityFromName(qualityTag)
+        val validLinks = collected
+            .distinctBy { it.url }
+            .filter { it.url.startsWith("http") && it.url != url }
+
+        for (extLink in validLinks) {
             val effectiveQuality = if (parsedQuality != Qualities.Unknown.value) parsedQuality else extLink.quality
-            val customName = if (qualityLabel.isNotBlank() && !extLink.name.contains(qualityLabel, ignoreCase = true)) {
-                "${extLink.name} - $qualityLabel"
+            val cleanName = if (qualityTag.isNotBlank() && !extLink.name.contains(qualityTag, ignoreCase = true)) {
+                "${extLink.name} [$qualityTag]"
             } else {
                 extLink.name
             }
 
-            callback.invoke(
+            emitLink(
                 newExtractorLink(
                     source = extLink.source,
-                    name = customName,
+                    name = cleanName,
                     url = extLink.url,
                     type = extLink.type
                 ) {
@@ -602,36 +624,36 @@ class CinevoodProvider : MainAPI() {
             )
         }
 
-        return collected.isNotEmpty()
+        return validLinks.isNotEmpty()
     }
 
     private suspend fun resolveLink(
         url: String,
-        qualityLabel: String,
+        qualityTag: String,
         referer: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit,
+        emitLink: suspend (ExtractorLink) -> Unit,
         depth: Int
     ) {
-        if (depth > 4 || url.isBlank()) return
+        if (depth > 5 || url.isBlank()) return
 
-        if (url.contains("video-downloads.googleusercontent.com") ||
-            url.matches(Regex(""".*\.(mkv|mp4|m3u8)(\?.*)?$""", RegexOption.IGNORE_CASE))
-        ) {
-            callback.invoke(
+        if (isDirectPlayableUrl(url)) {
+            val isHls = url.contains(".m3u8", ignoreCase = true)
+            emitLink(
                 newExtractorLink(
                     source = name,
-                    name = if (qualityLabel.isNotBlank()) "$name - $qualityLabel" else "$name Direct",
-                    url = url
+                    name = if (qualityTag.isNotBlank()) "$name [$qualityTag]" else name,
+                    url = url,
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.referer = referer
-                    this.quality = getQualityFromName(qualityLabel)
+                    this.quality = getQualityFromName(qualityTag)
                 }
             )
             return
         }
 
-        if (tryKnownExtractor(url, qualityLabel, referer, subtitleCallback, callback)) return
+        if (tryKnownExtractor(url, qualityTag, referer, subtitleCallback, emitLink)) return
 
         try {
             val res = app.get(url, referer = referer)
@@ -639,102 +661,69 @@ class CinevoodProvider : MainAPI() {
             val currentUrl = res.url.ifBlank { url }
             val doc = Jsoup.parse(expandedHtml, currentUrl)
 
-            val hasEpisodeBlocks = doc.select("h1, h2, h3, h4, h5, h6, strong, b").any {
-                Regex("""(?:Episodes?|Ep|E)\s*[:\-]?\s*0*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(it.text())
+            if (currentUrl != url && isDirectPlayableUrl(currentUrl)) {
+                val isHls = currentUrl.contains(".m3u8", ignoreCase = true)
+                emitLink(
+                    newExtractorLink(
+                        source = name,
+                        name = if (qualityTag.isNotBlank()) "$name [$qualityTag]" else name,
+                        url = currentUrl,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = referer
+                        this.quality = getQualityFromName(qualityTag)
+                    }
+                )
+                return
             }
-            if (hasEpisodeBlocks) {
-                val allEpLinks = doc.select("a[href]")
-                    .mapNotNull { a ->
-                        val href = fixUrlNull(a.attr("href"))
-                        if (href == null || isIgnoredLink(href) || href == currentUrl) null
-                        else Pair(a.text().replace(Regex("""\s+"""), " ").trim().ifBlank { "Mirror" }, href)
-                    }
-                    .distinctBy { it.second }
 
-                if (allEpLinks.isNotEmpty()) {
-                    allEpLinks.forEach { (btnLabel, targetHref) ->
-                        val combinedLabel = if (qualityLabel.isNotBlank()) "$qualityLabel - $btnLabel" else btnLabel
-                        resolveLink(targetHref, combinedLabel, currentUrl, subtitleCallback, callback, depth + 1)
-                    }
-                    return
-                }
+            if (currentUrl != url && tryKnownExtractor(currentUrl, qualityTag, referer, subtitleCallback, emitLink)) {
+                return
             }
 
             val fastDlAnchor = doc.selectFirst("div.vd a#vd[href], a#vd[href]")
             if (fastDlAnchor != null) {
                 val directHref = fixUrlNull(fastDlAnchor.attr("href"))
                 if (!directHref.isNullOrBlank() && directHref != currentUrl) {
-                    val serverTitle = doc.title().ifBlank { "FastDL" }
-                    callback.invoke(
-                        newExtractorLink(
-                            source = "FastDL",
-                            name = listOfNotNull(
-                                "FastDL",
-                                qualityLabel.takeIf { it.isNotBlank() }
-                            ).joinToString(" - "),
-                            url = directHref
-                        ) {
-                            this.referer = currentUrl
-                            this.quality = getQualityFromName(qualityLabel.ifBlank { serverTitle })
-                        }
-                    )
+                    resolveLink(directHref, qualityTag, currentUrl, subtitleCallback, emitLink, depth + 1)
                     return
                 }
             }
 
             val mirrorLinks = doc.select("div.mirrors-container a[href]")
             if (mirrorLinks.isNotEmpty()) {
-                val fileTitle = doc.selectFirst("div.card-header")?.text()?.trim() ?: qualityLabel
-                val detectedQuality = getQualityFromName(fileTitle.ifBlank { qualityLabel })
+                val fileTitle = doc.selectFirst("div.card-header")?.text()?.trim() ?: ""
+                val detectedTag = cleanQualityTag("$qualityTag $fileTitle").ifBlank { qualityTag }
 
-                mirrorLinks.forEach { aTag ->
+                for (aTag in mirrorLinks) {
                     val btnLabel = aTag.text().trim()
                     val minuteBase = aTag.attr("data-minute-base-url")
                     val targetHref = if (minuteBase.isNotBlank()) {
-                        val mins = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE)
+                        val mins = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE).toString().padStart(2, '0')
                         "${minuteBase}1$mins"
                     } else {
-                        fixUrlNull(aTag.attr("href")) ?: ""
+                        fixUrlNull(aTag.attr("href")).orEmpty()
                     }
 
-                    if (targetHref.isBlank() || targetHref == currentUrl) return@forEach
+                    if (targetHref.isBlank() || targetHref == currentUrl) continue
 
                     when {
-                        targetHref.contains(".r2.dev") || btnLabel.contains("FSL", ignoreCase = true) -> {
-                            callback.invoke(
+                        targetHref.contains(".r2.dev", true) || btnLabel.contains("FSL", ignoreCase = true) -> {
+                            emitLink(
                                 newExtractorLink(
-                                    source = "mCloud FSL",
-                                    name = "mCloud [FSL Server] - $fileTitle",
-                                    url = targetHref
+                                    source = "mCloud",
+                                    name = if (detectedTag.isNotBlank()) "mCloud FSL [$detectedTag]" else "mCloud FSL",
+                                    url = targetHref,
+                                    type = ExtractorLinkType.VIDEO
                                 ) {
                                     this.referer = currentUrl
-                                    this.quality = detectedQuality
+                                    this.quality = getQualityFromName(detectedTag)
                                 }
-                            )
-                        }
-                        targetHref.contains("gpdl") || targetHref.contains("hubcloud") ||
-                            btnLabel.contains("10Gbps", ignoreCase = true) -> {
-                            resolveLink(
-                                url = targetHref,
-                                qualityLabel = fileTitle,
-                                referer = currentUrl,
-                                subtitleCallback = subtitleCallback,
-                                callback = callback,
-                                depth = depth + 1
                             )
                         }
                         else -> {
                             val normalizedUrl = targetHref.replace("pixeldrain.dev", "pixeldrain.com")
-                            if (!tryKnownExtractor(normalizedUrl, fileTitle, currentUrl, subtitleCallback, callback)) {
-                                resolveLink(
-                                    url = targetHref,
-                                    qualityLabel = fileTitle,
-                                    referer = currentUrl,
-                                    subtitleCallback = subtitleCallback,
-                                    callback = callback,
-                                    depth = depth + 1
-                                )
-                            }
+                            resolveLink(normalizedUrl, detectedTag, currentUrl, subtitleCallback, emitLink, depth + 1)
                         }
                     }
                 }
@@ -745,7 +734,7 @@ class CinevoodProvider : MainAPI() {
                 ?.substringAfter("url=", "")?.trim()?.trim('\'', '"')
             val jsRedirect = Regex("""(?:window\.location(?:\.href)?|location\.replace)\s*(?:=|\()\s*['"](https?://[^'"]+)['"]""")
                 .find(expandedHtml)?.groupValues?.getOrNull(1)
-            val mirrorMatch = Regex("""https?://(?:mcloud|hubcloud|vegadrive|dotflix|fastdl)\.[a-z]+/[^\s"'<>]+""")
+            val mirrorMatch = Regex("""https?://(?:[a-z0-9-]+\.)*(?:mcloud|hubcloud|gdflix|vegadrive|skydrop|dotflix|pixeldrain|gofile|streamtape|voe|vidara|lulustream|luluvid|streamwish|filemoon|earnvids|upbolt|abyssplayer|abysscdn|vidmoly|flixcloud|ravok)\.[a-z0-9.-]+/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
                 .find(expandedHtml)?.value
 
             val nextHop = listOfNotNull(metaRedirect, jsRedirect, mirrorMatch)
@@ -754,35 +743,44 @@ class CinevoodProvider : MainAPI() {
             if (nextHop != null) {
                 resolveLink(
                     url = nextHop,
-                    qualityLabel = qualityLabel,
+                    qualityTag = qualityTag,
                     referer = currentUrl,
                     subtitleCallback = subtitleCallback,
-                    callback = callback,
+                    emitLink = emitLink,
                     depth = depth + 1
                 )
                 return
             }
 
-            doc.select("a[href], iframe[src]").forEach { el ->
-                val target = fixUrlNull(
-                    if (el.tagName() == "iframe") el.attr("src") else el.attr("href")
-                )
-                if (!target.isNullOrBlank() && target != currentUrl && !isIgnoredLink(target)) {
-                    if (!tryKnownExtractor(target, qualityLabel, currentUrl, subtitleCallback, callback)) {
-                        resolveLink(
-                            url = target,
-                            qualityLabel = qualityLabel,
-                            referer = currentUrl,
-                            subtitleCallback = subtitleCallback,
-                            callback = callback,
-                            depth = depth + 1
-                        )
+            val candidateLinks = doc.select("a[href], iframe[src]")
+                .mapNotNull { el ->
+                    val raw = if (el.tagName() == "iframe") el.attr("src") else el.attr("href")
+                    val resolved = fixUrlNull(raw)
+                    if (resolved.isNullOrBlank() || resolved == currentUrl || isIgnoredLink(resolved)) null
+                    else resolved
+                }
+                .distinct()
+
+            for (target in candidateLinks) {
+                if (isDirectPlayableUrl(target) || tryKnownExtractor(target, qualityTag, currentUrl, subtitleCallback, emitLink)) {
+                    if (isDirectPlayableUrl(target)) {
+                        resolveLink(target, qualityTag, currentUrl, subtitleCallback, emitLink, depth + 1)
                     }
+                } else if (
+                    target.contains("hubcloud", true) ||
+                    target.contains("gdflix", true) ||
+                    target.contains("mcloud", true) ||
+                    target.contains("vegadrive", true) ||
+                    target.contains("dotflix", true) ||
+                    target.contains("pixeldrain", true) ||
+                    target.contains("gofile", true) ||
+                    target.contains("drive.google", true)
+                ) {
+                    resolveLink(target, qualityTag, currentUrl, subtitleCallback, emitLink, depth + 1)
                 }
             }
         } catch (_: Exception) {
         }
     }
 }
-
 
