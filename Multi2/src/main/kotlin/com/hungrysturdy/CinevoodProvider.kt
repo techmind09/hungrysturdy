@@ -11,7 +11,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class CinevoodProvider : MainAPI() {
-    override var mainUrl = "https://one.1cinevood.baby"
+    override var mainUrl = "https://cinevood.cheap"
     private val mirrorUrls = listOf(
         "https://one.1cinevood.baby",
         "https://cinevood.cheap"
