@@ -119,6 +119,15 @@ class HubCloudOne : KatHubCloudExtractor() {
     override val mainUrl = "https://hubcloud.one"
 }
 
+class HubCloudMov : KatHubCloudExtractor() {
+    override val mainUrl = "https://hubcloud.mov"
+}
+
+class GpdlHubCloudMov : KatHubCloudExtractor() {
+    override val name = "HubCloud 10Gbps"
+    override val mainUrl = "https://gpdl.hubcloud.mov"
+}
+
 class GamerXYTExtractor : KatHubCloudExtractor() {
     override val name = "GamerXYT"
     override val mainUrl = "https://gamerxyt.com"
@@ -271,6 +280,8 @@ object KatServerLogic {
                     foundUrl.contains("pixeldrain") -> extractPixelDrain(foundUrl, quality, callback)
                     foundUrl.contains("hbplay.pages.dev") -> extractHbPlay(foundUrl, quality, callback)
                     foundUrl.contains("fuckingfast.net") -> extractFuckingFast(foundUrl, quality, callback)
+                    foundUrl.contains("cryptonewz.online") || foundUrl.contains("gpdl.") ->
+                        resolveTenGbpsLink(foundUrl, "", quality, callback)
                     else -> {
                         callback.invoke(
                             newExtractorLink("GDFlix", "GDFlix [JSON Direct]", foundUrl, ExtractorLinkType.VIDEO) {
@@ -287,10 +298,20 @@ object KatServerLogic {
             var extracted = false
             for (m in urlMatches) {
                 val foundUrl = cleanUrl(m.value)
-                if (foundUrl.startsWith("http") && !foundUrl.contains("gdflix") && !foundUrl.contains("cryptonewz.online") && !foundUrl.contains("t.me")) {
+                if (foundUrl.startsWith("http") && !foundUrl.contains("gdflix") && !foundUrl.contains("t.me")) {
                     when {
-                        foundUrl.contains("pixeldrain") -> { extractPixelDrain(foundUrl, quality, callback); extracted = true }
-                        foundUrl.contains("fuckingfast") -> { extractFuckingFast(foundUrl, quality, callback); extracted = true }
+                        foundUrl.contains("pixeldrain") -> {
+                            extractPixelDrain(foundUrl, quality, callback)
+                            extracted = true
+                        }
+                        foundUrl.contains("fuckingfast") -> {
+                            extractFuckingFast(foundUrl, quality, callback)
+                            extracted = true
+                        }
+                        foundUrl.contains("cryptonewz.online") || foundUrl.contains("gpdl.") -> {
+                            resolveTenGbpsLink(foundUrl, "", quality, callback)
+                            extracted = true
+                        }
                         else -> {
                             callback.invoke(
                                 newExtractorLink("GDFlix", "GDFlix [Task Direct]", foundUrl, ExtractorLinkType.VIDEO) {
@@ -306,6 +327,62 @@ object KatServerLogic {
             return extracted
         } catch (_: Exception) {
             return false
+        }
+    }
+
+    private suspend fun resolveTenGbpsLink(
+        tenUrl: String,
+        refererUrl: String,
+        quality: Int,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        try {
+            var currentUrl = cleanUrl(tenUrl)
+            var doc = app.get(
+                currentUrl,
+                headers = katBrowserHeaders,
+                referer = refererUrl,
+                interceptor = katCfKiller
+            ).document
+
+            var btnHref = doc.selectFirst(
+                "a#downloadBtn, a.btn[href*='googleusercontent.com'], a[href*='video-downloads.googleusercontent.com'], a:contains(Download Here)"
+            )?.attr("href").orEmpty()
+
+            if (btnHref.isBlank() && (doc.text().contains("Generating", true) || doc.text().contains("WAIT", true))) {
+                repeat(4) {
+                    kotlinx.coroutines.delay(2000)
+                    doc = app.get(
+                        currentUrl,
+                        headers = katBrowserHeaders,
+                        referer = refererUrl,
+                        interceptor = katCfKiller
+                    ).document
+                    btnHref = doc.selectFirst(
+                        "a#downloadBtn, a.btn[href*='googleusercontent.com'], a[href*='video-downloads.googleusercontent.com'], a:contains(Download Here)"
+                    )?.attr("href").orEmpty()
+                    if (btnHref.isNotBlank()) return@repeat
+                }
+            }
+
+            val finalMediaUrl = cleanUrl(btnHref).ifBlank {
+                Regex("""https?://video-downloads\.googleusercontent\.com/[^\s"'<>\\]+""")
+                    .find(doc.html())?.value.orEmpty()
+            }.ifBlank {
+                Regex("""https?://[^\s"'<>\\]*googleusercontent\.com/[^\s"'<>\\]+""")
+                    .find(doc.html())?.value.orEmpty()
+            }
+
+            if (finalMediaUrl.startsWith("http")) {
+                callback.invoke(
+                    newExtractorLink("HubCloud", "HubCloud [Server : 10Gbps]", finalMediaUrl, ExtractorLinkType.VIDEO) {
+                        this.referer = ""
+                        this.quality = quality
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            Log.d("10Gbps", e.toString())
         }
     }
 
@@ -367,15 +444,10 @@ object KatServerLogic {
                 extractPixelDrain(cleanUrl(a.attr("href")), detectedQuality, callback)
             }
 
-            gamerDoc.select("a[href*='pixel.hubcloud'], a:contains(10Gbps)").forEach { a ->
+            gamerDoc.select("a[href*='gpdl.'], a[href*='pixel.hubcloud'], a:contains(10Gbps)").forEach { a ->
                 val tenUrl = cleanUrl(a.attr("href"))
                 if (tenUrl.startsWith("http")) {
-                    callback.invoke(
-                        newExtractorLink("HubCloud", "HubCloud [Server : 10Gbps]", tenUrl, ExtractorLinkType.VIDEO) {
-                            this.referer = gamerRef
-                            this.quality = detectedQuality
-                        }
-                    )
+                    resolveTenGbpsLink(tenUrl, gamerRef, detectedQuality, callback)
                 }
             }
 
@@ -747,3 +819,4 @@ object KatServerLogic {
         } catch (_: Exception) {}
     }
 }
+
