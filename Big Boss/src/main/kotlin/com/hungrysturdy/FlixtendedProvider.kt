@@ -255,7 +255,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         .joinToString("") { String.format("%02x", it) }
 
     override val mainPage = mainPageOf(
-        "iptv://channels" to "Live TV",
+        "iptv://indian" to "Live TV · Indian",
+        "iptv://international" to "Live TV · International",
         "$tmdbBase/trending/tv/day?api_key=$tmdbApiKey&language=en-US" to "Top 10 series today",
         "$tmdbBase/trending/tv/week?api_key=$tmdbApiKey&language=en-US" to "Trending series",
         "$tmdbBase/trending/movie/week?api_key=$tmdbApiKey&language=en-US" to "Trending movies",
@@ -430,14 +431,17 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        if (request.data == "iptv://channels") {
-            val channels = fetchIptvChannels()
+        if (request.data == "iptv://indian") {
+            val channels = fetchIptvChannels(mode = "indian")
             return newHomePageResponse(
-                list = HomePageList(
-                    name = request.name,
-                    list = channels,
-                    isHorizontalImages = true
-                ),
+                list = HomePageList(name = request.name, list = channels, isHorizontalImages = true),
+                hasNext = false
+            )
+        }
+        if (request.data == "iptv://international") {
+            val channels = fetchIptvChannels(mode = "international")
+            return newHomePageResponse(
+                list = HomePageList(name = request.name, list = channels, isHorizontalImages = true),
                 hasNext = false
             )
         }
@@ -458,7 +462,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
 
-        val liveMatches = fetchIptvChannels(searchQuery = q)
+        val liveMatches = fetchIptvChannels(searchQuery = q, mode = "all")
 
         val encoded = urlEncode(q)
         val movieUrl = "$tmdbBase/search/movie?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
@@ -608,7 +612,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // Always decode flixtended:// payload FIRST (handles Cloudstream's mainUrl prefix)
         val payload = StreamPayload.decode(data)
         if (payload == null) {
             val trimmed = data.trim()
@@ -617,8 +620,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             ) {
                 return emitLink(
                     callback = callback,
-                    sourceName = "Live TV",
-                    streamName = "Live TV",
+                    sourceName = "Live",
+                    streamName = "Live",
                     url = trimmed,
                     isM3u8 = trimmed.contains(".m3u8", ignoreCase = true)
                 )
@@ -631,8 +634,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             if (!payload.directUrl.isNullOrBlank()) {
                 if (emitLink(
                         callback = callback,
-                        sourceName = "Live TV",
-                        streamName = "Live TV · ${payload.title}",
+                        sourceName = "Live",
+                        streamName = "Live · ${payload.title}",
                         url = payload.directUrl,
                         isM3u8 = payload.directUrl.contains(".m3u8", ignoreCase = true)
                     )
@@ -646,12 +649,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
             if (!liveFound) {
-                val matched = fetchIptvRawChannels(searchQuery = payload.title)
+                val matched = fetchIptvRawChannels(searchQuery = payload.title, mode = "all")
                 for (ch in matched) {
                     if (ch.directUrl != null && emitLink(
                             callback = callback,
-                            sourceName = "Live TV",
-                            streamName = "Live TV · ${ch.name}",
+                            sourceName = "Live",
+                            streamName = "Live · ${ch.name}",
                             url = ch.directUrl,
                             isM3u8 = ch.directUrl.contains(".m3u8", ignoreCase = true)
                         )
@@ -665,7 +668,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        // Movies & TV Series: run all providers in parallel with safe timeouts
         val foundAny = AtomicBoolean(false)
         coroutineScope {
             launch {
@@ -771,6 +773,49 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return true
     }
 
+    private fun shortServerTitle(server: String, rawLang: String? = null, rawQuality: String? = null): String {
+        val langTag = shortLangTag(rawLang)
+        val qTag = normalizeQualityLabel(rawQuality)
+        return buildString {
+            append(server.trim())
+            if (langTag.isNotEmpty()) append(" [$langTag]")
+            if (qTag.isNotEmpty()) append(" $qTag")
+        }
+    }
+
+    private fun shortLangTag(raw: String?): String {
+        val v = raw?.trim()?.lowercase().orEmpty()
+        if (v.isEmpty() || v == "original" || v == "audio" || v == "unknown") return ""
+        return when {
+            v.contains("hindi") || v == "hi" || v == "hin" -> "HI"
+            v.contains("english") || v == "en" || v == "eng" -> "EN"
+            v.contains("korean") || v.contains("korea") || v == "ko" || v == "kor" -> "KO"
+            v.contains("tamil") || v == "ta" || v == "tam" -> "TA"
+            v.contains("telugu") || v == "te" || v == "tel" -> "TE"
+            v.contains("malayalam") || v == "ml" || v == "mal" -> "ML"
+            v.contains("kannada") || v == "kn" || v == "kan" -> "KN"
+            v.contains("japanese") || v.contains("japan") || v == "ja" || v == "jp" -> "JA"
+            v.contains("chinese") || v.contains("mandarin") || v == "zh" -> "ZH"
+            v.contains("turkish") || v == "tr" -> "TR"
+            v.contains("spanish") || v == "es" -> "ES"
+            v.contains("french") || v == "fr" -> "FR"
+            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.length <= 4 -> v.uppercase()
+            else -> v.take(3).uppercase()
+        }
+    }
+
+    private fun normalizeQualityLabel(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        return when {
+            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
+            clean.contains("1080") || clean.contains("fhd") -> "1080p"
+            clean.contains("720") || clean.contains("hd") -> "720p"
+            clean.contains("480") || clean.contains("sd") -> "480p"
+            else -> "720p"
+        }
+    }
+
     // =================================================================
     // SERVER GROUP A: RKMovies
     // =================================================================
@@ -837,12 +882,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             app.post(
                 "$rkBase/subject/search",
                 headers = rkHeaders,
-                json = mapOf(
-                    "keyword" to payload.title,
-                    "page" to 1,
-                    "perPage" to 24,
-                    "subjectType" to wantType
-                )
+                json = mapOf("keyword" to payload.title, "page" to 1, "perPage" to 24, "subjectType" to wantType)
             ).parsedSafe<RKListResponse>()
         }.getOrNull() ?: runCatching {
             app.post(
@@ -863,12 +903,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             var score = matchTitleScore(payload.title, candTitle)
             if (score <= 0.0) continue
             val candYear = item.releaseDate?.take(4)?.toIntOrNull()
-            if (payload.releaseYear != null && candYear != null && payload.releaseYear == candYear) {
-                score += 15.0
-            }
-            if ((item.subjectType ?: 1) == wantType) {
-                score += 10.0
-            }
+            if (payload.releaseYear != null && candYear != null && payload.releaseYear == candYear) score += 15.0
+            if ((item.subjectType ?: 1) == wantType) score += 10.0
             if (score > bestScore) {
                 bestScore = score
                 bestSubject = item
@@ -892,11 +928,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val targets = mutableListOf<DubTarget>()
         val primaryDub = subject.dubs?.find { it.detailPath == finalDp }
-        targets.add(DubTarget(primarySid, finalDp, primaryDub?.lanName?.takeIf { it.isNotBlank() } ?: "Original"))
+        targets.add(DubTarget(primarySid, finalDp, primaryDub?.lanName?.takeIf { it.isNotBlank() } ?: "EN"))
         subject.dubs.orEmpty().forEach { d ->
             val dp = d.detailPath?.trim().orEmpty()
             if (dp.isNotBlank() && dp != finalDp) {
-                targets.add(DubTarget(d.subjectId, dp, d.lanName?.takeIf { it.isNotBlank() } ?: "Audio"))
+                targets.add(DubTarget(d.subjectId, dp, d.lanName?.takeIf { it.isNotBlank() } ?: "MULTI"))
             }
         }
 
@@ -943,15 +979,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 val sUrl = s.url?.takeIf { it.isNotBlank() } ?: continue
                 if (!usedUrls.add(sUrl)) continue
                 val isM3u8 = s.format.equals("HLS", ignoreCase = true) || sUrl.contains(".m3u8", ignoreCase = true)
-                val resLabel = s.resolutions?.takeIf { it.isNotBlank() && it != "0" }?.let { "${it}p" } ?: "Auto"
+                val qLabel = normalizeQualityLabel(s.resolutions)
                 if (emitLink(
                         callback = callback,
-                        sourceName = "RKMovies",
-                        streamName = "RKMovies [${target.lanName}] · $resLabel",
+                        sourceName = "RK",
+                        streamName = shortServerTitle("RK", target.lanName, qLabel),
                         url = sUrl,
                         isM3u8 = isM3u8,
                         headers = mapOf("Referer" to "https://movie-box.co/"),
-                        quality = parseQuality(resLabel)
+                        quality = parseQuality(qLabel)
                     )
                 ) {
                     emitted = true
@@ -1076,7 +1112,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         for (d in 0 until dubsArr.length()) {
                             val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
                             val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
-                            val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "Dub ${d + 1}"
+                            val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "MULTI"
                             val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
                             servers.add(SflixServer(lanName, dubId, dubPath))
                         }
@@ -1086,7 +1122,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         if (subjectId.isNotEmpty() && servers.none { it.id == subjectId }) {
-            servers.add(0, SflixServer("Original", subjectId, detailPath))
+            servers.add(0, SflixServer("EN", subjectId, detailPath))
         }
         if (servers.isEmpty()) return false
 
@@ -1131,8 +1167,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
                         val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
                         val isHls = kind == "HLS" || streamUrl.contains(".m3u8", true)
-                        val maxRes = resolutions.split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 480
-                        val qLabel = if (isDash && resolutions.contains(",")) "1080p/720p/480p Auto" else "${maxRes}p"
+                        val maxRes = resolutions.split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 720
+                        val qLabel = normalizeQualityLabel("${maxRes}p")
 
                         val streamHeaders = mutableMapOf(
                             "Origin" to playerDomain,
@@ -1148,12 +1184,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         if (emitLink(
                                 callback = callback,
                                 sourceName = "Sflix",
-                                streamName = "Sflix [${srv.label}] · $kind $qLabel",
+                                streamName = shortServerTitle("Sflix", srv.label, qLabel),
                                 url = streamUrl,
                                 isM3u8 = isHls,
                                 isDash = isDash,
                                 headers = streamHeaders,
-                                quality = maxRes
+                                quality = parseQuality(qLabel)
                             )
                         ) {
                             anyFound = true
@@ -1307,9 +1343,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             if (score <= 0.0) continue
             val isSeriesUrl = href.contains("/series/", true)
             if ((payload.mediaType == "tv") == isSeriesUrl) score += 10.0
-            if (payload.releaseYear != null && candTitle.contains(payload.releaseYear.toString())) {
-                score += 15.0
-            }
+            if (payload.releaseYear != null && candTitle.contains(payload.releaseYear.toString())) score += 15.0
             if (score > bestScore) {
                 bestScore = score
                 bestUrl = href
@@ -1348,24 +1382,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val playerHtml = if (targetPageUrl == itemUrl) itemHtml else (prGetPage(targetPageUrl, referer = itemUrl)?.text ?: return false)
         val playerDoc = Jsoup.parse(playerHtml)
 
-        val tabLabels = mutableMapOf<String, String>()
-        for (li in playerDoc.select(".player_nav .idTabs li")) {
-            val anchor = li.selectFirst("a[href^=#]") ?: continue
-            val tabId = anchor.attr("href").removePrefix("#")
-            val label = li.selectFirst(".les-content")?.text()?.trim()
-            if (tabId.isNotBlank() && !label.isNullOrBlank()) tabLabels[tabId] = label
-        }
-
         var found = false
         for (iframe in playerDoc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
             val src = iframe.attr("src").trim()
             if (src.isBlank()) continue
-            val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
-            val label = tabLabels[tabId] ?: "Prmovies"
-
             when {
                 src.contains("speedostream", true) && src.contains("embed-") -> {
-                    if (resolvePrSpeedostream(src, label, callback)) found = true
+                    if (resolvePrSpeedostream(src, callback)) found = true
                 }
                 src.contains("vidsrc", true) -> {
                     if (resolvePrVidsrc(src, targetPageUrl, callback)) found = true
@@ -1383,8 +1406,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             for (a in playerDoc.select("#list-downloads a[href*=speedostream]")) {
                 val href = a.attr("href").trim()
                 if (href.isBlank() || href.contains("embed-")) continue
-                val label = a.selectFirst(".serv_tit")?.text()?.ifBlank { null } ?: "Prmovies"
-                if (resolvePrSpeedostream(href, "$label · Download", callback)) found = true
+                if (resolvePrSpeedostream(href, callback)) found = true
             }
         }
 
@@ -1393,7 +1415,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
     private suspend fun resolvePrSpeedostream(
         embedUrl: String,
-        label: String,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
@@ -1410,11 +1431,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             emitLink(
                 callback = callback,
-                sourceName = "Prmovies",
-                streamName = "Prmovies · ${label.take(36).ifBlank { "Speedostream" }}",
+                sourceName = "PR",
+                streamName = shortServerTitle("PR", "HI", "720p"),
                 url = m3u8,
                 isM3u8 = true,
-                headers = mapOf("User-Agent" to prUa, "Referer" to "https://$host/")
+                headers = mapOf("User-Agent" to prUa, "Referer" to "https://$host/"),
+                quality = Qualities.P720.value
             )
         } catch (_: Exception) {
             false
@@ -1444,11 +1466,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             emitLink(
                 callback = callback,
-                sourceName = "Prmovies",
-                streamName = "Prmovies · VidSrc",
+                sourceName = "PR",
+                streamName = shortServerTitle("PR", "HI", "720p"),
                 url = m3u8,
                 isM3u8 = true,
-                headers = mapOf("User-Agent" to prUa, "Referer" to playerUrl)
+                headers = mapOf("User-Agent" to prUa, "Referer" to playerUrl),
+                quality = Qualities.P720.value
             )
         } catch (_: Exception) {
             false
@@ -1456,7 +1479,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Live TV / Playlist + DLHD Channels
+    // Live TV / Indian (Ganga) + International (DLHD)
     // =================================================================
     private data class LiveChannelEntry(
         val name: String,
@@ -1465,18 +1488,24 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val poster: String?
     )
 
-    private suspend fun fetchIptvRawChannels(searchQuery: String? = null): List<LiveChannelEntry> {
+    private suspend fun fetchIptvRawChannels(
+        searchQuery: String? = null,
+        mode: String = "all"
+    ): List<LiveChannelEntry> {
         val list = mutableListOf<LiveChannelEntry>()
-        for (channel in parsedPlaylistChannels) {
-            val chName = channel.first
-            val chUrl = channel.second
-            val chLogo = channel.third
-            if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
-                list.add(LiveChannelEntry(chName, chUrl, null, chLogo))
+
+        if (mode == "all" || mode == "indian") {
+            for (channel in parsedPlaylistChannels) {
+                val chName = channel.first
+                val chUrl = channel.second
+                val chLogo = channel.third
+                if (searchQuery.isNullOrBlank() || chName.contains(searchQuery, ignoreCase = true)) {
+                    list.add(LiveChannelEntry(chName, chUrl, null, chLogo))
+                }
             }
         }
 
-        if (scraperBaseUrl.isNotBlank()) {
+        if ((mode == "all" || mode == "international") && scraperBaseUrl.isNotBlank()) {
             val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
             val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
             val endpoint = if (!searchQuery.isNullOrBlank()) {
@@ -1502,8 +1531,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return list
     }
 
-    private suspend fun fetchIptvChannels(searchQuery: String? = null): List<SearchResponse> {
-        return fetchIptvRawChannels(searchQuery).map { ch ->
+    private suspend fun fetchIptvChannels(
+        searchQuery: String? = null,
+        mode: String = "all"
+    ): List<SearchResponse> {
+        return fetchIptvRawChannels(searchQuery, mode).map { ch ->
             val encoded = StreamPayload(
                 mediaType = "live",
                 tmdbId = 0,
@@ -1545,8 +1577,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             emitLink(
                 callback = callback,
-                sourceName = "Live TV",
-                streamName = "Live TV · $channelName",
+                sourceName = "Live",
+                streamName = "Live · $channelName",
                 url = m3u8Url,
                 isM3u8 = true,
                 headers = headersMap
@@ -1557,7 +1589,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Scraper API + Subtitles (Parallel + Default Priority Order)
+    // Scraper API + Subtitles (Short Titles: Server [LANG] Quality)
     // =================================================================
     private val scraperAliasMap = mapOf(
         "movy" to "Zeila",
@@ -1568,13 +1600,27 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "animekai" to "Lalibela",
         "animeyy" to "Magdala",
         "animepahe" to "Maychew",
-        "stellar" to "Debre Tabor",
+        "stellar" to "Debre",
         "viv" to "Kaffa",
         "asiaflix" to "Adulis",
         "aether" to "Yeha",
         "kisskh" to "Chelenqo",
         "yoturkish" to "Sebastopol",
         "metemma" to "Metemma"
+    )
+
+    private val scraperDefaultLangMap = mapOf(
+        "aethoflix" to "HI",
+        "movy" to "EN",
+        "cinejoy" to "EN",
+        "vidup" to "EN",
+        "reelix" to "EN",
+        "animekai" to "JA",
+        "animeyy" to "JA",
+        "animepahe" to "JA",
+        "asiaflix" to "KO",
+        "kisskh" to "KO",
+        "yoturkish" to "TR"
     )
 
     private val scraperPriorityOrder = listOf(
@@ -1659,11 +1705,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                             val item = linksArr.optJSONObject(i) ?: continue
                             val streamUrl = item.optString("url", "")
                             if (streamUrl.isBlank()) continue
-                            val qualityStr = item.optString("quality", "Auto")
-                            val subServer = item.optString("server", "").trim()
-                            val audioLang = item.optString("hlsAudioLanguage", "").ifBlank {
+                            val qLabel = normalizeQualityLabel(item.optString("quality", "720p"))
+                            val rawLang = item.optString("hlsAudioLanguage", "").ifBlank {
                                 item.optString("language", "").ifBlank {
-                                    item.optString("lang", "").ifBlank { item.optString("audio", "") }
+                                    item.optString("lang", "").ifBlank {
+                                        item.optString("audio", "").ifBlank {
+                                            scraperDefaultLangMap[provId.lowercase()] ?: "EN"
+                                        }
+                                    }
                                 }
                             }.trim()
                             val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
@@ -1679,25 +1728,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                                 }
                             }
 
-                            val streamTitle = buildString {
-                                append(provLabel)
-                                if (subServer.isNotBlank() && !subServer.equals(provLabel, ignoreCase = true)) {
-                                    append(" ($subServer)")
-                                }
-                                append(" · ")
-                                append(qualityStr)
-                                if (audioLang.isNotBlank()) append(" [$audioLang]")
-                            }
-
                             if (emitLink(
                                     callback = callback,
                                     sourceName = provLabel,
-                                    streamName = streamTitle,
+                                    streamName = shortServerTitle(provLabel, rawLang, qLabel),
                                     url = streamUrl,
                                     isM3u8 = isM3u8,
                                     isDash = isDash,
                                     headers = headersMap,
-                                    quality = parseQuality(qualityStr)
+                                    quality = parseQuality(qLabel)
                                 )
                             ) {
                                 emittedAny.set(true)
@@ -1894,7 +1933,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 trackPlans.add(langId to langName)
             }
         }
-        if (trackPlans.isEmpty()) trackPlans.add(null to "")
+        if (trackPlans.isEmpty()) trackPlans.add(null to "HI")
 
         val videoEndpoint = "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
         val resolutions = listOf(3 to "1080p", 2 to "720p", 1 to "480p")
@@ -1937,13 +1976,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     subsCollected = true
                 }
 
-                val label = if (langName.isNotBlank()) "$resLabel [$langName]" else resLabel
-                if (!seenKeys.add("$label|$videoUrl")) continue
+                val title = shortServerTitle("Hampi", langName, resLabel)
+                if (!seenKeys.add("$title|$videoUrl")) continue
 
                 if (emitLink(
                         callback = callback,
                         sourceName = "Hampi",
-                        streamName = "Hampi · $label",
+                        streamName = title,
                         url = videoUrl,
                         isM3u8 = videoUrl.contains("m3u8", ignoreCase = true),
                         headers = mapOf("Referer" to "$base/", "User-Agent" to ua),
@@ -2021,23 +2060,22 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             for (s in list) {
                 val u = s.optString("url", "")
                 if (u.isBlank()) continue
-                val res = s.optString("resolution", "")
+                val qLabel = normalizeQualityLabel(s.optString("resolution", "720p"))
                 val audioLang = s.optString("language", "").ifBlank {
                     s.optString("lang", "").ifBlank {
-                        s.optString("audio", "").ifBlank { s.optString("title", "") }
+                        s.optString("audio", "").ifBlank { "MULTI" }
                     }
                 }.trim()
-                val resLabel = if (res.isNotBlank()) "${res}p" else "Auto"
-                val label = if (audioLang.isNotBlank()) "$resLabel [$audioLang]" else resLabel
-                if (!seenKeys.add("$label|$u")) continue
+                val title = shortServerTitle("Nalanda", audioLang, qLabel)
+                if (!seenKeys.add("$title|$u")) continue
                 if (emitLink(
                         callback = callback,
                         sourceName = "Nalanda",
-                        streamName = "Nalanda · $label",
+                        streamName = title,
                         url = u,
                         isM3u8 = u.contains("m3u8", ignoreCase = true),
                         headers = streamHeaders,
-                        quality = parseQuality(res)
+                        quality = parseQuality(qLabel)
                     )
                 ) {
                     emitted = true
@@ -2049,21 +2087,17 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             var u = pair.second
             if (u.isBlank()) continue
             if (u.startsWith("/")) u = "$base$u"
-            val label = if (pair.first == "mp4") {
-                val r = obj.optString("resolution", "")
-                if (r.isNotBlank()) "${r}p" else "MP4"
-            } else {
-                "HLS"
-            }
-            if (!seenKeys.add("$label|$u")) continue
+            val qLabel = normalizeQualityLabel(obj.optString("resolution", "720p"))
+            val title = shortServerTitle("Nalanda", "MULTI", qLabel)
+            if (!seenKeys.add("$title|$u")) continue
             if (emitLink(
                     callback = callback,
                     sourceName = "Nalanda",
-                    streamName = "Nalanda · $label",
+                    streamName = title,
                     url = u,
                     isM3u8 = u.contains("m3u8", ignoreCase = true),
                     headers = streamHeaders,
-                    quality = parseQuality(label)
+                    quality = parseQuality(qLabel)
                 )
             ) {
                 emitted = true
@@ -2159,18 +2193,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val targetId: String
         val detailType: String
-        val label: String
 
         if (payload.mediaType == "tv" && payload.season != null && payload.episode != null) {
             val epId = findMxEpisodeId(apiBase, itemId, payload.season, payload.episode, params, headers)
                 ?: return false
             targetId = epId
             detailType = "episode"
-            label = "${bestItem.optString("title", "MX Player")} S${payload.season}E${payload.episode}"
         } else {
             targetId = itemId
             detailType = "movie"
-            label = bestItem.optString("title", "MX Player")
         }
 
         val detailObj = try {
@@ -2182,27 +2213,21 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val streamObj = detailObj.optJSONObject("stream") ?: return false
         if (streamObj.length() == 0 || streamObj.optBoolean("drmProtect", false)) return false
 
-        val audioLangs = mutableListOf<String>()
-        detailObj.optJSONArray("languages")?.let { langsArr ->
-            for (i in 0 until langsArr.length()) {
-                val l = langsArr.optString(i, "").trim()
-                if (l.isNotBlank()) audioLangs.add(l)
-            }
-        }
-        val langTag = if (audioLangs.isNotEmpty()) " [${audioLangs.joinToString("/")}]" else ""
-
+        val firstLang = detailObj.optJSONArray("languages")?.optString(0, "")?.trim().orEmpty().ifBlank { "HI" }
         val hlsUrls = resolveAllMxHls(streamObj)
         if (hlsUrls.isEmpty()) return false
 
         var emitted = false
         for ((tier, hlsUrl) in hlsUrls) {
+            val qLabel = if (tier.contains("HIGH", true)) "1080p" else "720p"
             if (emitLink(
                     callback = callback,
-                    sourceName = "Dholavira",
-                    streamName = "Dholavira · $label ($tier)$langTag",
+                    sourceName = "MX",
+                    streamName = shortServerTitle("MX", firstLang, qLabel),
                     url = hlsUrl,
                     isM3u8 = true,
-                    headers = mapOf("Referer" to "https://www.mxplayer.in/")
+                    headers = mapOf("Referer" to "https://www.mxplayer.in/"),
+                    quality = parseQuality(qLabel)
                 )
             ) {
                 emitted = true
@@ -2299,7 +2324,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
-    // Direct 4: Madurai (Dramacool)
+    // Direct 4: Madurai (Dramacool — KO)
     // =================================================================
     private suspend fun resolveDramacool(
         payload: StreamPayload,
@@ -2416,7 +2441,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         for (m in serverRegex.findAll(embedHtml)) {
             val v = m.groupValues[1].trim()
             if (v.isBlank()) continue
-            val serverLabel = m.groupValues[2].replace(Regex("<[^>]+>"), "").trim().ifBlank { "Server" }
             val resolvedServer = resolveUrl(v, vidBasicOrigin)
 
             if (v.contains("3rdplayer")) {
@@ -2455,10 +2479,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 if (emitLink(
                         callback = callback,
                         sourceName = "Madurai",
-                        streamName = "Madurai · VidBasic",
+                        streamName = shortServerTitle("Madurai", "KO", "1080p"),
                         url = streamUrl,
                         isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
-                        headers = mapOf("Referer" to "$vidBasicOrigin/", "Origin" to vidBasicOrigin, "User-Agent" to ua)
+                        headers = mapOf("Referer" to "$vidBasicOrigin/", "Origin" to vidBasicOrigin, "User-Agent" to ua),
+                        quality = Qualities.P1080.value
                     )
                 ) {
                     emittedAny = true
@@ -2473,10 +2498,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     if (emitLink(
                             callback = callback,
                             sourceName = "Madurai",
-                            streamName = "Madurai · $serverLabel",
+                            streamName = shortServerTitle("Madurai", "KO", "720p"),
                             url = resolvedServer,
                             isM3u8 = lowerPath.endsWith(".m3u8"),
-                            headers = mapOf("Referer" to embedUrl, "User-Agent" to ua)
+                            headers = mapOf("Referer" to embedUrl, "User-Agent" to ua),
+                            quality = Qualities.P720.value
                         )
                     ) {
                         emittedAny = true
@@ -2730,14 +2756,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
 
+            val qLabel = normalizeQualityLabel(bestLabel)
             if (emitLink(
                     callback = callback,
-                    sourceName = "Travancore",
-                    streamName = "Travancore · ${bestLabel.ifBlank { "YouTube" }}",
+                    sourceName = "YT",
+                    streamName = shortServerTitle("YT", "HI", qLabel),
                     url = bestUrl,
                     isM3u8 = false,
                     headers = mapOf("User-Agent" to androidUa),
-                    quality = parseQuality(bestLabel)
+                    quality = parseQuality(qLabel)
                 )
             ) {
                 emittedAny = true
@@ -2795,11 +2822,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         return emitLink(
             callback = callback,
-            sourceName = "VixSrc Direct",
-            streamName = "VixSrc Direct · Auto",
+            sourceName = "VixSrc",
+            streamName = shortServerTitle("VixSrc", "EN", "1080p"),
             url = masterUrl,
             isM3u8 = true,
-            headers = mapOf("Referer" to pageUrl, "Origin" to baseUrl, "User-Agent" to ua)
+            headers = mapOf("Referer" to pageUrl, "Origin" to baseUrl, "User-Agent" to ua),
+            quality = Qualities.P1080.value
         )
     }
 
@@ -2837,17 +2865,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun parseQuality(raw: String): Int {
         val clean = raw.lowercase()
         return when {
-            clean.contains("2160") || clean.contains("4k") -> Qualities.P2160.value
-            clean.contains("1440") || clean.contains("2k") -> Qualities.P1440.value
+            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") -> Qualities.P2160.value
             clean.contains("1080") -> Qualities.P1080.value
             clean.contains("720") -> Qualities.P720.value
             clean.contains("480") -> Qualities.P480.value
-            clean.contains("360") -> Qualities.P360.value
-            clean.contains("240") -> Qualities.P240.value
-            else -> Qualities.Unknown.value
+            else -> Qualities.P720.value
         }
     }
 
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
+
