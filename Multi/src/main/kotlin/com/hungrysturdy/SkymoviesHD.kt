@@ -211,7 +211,6 @@ class SkymoviesHD : MainAPI() {
 
         val results = ArrayList<SearchResponse>()
 
-        // Search results on SkymoviesHD use div.L with /movie/... links
         document.select("div.L, div.Fmvideo, div.Let").forEach { element ->
             element.toSearchResult()?.let { results.add(it) }
         }
@@ -230,6 +229,20 @@ class SkymoviesHD : MainAPI() {
                     item
                 }
             }
+    }
+
+    private fun isSupportedHostLink(href: String): Boolean {
+        return href.contains("howblogs", true) ||
+            href.contains("multicloud", true) ||
+            href.contains("dlinstant", true) ||
+            href.contains("gdflix", true) ||
+            href.contains("gdlink", true) ||
+            href.contains("drivehub", true) ||
+            href.contains("hubdrive", true) ||
+            href.contains("hubcloud", true) ||
+            href.contains("gamerxyt", true) ||
+            href.contains("pixeldrain", true) ||
+            href.contains("fuckingfast", true)
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -264,11 +277,7 @@ class SkymoviesHD : MainAPI() {
             }
 
         val linkElements = document.select("a[href]").filter { a ->
-            val href = a.attr("href")
-            href.contains("howblogs", true) ||
-                href.contains("drivehub", true) ||
-                href.contains("hubdrive", true) ||
-                href.contains("hubcloud", true)
+            isSupportedHostLink(a.attr("href"))
         }
 
         val series = isSeries(rawTitle) ||
@@ -318,124 +327,44 @@ class SkymoviesHD : MainAPI() {
     ): Boolean {
         val entries = data.split(",").filter { it.isNotBlank() }
 
-        entries.forEach { entry ->
+        entries.amap { entry ->
             val parts = entry.split("|", limit = 2)
             val link = parts[0].trim()
             val labelHint = parts.getOrElse(1) { "" }
+            val effectiveReferer = if (labelHint.isNotBlank()) labelHint else url
 
             when {
                 link.contains("howblogs", true) -> {
-                    val doc = app.get(link).document
-                    doc.select("a[href]").mapNotNull { it.attr("href") }
-                        .filter {
-                            it.contains("drivehub", true) ||
-                                it.contains("hubdrive", true) ||
-                                it.contains("hubcloud", true)
-                        }
+                    KatServerLogic.extractHowBlogsRedirect(link, effectiveReferer, subtitleCallback, callback)
+                }
+                link.contains("multicloud", true) -> {
+                    KatServerLogic.extractMultiCloudLinks(link, effectiveReferer, subtitleCallback, callback)
+                }
+                link.contains("dlinstant", true) -> {
+                    KatServerLogic.extractDlInstant(link, effectiveReferer, callback)
+                }
+                link.contains("gdflix", true) || link.contains("gdlink", true) -> {
+                    KatServerLogic.extractGdFlixServers("GDFlix", link, effectiveReferer, subtitleCallback, callback)
+                }
+                link.contains("hubcloud", true) || link.contains("gamerxyt", true) -> {
+                    KatServerLogic.extractHubCloudServers(link, effectiveReferer, callback)
+                }
+                link.contains("drivehub", true) || link.contains("hubdrive", true) -> {
+                    val doc = app.get(link, referer = effectiveReferer).document
+                    doc.select("a[href]").map { fixUrl(it.attr("href")) }
+                        .filter { isSupportedHostLink(it) && !it.contains("drivehub", true) && !it.contains("hubdrive", true) }
                         .distinct()
                         .forEach { targetUrl ->
-                            resolveIntermediateHost(targetUrl, link, labelHint, subtitleCallback, callback)
+                            loadExtractor(targetUrl, effectiveReferer, subtitleCallback, callback)
                         }
                 }
                 else -> {
-                    resolveIntermediateHost(link, mainUrl, labelHint, subtitleCallback, callback)
+                    loadExtractor(link, effectiveReferer, subtitleCallback, callback)
                 }
             }
         }
 
         return true
-    }
-
-    private suspend fun resolveIntermediateHost(
-        url: String,
-        referer: String,
-        labelHint: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        when {
-            url.contains("drivehub", true) || url.contains("hubdrive", true) -> {
-                val doc = app.get(url, referer = referer).document
-                val fileTitle = doc.selectFirst("h6.text-primary, title")?.text() ?: labelHint
-                val hubCloudUrl = doc.selectFirst("a[href*='hubcloud']")?.attr("href")
-                if (!hubCloudUrl.isNullOrBlank()) {
-                    extractHubCloud(hubCloudUrl, url, fileTitle, subtitleCallback, callback)
-                }
-            }
-            url.contains("hubcloud", true) -> {
-                extractHubCloud(url, referer, labelHint, subtitleCallback, callback)
-            }
-            else -> {
-                loadExtractor(url, referer, subtitleCallback, callback)
-            }
-        }
-    }
-
-    private suspend fun extractHubCloud(
-        hubCloudUrl: String,
-        referer: String,
-        labelHint: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val doc1 = app.get(hubCloudUrl, referer = referer).document
-        val fileName = doc1.selectFirst("div.card-header, title")?.text()?.trim() ?: labelHint
-        val detectedQuality = getQualityFromName("$fileName $labelHint")
-
-        val generatedUrl = doc1.selectFirst("a#download")?.attr("href") ?: return
-        val doc2 = app.get(generatedUrl, referer = hubCloudUrl).document
-
-        doc2.selectFirst("a#fsl")?.attr("href")?.let { fslLink ->
-            if (fslLink.isNotBlank()) {
-                callback.invoke(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name - FSL Server",
-                        url = fslLink,
-                        type = ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = generatedUrl
-                        this.quality = detectedQuality
-                    }
-                )
-            }
-        }
-
-        doc2.selectFirst("a#pxl-1, a[href*='pixeldrain']")?.attr("href")?.let { pxlUrl ->
-            val fileId = pxlUrl.substringAfterLast("/").substringBefore("?")
-            if (fileId.isNotBlank()) {
-                callback.invoke(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name - PixelDrain",
-                        url = "https://pixeldrain.com/api/file/$fileId",
-                        type = ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = pxlUrl
-                        this.quality = detectedQuality
-                    }
-                )
-            }
-        }
-
-        doc2.select("a[href*='pixel.hubcloud'], a[href*='fuckingfast']").forEach { a ->
-            val serverUrl = a.attr("href")
-            if (serverUrl.isNotBlank()) {
-                loadExtractor(serverUrl, generatedUrl, subtitleCallback, callback)
-            }
-        }
-    }
-
-    private fun getQualityFromName(str: String): Int {
-        return when {
-            str.contains("2160p", true) || str.contains("4k", true) -> Qualities.P2160.value
-            str.contains("1440p", true) || str.contains("2k", true) -> Qualities.P1440.value
-            str.contains("1080p", true) -> Qualities.P1080.value
-            str.contains("720p", true) -> Qualities.P720.value
-            str.contains("480p", true) -> Qualities.P480.value
-            str.contains("360p", true) -> Qualities.P360.value
-            else -> Qualities.P1080.value
-        }
     }
 }
 
