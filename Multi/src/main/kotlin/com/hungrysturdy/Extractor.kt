@@ -188,7 +188,59 @@ class GDFlixNew10 : KatGDFlixExtractor() {
 }
 
 // =========================================================================
-// 3. Standalone Extractors
+// 3. SkymoviesHD Mirrors (MultiCloudLinks, DLInstant, HowBlogs)
+// =========================================================================
+open class SkyMultiCloudExtractor : ExtractorApi() {
+    override val name = "MultiCloud"
+    override var mainUrl = "https://multicloudlinks.com"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        KatServerLogic.extractMultiCloudLinks(url, referer, subtitleCallback, callback)
+    }
+}
+
+class SkyMultiCloudNew3 : SkyMultiCloudExtractor() {
+    override var mainUrl = "https://new3.multicloudlinks.com"
+}
+
+class SkyDlInstantExtractor : ExtractorApi() {
+    override val name = "DLInstant"
+    override var mainUrl = "https://dlinstant.xyz"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        KatServerLogic.extractDlInstant(url, referer, callback)
+    }
+}
+
+class SkyHowBlogsExtractor : ExtractorApi() {
+    override val name = "HowBlogs"
+    override var mainUrl = "https://howblogs.xyz"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        KatServerLogic.extractHowBlogsRedirect(url, referer, subtitleCallback, callback)
+    }
+}
+
+// =========================================================================
+// 4. Standalone Extractors
 // =========================================================================
 class KatPixelDrainExtractor : ExtractorApi() {
     override val name = "PixelServer"
@@ -266,6 +318,14 @@ object KatServerLogic {
         return cleaned
     }
 
+    private fun resolveRelative(base: String, href: String): String {
+        val cleaned = cleanUrl(href)
+        if (cleaned.isBlank()) return ""
+        if (cleaned.startsWith("http")) return cleaned
+        val root = katGetBaseUrl(base)
+        return "$root${if (cleaned.startsWith("/")) "" else "/"}$cleaned"
+    }
+
     private suspend fun parseJsonResponse(
         respText: String,
         quality: Int,
@@ -327,6 +387,234 @@ object KatServerLogic {
             return extracted
         } catch (_: Exception) {
             return false
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // SkymoviesHD Mirrors: MultiCloudLinks, DLInstant & HowBlogs
+    // ---------------------------------------------------------------------
+    suspend fun extractMultiCloudLinks(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        try {
+            val cleanedUrl = cleanUrl(url)
+            val resp = app.get(cleanedUrl, headers = katBrowserHeaders, referer = referer, interceptor = katCfKiller)
+            val currentUrl = resp.url.ifEmpty { cleanedUrl }
+            val doc = resp.document
+            val html = resp.text
+
+            val titleInfo = "${doc.title()} ${doc.selectFirst("h1, h2, h3, .file-name, .title")?.text().orEmpty()} ${referer.orEmpty()}"
+            val quality = katGetIndexQuality(titleInfo).takeIf { it != Qualities.Unknown.value }
+                ?: getQualityFromName(titleInfo)
+
+            val candidateUrls = mutableSetOf<String>()
+
+            doc.select("a[href]").forEach { a ->
+                val text = a.text().trim()
+                val href = resolveRelative(currentUrl, a.attr("href"))
+                if (href.isBlank() || !href.startsWith("http")) return@forEach
+
+                when {
+                    href.contains("googleusercontent.com") || href.contains("r2.cloudflarestorage.com") -> {
+                        callback.invoke(
+                            newExtractorLink("MultiCloud", "MultiCloud [${text.ifBlank { "Direct" }}]", href, ExtractorLinkType.VIDEO) {
+                                this.referer = ""
+                                this.quality = quality
+                            }
+                        )
+                    }
+                    href.contains("dlinstant.xyz") || href.contains("/dl/") -> {
+                        extractDlInstant(href, currentUrl, callback)
+                    }
+                    href.contains("gdflix") || href.contains("gdlink") -> {
+                        extractGdFlixServers("GDFlix", href, currentUrl, subtitleCallback, callback)
+                    }
+                    href.contains("pixeldrain") -> {
+                        extractPixelDrain(href, quality, callback)
+                    }
+                    href.contains("fuckingfast") -> {
+                        extractFuckingFast(href, quality, callback)
+                    }
+                    href.contains("hbplay.pages.dev") -> {
+                        extractHbPlay(href, quality, callback)
+                    }
+                    href.contains("hubcloud") || href.contains("gamerxyt") -> {
+                        extractHubCloudServers(href, currentUrl, callback)
+                    }
+                    text.contains("Instant", true) ||
+                        text.contains("Turbo", true) ||
+                        text.contains("Viking", true) ||
+                        text.contains("FilePress", true) ||
+                        text.contains("Direct", true) -> {
+                        if (!href.contains("multicloudlinks.com/view/")) {
+                            candidateUrls.add(href)
+                        }
+                    }
+                }
+            }
+
+            Regex("""https?://video-downloads\.googleusercontent\.com/[^\s"'<>\\]+""").findAll(html).forEach { m ->
+                val gUrl = cleanUrl(m.value)
+                callback.invoke(
+                    newExtractorLink("MultiCloud", "MultiCloud [Google Direct]", gUrl, ExtractorLinkType.VIDEO) {
+                        this.referer = ""
+                        this.quality = quality
+                    }
+                )
+            }
+
+            candidateUrls.amap { target ->
+                try {
+                    val loc = app.get(target, headers = katBrowserHeaders, referer = currentUrl, allowRedirects = false, interceptor = katCfKiller)
+                        .headers["location"]
+                    val resolvedTarget = if (!loc.isNullOrBlank()) resolveRelative(target, loc) else target
+                    when {
+                        resolvedTarget.contains("googleusercontent.com") || resolvedTarget.contains("r2.cloudflarestorage.com") -> {
+                            callback.invoke(
+                                newExtractorLink("MultiCloud", "MultiCloud [Mirror]", resolvedTarget, ExtractorLinkType.VIDEO) {
+                                    this.referer = ""
+                                    this.quality = quality
+                                }
+                            )
+                        }
+                        resolvedTarget.contains("dlinstant.xyz") -> extractDlInstant(resolvedTarget, currentUrl, callback)
+                        resolvedTarget.contains("gdflix") -> extractGdFlixServers("GDFlix", resolvedTarget, currentUrl, subtitleCallback, callback)
+                        resolvedTarget.contains("pixeldrain") -> extractPixelDrain(resolvedTarget, quality, callback)
+                        resolvedTarget.contains("fuckingfast") -> extractFuckingFast(resolvedTarget, quality, callback)
+                        resolvedTarget != target -> loadExtractor(resolvedTarget, currentUrl, subtitleCallback, callback)
+                    }
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            Log.d("MultiCloud", e.toString())
+        }
+    }
+
+    suspend fun extractDlInstant(
+        url: String,
+        referer: String?,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        try {
+            val cleanedUrl = cleanUrl(url)
+            val resp = app.get(cleanedUrl, headers = katBrowserHeaders, referer = referer, interceptor = katCfKiller)
+            val currentUrl = resp.url.ifEmpty { cleanedUrl }
+            val doc = resp.document
+            val html = resp.text
+
+            val quality = katGetIndexQuality("${doc.title()} ${doc.text()} ${referer.orEmpty()}")
+                .takeIf { it != Qualities.Unknown.value } ?: Qualities.Unknown.value
+
+            val emitted = mutableSetOf<String>()
+
+            fun emitDirect(link: String, label: String) {
+                val clean = cleanUrl(link)
+                if (clean.startsWith("http") && emitted.add(clean)) {
+                    callback.invoke(
+                        newExtractorLink("DLInstant", label, clean, ExtractorLinkType.VIDEO) {
+                            this.referer = if (clean.contains("googleusercontent.com")) "" else currentUrl
+                            this.quality = quality
+                        }
+                    )
+                }
+            }
+
+            doc.select("a#btn[href], a[href*='googleusercontent.com'], a[href*='r2.cloudflarestorage.com']").forEach { a ->
+                emitDirect(resolveRelative(currentUrl, a.attr("href")), "DLInstant [Direct]")
+            }
+
+            Regex("""https?://video-downloads\.googleusercontent\.com/[^\s"'<>\\]+""").findAll(html).forEach { m ->
+                emitDirect(m.value, "DLInstant [Google]")
+            }
+
+            // /api.php?a=prepare poller support
+            if (html.contains("/api.php") || html.contains("prepare")) {
+                val origin = katGetBaseUrl(currentUrl)
+                val token = Regex("""(?:token|id|code|key|hash)\s*[:=]\s*['"]([a-zA-Z0-9_-]{6,})['"]""")
+                    .find(html)?.groupValues?.get(1)
+                    ?: currentUrl.substringAfterLast("/").substringBefore("?")
+
+                val apiUrl = if (token.isNotBlank()) "$origin/api.php?a=prepare&id=$token" else "$origin/api.php?a=prepare"
+                repeat(4) {
+                    kotlinx.coroutines.delay(1500)
+                    try {
+                        val apiResp = app.get(apiUrl, headers = katBrowserHeaders, referer = currentUrl, interceptor = katCfKiller).text.trim()
+                        if (apiResp.startsWith("{")) {
+                            val json = JSONObject(apiResp)
+                            val readyUrl = json.optString("url", json.optString("download_url", json.optString("link", "")))
+                            if (readyUrl.startsWith("http")) {
+                                emitDirect(readyUrl, "DLInstant [API Ready]")
+                                return
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (e: Exception) {
+            Log.d("DLInstant", e.toString())
+        }
+    }
+
+    suspend fun extractHowBlogsRedirect(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        try {
+            val cleanedUrl = cleanUrl(url)
+            val resp = app.get(cleanedUrl, headers = katBrowserHeaders, referer = referer, interceptor = katCfKiller)
+            val currentUrl = resp.url.ifEmpty { cleanedUrl }
+            val doc = resp.document
+            val html = resp.text
+
+            val targets = mutableSetOf<String>()
+
+            doc.select("a[href]").forEach { a ->
+                val href = resolveRelative(currentUrl, a.attr("href"))
+                if (href.startsWith("http") && !href.contains("howblogs.xyz") && !href.contains("t.me")) {
+                    targets.add(href)
+                }
+            }
+
+            Regex("""https?://[^\s"'<>\\]+""").findAll(html).forEach { m ->
+                val found = cleanUrl(m.value)
+                if (
+                    !found.contains("howblogs.xyz") &&
+                    !found.contains("t.me") &&
+                    (found.contains("multicloud") ||
+                        found.contains("dlinstant") ||
+                        found.contains("gdflix") ||
+                        found.contains("hubcloud") ||
+                        found.contains("megaup") ||
+                        found.contains("pixeldrain") ||
+                        found.contains("fuckingfast") ||
+                        found.contains("googleusercontent.com"))
+                ) {
+                    targets.add(found)
+                }
+            }
+
+            targets.amap { nextUrl ->
+                when {
+                    nextUrl.contains("multicloud") -> extractMultiCloudLinks(nextUrl, currentUrl, subtitleCallback, callback)
+                    nextUrl.contains("dlinstant") -> extractDlInstant(nextUrl, currentUrl, callback)
+                    nextUrl.contains("gdflix") || nextUrl.contains("gdlink") ->
+                        extractGdFlixServers("GDFlix", nextUrl, currentUrl, subtitleCallback, callback)
+                    nextUrl.contains("hubcloud") || nextUrl.contains("gamerxyt") ->
+                        extractHubCloudServers(nextUrl, currentUrl, callback)
+                    nextUrl.contains("pixeldrain") ->
+                        extractPixelDrain(nextUrl, getQualityFromName(nextUrl), callback)
+                    nextUrl.contains("fuckingfast") ->
+                        extractFuckingFast(nextUrl, getQualityFromName(nextUrl), callback)
+                    else -> loadExtractor(nextUrl, currentUrl, subtitleCallback, callback)
+                }
+            }
+        } catch (e: Exception) {
+            Log.d("HowBlogs", e.toString())
         }
     }
 
