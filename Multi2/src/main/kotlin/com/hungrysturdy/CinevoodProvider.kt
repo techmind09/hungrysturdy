@@ -38,6 +38,16 @@ class CinevoodProvider : MainAPI() {
         "$mainUrl/category/anime-series/page/" to "Anime Series"
     )
 
+    private val mCloudExtractor by lazy { MCloudExtractor() }
+    private val vegaDriveExtractor by lazy { VegaDriveExtractor() }
+    private val dotflixExtractor by lazy { DotflixExtractor() }
+    private val gdFlixExtractor by lazy { GDFlixExtractor() }
+    private val hubCloudExtractor by lazy { HubCloudExtractor() }
+    private val gDriveExtractor by lazy { GDriveExtractor() }
+    private val pixeldrainExtractor by lazy { PixeldrainExtractor() }
+    private val streamTapeExtractor by lazy { StreamTapeExtractor() }
+    private val voeExtractor by lazy { VoeExtractor() }
+
     private fun isCinevoodDomain(url: String): Boolean {
         return mirrorUrls.any { mirror ->
             url.contains(mirror.removePrefix("https://").removePrefix("http://"), ignoreCase = true)
@@ -486,6 +496,92 @@ class CinevoodProvider : MainAPI() {
         return true
     }
 
+    private fun wrapWithQuality(
+        link: ExtractorLink,
+        qualityLabel: String
+    ): ExtractorLink {
+        val parsedQuality = getQualityFromName(qualityLabel)
+        val effectiveQuality = if (parsedQuality != Qualities.Unknown.value) parsedQuality else link.quality
+        val customName = if (qualityLabel.isNotBlank() && !link.name.contains(qualityLabel, ignoreCase = true)) {
+            "${link.name} - $qualityLabel"
+        } else {
+            link.name
+        }
+
+        return newExtractorLink(
+            source = link.source,
+            name = customName,
+            url = link.url,
+            type = link.type
+        ) {
+            this.referer = link.referer
+            this.quality = effectiveQuality
+            this.headers = link.headers
+            this.extractorData = link.extractorData
+        }
+    }
+
+    private suspend fun invokeExtractorDirectly(
+        extractor: ExtractorApi,
+        url: String,
+        qualityLabel: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        var foundAny = false
+        try {
+            extractor.getUrl(url, referer, subtitleCallback) { extLink ->
+                foundAny = true
+                callback.invoke(wrapWithQuality(extLink, qualityLabel))
+            }
+        } catch (_: Exception) {
+        }
+        return foundAny
+    }
+
+    private suspend fun tryKnownExtractor(
+        url: String,
+        qualityLabel: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val lower = url.lowercase()
+
+        val matchedExtractor: ExtractorApi? = when {
+            lower.contains("mcloud") -> mCloudExtractor
+            lower.contains("vegadrive") -> vegaDriveExtractor
+            lower.contains("dotflix") -> dotflixExtractor
+            lower.contains("gdflix") -> gdFlixExtractor
+            lower.contains("hubcloud") -> hubCloudExtractor
+            lower.contains("drive.google.com") || lower.contains("docs.google.com") -> gDriveExtractor
+            lower.contains("pixeldrain.") -> pixeldrainExtractor
+            lower.contains("streamtape.") || lower.contains("shavetape.") ||
+                lower.contains("strcloud.") || lower.contains("strtape.") ||
+                lower.contains("stape.fun") -> streamTapeExtractor
+            lower.contains("voe.") -> voeExtractor
+            else -> null
+        }
+
+        if (matchedExtractor != null) {
+            if (invokeExtractorDirectly(matchedExtractor, url, qualityLabel, referer, subtitleCallback, callback)) {
+                return true
+            }
+        }
+
+        var loadedViaRegistry = false
+        try {
+            loadedViaRegistry = loadExtractor(url, referer, subtitleCallback) { extLink ->
+                loadedViaRegistry = true
+                callback.invoke(wrapWithQuality(extLink, qualityLabel))
+            }
+        } catch (_: Exception) {
+        }
+
+        return loadedViaRegistry
+    }
+
     private suspend fun resolveLink(
         url: String,
         qualityLabel: String,
@@ -495,19 +591,6 @@ class CinevoodProvider : MainAPI() {
         depth: Int
     ) {
         if (depth > 4 || url.isBlank()) return
-
-        if (url.contains("mcloud", ignoreCase = true) ||
-            url.contains("vegadrive", ignoreCase = true) ||
-            url.contains("dotflix", ignoreCase = true)
-        ) {
-            val mirrorExtractor = MirrorServerExtractor(mainUrl)
-            mirrorExtractor.extractAllServers(
-                url = url,
-                referer = referer,
-                callback = callback
-            )
-            return
-        }
 
         if (url.contains("video-downloads.googleusercontent.com") ||
             url.matches(Regex(""".*\.(mkv|mp4|m3u8)(\?.*)?$""", RegexOption.IGNORE_CASE))
@@ -525,12 +608,12 @@ class CinevoodProvider : MainAPI() {
             return
         }
 
-        if (loadExtractor(url, referer, subtitleCallback, callback)) return
+        if (tryKnownExtractor(url, qualityLabel, referer, subtitleCallback, callback)) return
 
         try {
             val res = app.get(url, referer = referer)
             val expandedHtml = decodeEncodedEpisodeHtml(res.text)
-            val currentUrl = res.url
+            val currentUrl = res.url.ifBlank { url }
             val doc = Jsoup.parse(expandedHtml, currentUrl)
 
             val hasEpisodeBlocks = doc.select("h1, h2, h3, h4, h5, h6, strong, b").any {
@@ -619,7 +702,7 @@ class CinevoodProvider : MainAPI() {
                         }
                         else -> {
                             val normalizedUrl = targetHref.replace("pixeldrain.dev", "pixeldrain.com")
-                            if (!loadExtractor(normalizedUrl, currentUrl, subtitleCallback, callback)) {
+                            if (!tryKnownExtractor(normalizedUrl, fileTitle, currentUrl, subtitleCallback, callback)) {
                                 resolveLink(
                                     url = targetHref,
                                     qualityLabel = fileTitle,
@@ -662,7 +745,7 @@ class CinevoodProvider : MainAPI() {
                     if (el.tagName() == "iframe") el.attr("src") else el.attr("href")
                 )
                 if (!target.isNullOrBlank() && target != currentUrl && !isIgnoredLink(target)) {
-                    if (!loadExtractor(target, currentUrl, subtitleCallback, callback)) {
+                    if (!tryKnownExtractor(target, qualityLabel, currentUrl, subtitleCallback, callback)) {
                         resolveLink(
                             url = target,
                             qualityLabel = qualityLabel,
