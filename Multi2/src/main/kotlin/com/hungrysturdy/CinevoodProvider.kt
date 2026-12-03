@@ -496,53 +496,6 @@ class CinevoodProvider : MainAPI() {
         return true
     }
 
-    private suspend fun forwardWithQuality(
-        extLink: ExtractorLink,
-        qualityLabel: String,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val parsedQuality = getQualityFromName(qualityLabel)
-        val effectiveQuality = if (parsedQuality != Qualities.Unknown.value) parsedQuality else extLink.quality
-        val customName = if (qualityLabel.isNotBlank() && !extLink.name.contains(qualityLabel, ignoreCase = true)) {
-            "${extLink.name} - $qualityLabel"
-        } else {
-            extLink.name
-        }
-
-        callback.invoke(
-            newExtractorLink(
-                source = extLink.source,
-                name = customName,
-                url = extLink.url,
-                type = extLink.type
-            ) {
-                this.referer = extLink.referer
-                this.quality = effectiveQuality
-                this.headers = extLink.headers
-                this.extractorData = extLink.extractorData
-            }
-        )
-    }
-
-    private suspend fun invokeExtractorDirectly(
-        extractor: ExtractorApi,
-        url: String,
-        qualityLabel: String,
-        referer: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        var foundAny = false
-        try {
-            extractor.getUrl(url, referer, subtitleCallback) { extLink ->
-                foundAny = true
-                forwardWithQuality(extLink, qualityLabel, callback)
-            }
-        } catch (_: Exception) {
-        }
-        return foundAny
-    }
-
     private suspend fun tryKnownExtractor(
         url: String,
         qualityLabel: String,
@@ -551,6 +504,8 @@ class CinevoodProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val lower = url.lowercase()
+        val collected = mutableListOf<ExtractorLink>()
+        var foundAny = false
 
         val matchedExtractor: ExtractorApi? = when {
             lower.contains("mcloud") -> mCloudExtractor
@@ -568,26 +523,51 @@ class CinevoodProvider : MainAPI() {
         }
 
         if (matchedExtractor != null) {
-            if (invokeExtractorDirectly(matchedExtractor, url, qualityLabel, referer, subtitleCallback, callback)) {
-                return true
+            try {
+                matchedExtractor.getUrl(url, referer, subtitleCallback) { extLink ->
+                    foundAny = true
+                    collected.add(extLink)
+                }
+            } catch (_: Exception) {
             }
         }
 
-        val collected = mutableListOf<ExtractorLink>()
-        var loadedViaRegistry = false
-        try {
-            loadedViaRegistry = loadExtractor(url, referer, subtitleCallback) { extLink ->
-                loadedViaRegistry = true
-                collected.add(extLink)
+        if (!foundAny) {
+            try {
+                val loaded = loadExtractor(url, referer, subtitleCallback) { extLink ->
+                    foundAny = true
+                    collected.add(extLink)
+                }
+                if (loaded) foundAny = true
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
+        val parsedQuality = getQualityFromName(qualityLabel)
         for (extLink in collected) {
-            forwardWithQuality(extLink, qualityLabel, callback)
+            val effectiveQuality = if (parsedQuality != Qualities.Unknown.value) parsedQuality else extLink.quality
+            val customName = if (qualityLabel.isNotBlank() && !extLink.name.contains(qualityLabel, ignoreCase = true)) {
+                "${extLink.name} - $qualityLabel"
+            } else {
+                extLink.name
+            }
+
+            callback.invoke(
+                newExtractorLink(
+                    source = extLink.source,
+                    name = customName,
+                    url = extLink.url,
+                    type = extLink.type
+                ) {
+                    this.referer = extLink.referer
+                    this.quality = effectiveQuality
+                    this.headers = extLink.headers
+                    this.extractorData = extLink.extractorData
+                }
+            )
         }
 
-        return loadedViaRegistry
+        return foundAny
     }
 
     private suspend fun resolveLink(
