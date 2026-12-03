@@ -15,8 +15,6 @@ class Plugin : Plugin() {
         registerMainAPI(GokuHDProvider())
         registerMainAPI(ToonPlayProvider())
         registerMainAPI(SkymoviesHD())
-        registerMainAPI(RKMoviesProvider())
-
 
 
         // Extractors Registration
