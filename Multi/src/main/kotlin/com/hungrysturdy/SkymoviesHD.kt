@@ -179,7 +179,7 @@ class SkymoviesHD : MainAPI() {
         val document = app.get(url).document
         val rawList = ArrayList<SearchResponse>()
 
-        document.select("div.Let, div.Fmvideo").forEach { element ->
+        document.select("div.Let, div.Fmvideo, div.L").forEach { element ->
             element.toSearchResult()?.let { rawList.add(it) }
         }
 
@@ -211,33 +211,25 @@ class SkymoviesHD : MainAPI() {
 
         val results = ArrayList<SearchResponse>()
 
-        document.select("div.Fmvideo, div.Let").forEach { element ->
+        // Search results on SkymoviesHD use div.L with /movie/... links
+        document.select("div.L, div.Fmvideo, div.Let").forEach { element ->
             element.toSearchResult()?.let { results.add(it) }
         }
 
-        if (results.isEmpty()) {
-            document.select("a[href*='/movie/'], a[href^='movie/']").forEach { a ->
-                val rawHref = a.attr("href").trim()
-                val rawTitle = a.text().trim()
-                if (rawHref.isNotBlank() &&
-                    !rawHref.endsWith("movie/.html") &&
-                    !rawHref.contains("skybap", true) &&
-                    rawTitle.isNotBlank()
-                ) {
-                    val href = fixUrl(rawHref)
-                    val title = cleanTitle(rawTitle)
-                    if (title.isNotBlank()) {
-                        results.add(
-                            newMovieSearchResponse(title, href, TvType.Movie) {
-                                this.quality = getQualityFromString(rawTitle)
-                            }
-                        )
+        return results
+            .distinctBy { it.name.lowercase() }
+            .amap { item ->
+                if (item.posterUrl == null) {
+                    val poster = fetchPosterFromDetail(item.url)
+                    when (item) {
+                        is MovieSearchResponse -> item.copy(posterUrl = poster)
+                        is TvSeriesSearchResponse -> item.copy(posterUrl = poster)
+                        else -> item
                     }
+                } else {
+                    item
                 }
             }
-        }
-
-        return results.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
