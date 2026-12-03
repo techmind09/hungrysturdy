@@ -5,7 +5,7 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
 
 class Movies4uProvider : MainAPI() {
-    override var mainUrl = "https://new8.movies4u.garden"
+    override var mainUrl = "https://mmovies4u.com"
     override var name = "Movies4u"
     override val hasMainPage = true
     override var lang = "hi"
