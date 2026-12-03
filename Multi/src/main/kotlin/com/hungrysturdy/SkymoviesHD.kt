@@ -331,7 +331,7 @@ class SkymoviesHD : MainAPI() {
             val parts = entry.split("|", limit = 2)
             val link = parts[0].trim()
             val labelHint = parts.getOrElse(1) { "" }
-            val effectiveReferer = if (labelHint.isNotBlank()) labelHint else url
+            val effectiveReferer = labelHint.ifBlank { mainUrl }
 
             when {
                 link.contains("howblogs", true) -> {
