@@ -410,7 +410,7 @@ object KatServerLogic {
             val quality = katGetIndexQuality(titleInfo).takeIf { it != Qualities.Unknown.value }
                 ?: getQualityFromName(titleInfo)
 
-            val candidateUrls = mutableSetOf<String>()
+            val candidateUrls = linkedSetOf<String>()
 
             doc.select("a[href]").forEach { a ->
                 val text = a.text().trim()
@@ -466,7 +466,7 @@ object KatServerLogic {
                 )
             }
 
-            candidateUrls.amap { target ->
+            candidateUrls.toList().amap { target: String ->
                 try {
                     val loc = app.get(target, headers = katBrowserHeaders, referer = currentUrl, allowRedirects = false, interceptor = katCfKiller)
                         .headers["location"]
@@ -510,7 +510,7 @@ object KatServerLogic {
 
             val emitted = mutableSetOf<String>()
 
-            fun emitDirect(link: String, label: String) {
+            suspend fun emitDirect(link: String, label: String) {
                 val clean = cleanUrl(link)
                 if (clean.startsWith("http") && emitted.add(clean)) {
                     callback.invoke(
@@ -530,7 +530,6 @@ object KatServerLogic {
                 emitDirect(m.value, "DLInstant [Google]")
             }
 
-            // /api.php?a=prepare poller support
             if (html.contains("/api.php") || html.contains("prepare")) {
                 val origin = katGetBaseUrl(currentUrl)
                 val token = Regex("""(?:token|id|code|key|hash)\s*[:=]\s*['"]([a-zA-Z0-9_-]{6,})['"]""")
@@ -571,7 +570,7 @@ object KatServerLogic {
             val doc = resp.document
             val html = resp.text
 
-            val targets = mutableSetOf<String>()
+            val targets = linkedSetOf<String>()
 
             doc.select("a[href]").forEach { a ->
                 val href = resolveRelative(currentUrl, a.attr("href"))
@@ -598,7 +597,7 @@ object KatServerLogic {
                 }
             }
 
-            targets.amap { nextUrl ->
+            targets.toList().amap { nextUrl: String ->
                 when {
                     nextUrl.contains("multicloud") -> extractMultiCloudLinks(nextUrl, currentUrl, subtitleCallback, callback)
                     nextUrl.contains("dlinstant") -> extractDlInstant(nextUrl, currentUrl, callback)
