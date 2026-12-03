@@ -1,12 +1,18 @@
 package com.hungrysturdy
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -17,7 +23,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
@@ -32,6 +40,7 @@ data class DlhdLoaderConfig(
 class DlhdLocalProxy private constructor(
     private val source: URI,
     val channel: String,
+    private val embedUrl: String,
     private val headers: Map<String, String>
 ) {
     private enum class ResourceKind { PLAYLIST, SEGMENT, ENCRYPTED_SEGMENT, BINARY }
@@ -51,7 +60,6 @@ class DlhdLocalProxy private constructor(
     private val nextResourceId = AtomicInteger(0)
 
     fun start(): String {
-        // Validate playlist before exposing loopback URL
         val initialPlaylist = fetchPlaylist(source)
         requirePlaylistBody(initialPlaylist.body)
 
@@ -86,7 +94,11 @@ class DlhdLocalProxy private constructor(
 
     private data class HttpRes(val code: Int, val body: ByteArray, val finalUri: URI)
 
-    private fun httpGet(uri: URI, extraHeaders: Map<String, String> = emptyMap(), timeoutMs: Int = 25_000): HttpRes {
+    private fun httpGet(
+        uri: URI,
+        extraHeaders: Map<String, String> = emptyMap(),
+        timeoutMs: Int = 25_000
+    ): HttpRes {
         val conn = (URL(uri.toString()).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = timeoutMs
@@ -112,32 +124,68 @@ class DlhdLocalProxy private constructor(
             if (!refresh && current != null && System.currentTimeMillis() < current.renewAtMs) {
                 return current
             }
-            val tokenBase = source.resolve("/api/playlist-token")
-            val tokenUri = URI(
-                tokenBase.scheme,
-                tokenBase.authority,
-                tokenBase.path,
-                "slug=${URLEncoder.encode(channel, "UTF-8")}",
-                null
-            )
-            val res = httpGet(tokenUri, mapOf("Cache-Control" to "no-cache"), timeoutMs = 10_000)
-            if (res.code !in 200..299) error("DLHD token HTTP ${res.code}")
 
-            val json = JSONObject(String(res.body, Charsets.UTF_8))
-            val token = json.optString("token", "").trim()
-            if (token.isEmpty()) error("Empty DLHD token")
-            val ttl = json.optInt("ttl", 120).coerceAtLeast(10)
+            if (refresh) invalidateSessionTicket()
 
-            val kRaw = json.optString("k", "").trim()
-            val playKey = if (kRaw.isNotEmpty()) {
-                val decoded = b64UrlDecode(kRaw)
-                if (decoded.size !in listOf(16, 24, 32)) error("Invalid DLHD play key length")
-                decoded
-            } else null
+            // Try with cached session ticket first; if 403/failed, solve fresh ticket in headless WebView
+            for (attempt in 0..1) {
+                val ticket = if (attempt == 0) {
+                    getValidSessionTicket()
+                } else {
+                    solveViaWebView(
+                        embedUrl = embedUrl,
+                        referer = headers["Referer"] ?: "https://dlhd.st/",
+                        userAgent = headers["User-Agent"] ?: DEFAULT_UA
+                    ).ticket
+                }
 
-            val fresh = TokenData(token, playKey, System.currentTimeMillis() + ttl * 500L)
-            cachedToken = fresh
-            return fresh
+                val tokenBase = source.resolve("/api/playlist-token")
+                val query = buildString {
+                    append("slug=").append(URLEncoder.encode(channel, "UTF-8"))
+                    if (!ticket.isNullOrBlank()) {
+                        append("&tk=").append(URLEncoder.encode(ticket, "UTF-8"))
+                    }
+                }
+                val tokenUri = URI(
+                    tokenBase.scheme,
+                    tokenBase.authority,
+                    tokenBase.path,
+                    query,
+                    null
+                )
+
+                val res = httpGet(tokenUri, mapOf("Cache-Control" to "no-cache"), timeoutMs = 10_000)
+                if (res.code !in 200..299) {
+                    if (attempt == 0 && appContext != null) {
+                        invalidateSessionTicket()
+                        continue
+                    }
+                    error("DLHD token HTTP ${res.code}")
+                }
+
+                val json = JSONObject(String(res.body, Charsets.UTF_8))
+                val token = json.optString("token", "").trim()
+                if (token.isEmpty()) {
+                    if (attempt == 0 && appContext != null) {
+                        invalidateSessionTicket()
+                        continue
+                    }
+                    error("Empty DLHD token")
+                }
+
+                val ttl = json.optInt("ttl", 120).coerceAtLeast(10)
+                val kRaw = json.optString("k", "").trim()
+                val playKey = if (kRaw.isNotEmpty()) {
+                    val decoded = b64UrlDecode(kRaw)
+                    if (decoded.size !in listOf(16, 24, 32)) error("Invalid DLHD play key length")
+                    decoded
+                } else null
+
+                val fresh = TokenData(token, playKey, System.currentTimeMillis() + ttl * 500L)
+                cachedToken = fresh
+                return fresh
+            }
+            error("DLHD token failed")
         }
     }
 
@@ -256,7 +304,6 @@ class DlhdLocalProxy private constructor(
         socket.use { s ->
             val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.ISO_8859_1))
             val requestLine = reader.readLine() ?: return
-            // Drain remaining request headers
             while (true) {
                 val h = reader.readLine()
                 if (h.isNullOrEmpty()) break
@@ -321,43 +368,235 @@ class DlhdLocalProxy private constructor(
     }
 
     companion object {
+        private const val DEFAULT_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+        private const val TICKET_MARGIN_MS = 120_000L
+
+        @Volatile var appContext: Context? = null
         @Volatile private var activeProxy: DlhdLocalProxy? = null
+
+        private val sessionTicketLock = Any()
+        @Volatile private var sessionTicketValue: String? = null
+        @Volatile private var sessionTicketExpiryMs: Long = 0L
+
+        private data class BrowserSolveResult(
+            val ticket: String?,
+            val config: DlhdLoaderConfig?
+        )
+
+        private fun getValidSessionTicket(): String? {
+            synchronized(sessionTicketLock) {
+                val value = sessionTicketValue ?: return null
+                return if (System.currentTimeMillis() + TICKET_MARGIN_MS < sessionTicketExpiryMs) {
+                    value
+                } else {
+                    sessionTicketValue = null
+                    sessionTicketExpiryMs = 0L
+                    null
+                }
+            }
+        }
+
+        private fun cacheSessionTicket(raw: String) {
+            val clean = raw.trim()
+            if (clean.isEmpty()) return
+            val now = System.currentTimeMillis()
+            val epochSec = Regex("""^(\d{10})""").find(clean)?.groupValues?.get(1)?.toLongOrNull()
+            val expiryMs = if (epochSec != null) epochSec * 1000L else (now + 240_000L)
+            synchronized(sessionTicketLock) {
+                sessionTicketValue = clean
+                sessionTicketExpiryMs = expiryMs
+            }
+        }
+
+        private fun invalidateSessionTicket() {
+            synchronized(sessionTicketLock) {
+                sessionTicketValue = null
+                sessionTicketExpiryMs = 0L
+            }
+        }
 
         fun startFromEmbed(
             html: String,
             pageUrl: String,
             headers: Map<String, String>
         ): String? {
-            val config = parseLoaderConfig(html, pageUrl) ?: return null
+            var config = parseLoaderConfig(html, pageUrl)
+
+            // If HTML was behind a JS challenge (no SRC/CHANNEL yet), try solving via headless WebView
+            if (config == null && appContext != null && !html.contains("<iframe", ignoreCase = true) &&
+                !html.contains(".m3u8", ignoreCase = true)
+            ) {
+                val solved = solveViaWebView(
+                    embedUrl = pageUrl,
+                    referer = headers["Referer"] ?: "https://dlhd.st/",
+                    userAgent = headers["User-Agent"] ?: DEFAULT_UA
+                )
+                config = solved.config
+            }
+
+            val validConfig = config ?: return null
             return runCatching {
                 activeProxy?.close()
-                val proxy = DlhdLocalProxy(config.source, config.channel, headers)
+                val proxy = DlhdLocalProxy(validConfig.source, validConfig.channel, pageUrl, headers)
                 val url = proxy.start()
                 activeProxy = proxy
                 url
             }.getOrNull()
         }
 
-        fun parseLoaderConfig(html: String, pageUrl: String): DlhdLoaderConfig? {
-            val src = Regex("""(?:const|let|var|window\.)\s*SRC\s*=\s*['"]([^'"]+)['"]""")
-                .find(html)?.groupValues?.get(1)?.trim()
-                ?: Regex("""['"]SRC['"]\s*[:=]\s*['"]([^'"]+)['"]""")
-                    .find(html)?.groupValues?.get(1)?.trim()
-            val edge = Regex("""(?:const|let|var|window\.)\s*EDGE\s*=\s*['"]([^'"]+)['"]""")
-                .find(html)?.groupValues?.get(1)?.trim()
-            val channel = Regex("""(?:const|let|var|window\.)\s*CHANNEL\s*=\s*['"]([^'"]+)['"]""")
-                .find(html)?.groupValues?.get(1)?.trim()
-                ?: Regex("""['"]CHANNEL['"]\s*[:=]\s*['"]([^'"]+)['"]""")
-                    .find(html)?.groupValues?.get(1)?.trim()
+        @SuppressLint("SetJavaScriptEnabled")
+        private fun solveViaWebView(
+            embedUrl: String,
+            referer: String,
+            userAgent: String
+        ): BrowserSolveResult {
+            val ctx = appContext ?: return BrowserSolveResult(null, null)
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return BrowserSolveResult(getValidSessionTicket(), null)
+            }
 
-            if (src.isNullOrBlank() || channel.isNullOrBlank()) return null
-            val baseUri = runCatching {
-                if (!edge.isNullOrBlank() && !src.startsWith("http")) URI(edge).resolve(src)
+            val latch = CountDownLatch(1)
+            var capturedTicket: String? = null
+            var capturedConfig: DlhdLoaderConfig? = null
+            val mainHandler = Handler(Looper.getMainLooper())
+
+            val pollJs = """
+                (function() {
+                    try {
+                        var tk = (typeof window.TICKET === 'string' && window.TICKET) ? window.TICKET : '';
+                        var src = (typeof SRC === 'string') ? SRC : '';
+                        var edge = (typeof EDGE === 'string') ? EDGE : '';
+                        var ch = (typeof CHANNEL === 'string') ? CHANNEL : '';
+                        var rs = document.readyState || '';
+                        return JSON.stringify({tk: tk, src: src, edge: edge, channel: ch, rs: rs});
+                    } catch (e) {
+                        return '';
+                    }
+                })();
+            """.trimIndent()
+
+            mainHandler.post {
+                var webView: WebView? = null
+                var finished = false
+
+                fun cleanup() {
+                    if (finished) return
+                    finished = true
+                    runCatching {
+                        webView?.stopLoading()
+                        webView?.loadUrl("about:blank")
+                        webView?.destroy()
+                    }
+                    webView = null
+                    latch.countDown()
+                }
+
+                try {
+                    val wv = WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = true
+                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                        settings.userAgentString = userAgent
+                        webViewClient = object : WebViewClient() {}
+                    }
+                    webView = wv
+                    wv.loadUrl(embedUrl, mapOf("Referer" to referer))
+
+                    val deadline = System.currentTimeMillis() + 20_000L
+                    val pollRunnable = object : Runnable {
+                        override fun run() {
+                            if (finished) return
+                            if (System.currentTimeMillis() >= deadline) {
+                                cleanup()
+                                return
+                            }
+                            wv.evaluateJavascript(pollJs) { raw ->
+                                if (finished) return@evaluateJavascript
+                                val jsonStr = unquoteJsString(raw)
+                                if (jsonStr.startsWith("{")) {
+                                    runCatching {
+                                        val obj = JSONObject(jsonStr)
+                                        val tk = obj.optString("tk", "").trim()
+                                        if (tk.isNotEmpty()) {
+                                            capturedTicket = tk
+                                            cacheSessionTicket(tk)
+                                        }
+                                        val cfg = validateLoaderConfig(
+                                            obj.optString("src", ""),
+                                            obj.optString("edge", ""),
+                                            obj.optString("channel", ""),
+                                            embedUrl
+                                        )
+                                        if (cfg != null) capturedConfig = cfg
+                                    }
+                                }
+                                if (capturedTicket != null) {
+                                    cleanup()
+                                } else {
+                                    mainHandler.postDelayed(this, 500L)
+                                }
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed(pollRunnable, 1200L)
+                } catch (_: Exception) {
+                    cleanup()
+                }
+            }
+
+            runCatching { latch.await(22, TimeUnit.SECONDS) }
+            return BrowserSolveResult(capturedTicket ?: getValidSessionTicket(), capturedConfig)
+        }
+
+        private fun unquoteJsString(raw: String?): String {
+            if (raw.isNullOrBlank() || raw == "null") return ""
+            return runCatching {
+                JSONObject("""{"v":$raw}""").optString("v", "")
+            }.getOrDefault("")
+        }
+
+        fun parseLoaderConfig(html: String, pageUrl: String): DlhdLoaderConfig? {
+            fun findConst(name: String): String? =
+                Regex("""(?:const|let|var|window\.)\s*$name\s*=\s*['"]([^'"]+)['"]""")
+                    .find(html)?.groupValues?.get(1)?.trim()
+                    ?: Regex("""['"]$name['"]\s*[:=]\s*['"]([^'"]+)['"]""")
+                        .find(html)?.groupValues?.get(1)?.trim()
+
+            return validateLoaderConfig(
+                findConst("SRC"),
+                findConst("EDGE"),
+                findConst("CHANNEL"),
+                pageUrl
+            )
+        }
+
+        private fun validateLoaderConfig(
+            srcRaw: String?,
+            edgeRaw: String?,
+            channelRaw: String?,
+            pageUrl: String
+        ): DlhdLoaderConfig? {
+            val src = srcRaw?.trim().orEmpty()
+            val edge = edgeRaw?.trim().orEmpty()
+            val channel = channelRaw?.trim().orEmpty()
+            if (src.isEmpty() || channel.isEmpty()) return null
+
+            val sourceUri = runCatching {
+                if (edge.isNotEmpty() && !src.startsWith("http")) URI(edge).resolve(src)
                 else URI(pageUrl).resolve(src)
             }.getOrNull() ?: return null
 
-            if (baseUri.scheme !in listOf("http", "https") || baseUri.host.isNullOrBlank()) return null
-            return DlhdLoaderConfig(baseUri, channel)
+            if (sourceUri.scheme !in listOf("http", "https") || sourceUri.host.isNullOrBlank()) return null
+
+            if (edge.isNotEmpty()) {
+                val edgeUri = runCatching { URI(edge) }.getOrNull() ?: return null
+                if (edgeUri.scheme !in listOf("http", "https") || edgeUri.authority != sourceUri.authority) {
+                    return null
+                }
+            }
+            return DlhdLoaderConfig(sourceUri, channel)
         }
 
         fun b64UrlDecode(value: String): ByteArray =
@@ -414,7 +653,6 @@ class DlhdLocalProxy private constructor(
 
             if (isTs(bytes)) return bytes
 
-            // 1. WebP wrapper (EXIF chunk carries TS)
             if (bytes.size >= 12 && tagAt(0, 4) == "RIFF" && tagAt(8, 4) == "WEBP") {
                 var offset = 12
                 while (offset + 8 <= bytes.size) {
@@ -430,7 +668,6 @@ class DlhdLocalProxy private constructor(
                 error("DLHD WebP has no TS payload")
             }
 
-            // 2. PNG wrapper (trailing TS after IEND or TIKTIKPX RGB pixel GZIP)
             val pngSig = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)
             if (bytes.size >= 8 && pngSig.indices.all { bytes[it] == pngSig[it] }) {
                 var offset = 8
@@ -472,7 +709,6 @@ class DlhdLocalProxy private constructor(
                 error("DLHD PNG has no TS payload")
             }
 
-            // 3. TIKTIKRAW / TIKTIKTSGZ markers
             for (marker in listOf("TIKTIKRAW", "TIKTIKTSGZ")) {
                 val sig = marker.toByteArray(Charsets.US_ASCII)
                 for (offset in 0 until (bytes.size - sig.size)) {
@@ -489,7 +725,6 @@ class DlhdLocalProxy private constructor(
                 }
             }
 
-            // 4. Fallback TS sync scan
             for (offset in 0 until (bytes.size - 188)) {
                 if (isTs(bytes, offset)) return checked(bytes.copyOfRange(offset, bytes.size))
             }
@@ -497,3 +732,4 @@ class DlhdLocalProxy private constructor(
         }
     }
 }
+
