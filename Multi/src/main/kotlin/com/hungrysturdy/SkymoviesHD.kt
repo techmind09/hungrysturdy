@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URLEncoder
 
 class SkymoviesHD : MainAPI() {
 
@@ -47,8 +48,7 @@ class SkymoviesHD : MainAPI() {
     private fun cleanTitle(title: String): String {
         return title
             .replace(Regex("""\s*\(\d{4}\).*"""), { m ->
-                val yearPart = m.value.substringBefore(")") + ")"
-                yearPart
+                m.value.substringBefore(")") + ")"
             })
             .substringBefore(" 2160p")
             .substringBefore(" 1080p")
@@ -81,8 +81,7 @@ class SkymoviesHD : MainAPI() {
             s.contains("logo") ||
             s.contains("favicon") ||
             s.contains("snvhost") ||
-            s.contains("banner") ||
-            s.contains("ad") && (s.contains("adangle") || s.contains("vitalickitten") || s.contains("doubleclick"))
+            s.contains("banner")
     }
 
     private fun Element.getPoster(): String? {
@@ -107,7 +106,6 @@ class SkymoviesHD : MainAPI() {
             src?.let { fixUrl(it) }
         }
 
-        // Prefer known movie poster hosts first, then any remaining valid image
         return candidates.firstOrNull { u ->
             u.contains("tmdb", true) ||
                 u.contains("imdb", true) ||
@@ -136,7 +134,9 @@ class SkymoviesHD : MainAPI() {
 
         if (rawHref.isBlank() ||
             rawHref.endsWith("movie/.html") ||
-            rawHref.contains("skybap", true)
+            rawHref.contains("skybap", true) ||
+            rawHref.contains("/category/", true) ||
+            rawHref.startsWith("category/", true)
         ) return null
 
         val href = fixUrl(rawHref)
@@ -179,20 +179,12 @@ class SkymoviesHD : MainAPI() {
         val document = app.get(url).document
         val rawList = ArrayList<SearchResponse>()
 
-        document.select("div.Let, div.Fmvideo, div.Bolly").forEach { element ->
+        document.select("div.Let, div.Fmvideo").forEach { element ->
             element.toSearchResult()?.let { rawList.add(it) }
         }
 
-        if (rawList.isEmpty()) {
-            document.select("a[href*='/movie/'], a[href^='movie/']").forEach { a ->
-                a.parent()?.toSearchResult()?.let { rawList.add(it) }
-            }
-        }
-
-        // Remove duplicate quality cards for the same title
         val uniqueResults = rawList.distinctBy { it.name.lowercase() }
 
-        // Fetch posters for items missing a poster (like category pages)
         val withPosters = uniqueResults.amap { item ->
             if (item.posterUrl == null) {
                 val poster = fetchPosterFromDetail(item.url)
@@ -213,26 +205,39 @@ class SkymoviesHD : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
         val searchUrl = "$mainUrl/search.php?search=$encodedQuery&cat=All"
-        val document = app.get(searchUrl).document
+        val document = app.get(searchUrl, referer = "$mainUrl/").document
 
-        val uniqueResults = document.select("div.Fmvideo, div.Let, div.Bolly")
-            .mapNotNull { it.toSearchResult() }
-            .distinctBy { it.name.lowercase() }
+        val results = ArrayList<SearchResponse>()
 
-        return uniqueResults.amap { item ->
-            if (item.posterUrl == null) {
-                val poster = fetchPosterFromDetail(item.url)
-                when (item) {
-                    is MovieSearchResponse -> item.copy(posterUrl = poster)
-                    is TvSeriesSearchResponse -> item.copy(posterUrl = poster)
-                    else -> item
+        document.select("div.Fmvideo, div.Let").forEach { element ->
+            element.toSearchResult()?.let { results.add(it) }
+        }
+
+        if (results.isEmpty()) {
+            document.select("a[href*='/movie/'], a[href^='movie/']").forEach { a ->
+                val rawHref = a.attr("href").trim()
+                val rawTitle = a.text().trim()
+                if (rawHref.isNotBlank() &&
+                    !rawHref.endsWith("movie/.html") &&
+                    !rawHref.contains("skybap", true) &&
+                    rawTitle.isNotBlank()
+                ) {
+                    val href = fixUrl(rawHref)
+                    val title = cleanTitle(rawTitle)
+                    if (title.isNotBlank()) {
+                        results.add(
+                            newMovieSearchResponse(title, href, TvType.Movie) {
+                                this.quality = getQualityFromString(rawTitle)
+                            }
+                        )
+                    }
                 }
-            } else {
-                item
             }
         }
+
+        return results.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -254,7 +259,6 @@ class SkymoviesHD : MainAPI() {
 
         val poster = extractDetailPoster(document)
 
-        // Ignore category list / navigation / copyright blocks in plot
         val plot = document.select("div.Let, div.Fmvideo, .description, .story, p")
             .filter { el -> el.select("select, option, form").isEmpty() }
             .map { it.text().trim() }
