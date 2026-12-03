@@ -77,57 +77,70 @@ class RKMoviesProvider : MainAPI() {
     private suspend fun executeSearch(
         keyword: String,
         page: Int = 1,
-        perPage: Int = 24,
+        perPage: Int = 30,
         subjectType: Int = 0
-    ): ListApiResponse? {
+    ): List<Subject> {
         val cleanKw = keyword.trim()
-        if (cleanKw.isBlank()) return null
+        if (cleanKw.isBlank()) return emptyList()
 
-        // 1. POST with json map (subjectType included)
-        val body1 = mapOf(
-            "keyword" to cleanKw,
-            "page" to page,
-            "perPage" to perPage,
-            "subjectType" to subjectType
+        // 1. Direct /subject/search attempt
+        val payloads = listOf(
+            mapOf("keyword" to cleanKw, "page" to page, "perPage" to perPage, "subjectType" to subjectType),
+            mapOf("keyword" to cleanKw, "page" to page, "perPage" to perPage)
         )
-        var res = runCatching {
-            app.post(
-                "$apiBase/subject/search",
-                headers = defaultHeaders,
-                json = body1
-            ).parsedSafe<ListApiResponse>()
-        }.getOrNull()
 
-        if (!res?.data?.items.isNullOrEmpty() || !res?.data?.subjectList.isNullOrEmpty()) {
-            return res
+        for (bodyMap in payloads) {
+            val res = runCatching {
+                app.post(
+                    "$apiBase/subject/search",
+                    headers = defaultHeaders,
+                    json = bodyMap
+                ).parsedSafe<ListApiResponse>()
+            }.getOrNull()
+
+            val list = res?.data?.items ?: res?.data?.subjectList ?: emptyList()
+            if (list.isNotEmpty()) return list
         }
 
-        // 2. POST fallback without subjectType
-        val body2 = mapOf(
-            "keyword" to cleanKw,
-            "page" to page,
-            "perPage" to perPage
-        )
-        res = runCatching {
-            app.post(
-                "$apiBase/subject/search",
-                headers = defaultHeaders,
-                json = body2
-            ).parsedSafe<ListApiResponse>()
-        }.getOrNull()
+        // 2. Fallback: trending + filter (channel 1 & 2) matching keyword
+        val tokens = cleanKw.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val pool = mutableListOf<Subject>()
 
-        if (!res?.data?.items.isNullOrEmpty() || !res?.data?.subjectList.isNullOrEmpty()) {
-            return res
+        runCatching {
+            app.get("$apiBase/subject/trending?page=1&perPage=40", headers = defaultHeaders)
+                .parsedSafe<ListApiResponse>()?.data
+                ?.let { pool.addAll((it.subjectList ?: emptyList()) + (it.items ?: emptyList())) }
         }
 
-        // 3. GET fallback
-        val encoded = URLEncoder.encode(cleanKw, "UTF-8")
-        return runCatching {
-            app.get(
-                "$apiBase/subject/search?keyword=$encoded&page=$page&perPage=$perPage&subjectType=$subjectType",
-                headers = defaultHeaders
-            ).parsedSafe<ListApiResponse>()
-        }.getOrNull()
+        val channelsToCheck = when (subjectType) {
+            1 -> listOf(1)
+            2 -> listOf(2)
+            else -> listOf(1, 2)
+        }
+
+        for (ch in channelsToCheck) {
+            val filterMap = mutableMapOf<String, Any>(
+                "channelId" to ch,
+                "sort" to "Hottest",
+                "page" to 1,
+                "perPage" to 40
+            )
+            runCatching {
+                app.post(
+                    "$apiBase/subject/filter",
+                    headers = defaultHeaders,
+                    requestBody = filterMap.toJson().toRequestBody(jsonMediaType)
+                ).parsedSafe<ListApiResponse>()?.data
+                    ?.let { pool.addAll((it.subjectList ?: emptyList()) + (it.items ?: emptyList())) }
+            }
+        }
+
+        return pool.filter { subj ->
+            val t = (subj.title ?: "").lowercase()
+            val g = (subj.genre ?: "").lowercase()
+            val c = (subj.countryName ?: "").lowercase()
+            tokens.all { tok -> t.contains(tok) || g.contains(tok) || c.contains(tok) }
+        }
     }
 
     // ---------------- MAIN PAGE ----------------
@@ -136,47 +149,46 @@ class RKMoviesProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val response = runCatching {
-            when {
-                request.data == "trending" -> {
-                    app.get(
-                        "$apiBase/subject/trending?page=$page&perPage=30",
-                        headers = defaultHeaders
-                    ).parsedSafe<ListApiResponse>()
-                }
+        val subjects: List<Subject>
+        val hasNext: Boolean
 
-                request.data.startsWith("search:") -> {
-                    val parts = request.data.split(":")
-                    val subjectType = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                    val keyword = parts.getOrNull(2) ?: ""
-                    executeSearch(keyword, page, 30, subjectType)
-                }
+        if (request.data == "trending") {
+            val res = runCatching {
+                app.get(
+                    "$apiBase/subject/trending?page=$page&perPage=30",
+                    headers = defaultHeaders
+                ).parsedSafe<ListApiResponse>()
+            }.getOrNull()
+            val data = res?.data ?: return newHomePageResponse(request.name, emptyList())
+            subjects = data.subjectList ?: data.items ?: emptyList()
+            hasNext = data.pager?.hasMore ?: (subjects.size >= 20)
+        } else if (request.data.startsWith("search:")) {
+            val parts = request.data.split(":")
+            val subjectType = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val keyword = parts.getOrNull(2) ?: ""
+            subjects = executeSearch(keyword, page, 30, subjectType)
+            hasNext = false
+        } else {
+            val res = runCatching {
+                val baseMap = parseJson<MutableMap<String, Any>>(request.data)
+                baseMap["page"] = page
+                baseMap["perPage"] = 30
+                val body = baseMap.toJson().toRequestBody(jsonMediaType)
 
-                else -> {
-                    val baseMap = parseJson<MutableMap<String, Any>>(request.data)
-                    baseMap["page"] = page
-                    baseMap["perPage"] = 30
-                    val body = baseMap.toJson().toRequestBody(jsonMediaType)
-
-                    app.post(
-                        "$apiBase/subject/filter",
-                        headers = defaultHeaders,
-                        requestBody = body
-                    ).parsedSafe<ListApiResponse>()
-                }
-            }
-        }.getOrNull()
-
-        val data = response?.data
-            ?: return newHomePageResponse(request.name, emptyList())
-
-        val subjects = data.subjectList ?: data.items ?: emptyList()
+                app.post(
+                    "$apiBase/subject/filter",
+                    headers = defaultHeaders,
+                    requestBody = body
+                ).parsedSafe<ListApiResponse>()
+            }.getOrNull()
+            val data = res?.data ?: return newHomePageResponse(request.name, emptyList())
+            subjects = data.subjectList ?: data.items ?: emptyList()
+            hasNext = data.pager?.hasMore ?: (subjects.size >= 20)
+        }
 
         val items = subjects.mapNotNull {
             it.toSearchResponse(requirePoster = true)
         }.distinctBy { it.url }
-
-        val hasNext = data.pager?.hasMore ?: (items.size >= 20)
 
         return newHomePageResponse(
             list = HomePageList(request.name, items),
@@ -187,10 +199,8 @@ class RKMoviesProvider : MainAPI() {
     // ---------------- SEARCH ----------------
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val response = executeSearch(query, page = 1, perPage = 28, subjectType = 0)
-        val data = response?.data ?: return emptyList()
-
-        return (data.items ?: data.subjectList ?: emptyList())
+        val subjects = executeSearch(query, page = 1, perPage = 30, subjectType = 0)
+        return subjects
             .mapNotNull { it.toSearchResponse(requirePoster = false) }
             .distinctBy { it.url }
     }
