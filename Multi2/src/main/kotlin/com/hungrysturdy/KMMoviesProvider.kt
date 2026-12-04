@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbUrl
 import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class KMMoviesProvider : MainAPI() {
@@ -204,11 +205,10 @@ class KMMoviesProvider : MainAPI() {
 
     private suspend fun parseSeriesEpisodes(
         seasonBlocks: List<Element>,
-        doc: org.jsoup.nodes.Document
+        doc: Document
     ): List<Episode> {
         val allEpisodes = mutableListOf<Episode>()
 
-        // Season 1, 2, 3... ascending order me sort karo
         val sortedBlocks = seasonBlocks.mapIndexed { idx, block ->
             val titleText = block.selectFirst("span.season-block-title")?.text().orEmpty()
             val seasonNum = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
@@ -240,7 +240,7 @@ class KMMoviesProvider : MainAPI() {
                     fixUrl(href) to label
                 }
 
-            // 1. Episode-wise pages (episodes.magiclinks.lol) fetch karke episode number ke hisaab se merge karo
+            // 1. Episode-wise pages (episodes.magiclinks.lol) fetch karo
             val epMap = sortedMapOf<Int, MutableList<Pair<String, String>>>()
 
             if (epTabLinks.isNotEmpty()) {
@@ -249,31 +249,49 @@ class KMMoviesProvider : MainAPI() {
                         val epDoc = app.get(epPageUrl, referer = mainUrl).document
                         val found = mutableListOf<Triple<Int, String, String>>()
 
-                        epDoc.select("a[href]").forEach { a ->
-                            val href = a.attr("href").trim()
-                            val text = a.text().trim()
-                            if (href.isBlank() || href.startsWith("#") || href.contains("t.me")) return@forEach
+                        // Primary selector: <div class="ep-row"><span class="ep-name">Episode 1</span><a class="dl-btn" href="...">
+                        val epRows = epDoc.select("div.ep-row")
+                        if (epRows.isNotEmpty()) {
+                            epRows.forEachIndexed { rowIdx, row ->
+                                val epName = row.selectFirst("span.ep-name")?.text()?.trim().orEmpty()
+                                val epNum = Regex("""(\d+)""").find(epName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                    ?: (rowIdx + 1)
+                                row.select("a.dl-btn[href], a[href]").forEach { a ->
+                                    val href = a.attr("href").trim()
+                                    if (href.startsWith("http") && !href.contains("t.me")) {
+                                        found.add(Triple(epNum, href, qualityLabel))
+                                    }
+                                }
+                            }
+                        } else {
+                            // Fallback selector agar layout alag ho
+                            epDoc.select("a[href]").forEach { a ->
+                                val href = a.attr("href").trim()
+                                val text = a.text().trim()
+                                if (!href.startsWith("http") || href.contains("t.me")) return@forEach
 
-                            val isHostLink = href.contains("kmcloud", true) ||
-                                href.contains("magiclinks", true) ||
-                                href.contains("vikingfile", true) ||
-                                href.contains("gofile", true) ||
-                                href.contains("buzzheavier", true) ||
-                                href.contains("bzzhr.co", true) ||
-                                href.contains("hubcloud", true) ||
-                                href.contains("gdflix", true) ||
-                                href.contains("pixeldrain", true)
+                                val isHostLink = href.contains("skydrop", true) ||
+                                    href.contains("kmcloud", true) ||
+                                    href.contains("magiclinks", true) ||
+                                    href.contains("vikingfile", true) ||
+                                    href.contains("gofile", true) ||
+                                    href.contains("buzzheavier", true) ||
+                                    href.contains("bzzhr.co", true) ||
+                                    href.contains("hubcloud", true) ||
+                                    href.contains("gdflix", true) ||
+                                    href.contains("pixeldrain", true)
 
-                            if (!isHostLink) return@forEach
+                                if (!isHostLink) return@forEach
 
-                            val epNum = Regex("""(?:Episode|Ep\.?|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-                                .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                ?: Regex("""(?:Episode|Ep\.?|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-                                    .find(a.parent()?.text().orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                val epNum = Regex("""(?:Episode|Ep\.?|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+                                    .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                    ?: Regex("""(?:Episode|Ep\.?|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+                                        .find(a.parent()?.text().orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-                            if (epNum != null) {
-                                val label = listOf(qualityLabel, text).filter { it.isNotBlank() }.joinToString(" • ")
-                                found.add(Triple(epNum, fixUrl(href), label))
+                                if (epNum != null) {
+                                    val label = listOf(qualityLabel, text).filter { it.isNotBlank() }.joinToString(" • ")
+                                    found.add(Triple(epNum, href, label))
+                                }
                             }
                         }
                         found
@@ -298,7 +316,6 @@ class KMMoviesProvider : MainAPI() {
                     )
                 }
             } else if (combinedTabLinks.isNotEmpty()) {
-                // Season 1 & 2 jaise seasons jaha sirf Combined files hain
                 val data = combinedTabLinks.distinctBy { it.first }
                     .joinToString("\n") { "${it.first}|||${it.second}" }
                 allEpisodes.add(
@@ -309,7 +326,6 @@ class KMMoviesProvider : MainAPI() {
                     }
                 )
             } else if (epTabLinks.isNotEmpty()) {
-                // Fallback agar episode page direct parse na ho paaye
                 val data = epTabLinks.distinctBy { it.first }
                     .joinToString("\n") { "${it.first}|||${it.second}" }
                 allEpisodes.add(
@@ -322,7 +338,6 @@ class KMMoviesProvider : MainAPI() {
             }
         }
 
-        // Last-resort fallback agar season-block hi na mile
         if (allEpisodes.isEmpty()) {
             doc.select("div.downloads-section a.dl-btn[href]").forEachIndexed { index, btn ->
                 val href = btn.attr("href").trim()
@@ -361,7 +376,7 @@ class KMMoviesProvider : MainAPI() {
         entries.amap { (link, label) ->
             runCatching {
                 when {
-                    link.contains("kmcloud", true) ->
+                    link.contains("kmcloud", true) || link.contains("skydrop", true) ->
                         KMCloudExtractor().extractWithLabel(link, mainUrl, label, subtitleCallback, callback)
 
                     link.contains("magiclinks", true) ->
@@ -389,3 +404,4 @@ class KMMoviesProvider : MainAPI() {
         return (hours ?: 0) * 60 + (mins ?: 0)
     }
 }
+
