@@ -1,0 +1,182 @@
+package com.hungrysturdy
+
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Element
+import java.net.URLDecoder
+
+class HDMovieWorldProvider : MainAPI() {
+    override var mainUrl = "https://hdmovieworld.pro"
+    override var name = "HDMovieWorld"
+    override val hasMainPage = true
+    override var lang = "hi"
+    override val supportedTypes = setOf(
+        TvType.Movie,
+        TvType.TvSeries
+    )
+
+    override val mainPage = mainPageOf(
+        "$mainUrl/?sort=latest&type=all" to "Latest",
+        "$mainUrl/?sort=popular&type=all" to "Most Popular",
+        "$mainUrl/?type=movies&sort=latest" to "Movies",
+        "$mainUrl/?type=series&sort=latest" to "Web Series"
+    )
+
+    private fun Element.toSearchResponse(): SearchResponse? {
+        val anchor = selectFirst("a[href]") ?: return null
+        val href = fixUrl(anchor.attr("href"))
+        val title = selectFirst(".movie-title")?.text()?.trim()
+            ?: anchor.attr("title").trim()
+        if (title.isBlank()) return null
+
+        val poster = selectFirst(".movie-poster-container img")?.let { img ->
+            fixUrlNull(img.attr("data-src").ifBlank { img.attr("src") })
+        }
+
+        val isSeries = href.contains("/webseries/", ignoreCase = true) ||
+            selectFirst(".content-type-badge.series") != null
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                posterUrl = poster
+            }
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                posterUrl = poster
+            }
+        }
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val separator = if (request.data.contains("?")) "&" else "?"
+        val url = if (page > 1) "${request.data}${separator}page=$page" else request.data
+
+        val doc = app.get(url).document
+        val home = doc.select(".movie-grid article")
+            .mapNotNull { it.toSearchResponse() }
+
+        return newHomePageResponse(
+            list = HomePageList(request.name, home),
+            hasNext = home.isNotEmpty()
+        )
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val doc = app.get("$mainUrl/search?q=$encodedQuery").document
+        return doc.select(".movie-grid article, .search-results article")
+            .mapNotNull { it.toSearchResponse() }
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        val doc = app.get(url).document
+        val title = doc.selectFirst("h1.movie-title")?.text()?.trim() ?: "Unknown"
+        val poster = fixUrlNull(
+            doc.selectFirst(".poster-float img")?.attr("src")
+                ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
+        )
+        val plot = doc.selectFirst(".movie-description-full")
+            ?.ownText()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst(".movie-description")?.text()?.trim()
+
+        val ratingText = doc.selectFirst(".badge.rating")?.text()
+        val rating = Regex("""(\d+(?:\.\d+)?)""").find(ratingText ?: "")
+            ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+
+        val qualityPairs = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
+            .mapNotNull { el ->
+                val rawHref = el.attr("href")
+                val label = el.selectFirst(".quality-label")?.text()?.trim()
+                    ?: el.text().trim()
+                val decodedUrl = decodeDownloadPrepareUrl(rawHref)
+                if (decodedUrl != null) DownloadOption(label, decodedUrl) else null
+            }
+            .distinctBy { it.url }
+
+        val dataPayload = AppUtils.toJson(qualityPairs)
+
+        return newMovieLoadResponse(title, url, TvType.Movie, dataPayload) {
+            posterUrl = poster
+            this.plot = plot
+            this.rating = rating
+        }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val options = try {
+            AppUtils.parseJson<List<DownloadOption>>(data)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (options.isEmpty()) return false
+
+        options.forEach { option ->
+            val targetUrl = option.url
+            when {
+                targetUrl.contains("hubcloud", ignoreCase = true) ||
+                    targetUrl.contains("hubcdn", ignoreCase = true) -> {
+                    HubCloudExtractor().getUrl(
+                        url = targetUrl,
+                        referer = mainUrl,
+                        subtitleCallback = subtitleCallback,
+                        callback = { link ->
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = link.source,
+                                    name = "${link.name} • ${option.label}",
+                                    url = link.url,
+                                    referer = link.referer,
+                                    quality = inferQualityFromLabel(option.label)
+                                )
+                            )
+                        }
+                    )
+                }
+                else -> {
+                    loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+                }
+            }
+        }
+
+        return true
+    }
+
+    private fun decodeDownloadPrepareUrl(href: String): String? {
+        if (href.isBlank()) return null
+        val encodedPart = Regex("""[?&]url=([^&]+)""").find(href)?.groupValues?.getOrNull(1)
+            ?: return null
+
+        var current = encodedPart
+        repeat(2) {
+            current = try {
+                URLDecoder.decode(current, "UTF-8")
+            } catch (_: Exception) {
+                current
+            }
+        }
+        return current.takeIf { it.startsWith("http") }
+    }
+
+    private fun inferQualityFromLabel(label: String): Int {
+        return when {
+            label.contains("4K", ignoreCase = true) || label.contains("2160p", ignoreCase = true) -> Qualities.P2160.value
+            label.contains("1080p", ignoreCase = true) -> Qualities.P1080.value
+            label.contains("720p", ignoreCase = true) -> Qualities.P720.value
+            label.contains("480p", ignoreCase = true) -> Qualities.P480.value
+            else -> Qualities.Unknown.value
+        }
+    }
+
+    data class DownloadOption(
+        val label: String,
+        val url: String
+    )
+}
