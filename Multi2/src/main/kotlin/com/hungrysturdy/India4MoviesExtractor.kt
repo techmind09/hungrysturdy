@@ -17,8 +17,10 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         when {
-            url.contains("/watch/") -> extractWatch(url, callback)
-            url.contains("/view/") -> extractView(url, subtitleCallback, callback)
+            url.contains("/watch/", ignoreCase = true) -> extractWatch(url, callback)
+            url.contains("reqinstant.", ignoreCase = true) -> {
+                DlInstantExtractor().getUrl(url, referer, subtitleCallback, callback)
+            }
             else -> extractView(url, subtitleCallback, callback)
         }
     }
@@ -33,16 +35,16 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
         val quality = extractQuality(fileName)
 
         doc.select("a.premium-btn").amap { btn ->
-            val href = btn.attr("href").trim()
+            val href = btn.absUrl("href").ifBlank { btn.attr("href").trim() }
             if (href.isBlank() || href == "#") return@amap
 
             when {
                 // 1. Watch Online (/watch/)
-                href.contains("/watch/") -> {
+                href.contains("/watch/", ignoreCase = true) -> {
                     extractWatch(href, callback, quality)
                 }
                 // 2. Turbo Download (R2) - Direct stream/download URL
-                href.contains("multidownload.") -> {
+                href.contains("multidownload.", ignoreCase = true) -> {
                     callback.invoke(
                         newExtractorLink(
                             source = name,
@@ -55,7 +57,16 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
                         }
                     )
                 }
-                // 3. Instant Download (10 Gbps) & Mirrors (GDFlix, FilePress, VikingFile, etc.)
+                // 3. Instant Download (10 Gbps)
+                href.contains("reqinstant.", ignoreCase = true) ||
+                        href.contains("dlinstant.", ignoreCase = true) -> {
+                    DlInstantExtractor().getUrl(href, viewUrl, subtitleCallback, callback)
+                }
+                // 4. Nested /view/ link (safety fallback)
+                href.contains("multicloudlinks.com/view/", ignoreCase = true) -> {
+                    if (href != viewUrl) extractView(href, subtitleCallback, callback)
+                }
+                // 5. Mirrors (GDFlix, FilePress, VikingFile, etc.)
                 else -> {
                     loadExtractor(href, viewUrl, subtitleCallback, callback)
                 }
