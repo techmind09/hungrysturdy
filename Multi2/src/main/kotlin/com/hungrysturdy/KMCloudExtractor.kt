@@ -1,0 +1,228 @@
+package com.hungrysturdy
+
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
+import java.net.URI
+
+open class KMCloudExtractor : ExtractorApi() {
+    override val name = "KMCloud"
+    override val mainUrl = "https://one.kmcloud.lol"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val doc = app.get(url, referer = referer ?: mainUrl).document
+        val quality = extractQuality(doc.selectFirst("h1.download-title")?.text().orEmpty())
+
+        // Agar direct Skydrop page khul gaya ho
+        doc.selectFirst("a#start-download[href]")?.attr("href")?.let { startHref ->
+            resolveSkydrop(fixRelative(url, startHref), url, quality, callback)
+        }
+
+        // Hub page (/s/{id}) se saare provider links collect karo
+        val candidateLinks = doc.select("a[href]")
+            .mapNotNull { it.attr("href").trim().takeIf { h -> h.isNotBlank() } }
+            .map { fixRelative(url, it) }
+            .filter { href ->
+                href != url && (
+                    href.contains("/go/") ||
+                        href.contains("vikingfile.com", true) ||
+                        href.contains("gofile.io", true) ||
+                        href.contains("buzzheavier.com", true) ||
+                        href.contains("bzzhr.co", true) ||
+                        href.contains("pixeldrain.", true)
+                    )
+            }
+            .distinct()
+            .toMutableList()
+
+        // Fallback: /s/{id} se direct /go/{id}/mydirect try karo
+        Regex("""/s/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)?.let { id ->
+            val directGo = "$mainUrl/go/$id/mydirect"
+            if (directGo !in candidateLinks) candidateLinks.add(directGo)
+        }
+
+        candidateLinks.amap { link ->
+            when {
+                link.contains("/go/") -> handleGoLink(link, url, quality, subtitleCallback, callback)
+                else -> dispatchHost(link, url, quality, subtitleCallback, callback)
+            }
+        }
+    }
+
+    private suspend fun handleGoLink(
+        goUrl: String,
+        referer: String,
+        fallbackQuality: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val resp = app.get(goUrl, referer = referer, allowRedirects = false)
+        val location = resp.headers["location"]?.let { fixRelative(goUrl, it) }
+
+        if (!location.isNullOrBlank()) {
+            val contentType = resp.headers["content-type"].orEmpty()
+            if (isDirectMedia(location) || contentType.startsWith("video/") || contentType.contains("octet-stream")) {
+                emitDirectLink("KMMovies · SkyDrop", location, goUrl, fallbackQuality, callback)
+            } else {
+                dispatchHost(location, goUrl, fallbackQuality, subtitleCallback, callback)
+            }
+            return
+        }
+
+        // Agar redirect ki jagah HTML page mila (jaise Skydrop card)
+        val doc = resp.document
+        val title = doc.selectFirst("h1.download-title")?.text().orEmpty()
+        val q = extractQuality(title).takeIf { it != Qualities.Unknown.value } ?: fallbackQuality
+
+        val startBtn = doc.selectFirst("a#start-download[href]")?.attr("href")
+        if (!startBtn.isNullOrBlank()) {
+            resolveSkydrop(fixRelative(goUrl, startBtn), goUrl, q, callback)
+        }
+    }
+
+    private suspend fun resolveSkydrop(
+        startUrl: String,
+        referer: String,
+        quality: Int,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val resp = app.get(startUrl, referer = referer, allowRedirects = false)
+        val finalUrl = resp.headers["location"]?.let { fixRelative(startUrl, it) } ?: startUrl
+        emitDirectLink("KMMovies · SkyDrop", finalUrl, referer, quality, callback)
+    }
+
+    private suspend fun dispatchHost(
+        targetUrl: String,
+        referer: String,
+        quality: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        when {
+            targetUrl.contains("vikingfile.com", true) ->
+                VikingFileExtractor().getUrl(targetUrl, referer, subtitleCallback, callback)
+
+            targetUrl.contains("buzzheavier.com", true) || targetUrl.contains("bzzhr.co", true) ->
+                BuzzheavierExtractor().getUrl(targetUrl, referer, subtitleCallback, callback)
+
+            else -> {
+                // Gofile, Pixeldrain, etc. Cloudstream built-in extractors handle kar lenge
+                loadExtractor(targetUrl, referer, subtitleCallback, callback)
+            }
+        }
+    }
+}
+
+class VikingFileExtractor : ExtractorApi() {
+    override val name = "VikingFile"
+    override val mainUrl = "https://vikingfile.com"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val doc = app.get(url, referer = referer ?: mainUrl).document
+        val filename = doc.selectFirst("h2#filename")?.text()?.trim().orEmpty()
+        val quality = extractQuality(filename)
+
+        val directUrl = doc.selectFirst("a#download-link[href]")?.attr("href")
+            ?: doc.selectFirst("video[src]")?.attr("src")
+            ?: return
+
+        emitDirectLink(
+            label = "VikingFile",
+            finalUrl = fixRelative(url, directUrl),
+            referer = url,
+            quality = quality,
+            callback = callback
+        )
+    }
+}
+
+class BuzzheavierExtractor : ExtractorApi() {
+    override val name = "Buzzheavier"
+    override val mainUrl = "https://buzzheavier.com"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val doc: Document = app.get(url, referer = referer ?: mainUrl).document
+        val hxPath = doc.selectFirst("a.download-btn[hx-get]")?.attr("hx-get") ?: return
+        val hxUrl = fixRelative(url, hxPath)
+
+        val resp = app.get(
+            url = hxUrl,
+            headers = mapOf(
+                "HX-Request" to "true",
+                "HX-Current-URL" to url,
+                "Referer" to url
+            ),
+            allowRedirects = false
+        )
+
+        val finalUrl = resp.headers["hx-redirect"]
+            ?: resp.headers["HX-Redirect"]
+            ?: resp.headers["location"]
+            ?: return
+
+        val title = doc.title()
+        emitDirectLink(
+            label = "Buzzheavier",
+            finalUrl = fixRelative(url, finalUrl),
+            referer = url,
+            quality = extractQuality(title),
+            callback = callback
+        )
+    }
+}
+
+private suspend fun emitDirectLink(
+    label: String,
+    finalUrl: String,
+    referer: String,
+    quality: Int,
+    callback: (ExtractorLink) -> Unit
+) {
+    callback.invoke(
+        newExtractorLink(
+            source = label,
+            name = label,
+            url = finalUrl,
+            type = ExtractorLinkType.VIDEO
+        ) {
+            this.referer = referer
+            this.quality = quality
+        }
+    )
+}
+
+private fun extractQuality(text: String): Int {
+    return when {
+        text.contains("2160p", true) || text.contains("4K", true) -> Qualities.P2160.value
+        text.contains("1080p", true) -> Qualities.P1080.value
+        text.contains("720p", true) -> Qualities.P720.value
+        text.contains("480p", true) -> Qualities.P480.value
+        else -> Qualities.Unknown.value
+    }
+}
+
+private fun isDirectMedia(url: String): Boolean {
+    return Regex("""\.(mkv|mp4|webm|m3u8)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+}
+
+private fun fixRelative(baseUrl: String, path: String): String {
+    return runCatching { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
+}
