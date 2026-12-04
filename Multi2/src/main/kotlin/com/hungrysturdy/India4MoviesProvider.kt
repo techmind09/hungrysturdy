@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import org.jsoup.nodes.Element
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 class India4MoviesProvider : MainAPI() {
     override var mainUrl = "https://go4.india4movies.click"
@@ -60,6 +61,7 @@ class India4MoviesProvider : MainAPI() {
 
         val isSeries = classes.contains("category-web-series") ||
                 classes.contains("category-tv-show") ||
+                classes.contains("category-webtv") ||
                 classes.contains("movie_type-tv-series") ||
                 fullTitle.contains("Season", ignoreCase = true) ||
                 Regex("""\[EP\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(fullTitle)
@@ -85,15 +87,40 @@ class India4MoviesProvider : MainAPI() {
         } else {
             "$mainUrl/${request.data}page/$page/"
         }
-        val doc = app.get(url).document
+        val doc = app.get(url, referer = "$mainUrl/").document
         val items = doc.select("div.posts-wrapper article").mapNotNull { it.toSearchResult() }
         val hasNext = doc.selectFirst("nav.nv-posts-pagination a.next") != null
         return newHomePageResponse(request.name, items, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/?s=${query.trim().replace(" ", "+")}").document
-        return doc.select("div.posts-wrapper article").mapNotNull { it.toSearchResult() }
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+
+        val pathEncoded = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
+        val queryEncoded = URLEncoder.encode(trimmed, "UTF-8")
+
+        // Primary: /search/<query>/
+        val primaryDoc = runCatching {
+            app.get("$mainUrl/search/$pathEncoded/", referer = "$mainUrl/").document
+        }.getOrNull()
+
+        val primaryResults = primaryDoc
+            ?.select("div.posts-wrapper article, article.post")
+            ?.mapNotNull { it.toSearchResult() }
+            .orEmpty()
+
+        if (primaryResults.isNotEmpty()) return primaryResults
+
+        // Fallback: /?s=<query>
+        val fallbackDoc = runCatching {
+            app.get("$mainUrl/?s=$queryEncoded", referer = "$mainUrl/").document
+        }.getOrNull()
+
+        return fallbackDoc
+            ?.select("div.posts-wrapper article, article.post")
+            ?.mapNotNull { it.toSearchResult() }
+            .orEmpty()
     }
 
     data class QualityLink(
@@ -102,7 +129,7 @@ class India4MoviesProvider : MainAPI() {
     )
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url).document
+        val doc = app.get(url, referer = "$mainUrl/").document
         val rawTitle = doc.selectFirst("div.mp-title")?.text()?.trim()
             ?: doc.selectFirst("h1.entry-title")?.text()?.trim()
             ?: "Unknown"
@@ -165,49 +192,99 @@ class India4MoviesProvider : MainAPI() {
         val articleClass = doc.selectFirst("article.nv-single-post-wrap")?.attr("class") ?: ""
         val isSeries = articleClass.contains("category-web-series") ||
                 articleClass.contains("category-tv-show") ||
+                articleClass.contains("category-webtv") ||
                 articleClass.contains("movie_type-tv-series") ||
-                rawTitle.contains("Season", ignoreCase = true)
+                rawTitle.contains("Season", ignoreCase = true) ||
+                Regex("""\[EP\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)
 
         if (isSeries) {
-            val episodes = mutableListOf<Episode>()
             val seasonNum = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
-                .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""\bS0*(\d+)\b""", RegexOption.IGNORE_CASE)
+                    .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 1
 
-            val dirEpisodes = mutableListOf<Pair<String, MutableList<QualityLink>>>()
-            for (btn in buttons) {
-                if (btn.url.contains("multicloudlinks.com/view/")) {
-                    val viewDoc = runCatching { app.get(btn.url).document }.getOrNull()
-                    val dirItems = viewDoc?.select("div.directory-list a.dir-item")
-                    if (!dirItems.isNullOrEmpty()) {
-                        dirItems.forEach { item ->
-                            val epHref = fixUrlNull(item.attr("href")) ?: return@forEach
-                            val epName = item.selectFirst("span.dir-text, div.dir-name")?.text()?.trim()
-                                ?: "Episode"
-                            val existing = dirEpisodes.find { it.first == epName }
-                            if (existing != null) {
-                                existing.second.add(QualityLink(epHref, "${btn.label} - $epName"))
-                            } else {
-                                dirEpisodes.add(epName to mutableListOf(QualityLink(epHref, "${btn.label} - $epName")))
-                            }
-                        }
+            // Map: episodeNumber -> Pair(episodeName, MutableList<QualityLink>)
+            val episodeMap = linkedMapOf<Int, Pair<String, MutableList<QualityLink>>>()
+
+            val viewButtons = buttons.filter {
+                it.url.contains("multicloudlinks.com/view/", ignoreCase = true)
+            }
+
+            val fetchedViews = viewButtons.amap { btn ->
+                val viewDoc = runCatching { app.get(btn.url, referer = url).document }.getOrNull()
+                btn to viewDoc
+            }
+
+            fetchedViews.forEach { (btn, viewDoc) ->
+                if (viewDoc == null) return@forEach
+
+                // Format 1: Directory list UI (div.directory-list a.dir-item)
+                val dirItems = viewDoc.select("div.directory-list a.dir-item")
+                if (dirItems.isNotEmpty()) {
+                    dirItems.forEachIndexed { idx, item ->
+                        val epHref = item.absUrl("href").ifBlank { item.attr("href").trim() }
+                        if (epHref.isBlank() || epHref == "#") return@forEachIndexed
+                        val epName = item.selectFirst("span.dir-text, div.dir-name")?.text()?.trim()
+                            ?.ifBlank { "Episode ${idx + 1}" } ?: "Episode ${idx + 1}"
+                        val epNum = Regex("""(?:Episode|Ep|E)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
+
+                        val entry = episodeMap.getOrPut(epNum) { epName to mutableListOf() }
+                        entry.second.add(QualityLink(epHref, "${btn.label} - $epName"))
+                    }
+                    return@forEach
+                }
+
+                // Format 2: Premium buttons linking to episode /view/ pages (Episode 1, Episode 2, ...)
+                val epBtns = viewDoc.select("a.premium-btn").filter { a ->
+                    val href = a.absUrl("href").ifBlank { a.attr("href").trim() }
+                    val text = a.selectFirst("div.btn-text-wrapper")?.text()?.trim() ?: a.text().trim()
+                    href.contains("/view/", ignoreCase = true) ||
+                            Regex("""(?:Episode|Ep)\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                }
+
+                if (epBtns.isNotEmpty()) {
+                    epBtns.forEachIndexed { idx, a ->
+                        val epHref = a.absUrl("href").ifBlank { a.attr("href").trim() }
+                        if (epHref.isBlank() || epHref == "#") return@forEachIndexed
+                        val epName = a.selectFirst("div.btn-text-wrapper")?.text()?.trim()
+                            ?.ifBlank { a.text().trim() }
+                            ?.ifBlank { "Episode ${idx + 1}" } ?: "Episode ${idx + 1}"
+                        val epNum = Regex("""(?:Episode|Ep|E)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
+
+                        val entry = episodeMap.getOrPut(epNum) { epName to mutableListOf() }
+                        entry.second.add(QualityLink(epHref, "${btn.label} - $epName"))
                     }
                 }
             }
 
-            if (dirEpisodes.isNotEmpty()) {
-                dirEpisodes.forEachIndexed { idx, (epName, epLinks) ->
-                    val epNum = Regex("""(?:E|Ep|Episode)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
-                        .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
-                    episodes.add(
-                        newEpisode(epLinks.toJson(), {
-                            this.name = epName
-                            this.season = seasonNum
-                            this.episode = epNum
-                        })
-                    )
+            // Format 3: Direct episode buttons on the post itself
+            if (episodeMap.isEmpty()) {
+                val directEpBtns = buttons.filter {
+                    Regex("""(?:Episode|Ep)\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(it.label)
+                }
+                if (directEpBtns.isNotEmpty()) {
+                    directEpBtns.forEachIndexed { idx, btn ->
+                        val epNum = Regex("""(?:Episode|Ep)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(btn.label)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
+                        val entry = episodeMap.getOrPut(epNum) { "Episode $epNum" to mutableListOf() }
+                        entry.second.add(btn)
+                    }
+                }
+            }
+
+            val episodes = if (episodeMap.isNotEmpty()) {
+                episodeMap.entries.sortedBy { it.key }.map { (epNum, pair) ->
+                    newEpisode(pair.second.toJson(), {
+                        this.name = pair.first
+                        this.season = seasonNum
+                        this.episode = epNum
+                    })
                 }
             } else {
-                episodes.add(
+                listOf(
                     newEpisode(buttons.toJson(), {
                         this.name = rawTitle
                         this.season = seasonNum
@@ -250,7 +327,17 @@ class India4MoviesProvider : MainAPI() {
             ?: listOf(QualityLink(data, ""))
 
         links.amap { item ->
-            loadExtractor(item.url, mainUrl, subtitleCallback, callback)
+            when {
+                item.url.contains("multicloudlinks.com", ignoreCase = true) -> {
+                    MultiCloudLinksExtractor().getUrl(item.url, mainUrl, subtitleCallback, callback)
+                }
+                item.url.contains("dlinstant.xyz", ignoreCase = true) -> {
+                    DlInstantExtractor().getUrl(item.url, mainUrl, subtitleCallback, callback)
+                }
+                else -> {
+                    loadExtractor(item.url, mainUrl, subtitleCallback, callback)
+                }
+            }
         }
         return true
     }
