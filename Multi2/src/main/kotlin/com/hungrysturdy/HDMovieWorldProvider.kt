@@ -65,7 +65,7 @@ class HDMovieWorldProvider : MainAPI() {
         "South"
     )
 
-    override val mainPage: List<MainPageRequest> by lazy {
+    override val mainPage: List<MainPageData> by lazy {
         val basePages = mutableListOf(
             "$mainUrl/?sort=latest&type=all" to "Latest",
             "$mainUrl/?sort=popular&type=all" to "Most Popular",
@@ -83,7 +83,7 @@ class HDMovieWorldProvider : MainAPI() {
             basePages.add("$mainUrl/?genre=$encodedGenre&sort=latest&type=all" to genre)
         }
 
-        basePages.map { (url, label) -> newMainPageRequest(label, url) }
+        basePages.map { (url, label) -> MainPageData(label, url) }
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
