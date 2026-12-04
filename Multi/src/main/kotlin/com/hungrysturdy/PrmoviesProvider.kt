@@ -20,11 +20,11 @@ class PrmoviesProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val mirrorDomains = listOf(
+        "https://prmovies.style",
         "https://prmovies.com.cv",
         "https://prmovies.kids",
         "https://prmovies.coupons",
         "https://prmovies.com"
-        "https://prmovies.style"
     )
 
     private val userAgent = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
@@ -33,7 +33,7 @@ class PrmoviesProvider : MainAPI() {
         "User-Agent" to userAgent,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language" to "en-US,en;q=0.9",
-        "Cookie" to "_ga=GA1.1.1629448397.1794059276; domain-alert=1; fpestid=qKEJFcR_c3RLFa6Kn--eeRQW2dShUUkgk5lB1Hx76DaGCwYwnn5wDmCy7qWmMUlFPnD5Zw; _ga_7BWGJ9MXSS=GS2.1.s1794059275\$o1\$g1\$t1794059680\$j60\$l0\$h0"
+        "Cookie" to "domain-alert=1"
     )
 
     private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
@@ -46,7 +46,10 @@ class PrmoviesProvider : MainAPI() {
         cfKillerMap.getOrPut(try { Uri.parse(url).host ?: mainUrl } catch (e: Exception) { mainUrl }) { CloudflareKiller() }
 
     private fun isCloudflarePage(response: NiceResponse): Boolean {
-        return response.code in listOf(403, 503)
+        if (response.code in listOf(403, 503)) return true
+        val body = response.text
+        return body.contains("Just a moment...", ignoreCase = true) ||
+            body.contains("cdn-cgi/challenge-platform", ignoreCase = true)
     }
 
     override val mainPage
@@ -92,7 +95,7 @@ class PrmoviesProvider : MainAPI() {
                     }
                 }
             }
-            if (resolved.code in 200..299) resolved else null
+            if (resolved.code in 200..299 && !isCloudflarePage(resolved)) resolved else null
         } catch (e: Exception) {
             null
         }
@@ -386,3 +389,4 @@ class PrmoviesProvider : MainAPI() {
         }
     }
 }
+
