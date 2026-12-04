@@ -18,12 +18,73 @@ class HDMovieWorldProvider : MainAPI() {
         TvType.TvSeries
     )
 
-    override val mainPage = mainPageOf(
-        "$mainUrl/?sort=latest&type=all" to "Latest",
-        "$mainUrl/?sort=popular&type=all" to "Most Popular",
-        "$mainUrl/?type=movies&sort=latest" to "Movies",
-        "$mainUrl/?type=series&sort=latest" to "Web Series"
+    private val genreList = listOf(
+        "Action",
+        "Action & Adventure",
+        "Action Adventure",
+        "Adult",
+        "Adventure",
+        "Animation",
+        "Biography",
+        "Comedy",
+        "Crime",
+        "Documentary",
+        "Drama",
+        "Family",
+        "Fantasy",
+        "Historical",
+        "History",
+        "Horror",
+        "Kids",
+        "Music",
+        "Musical",
+        "Mystery",
+        "Mythological",
+        "N/a",
+        "Political",
+        "Politics",
+        "Psychological",
+        "Reality",
+        "Romance",
+        "Sci-Fi",
+        "Science Fiction",
+        "Scifi",
+        "Scifi Fantasy",
+        "Short",
+        "Social",
+        "Sport",
+        "Sports",
+        "Spy",
+        "Survival",
+        "Suspense",
+        "Thrille",
+        "Thriller",
+        "Tv Movie",
+        "War",
+        "Western",
+        "South"
     )
+
+    override val mainPage: List<MainPageRequest> by lazy {
+        val basePages = mutableListOf(
+            "$mainUrl/?sort=latest&type=all" to "Latest",
+            "$mainUrl/?sort=popular&type=all" to "Most Popular",
+            "$mainUrl/?type=movies&sort=latest" to "Movies",
+            "$mainUrl/?type=series&sort=latest" to "Web Series",
+            "$mainUrl/webseries" to "Browse Web Series",
+            "$mainUrl/300mb-movies" to "300MB Movies",
+            "$mainUrl/dual-audio-movies" to "Dual Audio Movies",
+            "$mainUrl/bollywood-movies" to "Bollywood Movies",
+            "$mainUrl/hollywood-movies" to "Hollywood Dubbed"
+        )
+
+        for (genre in genreList) {
+            val encodedGenre = URLEncoder.encode(genre, "UTF-8")
+            basePages.add("$mainUrl/?genre=$encodedGenre&sort=latest&type=all" to genre)
+        }
+
+        basePages.map { (url, label) -> newMainPageRequest(label, url) }
+    }
 
     private fun Element.toSearchResponse(): SearchResponse? {
         val anchor = selectFirst("a[href]") ?: return null
