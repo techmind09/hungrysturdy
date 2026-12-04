@@ -2,8 +2,11 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.json.JSONArray
+import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 class HDMovieWorldProvider : MainAPI() {
     override var mainUrl = "https://hdmovieworld.pro"
@@ -62,7 +65,7 @@ class HDMovieWorldProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
         val doc = app.get("$mainUrl/search?q=$encodedQuery").document
         return doc.select(".movie-grid article, .search-results article")
             .mapNotNull { it.toSearchResponse() }
@@ -82,25 +85,31 @@ class HDMovieWorldProvider : MainAPI() {
             ?: doc.selectFirst(".movie-description")?.text()?.trim()
 
         val ratingText = doc.selectFirst(".badge.rating")?.text()
-        val rating = Regex("""(\d+(?:\.\d+)?)""").find(ratingText ?: "")
+        val ratingValue = Regex("""(\d+(?:\.\d+)?)""").find(ratingText ?: "")
             ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
 
-        val qualityPairs = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
+        val qualityItems = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
             .mapNotNull { el ->
                 val rawHref = el.attr("href")
                 val label = el.selectFirst(".quality-label")?.text()?.trim()
                     ?: el.text().trim()
                 val decodedUrl = decodeDownloadPrepareUrl(rawHref)
-                if (decodedUrl != null) DownloadOption(label, decodedUrl) else null
+                if (decodedUrl != null) label to decodedUrl else null
             }
-            .distinctBy { it.url }
+            .distinctBy { it.second }
 
-        val dataPayload = AppUtils.toJson(qualityPairs)
+        val jsonArray = JSONArray()
+        for ((label, linkUrl) in qualityItems) {
+            val obj = JSONObject()
+            obj.put("label", label)
+            obj.put("url", linkUrl)
+            jsonArray.put(obj)
+        }
 
-        return newMovieLoadResponse(title, url, TvType.Movie, dataPayload) {
+        return newMovieLoadResponse(title, url, TvType.Movie, jsonArray.toString()) {
             posterUrl = poster
             this.plot = plot
-            this.rating = rating
+            score = ratingValue?.let { Score.from10(it) }
         }
     }
 
@@ -110,43 +119,56 @@ class HDMovieWorldProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val options = try {
-            AppUtils.parseJson<List<DownloadOption>>(data)
-        } catch (_: Exception) {
-            emptyList()
-        }
-
+        val options = parseOptions(data)
         if (options.isEmpty()) return false
 
-        options.forEach { option ->
+        val extractor = HubCloudExtractor()
+        for (option in options) {
             val targetUrl = option.url
-            when {
-                targetUrl.contains("hubcloud", ignoreCase = true) ||
-                    targetUrl.contains("hubcdn", ignoreCase = true) -> {
-                    HubCloudExtractor().getUrl(
-                        url = targetUrl,
-                        referer = mainUrl,
-                        subtitleCallback = subtitleCallback,
-                        callback = { link ->
-                            callback.invoke(
-                                newExtractorLink(
-                                    source = link.source,
-                                    name = "${link.name} • ${option.label}",
-                                    url = link.url,
-                                    referer = link.referer,
-                                    quality = inferQualityFromLabel(option.label)
-                                )
-                            )
-                        }
-                    )
-                }
-                else -> {
-                    loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
-                }
+            if (targetUrl.contains("hubcloud", ignoreCase = true) ||
+                targetUrl.contains("hubcdn", ignoreCase = true)
+            ) {
+                extractor.getUrl(
+                    url = targetUrl,
+                    referer = mainUrl,
+                    subtitleCallback = subtitleCallback,
+                    callback = { link ->
+                        callback.invoke(
+                            newExtractorLink(
+                                source = link.source,
+                                name = "${link.name} • ${option.label}",
+                                url = link.url
+                            ) {
+                                this.referer = link.referer
+                                this.quality = inferQualityFromLabel(option.label)
+                            }
+                        )
+                    }
+                )
+            } else {
+                loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
             }
         }
 
         return true
+    }
+
+    private fun parseOptions(raw: String): List<DownloadOption> {
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<DownloadOption>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val label = item.optString("label", "")
+                val url = item.optString("url", "")
+                if (url.isNotBlank()) {
+                    list.add(DownloadOption(label, url))
+                }
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun decodeDownloadPrepareUrl(href: String): String? {
@@ -175,8 +197,9 @@ class HDMovieWorldProvider : MainAPI() {
         }
     }
 
-    data class DownloadOption(
+    private data class DownloadOption(
         val label: String,
         val url: String
     )
 }
+
