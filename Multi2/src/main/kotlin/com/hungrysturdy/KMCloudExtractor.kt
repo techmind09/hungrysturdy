@@ -37,6 +37,14 @@ private object KMUtils {
             ct.contains("matroska")
     }
 
+    fun buildHeaders(cookies: Map<String, String>, range: String? = null): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+        if (range != null) map["Range"] = range
+        val cookieStr = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (cookieStr.isNotBlank()) map["Cookie"] = cookieStr
+        return map
+    }
+
     suspend fun emitDirectLink(
         label: String,
         finalUrl: String,
@@ -275,9 +283,8 @@ open class KMCloudExtractor : ExtractorApi() {
 
         val resp = app.get(
             url = hopUrl,
-            headers = mapOf("Range" to "bytes=0-0"),
+            headers = KMUtils.buildHeaders(cookies, range = "bytes=0-0"),
             referer = referer,
-            cookies = cookies,
             allowRedirects = false
         )
         val mergedCookies = cookies + resp.cookies
@@ -308,9 +315,14 @@ open class KMCloudExtractor : ExtractorApi() {
 
         val contentType = resp.headers["content-type"] ?: resp.headers["Content-Type"]
         if (KMUtils.isStreamContentType(contentType) && !KMUtils.isBlockedUrl(hopUrl)) {
-            val cookieHeader = mergedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-            val extraHeaders = if (cookieHeader.isNotBlank()) mapOf("Cookie" to cookieHeader) else emptyMap()
-            KMUtils.emitDirectLink("KMMovies · SkyDrop$suffix", hopUrl, referer, fallbackQuality, extraHeaders, callback)
+            KMUtils.emitDirectLink(
+                label = "KMMovies · SkyDrop$suffix",
+                finalUrl = hopUrl,
+                referer = referer,
+                quality = fallbackQuality,
+                headers = KMUtils.buildHeaders(mergedCookies),
+                callback = callback
+            )
             return
         }
 
@@ -424,9 +436,8 @@ open class KMCloudExtractor : ExtractorApi() {
 
             val resp = app.get(
                 url = currentUrl,
-                headers = mapOf("Range" to "bytes=0-0"),
+                headers = KMUtils.buildHeaders(cookieJar, range = "bytes=0-0"),
                 referer = currentReferer,
-                cookies = cookieJar,
                 allowRedirects = false
             )
             cookieJar.putAll(resp.cookies)
@@ -453,15 +464,12 @@ open class KMCloudExtractor : ExtractorApi() {
         }
 
         if (KMUtils.isStreamContentType(lastContentType) || KMUtils.isDirectMedia(currentUrl) || currentUrl.contains("r2.dev", true)) {
-            val cookieHeader = cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
-            val extraHeaders = if (cookieHeader.isNotBlank()) mapOf("Cookie" to cookieHeader) else emptyMap()
-
             KMUtils.emitDirectLink(
                 label = "KMMovies · $label",
                 finalUrl = currentUrl,
                 referer = currentReferer,
                 quality = quality,
-                headers = extraHeaders,
+                headers = KMUtils.buildHeaders(cookieJar),
                 callback = callback
             )
         }
@@ -591,7 +599,6 @@ class SendNowExtractor : ExtractorApi() {
 
         mediaUrls.addAll(KMUtils.findMediaUrlsInHtml(html, url))
 
-        // Form / POST download token ya hidden input ho toh
         doc.select("input[name][value]").forEach { inp ->
             val v = inp.attr("value").trim()
             if (v.startsWith("http") && KMUtils.isDirectMedia(v)) {
@@ -605,7 +612,6 @@ class SendNowExtractor : ExtractorApi() {
                 finalUrl = link,
                 referer = url,
                 quality = quality,
-                cookies = emptyMap<String, String>().let { mapOf("Referer" to url) },
                 callback = callback
             )
         }
