@@ -4,6 +4,8 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import org.jsoup.nodes.Element
 import java.net.URLDecoder
 
@@ -171,7 +173,6 @@ class India4MoviesProvider : MainAPI() {
             val seasonNum = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
                 .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
-            // Check if multicloudlinks /view/ returns a directory list of episodes
             val dirEpisodes = mutableListOf<Pair<String, MutableList<QualityLink>>>()
             for (btn in buttons) {
                 if (btn.url.contains("multicloudlinks.com/view/")) {
@@ -198,21 +199,20 @@ class India4MoviesProvider : MainAPI() {
                     val epNum = Regex("""(?:E|Ep|Episode)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
                         .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
                     episodes.add(
-                        newEpisode(AppUtils.toJson(epLinks)) {
+                        newEpisode(epLinks.toJson(), {
                             this.name = epName
                             this.season = seasonNum
                             this.episode = epNum
-                        }
+                        })
                     )
                 }
             } else {
-                // Fallback: single entry with all buttons if no directory list found
                 episodes.add(
-                    newEpisode(AppUtils.toJson(buttons)) {
+                    newEpisode(buttons.toJson(), {
                         this.name = rawTitle
                         this.season = seasonNum
                         this.episode = 1
-                    }
+                    })
                 )
             }
 
@@ -228,7 +228,7 @@ class India4MoviesProvider : MainAPI() {
             }
         }
 
-        return newMovieLoadResponse(title, url, TvType.Movie, AppUtils.toJson(buttons)) {
+        return newMovieLoadResponse(title, url, TvType.Movie, buttons.toJson()) {
             this.posterUrl = poster
             this.year = year
             this.plot = plot
@@ -246,150 +246,13 @@ class India4MoviesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val links = runCatching { AppUtils.parseJson<List<QualityLink>>(data) }.getOrNull()
+        val links = runCatching { parseJson<List<QualityLink>>(data) }.getOrNull()
             ?: listOf(QualityLink(data, ""))
 
         links.amap { item ->
-            val quality = extractQuality(item.label)
-            when {
-                item.url.contains("multicloudlinks.com/watch/") -> {
-                    extractMultiCloudWatch(item.url, item.label, quality, callback)
-                }
-                item.url.contains("multicloudlinks.com/view/") -> {
-                    extractMultiCloudView(item.url, item.label, quality, subtitleCallback, callback)
-                }
-                item.url.contains("reqinstant.multicloudlinks.com") || item.url.contains("dlinstant.xyz") -> {
-                    extractDlInstant(item.url, item.label, quality, callback)
-                }
-                else -> {
-                    loadExtractor(item.url, mainUrl, subtitleCallback, callback)
-                }
-            }
+            loadExtractor(item.url, mainUrl, subtitleCallback, callback)
         }
         return true
     }
-
-    private suspend fun extractMultiCloudView(
-        viewUrl: String,
-        parentLabel: String,
-        quality: Int,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val doc = runCatching { app.get(viewUrl).document }.getOrNull() ?: return
-        val fileName = doc.selectFirst("div.file-icon-name")?.text()?.trim() ?: parentLabel
-        val resolvedQuality = if (quality == Qualities.Unknown.value) extractQuality(fileName) else quality
-
-        doc.select("a.premium-btn").amap { btn ->
-            val href = btn.attr("href").trim()
-            val btnName = btn.selectFirst("div.btn-text-wrapper")?.text()?.trim() ?: btn.text().trim()
-            if (href.isBlank() || href == "#") return@amap
-
-            when {
-                // 1. Watch Online (/watch/)
-                href.contains("multicloudlinks.com/watch/") -> {
-                    extractMultiCloudWatch(href, "$parentLabel [Watch]", resolvedQuality, callback)
-                }
-                // 2. Turbo Download (R2) - Direct stream/download URL
-                href.contains("multidownload.") -> {
-                    callback.invoke(
-                        newExtractorLink(
-                            source = name,
-                            name = "$name - Turbo R2 ($parentLabel)",
-                            url = href,
-                            type = ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = viewUrl
-                            this.quality = resolvedQuality
-                        }
-                    )
-                }
-                // 3. Instant Download (10 Gbps) -> dlinstant.xyz API -> googleusercontent
-                href.contains("reqinstant.multicloudlinks.com") || href.contains("dlinstant.xyz") -> {
-                    extractDlInstant(href, parentLabel, resolvedQuality, callback)
-                }
-                // 4. Mirrors (GDFlix, FilePress/FileBee, VikingFile, etc.)
-                else -> {
-                    loadExtractor(href, viewUrl, subtitleCallback, callback)
-                }
-            }
-        }
-    }
-
-    private suspend fun extractMultiCloudWatch(
-        watchUrl: String,
-        label: String,
-        quality: Int,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val html = runCatching { app.get(watchUrl).text }.getOrNull() ?: return
-        val stream1 = Regex("""const\s+streamSrc1\s*=\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
-        val stream2 = Regex("""const\s+streamSrc2\s*=\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
-
-        listOfNotNull(
-            stream1?.let { "Stream 1" to it },
-            stream2?.let { "Stream 2" to it }
-        ).distinctBy { it.second }.forEach { (serverName, streamUrl) ->
-            callback.invoke(
-                newExtractorLink(
-                    source = name,
-                    name = "$name - $serverName ($label)",
-                    url = streamUrl,
-                    type = ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = watchUrl
-                    this.quality = quality
-                }
-            )
-        }
-    }
-
-    private suspend fun extractDlInstant(
-        instantUrl: String,
-        label: String,
-        quality: Int,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val res = runCatching { app.get(instantUrl, allowRedirects = true) }.getOrNull() ?: return
-        val html = res.text
-        val finalUrl = res.url
-        val baseHost = Regex("""^(https?://[^/]+)""").find(finalUrl)?.groupValues?.get(1)
-            ?: "https://dlinstant.xyz"
-
-        val token = Regex(""""t"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1) ?: return
-        val apiPath = Regex(""""api"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1) ?: "/api.php"
-        val apiUrl = "$baseHost$apiPath?a=prepare&t=$token"
-
-        val apiText = runCatching {
-            app.get(apiUrl, referer = finalUrl).text
-        }.getOrNull() ?: return
-
-        val directUrl = Regex(""""url"\s*:\s*"([^"]+)"""").find(apiText)
-            ?.groupValues?.get(1)
-            ?.replace("\\/", "/")
-            ?: return
-
-        callback.invoke(
-            newExtractorLink(
-                source = name,
-                name = "$name - Instant 10Gbps ($label)",
-                url = directUrl,
-                type = ExtractorLinkType.VIDEO
-            ) {
-                this.referer = finalUrl
-                this.quality = quality
-            }
-        )
-    }
-
-    private fun extractQuality(text: String): Int {
-        return when {
-            text.contains("2160", true) || text.contains("4k", true) -> Qualities.P2160.value
-            text.contains("1080", true) -> Qualities.P1080.value
-            text.contains("720", true) -> Qualities.P720.value
-            text.contains("480", true) -> Qualities.P480.value
-            text.contains("360", true) -> Qualities.P360.value
-            else -> Qualities.Unknown.value
-        }
-    }
 }
+
