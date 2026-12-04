@@ -130,20 +130,9 @@ class HDMovieWorldProvider : MainAPI() {
             ) {
                 extractor.getUrl(
                     url = targetUrl,
-                    referer = mainUrl,
+                    referer = option.label,
                     subtitleCallback = subtitleCallback,
-                    callback = { link ->
-                        callback.invoke(
-                            newExtractorLink(
-                                source = link.source,
-                                name = "${link.name} • ${option.label}",
-                                url = link.url
-                            ) {
-                                this.referer = link.referer
-                                this.quality = inferQualityFromLabel(option.label)
-                            }
-                        )
-                    }
+                    callback = callback
                 )
             } else {
                 loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
@@ -185,16 +174,6 @@ class HDMovieWorldProvider : MainAPI() {
             }
         }
         return current.takeIf { it.startsWith("http") }
-    }
-
-    private fun inferQualityFromLabel(label: String): Int {
-        return when {
-            label.contains("4K", ignoreCase = true) || label.contains("2160p", ignoreCase = true) -> Qualities.P2160.value
-            label.contains("1080p", ignoreCase = true) -> Qualities.P1080.value
-            label.contains("720p", ignoreCase = true) -> Qualities.P720.value
-            label.contains("480p", ignoreCase = true) -> Qualities.P480.value
-            else -> Qualities.Unknown.value
-        }
     }
 
     private data class DownloadOption(
