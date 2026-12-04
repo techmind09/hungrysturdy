@@ -18,7 +18,7 @@ class HDMovieWorldProvider : MainAPI() {
         TvType.TvSeries
     )
 
-    private val fallbackGenres = listOf(
+    private val genreLabels = listOf(
         "Action",
         "Action & Adventure",
         "Action Adventure",
@@ -65,38 +65,27 @@ class HDMovieWorldProvider : MainAPI() {
         "South"
     )
 
-    override val mainPage: List<MainPageData>
-        get() {
-            val pages = mutableListOf(
-                MainPageData("Latest", "$mainUrl/?sort=latest&type=all"),
-                MainPageData("Most Popular", "$mainUrl/?sort=popular&type=all"),
-                MainPageData("Movies", "$mainUrl/?type=movies&sort=latest"),
-                MainPageData("Web Series", "$mainUrl/?type=series&sort=latest"),
-                MainPageData("Browse Web Series", "$mainUrl/webseries"),
-                MainPageData("300MB Movies", "$mainUrl/300mb-movies"),
-                MainPageData("Dual Audio Movies", "$mainUrl/dual-audio-movies"),
-                MainPageData("Bollywood Movies", "$mainUrl/bollywood-movies"),
-                MainPageData("Hollywood Dubbed", "$mainUrl/hollywood-movies")
-            )
-
-            val scrapedGenres = runCatching {
-                app.get("$mainUrl/").document
-                    .select("#genreGlassPopup .genre-glass-grid a.genre-glass-item:not(.genre-all) span.genre-label")
-                    .mapNotNull { it.text().trim().takeIf { label -> label.isNotBlank() } }
-                    .distinct()
-            }.getOrDefault(emptyList())
-
-            val genresToUse = if (scrapedGenres.isNotEmpty()) scrapedGenres else fallbackGenres
-            for (genre in genresToUse) {
-                pages.add(MainPageData(genre, buildGenreUrl(genre)))
-            }
-
-            return pages
-        }
-
     private fun buildGenreUrl(genre: String): String {
         val encoded = URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")
         return "$mainUrl/?genre=$encoded&sort=latest&type=all"
+    }
+
+    override val mainPage: List<MainPageData> by lazy {
+        val base = mutableListOf(
+            MainPageData("Latest", "$mainUrl/?sort=latest&type=all"),
+            MainPageData("Most Popular", "$mainUrl/?sort=popular&type=all"),
+            MainPageData("Movies", "$mainUrl/?type=movies&sort=latest"),
+            MainPageData("Web Series", "$mainUrl/?type=series&sort=latest"),
+            MainPageData("Browse Web Series", "$mainUrl/webseries"),
+            MainPageData("300MB Movies", "$mainUrl/300mb-movies"),
+            MainPageData("Dual Audio Movies", "$mainUrl/dual-audio-movies"),
+            MainPageData("Bollywood Movies", "$mainUrl/bollywood-movies"),
+            MainPageData("Hollywood Dubbed", "$mainUrl/hollywood-movies")
+        )
+        for (genre in genreLabels) {
+            base.add(MainPageData(genre, buildGenreUrl(genre)))
+        }
+        base
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
