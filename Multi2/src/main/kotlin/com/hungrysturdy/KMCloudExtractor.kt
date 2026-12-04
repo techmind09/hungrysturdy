@@ -16,41 +16,68 @@ open class KMCloudExtractor : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val doc = app.get(url, referer = referer ?: mainUrl).document
-        val quality = extractQuality(doc.selectFirst("h1.download-title")?.text().orEmpty())
+        extractWithLabel(url, referer, "", subtitleCallback, callback)
+    }
 
-        // Agar direct Skydrop page khul gaya ho
+    suspend fun extractWithLabel(
+        url: String,
+        referer: String?,
+        tagLabel: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val baseHost = runCatching {
+            val u = URI(url)
+            "${u.scheme}://${u.host}"
+        }.getOrDefault(mainUrl)
+
+        val resp = app.get(url, referer = referer ?: baseHost)
+        val doc = resp.document
+        val pageTitle = doc.selectFirst("h1.download-title")?.text().orEmpty()
+        val quality = extractQuality("$pageTitle $tagLabel")
+        val suffix = tagLabel.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+
+        // 1. Agar direct Skydrop download card khul gaya ho
         doc.selectFirst("a#start-download[href]")?.attr("href")?.let { startHref ->
-            resolveSkydrop(fixRelative(url, startHref), url, quality, callback)
+            runCatching {
+                resolveSkydrop(fixRelative(url, startHref), url, quality, "SkyDrop$suffix", callback)
+            }
         }
 
-        // Hub page (/s/{id}) se saare provider links collect karo
+        // 2. Hub page (/s/{id}) se saare provider links collect karo
         val candidateLinks = doc.select("a[href]")
-            .mapNotNull { it.attr("href").trim().takeIf { h -> h.isNotBlank() } }
+            .mapNotNull { it.attr("href").trim().takeIf { h -> h.isNotBlank() && !h.startsWith("#") } }
             .map { fixRelative(url, it) }
             .filter { href ->
                 href != url && (
-                    href.contains("/go/") ||
+                    href.contains("/go/", true) ||
+                        href.contains("/d/", true) ||
                         href.contains("vikingfile.com", true) ||
                         href.contains("gofile.io", true) ||
                         href.contains("buzzheavier.com", true) ||
                         href.contains("bzzhr.co", true) ||
-                        href.contains("pixeldrain.", true)
+                        href.contains("pixeldrain.", true) ||
+                        href.contains("hubcloud", true) ||
+                        href.contains("gdflix", true)
                     )
             }
             .distinct()
             .toMutableList()
 
-        // Fallback: /s/{id} se direct /go/{id}/mydirect try karo
+        // 3. Fallback: /s/{id} se direct /go/{id}/mydirect try karo
         Regex("""/s/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)?.let { id ->
-            val directGo = "$mainUrl/go/$id/mydirect"
+            val directGo = "$baseHost/go/$id/mydirect"
             if (directGo !in candidateLinks) candidateLinks.add(directGo)
         }
 
         candidateLinks.amap { link ->
-            when {
-                link.contains("/go/") -> handleGoLink(link, url, quality, subtitleCallback, callback)
-                else -> dispatchHost(link, url, quality, subtitleCallback, callback)
+            runCatching {
+                when {
+                    link.contains("/go/", true) ->
+                        handleGoLink(link, url, quality, suffix, subtitleCallback, callback)
+                    else ->
+                        dispatchHost(link, url, quality, suffix, subtitleCallback, callback)
+                }
             }
         }
     }
@@ -59,6 +86,7 @@ open class KMCloudExtractor : ExtractorApi() {
         goUrl: String,
         referer: String,
         fallbackQuality: Int,
+        suffix: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
@@ -66,11 +94,32 @@ open class KMCloudExtractor : ExtractorApi() {
         val location = resp.headers["location"]?.let { fixRelative(goUrl, it) }
 
         if (!location.isNullOrBlank()) {
-            val contentType = resp.headers["content-type"].orEmpty()
-            if (isDirectMedia(location) || contentType.startsWith("video/") || contentType.contains("octet-stream")) {
-                emitDirectLink("KMMovies · SkyDrop", location, goUrl, fallbackQuality, callback)
-            } else {
-                dispatchHost(location, goUrl, fallbackQuality, subtitleCallback, callback)
+            when {
+                isKnownHost(location) ->
+                    dispatchHost(location, goUrl, fallbackQuality, suffix, subtitleCallback, callback)
+
+                location.contains("kmcloud", true) -> {
+                    // Ek aur internal hop (e.g., Skydrop card page ya second redirect)
+                    val nextResp = app.get(location, referer = goUrl, allowRedirects = false)
+                    val nextLoc = nextResp.headers["location"]?.let { fixRelative(location, it) }
+                    if (!nextLoc.isNullOrBlank()) {
+                        if (isKnownHost(nextLoc)) {
+                            dispatchHost(nextLoc, location, fallbackQuality, suffix, subtitleCallback, callback)
+                        } else {
+                            emitDirectLink("KMMovies · SkyDrop$suffix", nextLoc, location, fallbackQuality, callback)
+                        }
+                    } else {
+                        val startBtn = nextResp.document.selectFirst("a#start-download[href]")?.attr("href")
+                        if (!startBtn.isNullOrBlank()) {
+                            resolveSkydrop(fixRelative(location, startBtn), location, fallbackQuality, "SkyDrop$suffix", callback)
+                        }
+                    }
+                }
+
+                else -> {
+                    // Direct CDN / storage redirect (chahe URL ke end me .mkv na bhi ho)
+                    emitDirectLink("KMMovies · SkyDrop$suffix", location, goUrl, fallbackQuality, callback)
+                }
             }
             return
         }
@@ -82,7 +131,7 @@ open class KMCloudExtractor : ExtractorApi() {
 
         val startBtn = doc.selectFirst("a#start-download[href]")?.attr("href")
         if (!startBtn.isNullOrBlank()) {
-            resolveSkydrop(fixRelative(goUrl, startBtn), goUrl, q, callback)
+            resolveSkydrop(fixRelative(goUrl, startBtn), goUrl, q, "SkyDrop$suffix", callback)
         }
     }
 
@@ -90,17 +139,19 @@ open class KMCloudExtractor : ExtractorApi() {
         startUrl: String,
         referer: String,
         quality: Int,
+        label: String,
         callback: (ExtractorLink) -> Unit
     ) {
         val resp = app.get(startUrl, referer = referer, allowRedirects = false)
         val finalUrl = resp.headers["location"]?.let { fixRelative(startUrl, it) } ?: startUrl
-        emitDirectLink("KMMovies · SkyDrop", finalUrl, referer, quality, callback)
+        emitDirectLink("KMMovies · $label", finalUrl, referer, quality, callback)
     }
 
     private suspend fun dispatchHost(
         targetUrl: String,
         referer: String,
         quality: Int,
+        suffix: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
@@ -111,11 +162,26 @@ open class KMCloudExtractor : ExtractorApi() {
             targetUrl.contains("buzzheavier.com", true) || targetUrl.contains("bzzhr.co", true) ->
                 BuzzheavierExtractor().getUrl(targetUrl, referer, subtitleCallback, callback)
 
+            isDirectMedia(targetUrl) ->
+                emitDirectLink("KMMovies · Direct$suffix", targetUrl, referer, quality, callback)
+
             else -> {
-                // Gofile, Pixeldrain, etc. Cloudstream built-in extractors handle kar lenge
-                loadExtractor(targetUrl, referer, subtitleCallback, callback)
+                val handled = loadExtractor(targetUrl, referer, subtitleCallback, callback)
+                if (!handled && targetUrl.startsWith("http") && !targetUrl.contains("kmcloud", true)) {
+                    emitDirectLink("KMMovies · Server$suffix", targetUrl, referer, quality, callback)
+                }
             }
         }
+    }
+
+    private fun isKnownHost(url: String): Boolean {
+        return url.contains("vikingfile.com", true) ||
+            url.contains("gofile.io", true) ||
+            url.contains("buzzheavier.com", true) ||
+            url.contains("bzzhr.co", true) ||
+            url.contains("pixeldrain.", true) ||
+            url.contains("hubcloud", true) ||
+            url.contains("gdflix", true)
     }
 }
 
@@ -226,3 +292,4 @@ private fun isDirectMedia(url: String): Boolean {
 private fun fixRelative(baseUrl: String, path: String): String {
     return runCatching { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
 }
+
