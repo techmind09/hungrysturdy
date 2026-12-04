@@ -11,6 +11,7 @@ private object KMUtils {
     private val DIRECT_PATH_EXT = Regex("""\.(mkv|mp4|m3u8|webm)$""", RegexOption.IGNORE_CASE)
     private val MEDIA_URL_REGEX = Regex("""https?://[^\s"'<>\\?]+\.(?:mkv|mp4|m3u8|webm)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
     private val JW_FILE_REGEX = Regex("""["']?(?:file|src)["']?\s*[:=]\s*["'](https?://[^"'\s<>\\]+)["']""", RegexOption.IGNORE_CASE)
+    private val SENDNOW_DIRECT_REGEX = Regex("""https?://[^\s"'<>\\?]*send\.now[^\s"'<>\\?]*\.(?:mkv|mp4|webm)(?:\?[^\s"'<>\\]*)?|https?://[a-z0-9-]+\.send\.now/[^\s"'<>\\]+""", RegexOption.IGNORE_CASE)
 
     fun isBlockedUrl(url: String): Boolean {
         val lower = url.lowercase()
@@ -83,6 +84,13 @@ private object KMUtils {
             }
         }
 
+        SENDNOW_DIRECT_REGEX.findAll(unescaped).forEach { m ->
+            val u = fixRelative(baseUrl, m.value.trim())
+            if (!isBlockedUrl(u) && !u.endsWith("/")) {
+                results.add(u)
+            }
+        }
+
         return results.toList()
     }
 
@@ -134,7 +142,7 @@ open class KMCloudExtractor : ExtractorApi() {
         val quality = KMUtils.parseQuality("$pageTitle $tagLabel")
         val suffix = tagLabel.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
 
-        // 1. Direct Skydrop download card (e.g. a#start-download)
+        // 1. Direct Skydrop download card
         doc.selectFirst("a#start-download[href]")?.attr("href")?.let { startHref ->
             runCatching {
                 resolveSkydrop(
@@ -152,16 +160,31 @@ open class KMCloudExtractor : ExtractorApi() {
         // 2. Direct video / JWPlayer / r2.dev URLs on current page
         extractMediaFromPage(doc, resp.text, finalPageUrl, quality, "WatchOnline$suffix", callback)
 
-        // 3. Hub page (/s/{id}) ya skydrop.sbs page se saare provider links
-        val candidateLinks = doc.select("a[href]")
-            .mapNotNull { it.attr("href").trim().takeIf { h -> h.isNotBlank() && !h.startsWith("#") } }
-            .map { KMUtils.fixRelative(finalPageUrl, it) }
+        // 3. Hub page se saare provider links + iframe embeds
+        val candidateLinks = linkedSetOf<String>()
+
+        doc.select("a[href]").forEach { a ->
+            val href = a.attr("href").trim()
+            if (href.isNotBlank() && !href.startsWith("#")) {
+                candidateLinks.add(KMUtils.fixRelative(finalPageUrl, href))
+            }
+        }
+
+        doc.select("iframe[src]").forEach { iframe ->
+            val src = iframe.attr("src").trim()
+            if (src.isNotBlank()) {
+                candidateLinks.add(KMUtils.fixRelative(finalPageUrl, src))
+            }
+        }
+
+        val filteredLinks = candidateLinks
             .filter { href ->
                 href != finalPageUrl && !href.contains("t.me") && !KMUtils.isBlockedUrl(href) && (
                     href.contains("/go/", true) ||
                         href.contains("/d/", true) ||
                         href.contains("skydrop", true) ||
                         href.contains("kmcloud", true) ||
+                        href.contains("send.now", true) ||
                         href.contains("vikingfile.com", true) ||
                         href.contains("gofile.io", true) ||
                         href.contains("buzzheavier.com", true) ||
@@ -171,18 +194,17 @@ open class KMCloudExtractor : ExtractorApi() {
                         href.contains("gdflix", true)
                     )
             }
-            .distinct()
             .toMutableList()
 
         // 4. Fallbacks from /s/{id}
         Regex("""/s/([A-Za-z0-9_-]+)""").find(finalPageUrl)?.groupValues?.getOrNull(1)?.let { id ->
             val watchUrl = "$baseHost/d/$id/watch_online"
             val directGo = "$baseHost/go/$id/mydirect"
-            if (watchUrl !in candidateLinks) candidateLinks.add(0, watchUrl)
-            if (directGo !in candidateLinks) candidateLinks.add(directGo)
+            if (watchUrl !in filteredLinks) filteredLinks.add(0, watchUrl)
+            if (directGo !in filteredLinks) filteredLinks.add(directGo)
         }
 
-        candidateLinks.amap { link ->
+        filteredLinks.amap { link ->
             runCatching {
                 when {
                     (link.contains("kmcloud", true) || link.contains("skydrop", true)) &&
@@ -214,6 +236,7 @@ open class KMCloudExtractor : ExtractorApi() {
                 href != url && !href.contains("t.me") && !KMUtils.isBlockedUrl(href) && (
                     href.contains("kmcloud", true) ||
                         href.contains("skydrop", true) ||
+                        href.contains("send.now", true) ||
                         href.contains("vikingfile.com", true) ||
                         href.contains("gofile.io", true) ||
                         href.contains("buzzheavier.com", true) ||
@@ -277,14 +300,12 @@ open class KMCloudExtractor : ExtractorApi() {
                 }
 
                 else -> {
-                    // Verify ki redirect actual video stream hai ya HTML page
                     resolveSkydrop(location, hopUrl, fallbackQuality, "SkyDrop$suffix", mergedCookies, subtitleCallback, callback)
                 }
             }
             return
         }
 
-        // Agar response khud hi direct video stream hai
         val contentType = resp.headers["content-type"] ?: resp.headers["Content-Type"]
         if (KMUtils.isStreamContentType(contentType) && !KMUtils.isBlockedUrl(hopUrl)) {
             val cookieHeader = mergedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
@@ -293,7 +314,6 @@ open class KMCloudExtractor : ExtractorApi() {
             return
         }
 
-        // Otherwise HTML page parse karo
         val doc = resp.document
         val html = resp.text
         val title = doc.selectFirst("h1.download-title")?.text().orEmpty()
@@ -319,13 +339,17 @@ open class KMCloudExtractor : ExtractorApi() {
         val iframeSrc = doc.selectFirst("iframe[src]")?.attr("src")?.trim()
         if (!iframeSrc.isNullOrBlank()) {
             val fixedIframe = KMUtils.fixRelative(hopUrl, iframeSrc)
+            if (isKnownHost(fixedIframe)) {
+                dispatchHost(fixedIframe, hopUrl, q, suffix, subtitleCallback, callback)
+                return
+            }
             val iframeResp = app.get(fixedIframe, referer = hopUrl)
             if (extractMediaFromPage(iframeResp.document, iframeResp.text, fixedIframe, q, "WatchOnline$suffix", callback)) {
                 return
             }
         }
 
-        val embeddedHost = Regex("""https?://(?:www\.)?(?:gofile\.io/d/[A-Za-z0-9]+|vikingfile\.com/f/[A-Za-z0-9]+|buzzheavier\.com/[A-Za-z0-9]+|bzzhr\.co/[A-Za-z0-9]+)""")
+        val embeddedHost = Regex("""https?://(?:www\.)?(?:send\.now/[A-Za-z0-9]+|gofile\.io/d/[A-Za-z0-9]+|vikingfile\.com/f/[A-Za-z0-9]+|buzzheavier\.com/[A-Za-z0-9]+|bzzhr\.co/[A-Za-z0-9]+)""")
             .find(html)?.value
         if (!embeddedHost.isNullOrBlank()) {
             dispatchHost(embeddedHost, hopUrl, q, suffix, subtitleCallback, callback)
@@ -423,13 +447,11 @@ open class KMCloudExtractor : ExtractorApi() {
 
         if (KMUtils.isBlockedUrl(currentUrl)) return
 
-        // Agar end me HTML page mila toh usko ExoPlayer ko mat bhejo, pehle media extract karo
         if (lastDoc != null && lastHtml != null) {
             extractMediaFromPage(lastDoc, lastHtml, currentUrl, quality, label, callback)
             return
         }
 
-        // Sirf tab emit karo jab actual video stream ya valid direct media URL ho
         if (KMUtils.isStreamContentType(lastContentType) || KMUtils.isDirectMedia(currentUrl) || currentUrl.contains("r2.dev", true)) {
             val cookieHeader = cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
             val extraHeaders = if (cookieHeader.isNotBlank()) mapOf("Cookie" to cookieHeader) else emptyMap()
@@ -456,6 +478,9 @@ open class KMCloudExtractor : ExtractorApi() {
         if (KMUtils.isBlockedUrl(targetUrl)) return
 
         when {
+            targetUrl.contains("send.now", true) ->
+                SendNowExtractor().getUrl(targetUrl, referer, subtitleCallback, callback)
+
             targetUrl.contains("gofile.io", true) ->
                 extractGofile(targetUrl, quality, suffix, callback)
 
@@ -522,13 +547,68 @@ open class KMCloudExtractor : ExtractorApi() {
     }
 
     private fun isKnownHost(url: String): Boolean {
-        return url.contains("vikingfile.com", true) ||
+        return url.contains("send.now", true) ||
+            url.contains("vikingfile.com", true) ||
             url.contains("gofile.io", true) ||
             url.contains("buzzheavier.com", true) ||
             url.contains("bzzhr.co", true) ||
             url.contains("pixeldrain.", true) ||
             url.contains("hubcloud", true) ||
             url.contains("gdflix", true)
+    }
+}
+
+class SendNowExtractor : ExtractorApi() {
+    override val name = "SendNow"
+    override val mainUrl = "https://send.now"
+    override val requiresReferer = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val resp = app.get(url, referer = referer ?: mainUrl)
+        val doc = resp.document
+        val html = resp.text
+        val quality = KMUtils.parseQuality("${doc.title()} $html")
+
+        val mediaUrls = linkedSetOf<String>()
+
+        doc.select("video source[src], video[src], a[href]").forEach { el ->
+            val attr = if (el.tagName() == "a") "href" else "src"
+            val candidate = el.attr(attr).trim()
+            if (candidate.isNotBlank()) {
+                val fixed = KMUtils.fixRelative(url, candidate)
+                if (KMUtils.isDirectMedia(fixed) || fixed.contains("send.now/", true)) {
+                    if (!fixed.endsWith("/${url.substringAfterLast("/")}") && !fixed.endsWith("send.now/${url.substringAfterLast("/")}")) {
+                        mediaUrls.add(fixed)
+                    }
+                }
+            }
+        }
+
+        mediaUrls.addAll(KMUtils.findMediaUrlsInHtml(html, url))
+
+        // Form / POST download token ya hidden input ho toh
+        doc.select("input[name][value]").forEach { inp ->
+            val v = inp.attr("value").trim()
+            if (v.startsWith("http") && KMUtils.isDirectMedia(v)) {
+                mediaUrls.add(v)
+            }
+        }
+
+        mediaUrls.forEach { link ->
+            KMUtils.emitDirectLink(
+                label = "SendNow",
+                finalUrl = link,
+                referer = url,
+                quality = quality,
+                cookies = emptyMap<String, String>().let { mapOf("Referer" to url) },
+                callback = callback
+            )
+        }
     }
 }
 
