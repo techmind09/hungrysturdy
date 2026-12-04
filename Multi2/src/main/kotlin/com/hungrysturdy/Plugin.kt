@@ -11,6 +11,12 @@ class Plugin : Plugin() {
         registerMainAPI(SflixProvider())
         registerMainAPI(HindiDramaProvider())
         registerMainAPI(OlaMoviesProvider())
+        registerMainAPI(KMMoviesProvider())
+
+        // KMMovies Extractors
+        registerExtractorAPI(KMCloudExtractor())
+        registerExtractorAPI(VikingFileExtractor())
+        registerExtractorAPI(BuzzheavierExtractor())
 
         // HubCloud, GDFlix & Drive Extractors
         registerExtractorAPI(HubCloudExtractor())
