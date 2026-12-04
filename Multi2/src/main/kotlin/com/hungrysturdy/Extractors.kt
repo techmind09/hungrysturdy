@@ -175,7 +175,6 @@ open class MCloudExtractor : ExtractorApi() {
         val currentUrl = resp.url.ifBlank { cleanInput }
         val emitted = mutableSetOf<String>()
 
-        // 1. FSL Server (data-minute-base-url + '1' + MM)
         val fslEl = doc.selectFirst("#fsl[data-minute-base-url], [data-minute-base-url]")
         val minuteBaseUrl = fslEl?.attr("data-minute-base-url")?.trim().orEmpty()
         if (minuteBaseUrl.isNotEmpty()) {
@@ -196,7 +195,6 @@ open class MCloudExtractor : ExtractorApi() {
             }
         }
 
-        // 2. PixelServer, 10Gbps Server & Mirrors
         doc.select("a[href]").forEach { a ->
             val href = a.attr("abs:href").ifBlank { a.attr("href") }.replace("&amp;", "&").trim()
             if (!href.startsWith("http") || href.contains("t.me") || href.contains("telegram")) return@forEach
@@ -267,7 +265,6 @@ open class VegaDriveExtractor : ExtractorApi() {
         val origin = getOrigin(currentUrl)
         val emitted = mutableSetOf<String>()
 
-        // 1. Check /api/file/<id> endpoint if available
         val fileId = Regex("""/api/file/([A-Za-z0-9_-]+)""").find(html)?.groupValues?.get(1)
         if (!fileId.isNullOrBlank()) {
             runCatching {
@@ -299,7 +296,6 @@ open class VegaDriveExtractor : ExtractorApi() {
             }
         }
 
-        // 2. Parse Vegadrop & mirror buttons
         val mirrorKeywords = listOf(
             "skydrop" to "Vegadrop 10Gbps Direct",
             "transferit" to "Transferit",
@@ -755,7 +751,6 @@ class FlixCloud : ExtractorApi() {
 
         val response = app.get(url, headers = embedHeaders).text
 
-        // 1. Direct .m3u8 master playlist URLs extract karna
         val m3u8Regex = Regex("""(https?://[^\s"'<>\\]+?\.m3u8[^\s"'<>\\]*)""")
         m3u8Regex.findAll(response).map { it.groupValues[1] }.distinct().forEach { m3u8Url ->
             callback.invoke(
@@ -771,7 +766,6 @@ class FlixCloud : ExtractorApi() {
             )
         }
 
-        // 2. .vtt / .srt subtitle tracks extract karna
         val subRegex = Regex("""(https?://[^\s"'<>\\]+?\.(?:vtt|srt)[^\s"'<>\\]*)""")
         subRegex.findAll(response).map { it.groupValues[1] }.distinct().forEachIndexed { idx, subUrl ->
             subtitleCallback.invoke(
@@ -981,7 +975,7 @@ open class GDFlixExtractor : ExtractorApi() {
 }
 
 // ==========================================
-// HubCloud Extractor (Updated with HubCDN / 480p+ / R2 / hbplay support)
+// HubCloud Extractor
 // ==========================================
 open class HubCloudExtractor : ExtractorApi() {
     override var name = "HubCloud"
@@ -1053,7 +1047,6 @@ open class HubCloudExtractor : ExtractorApi() {
             )
         }
 
-        // 1. Page anchors (#s3, #fsl, #t3dl, R2, hbplay, hubcdn, fuckingfast, pixeldrain)
         val anchors = doc.select("a[href]")
         for (el in anchors) {
             val hrefRaw: String = el.attr("href").trim()
@@ -1110,7 +1103,6 @@ open class HubCloudExtractor : ExtractorApi() {
             }
         }
 
-        // 2. Regional R2 mirror array `L=[...]`
         val lMatch = Regex("""L\s*=\s*\[(.*?)]""", setOf(RegexOption.DOT_MATCHES_ALL)).find(html)
         val arrayBody: String = lMatch?.groupValues?.getOrNull(1).orEmpty()
         if (arrayBody.isNotBlank()) {
@@ -1125,7 +1117,6 @@ open class HubCloudExtractor : ExtractorApi() {
             }
         }
 
-        // 3. `var pxl = "..."` fallback
         val pxlMatch = Regex("""var\s+pxl\s*=\s*["']([^"']+)["']""").find(html)
         val pxlRaw: String = pxlMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (pxlRaw.isNotBlank()) {
@@ -1294,13 +1285,11 @@ class RavokBuzz : ExtractorApi() {
         val html = app.get(url, headers = pageHeaders).text.replace("\\/", "/")
         val foundStreams = linkedSetOf<String>()
 
-        // 1. Direct .m3u8 / .mp4 check in page HTML/JS
         val streamRegex = Regex("""(https?://[^\s"'<>]+?\.(?:m3u8|mp4)[^\s"'<>]*)""")
         for (match in streamRegex.findAll(html)) {
             foundStreams.add(match.groupValues[1])
         }
 
-        // 2. FirePlayer POST endpoint (/player/index.php?data={hash}&do=getVideo)
         val videoHash = url.substringAfter("/video/").substringBefore("?").trim('/')
         if (foundStreams.isEmpty() && videoHash.isNotBlank()) {
             val apiHeaders = mapOf(
@@ -1345,7 +1334,6 @@ class RavokBuzz : ExtractorApi() {
             )
         }
 
-        // Subtitles (.vtt / .srt)
         val subRegex = Regex("""(https?://[^\s"'<>]+?\.(?:vtt|srt)[^\s"'<>]*)""")
         val subLinks = subRegex.findAll(html).map { it.groupValues[1] }.distinct().toList()
         for ((idx, subUrl) in subLinks.withIndex()) {
