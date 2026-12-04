@@ -22,6 +22,8 @@ class Plugin : Plugin() {
         registerExtractorAPI(KMCloudExtractor())
         registerExtractorAPI(VikingFileExtractor())
         registerExtractorAPI(BuzzheavierExtractor())
+        registerExtractorAPI(SendNowExtractor())
+
 
         // HubCloud, GDFlix & Drive Extractors
         registerExtractorAPI(HubCloudExtractor())
