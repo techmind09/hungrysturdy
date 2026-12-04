@@ -11,7 +11,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class CinevoodProvider : MainAPI() {
-    override var mainUrl = "https://one.1cinevood.baby"
+    override var mainUrl = "https://cinevood.cheap"
     private val mirrorUrls = listOf(
         "https://one.1cinevood.baby",
         "https://cinevood.cheap"
@@ -496,17 +496,19 @@ class CinevoodProvider : MainAPI() {
     ) {
         if (depth > 4 || url.isBlank()) return
 
-        if (url.contains("mcloud", ignoreCase = true) ||
-            url.contains("vegadrive", ignoreCase = true) ||
-            url.contains("dotflix", ignoreCase = true)
-        ) {
-            val mirrorExtractor = MirrorServerExtractor(mainUrl)
-            mirrorExtractor.extractAllServers(
-                url = url,
-                referer = referer,
-                callback = callback
-            )
-            return
+        when {
+            url.contains("mcloud", ignoreCase = true) -> {
+                MCloudExtractor().getUrl(url, referer, subtitleCallback, callback)
+                return
+            }
+            url.contains("vegadrive", ignoreCase = true) -> {
+                VegaDriveExtractor().getUrl(url, referer, subtitleCallback, callback)
+                return
+            }
+            url.contains("dotflix", ignoreCase = true) -> {
+                DotflixExtractor().getUrl(url, referer, subtitleCallback, callback)
+                return
+            }
         }
 
         if (url.contains("video-downloads.googleusercontent.com") ||
