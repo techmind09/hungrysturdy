@@ -12,6 +12,11 @@ class Plugin : Plugin() {
         registerMainAPI(HindiDramaProvider())
         registerMainAPI(OlaMoviesProvider())
         registerMainAPI(KMMoviesProvider())
+        registerMainAPI(India4MoviesProvider())
+        registerExtractorAPI(MultiCloudLinksExtractor())
+        registerExtractorAPI(DlInstantExtractor())
+        registerExtractorAPI(ReqInstantExtractor())
+
 
         // KMMovies Extractors
         registerExtractorAPI(KMCloudExtractor())
