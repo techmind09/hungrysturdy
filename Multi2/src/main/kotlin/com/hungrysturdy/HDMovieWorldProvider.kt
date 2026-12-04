@@ -18,7 +18,7 @@ class HDMovieWorldProvider : MainAPI() {
         TvType.TvSeries
     )
 
-    private val genreList = listOf(
+    private val fallbackGenres = listOf(
         "Action",
         "Action & Adventure",
         "Action Adventure",
@@ -65,25 +65,38 @@ class HDMovieWorldProvider : MainAPI() {
         "South"
     )
 
-    override val mainPage: List<MainPageData> by lazy {
-        val basePages = mutableListOf(
-            "$mainUrl/?sort=latest&type=all" to "Latest",
-            "$mainUrl/?sort=popular&type=all" to "Most Popular",
-            "$mainUrl/?type=movies&sort=latest" to "Movies",
-            "$mainUrl/?type=series&sort=latest" to "Web Series",
-            "$mainUrl/webseries" to "Browse Web Series",
-            "$mainUrl/300mb-movies" to "300MB Movies",
-            "$mainUrl/dual-audio-movies" to "Dual Audio Movies",
-            "$mainUrl/bollywood-movies" to "Bollywood Movies",
-            "$mainUrl/hollywood-movies" to "Hollywood Dubbed"
-        )
+    override val mainPage: List<MainPageData>
+        get() {
+            val pages = mutableListOf(
+                MainPageData("Latest", "$mainUrl/?sort=latest&type=all"),
+                MainPageData("Most Popular", "$mainUrl/?sort=popular&type=all"),
+                MainPageData("Movies", "$mainUrl/?type=movies&sort=latest"),
+                MainPageData("Web Series", "$mainUrl/?type=series&sort=latest"),
+                MainPageData("Browse Web Series", "$mainUrl/webseries"),
+                MainPageData("300MB Movies", "$mainUrl/300mb-movies"),
+                MainPageData("Dual Audio Movies", "$mainUrl/dual-audio-movies"),
+                MainPageData("Bollywood Movies", "$mainUrl/bollywood-movies"),
+                MainPageData("Hollywood Dubbed", "$mainUrl/hollywood-movies")
+            )
 
-        for (genre in genreList) {
-            val encodedGenre = URLEncoder.encode(genre, "UTF-8")
-            basePages.add("$mainUrl/?genre=$encodedGenre&sort=latest&type=all" to genre)
+            val scrapedGenres = runCatching {
+                app.get("$mainUrl/").document
+                    .select("#genreGlassPopup .genre-glass-grid a.genre-glass-item:not(.genre-all) span.genre-label")
+                    .mapNotNull { it.text().trim().takeIf { label -> label.isNotBlank() } }
+                    .distinct()
+            }.getOrDefault(emptyList())
+
+            val genresToUse = if (scrapedGenres.isNotEmpty()) scrapedGenres else fallbackGenres
+            for (genre in genresToUse) {
+                pages.add(MainPageData(genre, buildGenreUrl(genre)))
+            }
+
+            return pages
         }
 
-        basePages.map { (url, label) -> MainPageData(label, url) }
+    private fun buildGenreUrl(genre: String): String {
+        val encoded = URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")
+        return "$mainUrl/?genre=$encoded&sort=latest&type=all"
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
@@ -145,8 +158,9 @@ class HDMovieWorldProvider : MainAPI() {
             ?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst(".movie-description")?.text()?.trim()
 
-        val ratingText = doc.selectFirst(".badge.rating")?.text()
-        val ratingValue = Regex("""(\d+(?:\.\d+)?)""").find(ratingText ?: "")
+        val ratingText = doc.selectFirst(".badge.rating, .rating-badge")?.text()
+            ?: doc.text()
+        val ratingValue = Regex("""(\d+(?:\.\d+)?)\s*/\s*10""").find(ratingText)
             ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
 
         val qualityItems = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
@@ -185,22 +199,40 @@ class HDMovieWorldProvider : MainAPI() {
 
         val extractor = HubCloudExtractor()
         for (option in options) {
-            val targetUrl = option.url
-            if (targetUrl.contains("hubcloud", ignoreCase = true) ||
-                targetUrl.contains("hubcdn", ignoreCase = true)
+            val resolvedUrl = resolveIntermediateLink(option.url)
+            if (resolvedUrl.contains("hubcloud", ignoreCase = true) ||
+                resolvedUrl.contains("hubcdn", ignoreCase = true)
             ) {
                 extractor.getUrl(
-                    url = targetUrl,
+                    url = resolvedUrl,
                     referer = option.label,
                     subtitleCallback = subtitleCallback,
                     callback = callback
                 )
             } else {
-                loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+                loadExtractor(resolvedUrl, mainUrl, subtitleCallback, callback)
             }
         }
 
         return true
+    }
+
+    private suspend fun resolveIntermediateLink(rawUrl: String): String {
+        val clean = rawUrl.replace("&amp;", "&").trim()
+        if (!clean.contains("thedailysamachar.in", ignoreCase = true)) {
+            return clean
+        }
+        return runCatching {
+            val resp = app.get(clean, referer = mainUrl)
+            val finalUrl = resp.url.trim()
+            if (finalUrl.isNotBlank() && !finalUrl.contains("thedailysamachar.in", ignoreCase = true)) {
+                return@runCatching finalUrl
+            }
+            val doc = resp.document
+            val candidate = doc.selectFirst("a[href*='hubcloud'], a[href*='hubcdn'], a[href*='gdflix']")
+                ?.attr("href")?.trim()
+            if (!candidate.isNullOrBlank()) candidate else clean
+        }.getOrDefault(clean)
     }
 
     private fun parseOptions(raw: String): List<DownloadOption> {
