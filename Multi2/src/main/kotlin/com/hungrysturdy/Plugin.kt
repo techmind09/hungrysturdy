@@ -11,7 +11,6 @@ class Plugin : Plugin() {
         registerMainAPI(SflixProvider())
         registerMainAPI(HindiDramaProvider())
         registerMainAPI(OlaMoviesProvider())
-        registerMainAPI(CinevoodProvider())
 
         // HubCloud, GDFlix & Drive Extractors
         registerExtractorAPI(HubCloudExtractor())
