@@ -1,4 +1,4 @@
-Package com.hungrysturdy
+package com.hungrysturdy
 
 import android.util.Base64
 import com.lagradost.cloudstream3.*
@@ -11,7 +11,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class CinevoodProvider : MainAPI() {
-    override var mainUrl = "https://cinevood.cheap"
+    override var mainUrl = "https://one.1cinevood.baby"
     private val mirrorUrls = listOf(
         "https://one.1cinevood.baby",
         "https://cinevood.cheap"
@@ -678,3 +678,4 @@ class CinevoodProvider : MainAPI() {
         }
     }
 }
+
