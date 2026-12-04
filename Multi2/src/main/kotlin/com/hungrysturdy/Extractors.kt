@@ -981,24 +981,12 @@ open class GDFlixExtractor : ExtractorApi() {
 }
 
 // ==========================================
-// HubCloud Extractor
+// HubCloud Extractor (Updated with HubCDN / 480p+ / R2 / hbplay support)
 // ==========================================
 open class HubCloudExtractor : ExtractorApi() {
-    override val name = "HubCloud"
-    override val mainUrl = "https://hubcloud.mov"
+    override var name = "HubCloud"
+    override var mainUrl = "https://hubcloud.mov"
     override val requiresReferer = true
-
-    override suspend fun getUrl(
-        url: String,
-        referer: String?,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val links = collectLinks(url, referer, subtitleCallback)
-        for (link in links) {
-            callback.invoke(link)
-        }
-    }
 
     internal suspend fun collectLinks(
         url: String,
@@ -1008,8 +996,11 @@ open class HubCloudExtractor : ExtractorApi() {
         val results = mutableListOf<ExtractorLink>()
         val seenUrls = linkedSetOf<String>()
 
+        val qualityHint = referer?.takeIf { it.isNotBlank() && !it.startsWith("http") }.orEmpty()
+        val pageReferer = referer?.takeIf { it.startsWith("http") } ?: mainUrl
+
         val pageUrl: String = resolveUrl(url, mainUrl)
-        val response = app.get(pageUrl, referer = referer ?: mainUrl)
+        val response = app.get(pageUrl, referer = pageReferer)
         val basePageUrl: String = response.url.ifBlank { pageUrl }
         val doc = response.document
         val html: String = response.text
@@ -1023,7 +1014,11 @@ open class HubCloudExtractor : ExtractorApi() {
         val episodeTag: String? = Regex("""\bS\d+E\d+\b""", RegexOption.IGNORE_CASE)
             .find(titleText)?.value?.uppercase()
         val labelPrefix: String = if (episodeTag != null) "$name $episodeTag" else name
-        val baseQuality: Int = detectQualityFromText(titleText)
+
+        val baseQuality: Int = listOf(titleText, qualityHint)
+            .firstNotNullOfOrNull { candidate ->
+                detectQualityFromText(candidate).takeIf { it != Qualities.Unknown.value }
+            } ?: Qualities.Unknown.value
 
         suspend fun addDirectLink(serverLabel: String, rawMediaUrl: String, refUrl: String = basePageUrl) {
             val cleanUrl: String = unescapeUrl(rawMediaUrl).trim()
@@ -1039,10 +1034,16 @@ open class HubCloudExtractor : ExtractorApi() {
                 if (detected != Qualities.Unknown.value) detected else baseQuality
             }
 
+            val fullLabel = if (qualityHint.isNotBlank() && !serverLabel.contains(qualityHint, ignoreCase = true)) {
+                "$labelPrefix - $serverLabel • $qualityHint"
+            } else {
+                "$labelPrefix - $serverLabel"
+            }
+
             results.add(
                 newExtractorLink(
                     source = name,
-                    name = "$labelPrefix - $serverLabel",
+                    name = fullLabel,
                     url = cleanUrl,
                     type = linkType
                 ) {
@@ -1052,7 +1053,7 @@ open class HubCloudExtractor : ExtractorApi() {
             )
         }
 
-        // 1. Page anchors
+        // 1. Page anchors (#s3, #fsl, #t3dl, R2, hbplay, hubcdn, fuckingfast, pixeldrain)
         val anchors = doc.select("a[href]")
         for (el in anchors) {
             val hrefRaw: String = el.attr("href").trim()
@@ -1080,18 +1081,26 @@ open class HubCloudExtractor : ExtractorApi() {
                 }
 
                 fullHref.contains("pixel.hubcloud", ignoreCase = true) ||
-                    fullHref.contains("gpdl.hubcloud", ignoreCase = true) -> {
-                    val serverName: String = btnText.ifBlank { "10Gbps Server" }
+                    fullHref.contains("gpdl.hubcloud", ignoreCase = true) ||
+                    fullHref.contains("hubcdn.", ignoreCase = true) -> {
+                    val serverName: String = btnText.ifBlank { "10Gbps / HubCDN" }
                     val subLinks = extractServerLinks(fullHref, basePageUrl, labelPrefix, serverName, baseQuality)
-                    for (sub in subLinks) {
-                        if (seenUrls.add(sub.url)) {
-                            results.add(sub)
+                    if (subLinks.isNotEmpty()) {
+                        for (sub in subLinks) {
+                            if (seenUrls.add(sub.url)) {
+                                results.add(sub)
+                            }
                         }
+                    } else if (fullHref.contains("hubcdn.", ignoreCase = true) ||
+                        fullHref.contains("gpdl.hubcloud", ignoreCase = true)
+                    ) {
+                        addDirectLink(serverName, fullHref)
                     }
                 }
 
                 fullHref.contains("fuckingfast.net", ignoreCase = true) ||
-                    fullHref.contains("pixeldrain.dev", ignoreCase = true) -> {
+                    fullHref.contains("pixeldrain.dev", ignoreCase = true) ||
+                    fullHref.contains("pixeldrain.com", ignoreCase = true) -> {
                     if (seenUrls.add(fullHref)) {
                         loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
@@ -1129,6 +1138,18 @@ open class HubCloudExtractor : ExtractorApi() {
         }
 
         return results
+    }
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val links = collectLinks(url, referer, subtitleCallback)
+        for (link in links) {
+            callback.invoke(link)
+        }
     }
 
     private suspend fun extractServerLinks(
@@ -1233,6 +1254,19 @@ open class HubCloudExtractor : ExtractorApi() {
         text.contains("480p", ignoreCase = true) -> Qualities.P480.value
         else -> Qualities.Unknown.value
     }
+}
+
+class HubCloudCxExtractor : HubCloudExtractor() {
+    override var mainUrl = "https://hubcloud.cx"
+}
+
+class HubCloudInExtractor : HubCloudExtractor() {
+    override var mainUrl = "https://hubcloud.in"
+}
+
+class HubCdnClubExtractor : HubCloudExtractor() {
+    override var name = "HubCDN"
+    override var mainUrl = "https://hubcdn.club"
 }
 
 // ==========================================
