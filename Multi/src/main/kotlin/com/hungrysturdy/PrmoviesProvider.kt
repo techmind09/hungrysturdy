@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class PrmoviesProvider : MainAPI() {
-    override var mainUrl = "https://prmovies.coupons"
+    override var mainUrl = "https://prmovies.style"
     override var name = "Prmovies"
     override val hasMainPage = true
     override var lang = "en"
@@ -24,6 +24,7 @@ class PrmoviesProvider : MainAPI() {
         "https://prmovies.kids",
         "https://prmovies.coupons",
         "https://prmovies.com"
+        "https://prmovies.style"
     )
 
     private val userAgent = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
