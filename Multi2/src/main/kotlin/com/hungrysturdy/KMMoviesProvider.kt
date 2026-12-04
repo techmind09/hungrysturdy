@@ -4,8 +4,6 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbUrl
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import org.jsoup.nodes.Element
 
 class KMMoviesProvider : MainAPI() {
@@ -33,11 +31,6 @@ class KMMoviesProvider : MainAPI() {
         "category/kdrama" to "KDrama",
         "category/anime" to "Anime",
         "category/4k" to "4K"
-    )
-
-    data class KMLink(
-        val url: String,
-        val label: String
     )
 
     override suspend fun getMainPage(
@@ -143,25 +136,43 @@ class KMMoviesProvider : MainAPI() {
             doc.select("nav.breadcrumb a").any { it.attr("href").contains("/tv-series") } ||
             Regex("""\bS\d{1,2}\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
 
-        val downloadLinks = doc.select("div.downloads-section div.download-category").flatMap { cat ->
+        // Primary: categorized download buttons
+        val rawLinks = mutableListOf<Pair<String, String>>()
+
+        doc.select("div.downloads-section div.download-category").forEach { cat ->
             val catTitle = cat.selectFirst("span.category-title")?.text()?.trim().orEmpty()
-            cat.select("div.download-buttons a.dl-btn[href]").mapNotNull { btn ->
+            cat.select("div.download-buttons a.dl-btn[href]").forEach { btn ->
                 val link = btn.attr("href").trim()
-                if (link.isBlank()) return@mapNotNull null
-                val res = btn.selectFirst("span.dl-res")?.text()?.trim().orEmpty()
-                val quality = btn.selectFirst("span.dl-quality")?.text()?.trim().orEmpty()
-                val size = btn.selectFirst("span.dl-size")?.text()?.trim().orEmpty()
-                val label = listOf(catTitle, quality.ifBlank { res }, size)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" • ")
-                KMLink(url = fixUrl(link), label = label)
+                if (link.isNotBlank() && !link.startsWith("#")) {
+                    val res = btn.selectFirst("span.dl-res")?.text()?.trim().orEmpty()
+                    val quality = btn.selectFirst("span.dl-quality")?.text()?.trim().orEmpty()
+                    val size = btn.selectFirst("span.dl-size")?.text()?.trim().orEmpty()
+                    val label = listOf(catTitle, quality.ifBlank { res }, size)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                    rawLinks.add(fixUrl(link) to label)
+                }
             }
         }
 
+        // Fallback: agar purane post me download-category wrapper na ho
+        if (rawLinks.isEmpty()) {
+            doc.select("div.downloads-section a[href], a.dl-btn[href], a[href*=kmcloud], a[href*=vikingfile], a[href*=gofile], a[href*=buzzheavier]")
+                .forEach { a ->
+                    val link = a.attr("href").trim()
+                    if (link.isNotBlank() && !link.startsWith("#") && !link.contains("t.me")) {
+                        val label = a.text().trim().ifBlank { "Download" }
+                        rawLinks.add(fixUrl(link) to label)
+                    }
+                }
+        }
+
+        val uniqueLinks = rawLinks.distinctBy { it.first }
+
         if (isSeries) {
-            val episodes = downloadLinks.mapIndexed { index, item ->
-                newEpisode(listOf(item).toJson()) {
-                    this.name = item.label.ifBlank { "Link ${index + 1}" }
+            val episodes = uniqueLinks.mapIndexed { index, (link, label) ->
+                newEpisode("$link|||$label") {
+                    this.name = label.ifBlank { "Link ${index + 1}" }
                     this.episode = index + 1
                 }
             }
@@ -180,7 +191,10 @@ class KMMoviesProvider : MainAPI() {
             }
         }
 
-        return newMovieLoadResponse(title, url, TvType.Movie, downloadLinks.toJson()) {
+        // Plain newline-separated encoding (no Jackson deserialization risk)
+        val encodedData = uniqueLinks.joinToString("\n") { "${it.first}|||${it.second}" }
+
+        return newMovieLoadResponse(title, url, TvType.Movie, encodedData) {
             this.posterUrl = poster
             this.backgroundPosterUrl = background
             this.year = year
@@ -200,11 +214,32 @@ class KMMoviesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val links = runCatching { parseJson<List<KMLink>>(data) }.getOrDefault(emptyList())
-        if (links.isEmpty()) return false
+        val entries = data.lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .map { line ->
+                val parts = line.split("|||", limit = 2)
+                parts[0] to parts.getOrElse(1) { "" }
+            }
 
-        links.amap { item ->
-            loadExtractor(item.url, mainUrl, subtitleCallback, callback)
+        if (entries.isEmpty()) return false
+
+        entries.amap { (link, label) ->
+            runCatching {
+                when {
+                    link.contains("kmcloud", true) ->
+                        KMCloudExtractor().extractWithLabel(link, mainUrl, label, subtitleCallback, callback)
+
+                    link.contains("vikingfile.com", true) ->
+                        VikingFileExtractor().getUrl(link, mainUrl, subtitleCallback, callback)
+
+                    link.contains("buzzheavier.com", true) || link.contains("bzzhr.co", true) ->
+                        BuzzheavierExtractor().getUrl(link, mainUrl, subtitleCallback, callback)
+
+                    else ->
+                        loadExtractor(link, mainUrl, subtitleCallback, callback)
+                }
+            }
         }
 
         return true
@@ -217,3 +252,4 @@ class KMMoviesProvider : MainAPI() {
         return (hours ?: 0) * 60 + (mins ?: 0)
     }
 }
+
