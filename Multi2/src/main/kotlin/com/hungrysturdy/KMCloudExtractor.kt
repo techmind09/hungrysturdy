@@ -5,6 +5,46 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 import java.net.URI
 
+private object KMUtils {
+    suspend fun emitDirectLink(
+        label: String,
+        finalUrl: String,
+        referer: String,
+        quality: Int,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        callback.invoke(
+            newExtractorLink(
+                source = label,
+                name = label,
+                url = finalUrl,
+                type = ExtractorLinkType.VIDEO
+            ) {
+                this.referer = referer
+                this.quality = quality
+            }
+        )
+    }
+
+    fun parseQuality(text: String): Int {
+        return when {
+            text.contains("2160p", true) || text.contains("4K", true) -> Qualities.P2160.value
+            text.contains("1080p", true) -> Qualities.P1080.value
+            text.contains("720p", true) -> Qualities.P720.value
+            text.contains("480p", true) -> Qualities.P480.value
+            else -> Qualities.Unknown.value
+        }
+    }
+
+    fun isDirectMedia(url: String): Boolean {
+        return Regex("""\.(mkv|mp4|webm|m3u8)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    }
+
+    fun fixRelative(baseUrl: String, path: String): String {
+        return runCatching { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
+    }
+}
+
 open class KMCloudExtractor : ExtractorApi() {
     override val name = "KMCloud"
     override val mainUrl = "https://one.kmcloud.lol"
@@ -34,20 +74,20 @@ open class KMCloudExtractor : ExtractorApi() {
         val resp = app.get(url, referer = referer ?: baseHost)
         val doc = resp.document
         val pageTitle = doc.selectFirst("h1.download-title")?.text().orEmpty()
-        val quality = extractQuality("$pageTitle $tagLabel")
+        val quality = KMUtils.parseQuality("$pageTitle $tagLabel")
         val suffix = tagLabel.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
 
-        // 1. Agar direct Skydrop download card khul gaya ho
+        // 1. Direct Skydrop download card
         doc.selectFirst("a#start-download[href]")?.attr("href")?.let { startHref ->
             runCatching {
-                resolveSkydrop(fixRelative(url, startHref), url, quality, "SkyDrop$suffix", callback)
+                resolveSkydrop(KMUtils.fixRelative(url, startHref), url, quality, "SkyDrop$suffix", callback)
             }
         }
 
-        // 2. Hub page (/s/{id}) se saare provider links collect karo
+        // 2. Hub page (/s/{id}) se saare provider links
         val candidateLinks = doc.select("a[href]")
             .mapNotNull { it.attr("href").trim().takeIf { h -> h.isNotBlank() && !h.startsWith("#") } }
-            .map { fixRelative(url, it) }
+            .map { KMUtils.fixRelative(url, it) }
             .filter { href ->
                 href != url && (
                     href.contains("/go/", true) ||
@@ -64,7 +104,7 @@ open class KMCloudExtractor : ExtractorApi() {
             .distinct()
             .toMutableList()
 
-        // 3. Fallback: /s/{id} se direct /go/{id}/mydirect try karo
+        // 3. Fallback: /s/{id} se direct /go/{id}/mydirect
         Regex("""/s/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)?.let { id ->
             val directGo = "$baseHost/go/$id/mydirect"
             if (directGo !in candidateLinks) candidateLinks.add(directGo)
@@ -91,7 +131,7 @@ open class KMCloudExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val resp = app.get(goUrl, referer = referer, allowRedirects = false)
-        val location = resp.headers["location"]?.let { fixRelative(goUrl, it) }
+        val location = resp.headers["location"]?.let { KMUtils.fixRelative(goUrl, it) }
 
         if (!location.isNullOrBlank()) {
             when {
@@ -99,39 +139,37 @@ open class KMCloudExtractor : ExtractorApi() {
                     dispatchHost(location, goUrl, fallbackQuality, suffix, subtitleCallback, callback)
 
                 location.contains("kmcloud", true) -> {
-                    // Ek aur internal hop (e.g., Skydrop card page ya second redirect)
                     val nextResp = app.get(location, referer = goUrl, allowRedirects = false)
-                    val nextLoc = nextResp.headers["location"]?.let { fixRelative(location, it) }
+                    val nextLoc = nextResp.headers["location"]?.let { KMUtils.fixRelative(location, it) }
                     if (!nextLoc.isNullOrBlank()) {
                         if (isKnownHost(nextLoc)) {
                             dispatchHost(nextLoc, location, fallbackQuality, suffix, subtitleCallback, callback)
                         } else {
-                            emitDirectLink("KMMovies · SkyDrop$suffix", nextLoc, location, fallbackQuality, callback)
+                            KMUtils.emitDirectLink("KMMovies · SkyDrop$suffix", nextLoc, location, fallbackQuality, callback)
                         }
                     } else {
                         val startBtn = nextResp.document.selectFirst("a#start-download[href]")?.attr("href")
                         if (!startBtn.isNullOrBlank()) {
-                            resolveSkydrop(fixRelative(location, startBtn), location, fallbackQuality, "SkyDrop$suffix", callback)
+                            resolveSkydrop(KMUtils.fixRelative(location, startBtn), location, fallbackQuality, "SkyDrop$suffix", callback)
                         }
                     }
                 }
 
                 else -> {
-                    // Direct CDN / storage redirect (chahe URL ke end me .mkv na bhi ho)
-                    emitDirectLink("KMMovies · SkyDrop$suffix", location, goUrl, fallbackQuality, callback)
+                    KMUtils.emitDirectLink("KMMovies · SkyDrop$suffix", location, goUrl, fallbackQuality, callback)
                 }
             }
             return
         }
 
-        // Agar redirect ki jagah HTML page mila (jaise Skydrop card)
         val doc = resp.document
         val title = doc.selectFirst("h1.download-title")?.text().orEmpty()
-        val q = extractQuality(title).takeIf { it != Qualities.Unknown.value } ?: fallbackQuality
+        val parsedQ = KMUtils.parseQuality(title)
+        val q = if (parsedQ != Qualities.Unknown.value) parsedQ else fallbackQuality
 
         val startBtn = doc.selectFirst("a#start-download[href]")?.attr("href")
         if (!startBtn.isNullOrBlank()) {
-            resolveSkydrop(fixRelative(goUrl, startBtn), goUrl, q, "SkyDrop$suffix", callback)
+            resolveSkydrop(KMUtils.fixRelative(goUrl, startBtn), goUrl, q, "SkyDrop$suffix", callback)
         }
     }
 
@@ -143,8 +181,8 @@ open class KMCloudExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val resp = app.get(startUrl, referer = referer, allowRedirects = false)
-        val finalUrl = resp.headers["location"]?.let { fixRelative(startUrl, it) } ?: startUrl
-        emitDirectLink("KMMovies · $label", finalUrl, referer, quality, callback)
+        val finalUrl = resp.headers["location"]?.let { KMUtils.fixRelative(startUrl, it) } ?: startUrl
+        KMUtils.emitDirectLink("KMMovies · $label", finalUrl, referer, quality, callback)
     }
 
     private suspend fun dispatchHost(
@@ -162,13 +200,13 @@ open class KMCloudExtractor : ExtractorApi() {
             targetUrl.contains("buzzheavier.com", true) || targetUrl.contains("bzzhr.co", true) ->
                 BuzzheavierExtractor().getUrl(targetUrl, referer, subtitleCallback, callback)
 
-            isDirectMedia(targetUrl) ->
-                emitDirectLink("KMMovies · Direct$suffix", targetUrl, referer, quality, callback)
+            KMUtils.isDirectMedia(targetUrl) ->
+                KMUtils.emitDirectLink("KMMovies · Direct$suffix", targetUrl, referer, quality, callback)
 
             else -> {
                 val handled = loadExtractor(targetUrl, referer, subtitleCallback, callback)
                 if (!handled && targetUrl.startsWith("http") && !targetUrl.contains("kmcloud", true)) {
-                    emitDirectLink("KMMovies · Server$suffix", targetUrl, referer, quality, callback)
+                    KMUtils.emitDirectLink("KMMovies · Server$suffix", targetUrl, referer, quality, callback)
                 }
             }
         }
@@ -198,15 +236,15 @@ class VikingFileExtractor : ExtractorApi() {
     ) {
         val doc = app.get(url, referer = referer ?: mainUrl).document
         val filename = doc.selectFirst("h2#filename")?.text()?.trim().orEmpty()
-        val quality = extractQuality(filename)
+        val quality = KMUtils.parseQuality(filename)
 
         val directUrl = doc.selectFirst("a#download-link[href]")?.attr("href")
             ?: doc.selectFirst("video[src]")?.attr("src")
             ?: return
 
-        emitDirectLink(
+        KMUtils.emitDirectLink(
             label = "VikingFile",
-            finalUrl = fixRelative(url, directUrl),
+            finalUrl = KMUtils.fixRelative(url, directUrl),
             referer = url,
             quality = quality,
             callback = callback
@@ -227,7 +265,7 @@ class BuzzheavierExtractor : ExtractorApi() {
     ) {
         val doc: Document = app.get(url, referer = referer ?: mainUrl).document
         val hxPath = doc.selectFirst("a.download-btn[hx-get]")?.attr("hx-get") ?: return
-        val hxUrl = fixRelative(url, hxPath)
+        val hxUrl = KMUtils.fixRelative(url, hxPath)
 
         val resp = app.get(
             url = hxUrl,
@@ -245,51 +283,13 @@ class BuzzheavierExtractor : ExtractorApi() {
             ?: return
 
         val title = doc.title()
-        emitDirectLink(
+        KMUtils.emitDirectLink(
             label = "Buzzheavier",
-            finalUrl = fixRelative(url, finalUrl),
+            finalUrl = KMUtils.fixRelative(url, finalUrl),
             referer = url,
-            quality = extractQuality(title),
+            quality = KMUtils.parseQuality(title),
             callback = callback
         )
     }
-}
-
-private suspend fun emitDirectLink(
-    label: String,
-    finalUrl: String,
-    referer: String,
-    quality: Int,
-    callback: (ExtractorLink) -> Unit
-) {
-    callback.invoke(
-        newExtractorLink(
-            source = label,
-            name = label,
-            url = finalUrl,
-            type = ExtractorLinkType.VIDEO
-        ) {
-            this.referer = referer
-            this.quality = quality
-        }
-    )
-}
-
-private fun extractQuality(text: String): Int {
-    return when {
-        text.contains("2160p", true) || text.contains("4K", true) -> Qualities.P2160.value
-        text.contains("1080p", true) -> Qualities.P1080.value
-        text.contains("720p", true) -> Qualities.P720.value
-        text.contains("480p", true) -> Qualities.P480.value
-        else -> Qualities.Unknown.value
-    }
-}
-
-private fun isDirectMedia(url: String): Boolean {
-    return Regex("""\.(mkv|mp4|webm|m3u8)(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
-}
-
-private fun fixRelative(baseUrl: String, path: String): String {
-    return runCatching { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
 }
 
