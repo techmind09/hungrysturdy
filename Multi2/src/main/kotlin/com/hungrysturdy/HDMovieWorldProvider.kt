@@ -1,9 +1,11 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.*
-import org.json.JSONArray
-import org.json.JSONObject
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import org.jsoup.nodes.Element
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -13,10 +15,8 @@ class HDMovieWorldProvider : MainAPI() {
     override var name = "HDMovieWorld"
     override val hasMainPage = true
     override var lang = "hi"
-    override val supportedTypes = setOf(
-        TvType.Movie,
-        TvType.TvSeries
-    )
+    override val hasDownloadSupport = true
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val cleanGenres = listOf(
         "Action",
@@ -81,27 +81,38 @@ class HDMovieWorldProvider : MainAPI() {
         pages
     }
 
-    private fun Element.toSearchResponse(): SearchResponse? {
-        val anchor = selectFirst("a[href]") ?: return null
-        val href = fixUrl(anchor.attr("href"))
-        val title = selectFirst(".movie-title")?.text()?.trim()
-            ?: anchor.attr("title").trim()
-        if (title.isBlank()) return null
+    data class QualityLink(
+        val url: String,
+        val label: String
+    )
 
-        val poster = selectFirst(".movie-poster-container img")?.let { img ->
-            fixUrlNull(img.attr("data-src").ifBlank { img.attr("src") })
-        }
+    private fun Element.toSearchResult(): SearchResponse? {
+        val linkEl = selectFirst("a[href]") ?: return null
+        val href = fixUrlNull(linkEl.attr("href")) ?: return null
+        val fullTitle = selectFirst(".movie-title")?.text()?.trim()
+            ?: linkEl.attr("title").trim()
+        if (fullTitle.isBlank()) return null
+
+        val poster = fixUrlNull(
+            selectFirst(".movie-poster-container img")?.let { img ->
+                img.attr("data-src").ifBlank { img.attr("src") }
+            }
+        )
 
         val isSeries = href.contains("/webseries/", ignoreCase = true) ||
             selectFirst(".content-type-badge.series") != null
 
+        val cleanTitle = fullTitle.substringBefore("(").trim().ifBlank { fullTitle }
+
         return if (isSeries) {
-            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                posterUrl = poster
+            newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
+                this.posterUrl = poster
+                this.quality = getQualityFromString(fullTitle)
             }
         } else {
-            newMovieSearchResponse(title, href, TvType.Movie) {
-                posterUrl = poster
+            newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
+                this.posterUrl = poster
+                this.quality = getQualityFromString(fullTitle)
             }
         }
     }
@@ -109,64 +120,75 @@ class HDMovieWorldProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val separator = if (request.data.contains("?")) "&" else "?"
         val url = if (page > 1) "${request.data}${separator}page=$page" else request.data
-
-        val doc = app.get(url).document
-        val home = doc.select(".movie-grid article")
-            .mapNotNull { it.toSearchResponse() }
-
-        return newHomePageResponse(
-            list = HomePageList(request.name, home),
-            hasNext = home.isNotEmpty()
-        )
+        val doc = app.get(url, referer = "$mainUrl/").document
+        val items = doc.select(".movie-grid article").mapNotNull { it.toSearchResult() }
+        val hasNext = doc.selectFirst("nav.pagination a[rel=next], nav.pagination a.next") != null
+        return newHomePageResponse(request.name, items, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = app.get("$mainUrl/search?q=$encodedQuery").document
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+        val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
+        val doc = app.get("$mainUrl/search?q=$encodedQuery", referer = "$mainUrl/").document
         return doc.select(".movie-grid article, .search-results article")
-            .mapNotNull { it.toSearchResponse() }
+            .mapNotNull { it.toSearchResult() }
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url).document
-        val title = doc.selectFirst("h1.movie-title")?.text()?.trim() ?: "Unknown"
+        val doc = app.get(url, referer = "$mainUrl/").document
+        val rawTitle = doc.selectFirst("h1.movie-title")?.text()?.trim() ?: "Unknown"
+        val title = rawTitle.substringBefore("(").trim().ifBlank { rawTitle }
+
         val poster = fixUrlNull(
             doc.selectFirst(".poster-float img")?.attr("src")
                 ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
         )
-        val plot = doc.selectFirst(".movie-description-full")
-            ?.ownText()
-            ?.trim()
+
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+            ?: doc.selectFirst(".badge.year")?.text()?.trim()?.toIntOrNull()
+
+        val ratingText = doc.selectFirst(".badge.rating, .rating-badge")?.text() ?: doc.text()
+        val rating = Regex("""(\d+(?:\.\d+)?)\s*/\s*10""").find(ratingText)?.groupValues?.get(1)
+
+        val infoText = doc.selectFirst(".movie-description-full")?.text().orEmpty()
+        val plot = Regex("""Synopsis:\s*([\s\S]*?)(?:\n⚡|\n\n|$)""", RegexOption.IGNORE_CASE)
+            .find(infoText)?.groupValues?.getOrNull(1)?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst(".movie-description")?.text()?.trim()
 
-        val ratingText = doc.selectFirst(".badge.rating, .rating-badge")?.text()
-            ?: doc.text()
-        val ratingValue = Regex("""(\d+(?:\.\d+)?)\s*/\s*10""").find(ratingText)
-            ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val actors = Regex("""Cast:\s*([^\n]+)""", RegexOption.IGNORE_CASE)
+            .find(infoText)?.groupValues?.getOrNull(1)
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
+            .orEmpty()
 
-        val qualityItems = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
+        val tags = doc.select(".genre-pills .genre-pill")
+            .map { it.text().trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        val trailer = doc.selectFirst(".yt-facade")?.attr("onclick")
+            ?.let { Regex("""loadYouTube\(['"]([^'"]+)['"]\)""").find(it)?.groupValues?.getOrNull(1) }
+            ?.let { "https://www.youtube.com/embed/$it" }
+
+        val buttons = doc.select("#downloadSection a.quality-download-btn, #downloadSection a[href*='download-prepare']")
             .mapNotNull { el ->
-                val rawHref = el.attr("href")
+                val rawHref = el.attr("href").trim()
                 val label = el.selectFirst(".quality-label")?.text()?.trim()
                     ?: el.text().trim()
                 val decodedUrl = decodeDownloadPrepareUrl(rawHref)
-                if (decodedUrl != null) label to decodedUrl else null
+                if (decodedUrl != null) QualityLink(decodedUrl, label) else null
             }
-            .distinctBy { it.second }
+            .distinctBy { it.url }
 
-        val jsonArray = JSONArray()
-        for ((label, linkUrl) in qualityItems) {
-            val obj = JSONObject()
-            obj.put("label", label)
-            obj.put("url", linkUrl)
-            jsonArray.put(obj)
-        }
-
-        return newMovieLoadResponse(title, url, TvType.Movie, jsonArray.toString()) {
-            posterUrl = poster
+        return newMovieLoadResponse(title, url, TvType.Movie, buttons.toJson()) {
+            this.posterUrl = poster
+            this.year = year
             this.plot = plot
-            score = ratingValue?.let { Score.from10(it) }
+            this.tags = tags
+            this.score = Score.from10(rating)
+            addActors(actors)
+            addTrailer(trailer)
         }
     }
 
@@ -176,30 +198,56 @@ class HDMovieWorldProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val options = parseOptions(data)
-        if (options.isEmpty()) return false
+        val links = runCatching { parseJson<List<QualityLink>>(data) }.getOrNull()
+            ?: listOf(QualityLink(data, ""))
 
-        var emittedAny = false
-        val trackingCallback: (ExtractorLink) -> Unit = { link ->
-            emittedAny = true
-            callback.invoke(link)
-        }
+        val dispatched = mutableSetOf<String>()
 
-        val dispatchedUrls = mutableSetOf<String>()
-        for (option in options) {
-            val candidates = collectCandidateUrls(option.url)
-            for (candidateUrl in candidates) {
-                if (!dispatchedUrls.add(candidateUrl)) continue
-                dispatchToExtractor(
-                    targetUrl = candidateUrl,
-                    qualityLabel = option.label,
-                    subtitleCallback = subtitleCallback,
-                    callback = trackingCallback
-                )
+        links.amap { item ->
+            val candidates = collectCandidateUrls(item.url)
+            for (targetUrl in candidates) {
+                if (!dispatched.add(targetUrl)) continue
+                val lower = targetUrl.lowercase()
+                when {
+                    lower.contains("hubcloud") || lower.contains("hubcdn") -> {
+                        HubCloudExtractor().getUrl(targetUrl, item.label, subtitleCallback, callback)
+                    }
+                    lower.contains("gdflix") -> {
+                        GDFlixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("mcloud") -> {
+                        MCloudExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("vegadrive") -> {
+                        VegaDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("dotflix") -> {
+                        DotflixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("drive.google.com") -> {
+                        GDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("pixeldrain") -> {
+                        PixeldrainExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("voe.") -> {
+                        VoeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    lower.contains("streamtape") ||
+                        lower.contains("shavetape") ||
+                        lower.contains("strcloud") ||
+                        lower.contains("strtape") ||
+                        lower.contains("stape.fun") -> {
+                        StreamTapeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                    else -> {
+                        loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+                    }
+                }
             }
         }
 
-        return emittedAny
+        return true
     }
 
     private suspend fun collectCandidateUrls(rawUrl: String): List<String> {
@@ -231,69 +279,6 @@ class HDMovieWorldProvider : MainAPI() {
         return ordered.toList()
     }
 
-    private suspend fun dispatchToExtractor(
-        targetUrl: String,
-        qualityLabel: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val lower = targetUrl.lowercase()
-        when {
-            lower.contains("hubcloud") || lower.contains("hubcdn") -> {
-                HubCloudExtractor().getUrl(targetUrl, qualityLabel, subtitleCallback, callback)
-            }
-            lower.contains("gdflix") -> {
-                GDFlixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("mcloud") -> {
-                MCloudExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("vegadrive") -> {
-                VegaDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("dotflix") -> {
-                DotflixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("drive.google.com") -> {
-                GDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("pixeldrain") -> {
-                PixeldrainExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("voe.") -> {
-                VoeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            lower.contains("streamtape") ||
-                lower.contains("shavetape") ||
-                lower.contains("strcloud") ||
-                lower.contains("strtape") ||
-                lower.contains("stape.fun") -> {
-                StreamTapeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-            else -> {
-                loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
-            }
-        }
-    }
-
-    private fun parseOptions(raw: String): List<DownloadOption> {
-        return try {
-            val arr = JSONArray(raw)
-            val list = mutableListOf<DownloadOption>()
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val label = item.optString("label", "")
-                val url = item.optString("url", "")
-                if (url.isNotBlank()) {
-                    list.add(DownloadOption(label, url))
-                }
-            }
-            list
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
     private fun decodeDownloadPrepareUrl(href: String): String? {
         if (href.isBlank()) return null
         val encodedPart = Regex("""[?&]url=([^&]+)""").find(href)?.groupValues?.getOrNull(1)
@@ -309,10 +294,5 @@ class HDMovieWorldProvider : MainAPI() {
         }
         return current.takeIf { it.startsWith("http") }
     }
-
-    private data class DownloadOption(
-        val label: String,
-        val url: String
-    )
 }
 
