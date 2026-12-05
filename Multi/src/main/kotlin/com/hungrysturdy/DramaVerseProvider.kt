@@ -156,9 +156,22 @@ class DramaVerseProvider : MainAPI() {
             lower.endsWith(".m3u8")
     }
 
+    private fun isTeraBoxHost(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("terabox") ||
+            lower.contains("1024tera") ||
+            lower.contains("teraboxapp") ||
+            lower.contains("teraboxlink") ||
+            lower.contains("terasharelink") ||
+            lower.contains("4funbox") ||
+            lower.contains("mirrobox") ||
+            lower.contains("nephobox")
+    }
+
     private fun isSupportedHostUrl(url: String): Boolean {
         val lower = url.lowercase()
         return isXCloudHost(lower) ||
+            isTeraBoxHost(lower) ||
             lower.contains("pixeldrain") ||
             lower.contains("drive.google.com") ||
             lower.contains("docs.google.com") ||
@@ -299,7 +312,7 @@ class DramaVerseProvider : MainAPI() {
     // ---------------------------------------------------------
 
     private suspend fun resolveIntermediateUrl(url: String): String {
-        if (isXCloudHlsUrl(url) || isEpisodePageUrl(url)) return url
+        if (isXCloudHlsUrl(url) || isEpisodePageUrl(url) || isTeraBoxHost(url)) return url
 
         extractCodeParam(url)?.let { code ->
             decodeSafelinkByCode(code, url)?.let { decoded ->
@@ -337,7 +350,9 @@ class DramaVerseProvider : MainAPI() {
 
                     if (!isIgnoredOrAdUrl(next)) {
                         current = next
-                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current)) return current
+                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) {
+                            return current
+                        }
                         continue
                     }
                 }
@@ -358,7 +373,9 @@ class DramaVerseProvider : MainAPI() {
                 val extracted = extractTargetUrlFromHtml(html, current)
                 if (!extracted.isNullOrBlank() && !isIgnoredOrAdUrl(extracted)) {
                     current = extracted
-                    if (isXCloudHlsUrl(current) || isEpisodePageUrl(current)) return current
+                    if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) {
+                        return current
+                    }
                     continue
                 }
 
@@ -371,7 +388,9 @@ class DramaVerseProvider : MainAPI() {
                     val nextUrl = resolveRelativeUrl(current, metaMatch.groupValues[1])
                     if (!isIgnoredOrAdUrl(nextUrl)) {
                         current = nextUrl
-                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current)) return current
+                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) {
+                            return current
+                        }
                         continue
                     }
                 }
@@ -395,7 +414,9 @@ class DramaVerseProvider : MainAPI() {
                         val postLoc = postResp.headers["location"] ?: postResp.headers["Location"]
                         if (!postLoc.isNullOrEmpty()) {
                             current = resolveRelativeUrl(action, postLoc)
-                            if (isXCloudHlsUrl(current) || isEpisodePageUrl(current)) return current
+                            if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) {
+                                return current
+                            }
                             continue
                         }
                         val postExtracted = extractTargetUrlFromHtml(postResp.text, action)
@@ -480,7 +501,7 @@ class DramaVerseProvider : MainAPI() {
 
         if (results.isEmpty()) {
             val hostRegex = Regex(
-                """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdtot\.[a-z]{2,}|filepress\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubdrive\.[a-z]{2,}|workers\.dev)/[^\s"'<>]+""",
+                """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdtot\.[a-z]{2,}|filepress\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubdrive\.[a-z]{2,}|workers\.dev)/[^\s"'<>]+""",
                 RegexOption.IGNORE_CASE
             )
             hostRegex.findAll(doc.html()).forEach { match ->
@@ -578,7 +599,7 @@ class DramaVerseProvider : MainAPI() {
             }
 
             val rawLinkRegex = Regex(
-                """https?://[a-zA-Z0-9.-]*(?:blogspot\.com|sohojgyan\.[a-z]+|xcloud\.[a-z]+|xcloud\d*\.[a-z]+|pixeldrain\.[a-z]+|drive\.google\.com)/[^\s"'<>\\]+""",
+                """https?://[a-zA-Z0-9.-]*(?:blogspot\.com|sohojgyan\.[a-z]+|xcloud\.[a-z]+|xcloud\d*\.[a-z]+|1024tera\.[a-z]+|terabox\.[a-z]+|pixeldrain\.[a-z]+|drive\.google\.com)/[^\s"'<>\\]+""",
                 RegexOption.IGNORE_CASE
             )
             rawLinkRegex.findAll(document.html()).forEach { match ->
@@ -660,7 +681,7 @@ class DramaVerseProvider : MainAPI() {
         for (itemUrl in rawLinks) {
             if (isIgnoredOrAdUrl(itemUrl)) continue
 
-            val currentUrl = if (isXCloudHlsUrl(itemUrl)) {
+            val currentUrl = if (isXCloudHlsUrl(itemUrl) || isTeraBoxHost(itemUrl)) {
                 itemUrl
             } else {
                 resolveIntermediateUrl(itemUrl)
@@ -697,7 +718,7 @@ class DramaVerseProvider : MainAPI() {
             return
         }
 
-        val url = resolveIntermediateUrl(rawUrl)
+        val url = if (isTeraBoxHost(rawUrl)) rawUrl else resolveIntermediateUrl(rawUrl)
 
         if (isXCloudHlsUrl(url)) {
             emitXCloudHls(url, xcloudStreamReferer, callback)
@@ -710,6 +731,10 @@ class DramaVerseProvider : MainAPI() {
                 if (!found) {
                     loadExtractor(url, referer, subtitleCallback, callback)
                 }
+            }
+
+            isTeraBoxHost(url) -> {
+                extractTeraBox(url, referer, subtitleCallback, callback)
             }
 
             url.contains("pixeldrain", ignoreCase = true) -> {
@@ -734,6 +759,7 @@ class DramaVerseProvider : MainAPI() {
                             when {
                                 isXCloudHlsUrl(href) -> emitXCloudHls(href, xcloudStreamReferer, callback)
                                 isXCloudHost(href) -> extractXCloud(href, subtitleCallback, callback)
+                                isTeraBoxHost(href) -> extractTeraBox(href, url, subtitleCallback, callback)
                                 href.contains("pixeldrain", ignoreCase = true) -> extractPixeldrain(href, callback)
                                 href.contains("drive.google.com") || href.contains("drive.usercontent.google.com") -> {
                                     extractGDrive(href, subtitleCallback, callback)
@@ -755,6 +781,97 @@ class DramaVerseProvider : MainAPI() {
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------
+    // TERABOX EXTRACTOR
+    // ---------------------------------------------------------
+
+    private suspend fun extractTeraBox(
+        url: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        var found = false
+        val emitted = mutableSetOf<String>()
+
+        if (loadExtractor(url, referer, subtitleCallback, callback)) {
+            found = true
+        }
+
+        val surl = Regex("""[?&]surl=([^&#]+)""", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.getOrNull(1)?.trim()
+
+        val tbHeaders = mapOf(
+            "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+            "Accept" to "application/json, text/plain, */*",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to url
+        )
+
+        try {
+            val resp = app.get(url, headers = defaultHeaders, referer = referer)
+            val html = resp.text.replace("\\/", "/").replace("&amp;", "&")
+
+            val streamRegex = Regex(
+                """https?://[^\s"'<>\\]+(?:\.m3u8|\.mp4|dlink|stream)[^\s"'<>\\]*""",
+                RegexOption.IGNORE_CASE
+            )
+            streamRegex.findAll(html).forEach { m ->
+                val raw = m.value.trim().trimEnd(',', ';', ')', ']', '}')
+                if (raw.startsWith("http") && emitted.add(raw)) {
+                    val isHls = raw.substringBefore("?").lowercase().endsWith(".m3u8")
+                    callback(
+                        newExtractorLink(
+                            source = "TeraBox",
+                            name = if (isHls) "TeraBox HLS" else "TeraBox Stream",
+                            url = raw,
+                            type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = url
+                            this.headers = tbHeaders
+                        }
+                    )
+                    found = true
+                }
+            }
+
+            if (!surl.isNullOrBlank()) {
+                val apiEndpoints = listOf(
+                    "https://www.1024tera.com/api/shorturlinfo?surl=${URLEncoder.encode(surl, "UTF-8")}&root=1",
+                    "https://www.1024tera.com/share/list?shorturl=${URLEncoder.encode(surl, "UTF-8")}&root=1&page=1&num=20"
+                )
+                for (api in apiEndpoints) {
+                    try {
+                        val apiResp = app.get(api, headers = tbHeaders, cookies = resp.cookies).text
+                        val dlinks = Regex("""["'](?:dlink|fast_dlink|stream_url|url)["']\s*:\s*["'](https?://[^"']+)["']""")
+                            .findAll(apiResp)
+                            .map { it.groupValues[1].replace("\\/", "/").replace("&amp;", "&") }
+                        for (dl in dlinks) {
+                            if (emitted.add(dl)) {
+                                callback(
+                                    newExtractorLink(
+                                        source = "TeraBox",
+                                        name = "TeraBox Direct",
+                                        url = dl,
+                                        type = ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.referer = url
+                                        this.headers = tbHeaders
+                                    }
+                                )
+                                found = true
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return found
     }
 
     // ---------------------------------------------------------
