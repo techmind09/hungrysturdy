@@ -157,7 +157,7 @@ class HDMovieWorldProvider : MainAPI() {
                     this.year = year
                     this.score = Score.from10(scoreValue)
                     this.tags = tags
-                    this.trailerUrl = trailerUrl
+                    if (trailerUrl != null) addTrailer(trailerUrl)
                 }
             }
         }
@@ -170,7 +170,7 @@ class HDMovieWorldProvider : MainAPI() {
             this.year = year
             this.score = Score.from10(scoreValue)
             this.tags = tags
-            this.trailerUrl = trailerUrl
+            if (trailerUrl != null) addTrailer(trailerUrl)
         }
     }
 
