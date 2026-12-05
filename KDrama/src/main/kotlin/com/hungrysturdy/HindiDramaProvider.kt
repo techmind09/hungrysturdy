@@ -64,7 +64,7 @@ class HindiDramaProvider : MainAPI() {
     private val flixCloudClient by lazy { FlixCloud() }
     private val ravokBuzzClient by lazy { RavokBuzz() }
 
-    // Categories sirf HindiDrama provider ki
+    // Sirf HindiDrama ki categories
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Added",
         "$mainUrl/trending" to "Trending",
@@ -136,7 +136,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // MAIN PAGE & MULTI-SOURCE SEARCH
+    // MAIN PAGE & SEARCH
     // ---------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -326,7 +326,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // URL & HOST HELPERS (CONNECTED WITH EXTRACTOR.KT)
+    // URL & HOST HELPERS
     // ---------------------------------------------------------
 
     private fun getOrigin(url: String): String {
@@ -719,7 +719,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // DRAMAVERSE & KATDRAMA EPISODE / ARCHIVE PARSERS
+    // EPISODE & ARCHIVE PARSERS
     // ---------------------------------------------------------
 
     private fun parseEpNumber(text: String, fallback: Int): Int {
@@ -1068,7 +1068,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // LOAD LINKS (CONNECTED WITH EXTRACTOR.KT)
+    // LOAD LINKS
     // ---------------------------------------------------------
 
     override suspend fun loadLinks(
