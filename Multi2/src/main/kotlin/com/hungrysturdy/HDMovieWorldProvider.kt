@@ -18,11 +18,8 @@ class HDMovieWorldProvider : MainAPI() {
         TvType.TvSeries
     )
 
-    private val genreLabels = listOf(
+    private val cleanGenres = listOf(
         "Action",
-        "Action & Adventure",
-        "Action Adventure",
-        "Adult",
         "Adventure",
         "Animation",
         "Biography",
@@ -40,7 +37,6 @@ class HDMovieWorldProvider : MainAPI() {
         "Musical",
         "Mystery",
         "Mythological",
-        "N/a",
         "Political",
         "Politics",
         "Psychological",
@@ -48,16 +44,13 @@ class HDMovieWorldProvider : MainAPI() {
         "Romance",
         "Sci-Fi",
         "Science Fiction",
-        "Scifi",
         "Scifi Fantasy",
         "Short",
         "Social",
-        "Sport",
         "Sports",
         "Spy",
         "Survival",
         "Suspense",
-        "Thrille",
         "Thriller",
         "Tv Movie",
         "War",
@@ -71,7 +64,7 @@ class HDMovieWorldProvider : MainAPI() {
     }
 
     override val mainPage: List<MainPageData> by lazy {
-        val base = mutableListOf(
+        val pages = mutableListOf(
             MainPageData("Latest", "$mainUrl/?sort=latest&type=all"),
             MainPageData("Most Popular", "$mainUrl/?sort=popular&type=all"),
             MainPageData("Movies", "$mainUrl/?type=movies&sort=latest"),
@@ -82,10 +75,10 @@ class HDMovieWorldProvider : MainAPI() {
             MainPageData("Bollywood Movies", "$mainUrl/bollywood-movies"),
             MainPageData("Hollywood Dubbed", "$mainUrl/hollywood-movies")
         )
-        for (genre in genreLabels) {
-            base.add(MainPageData(genre, buildGenreUrl(genre)))
+        for (genre in cleanGenres) {
+            pages.add(MainPageData(genre, buildGenreUrl(genre)))
         }
-        base
+        pages
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
@@ -186,42 +179,101 @@ class HDMovieWorldProvider : MainAPI() {
         val options = parseOptions(data)
         if (options.isEmpty()) return false
 
-        val extractor = HubCloudExtractor()
+        var emittedAny = false
+        val trackingCallback: (ExtractorLink) -> Unit = { link ->
+            emittedAny = true
+            callback.invoke(link)
+        }
+
+        val dispatchedUrls = mutableSetOf<String>()
         for (option in options) {
-            val resolvedUrl = resolveIntermediateLink(option.url)
-            if (resolvedUrl.contains("hubcloud", ignoreCase = true) ||
-                resolvedUrl.contains("hubcdn", ignoreCase = true)
-            ) {
-                extractor.getUrl(
-                    url = resolvedUrl,
-                    referer = option.label,
+            val candidates = collectCandidateUrls(option.url)
+            for (candidateUrl in candidates) {
+                if (!dispatchedUrls.add(candidateUrl)) continue
+                dispatchToExtractor(
+                    targetUrl = candidateUrl,
+                    qualityLabel = option.label,
                     subtitleCallback = subtitleCallback,
-                    callback = callback
+                    callback = trackingCallback
                 )
-            } else {
-                loadExtractor(resolvedUrl, mainUrl, subtitleCallback, callback)
             }
         }
 
-        return true
+        return emittedAny
     }
 
-    private suspend fun resolveIntermediateLink(rawUrl: String): String {
-        val clean = rawUrl.replace("&amp;", "&").trim()
-        if (!clean.contains("thedailysamachar.in", ignoreCase = true)) {
-            return clean
-        }
-        return runCatching {
-            val resp = app.get(clean, referer = mainUrl)
-            val finalUrl = resp.url.trim()
-            if (finalUrl.isNotBlank() && !finalUrl.contains("thedailysamachar.in", ignoreCase = true)) {
-                return@runCatching finalUrl
+    private suspend fun collectCandidateUrls(rawUrl: String): List<String> {
+        val ordered = linkedSetOf<String>()
+        val initial = rawUrl.replace("&amp;", "&").trim()
+        if (!initial.startsWith("http", ignoreCase = true)) return emptyList()
+        ordered.add(initial)
+
+        if (initial.contains("thedailysamachar.in", ignoreCase = true) ||
+            initial.contains("link.", ignoreCase = true)
+        ) {
+            runCatching {
+                val resp = app.get(initial, referer = mainUrl)
+                val finalUrl = resp.url.trim()
+                if (finalUrl.startsWith("http", ignoreCase = true)) {
+                    ordered.add(finalUrl)
+                }
+                val doc = resp.document
+                doc.select(
+                    "a#manualDownloadBtn[href], a[href*='hubcloud'], a[href*='hubcdn'], " +
+                        "a[href*='gdflix'], a[href*='mcloud'], a[href*='vegadrive'], " +
+                        "a[href*='dotflix'], a[href*='drive.google.com'], a[href*='pixeldrain']"
+                )
+                    .mapNotNull { it.attr("href").trim().takeIf { h -> h.startsWith("http", ignoreCase = true) } }
+                    .forEach { ordered.add(it) }
             }
-            val doc = resp.document
-            val candidate = doc.selectFirst("a[href*='hubcloud'], a[href*='hubcdn'], a[href*='gdflix']")
-                ?.attr("href")?.trim()
-            if (!candidate.isNullOrBlank()) candidate else clean
-        }.getOrDefault(clean)
+        }
+
+        return ordered.toList()
+    }
+
+    private suspend fun dispatchToExtractor(
+        targetUrl: String,
+        qualityLabel: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val lower = targetUrl.lowercase()
+        when {
+            lower.contains("hubcloud") || lower.contains("hubcdn") -> {
+                HubCloudExtractor().getUrl(targetUrl, qualityLabel, subtitleCallback, callback)
+            }
+            lower.contains("gdflix") -> {
+                GDFlixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("mcloud") -> {
+                MCloudExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("vegadrive") -> {
+                VegaDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("dotflix") -> {
+                DotflixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("drive.google.com") -> {
+                GDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("pixeldrain") -> {
+                PixeldrainExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("voe.") -> {
+                VoeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            lower.contains("streamtape") ||
+                lower.contains("shavetape") ||
+                lower.contains("strcloud") ||
+                lower.contains("strtape") ||
+                lower.contains("stape.fun") -> {
+                StreamTapeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+            else -> {
+                loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+            }
+        }
     }
 
     private fun parseOptions(raw: String): List<DownloadOption> {
