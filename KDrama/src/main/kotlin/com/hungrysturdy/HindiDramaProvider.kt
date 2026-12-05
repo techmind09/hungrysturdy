@@ -27,6 +27,9 @@ class HindiDramaProvider : MainAPI() {
         TvType.Movie
     )
 
+    private val dramaVerseUrl = "https://mydverse.com"
+    private val katDramaUrl = "https://katdrama.org"
+
     private val cfKiller = CloudflareKiller()
 
     private val defaultHeaders = mapOf(
@@ -34,6 +37,17 @@ class HindiDramaProvider : MainAPI() {
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
     )
+
+    private val katCookieHeader =
+        "_ga=GA1.1.878454062.1794569904; pp_main_566600af372321e7774c451466cdc753=1; vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724; pp_sub_566600af372321e7774c451466cdc753=2; _ga_99XT71GGK6=GS2.1.s1794569904\$o1\$g1\$t1794569925\$j39\$l0\$h0; xla=s4t"
+
+    private val katHeaders by lazy {
+        mapOf(
+            "Cookie" to katCookieHeader,
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Referer" to "$katDramaUrl/"
+        )
+    }
 
     private val xcloudReferer = "https://xcloud.tattoo/"
     private val xcloudStreamReferer = "https://stream.xcloud1.lol/"
@@ -50,6 +64,7 @@ class HindiDramaProvider : MainAPI() {
     private val flixCloudClient by lazy { FlixCloud() }
     private val ravokBuzzClient by lazy { RavokBuzz() }
 
+    // Categories sirf HindiDrama provider ki
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Added",
         "$mainUrl/trending" to "Trending",
@@ -121,7 +136,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // MAIN PAGE & SEARCH
+    // MAIN PAGE & MULTI-SOURCE SEARCH
     // ---------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -196,6 +211,94 @@ class HindiDramaProvider : MainAPI() {
         }
     }
 
+    private suspend fun searchHindiDramaSource(query: String, collected: LinkedHashMap<String, SearchResponse>) {
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val document = runCatching {
+            app.get("$mainUrl/search.php?q=$encodedQuery", headers = defaultHeaders).document
+        }.getOrNull() ?: return
+
+        document.select(".grid .card, .ac a.it").forEach { el ->
+            val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@forEach
+            val rawTitle = anchor.selectFirst("h3, .t")?.text()?.trim()
+                ?: anchor.attr("title").trim().ifEmpty { return@forEach }
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.isEmpty()) return@forEach
+            val href = fixUrl(rawHref)
+            val posterUrl = anchor.extractPoster()
+            val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
+
+            collected.putIfAbsent(
+                href,
+                newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                    this.posterUrl = posterUrl
+                }
+            )
+        }
+    }
+
+    private suspend fun searchDramaVerseSource(query: String, collected: LinkedHashMap<String, SearchResponse>) {
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val document = runCatching {
+            app.get("$dramaVerseUrl/?s=$encodedQuery", headers = defaultHeaders).document
+        }.getOrNull() ?: return
+
+        document.select("li.post-item, article.item-list, div.post-element").forEach { el ->
+            val titleEl = el.selectFirst("h2.post-title a, h3.post-title a")
+            val thumbEl = el.selectFirst("a.post-thumb")
+            val href = titleEl?.absUrl("href")
+                ?: thumbEl?.absUrl("href")
+                ?: return@forEach
+            val rawTitle = titleEl?.text()?.trim()
+                ?: thumbEl?.attr("aria-label")?.substringBefore("|")?.trim()
+                ?: return@forEach
+            val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
+            val posterUrl = el.selectFirst("img")?.let {
+                it.absUrl("data-src").ifEmpty { it.absUrl("src") }
+            }
+
+            collected.putIfAbsent(
+                href,
+                newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                    this.posterUrl = posterUrl
+                }
+            )
+        }
+    }
+
+    private suspend fun searchKatDramaSource(query: String, collected: LinkedHashMap<String, SearchResponse>) {
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val document = runCatching {
+            app.get("$katDramaUrl/?s=$encodedQuery", headers = katHeaders, interceptor = cfKiller).document
+        }.getOrNull() ?: return
+
+        document.select("article.latest-card, article.post").forEach { el ->
+            val titleEl = el.selectFirst("h3.latest-title a, h2.entry-title a, h2.post-title a, a") ?: return@forEach
+            val href = resolveRelativeUrl(katDramaUrl, titleEl.attr("href"))
+            if (href.isBlank()) return@forEach
+            val rawTitle = titleEl.text().trim()
+            if (rawTitle.isBlank()) return@forEach
+            val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
+            val posterUrl = el.selectFirst("div.latest-poster img, img")?.let {
+                val src = it.attr("src").ifEmpty { it.attr("data-src") }
+                resolveRelativeUrl(katDramaUrl, src)
+            }
+            val isMovie = rawTitle.contains("Movie", ignoreCase = true) || href.contains("movie", ignoreCase = true)
+
+            collected.putIfAbsent(
+                href,
+                if (isMovie) {
+                    newMovieSearchResponse(title, href, TvType.Movie) {
+                        this.posterUrl = posterUrl
+                    }
+                } else {
+                    newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                        this.posterUrl = posterUrl
+                    }
+                }
+            )
+        }
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
         val cleanQ = cleanTitle(query).ifEmpty { query.trim() }
         val queriesToTry = linkedSetOf(query.trim())
@@ -206,25 +309,9 @@ class HindiDramaProvider : MainAPI() {
         val collected = linkedMapOf<String, SearchResponse>()
 
         for (q in queriesToTry) {
-            val encodedQuery = URLEncoder.encode(q, "UTF-8")
-            val document = app.get("$mainUrl/search.php?q=$encodedQuery", headers = defaultHeaders).document
-            document.select(".grid .card, .ac a.it").forEach { el ->
-                val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@forEach
-                val rawTitle = anchor.selectFirst("h3, .t")?.text()?.trim()
-                    ?: anchor.attr("title").trim().ifEmpty { return@forEach }
-                val rawHref = anchor.attr("href").trim()
-                if (rawHref.isEmpty()) return@forEach
-                val href = fixUrl(rawHref)
-                val posterUrl = anchor.extractPoster()
-                val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
-
-                collected.putIfAbsent(
-                    href,
-                    newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
-                        this.posterUrl = posterUrl
-                    }
-                )
-            }
+            searchHindiDramaSource(q, collected)
+            searchDramaVerseSource(q, collected)
+            searchKatDramaSource(q, collected)
         }
 
         val allItems = collected.values.toList()
@@ -427,7 +514,7 @@ class HindiDramaProvider : MainAPI() {
                     !lower.contains("docs.google.com") &&
                     !lower.contains("drive.usercontent.google.com") &&
                     !lower.contains("googleusercontent.com")
-            )
+                )
     }
 
     // ---------------------------------------------------------
@@ -804,15 +891,15 @@ class HindiDramaProvider : MainAPI() {
         poster: String?
     ): List<Episode> {
         val episodeMap = linkedMapOf<Int, MutableList<String>>()
+        val isKatPage = pageUrl.contains("katdrama", ignoreCase = true)
+        val reqHeaders = if (isKatPage) katHeaders else defaultHeaders
 
-        // DramaVerse direct EpItem
         if (document.select("div.EpItem").isNotEmpty()) {
             for ((epNum, epHref) in parseEpisodesFromDocument(document, pageUrl)) {
                 episodeMap.getOrPut(epNum) { mutableListOf() }.add(epHref)
             }
         }
 
-        // KatDrama archive links (480p/720p/1080p/Download/Episode buttons)
         val mainArticle = document.selectFirst("article.post, article, main, div.site-main, div.entry-content") ?: document
         val visitedArchives = mutableSetOf<String>()
         val archiveLinks = mainArticle.select("a[href], button[data-href], a[data-href]")
@@ -845,7 +932,7 @@ class HindiDramaProvider : MainAPI() {
             if (!visitedArchives.add(archiveUrl)) continue
             val qualityLabel = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE).find(btnText)?.groupValues?.get(1) ?: "HD"
             try {
-                val archiveDoc = app.get(archiveUrl, headers = defaultHeaders, interceptor = cfKiller).document
+                val archiveDoc = app.get(archiveUrl, headers = reqHeaders, interceptor = cfKiller).document
                 parseArchiveDocument(archiveDoc, archiveUrl, qualityLabel, episodeMap)
             } catch (_: Exception) {
             }
@@ -855,7 +942,6 @@ class HindiDramaProvider : MainAPI() {
             parseArchiveDocument(document, pageUrl, "HD", episodeMap)
         }
 
-        // DramaVerse buttons & safelink/blogspot intermediate URLs
         if (episodeMap.isEmpty()) {
             val candidateUrls = linkedSetOf<Pair<String, String>>()
             document.select(
@@ -903,7 +989,9 @@ class HindiDramaProvider : MainAPI() {
     // ---------------------------------------------------------
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url, headers = defaultHeaders).document
+        val isKatPage = url.contains("katdrama", ignoreCase = true)
+        val headers = if (isKatPage) katHeaders else defaultHeaders
+        val document = app.get(url, headers = headers, interceptor = if (isKatPage) cfKiller else null).document
 
         val rawTitle = document.selectFirst("h1")?.text()
             ?.substringBefore("– Episode")
@@ -996,11 +1084,11 @@ class HindiDramaProvider : MainAPI() {
         val dedupCallback: (ExtractorLink) -> Unit = { extLink ->
             val key = "${extLink.url}|${extLink.name}"
             if (emittedKeys.add(key)) {
+                foundLinks = true
                 callback.invoke(extLink)
             }
         }
 
-        // 1. Multi-link ("|||" or ";;;") or direct/intermediate/host URLs
         val rawItems = if (data.contains("|||") || data.contains(";;;")) {
             data.split("|||", ";;;").map { it.trim() }.filter { it.isNotEmpty() }
         } else if (!data.startsWith(mainUrl, ignoreCase = true)) {
@@ -1033,10 +1121,14 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
-        // 2. HindiDrama native iframe & server list extraction (when data is a page URL)
         if (data.startsWith("http", ignoreCase = true) && !isSupportedHostUrl(data) && !isEpisodePageUrl(data)) {
             try {
-                val document = app.get(data, headers = mapOf("User-Agent" to userAgent)).document
+                val isKatPage = data.contains("katdrama", ignoreCase = true)
+                val document = app.get(
+                    data,
+                    headers = if (isKatPage) katHeaders else mapOf("User-Agent" to userAgent),
+                    interceptor = if (isKatPage) cfKiller else null
+                ).document
                 val pageHtml = document.html()
 
                 val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
