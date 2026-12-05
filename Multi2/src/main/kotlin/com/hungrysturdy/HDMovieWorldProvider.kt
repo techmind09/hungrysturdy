@@ -2,10 +2,11 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import java.net.URLDecoder
 import org.jsoup.nodes.Element
 
 class HDMovieWorldProvider : MainAPI() {
-    override var mainUrl = "https://hdmovieworld.example" // Apni actual base URL yahan rakhein
+    override var mainUrl = "https://hdmovieworld.pro"
     override var name = "HDMovieWorld"
     override val hasMainPage = true
     override var lang = "hi"
@@ -16,240 +17,306 @@ class HDMovieWorldProvider : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/" to "Latest",
-        "$mainUrl/category/web-series/" to "Web Series",
-        "$mainUrl/category/dual-audio/" to "Dual Audio"
+        "$mainUrl/?sort=latest&type=all" to "Latest",
+        "$mainUrl/webseries" to "Web Series",
+        "$mainUrl/dual-audio-movies" to "Dual Audio",
+        "$mainUrl/bollywood-movies" to "Bollywood",
+        "$mainUrl/hollywood-movies" to "Hollywood Dubbed",
+        "$mainUrl/300mb-movies" to "300MB Movies"
     )
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val url = if (page <= 1) request.data else "${request.data.trimEnd('/')}/page/$page/"
+        val url = if (page <= 1) {
+            request.data
+        } else {
+            val sep = if (request.data.contains("?")) "&" else "?"
+            "${request.data}${sep}page=$page"
+        }
+
         val doc = app.get(url).document
+        val items = doc.select(".movie-grid > article").mapNotNull { it.toSearchResult() }
+        val hasNext = doc.selectFirst(".pagination a[rel=next]") != null
 
-        val items = doc.select("article, .post, .movie-item, .result-item, .item").mapNotNull { el ->
-            val linkEl = el.selectFirst("a[href]") ?: return@mapNotNull null
-            val href = fixUrl(linkEl.attr("href"))
-            val title = el.selectFirst("h2, h3, .title, .entry-title")?.text()?.trim()
-                ?: linkEl.attr("title").trim()
-                ?: linkEl.text().trim()
-            if (title.isBlank()) return@mapNotNull null
-
-            val poster = el.selectFirst("img")?.let { img ->
-                img.attr("data-src").ifBlank { img.attr("src") }
-            }?.let { fixUrl(it) }
-
-            val isSeries = title.contains(Regex("""(?i)\b(season|s\d+|episode|ep\s*\d+|series)\b""")) ||
-                href.contains(Regex("""(?i)/(series|show|web-series)/"""))
-
-            if (isSeries) {
-                newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                    this.posterUrl = poster
-                }
-            } else {
-                newMovieSearchResponse(title, href, TvType.Movie) {
-                    this.posterUrl = poster
-                }
-            }
-        }.distinctBy { it.url }
-
-        return newHomePageResponse(request.name, items)
+        return newHomePageResponse(
+            list = HomePageList(request.name, items),
+            hasNext = hasNext
+        )
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val searchUrl = "$mainUrl/?s=${query.trim().replace(" ", "+")}"
+        val searchUrl = "$mainUrl/search?q=${query.trim().replace(" ", "+")}"
         val doc = app.get(searchUrl).document
+        return doc.select(".movie-grid > article").mapNotNull { it.toSearchResult() }
+    }
 
-        return doc.select("article, .post, .movie-item, .result-item, .item").mapNotNull { el ->
-            val linkEl = el.selectFirst("a[href]") ?: return@mapNotNull null
-            val href = fixUrl(linkEl.attr("href"))
-            val title = el.selectFirst("h2, h3, .title, .entry-title")?.text()?.trim()
-                ?: linkEl.text().trim()
-            if (title.isBlank()) return@mapNotNull null
+    private fun Element.toSearchResult(): SearchResponse? {
+        val anchor = selectFirst("a[href]") ?: return null
+        val href = fixUrl(anchor.attr("href"))
 
-            val poster = el.selectFirst("img")?.let { img ->
-                img.attr("data-src").ifBlank { img.attr("src") }
-            }?.let { fixUrl(it) }
+        val rawTitle = selectFirst(".movie-title")?.text()?.trim()
+            ?: anchor.attr("title").trim()
+        if (rawTitle.isBlank()) return null
 
-            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+        val cleanTitle = cleanReleaseTitle(rawTitle)
+
+        val poster = selectFirst(".movie-poster-container img")?.let { img ->
+            img.attr("data-src").ifBlank { img.attr("src") }
+        }?.let { fixUrl(it) }
+
+        val year = selectFirst("meta[itemprop=dateCreated]")?.attr("content")?.toIntOrNull()
+        val rating = selectFirst(".rating-badge")?.text()
+            ?.replace("⭐", "")
+            ?.substringBefore("/")
+            ?.trim()
+            ?.toRatingInt()
+
+        val itemType = attr("itemtype")
+        val badgeText = selectFirst(".content-type-badge")?.text().orEmpty()
+        val isSeries = itemType.contains("TVSeries", ignoreCase = true) ||
+            href.contains("/webseries/", ignoreCase = true) ||
+            badgeText.contains("SERIES", ignoreCase = true)
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
                 this.posterUrl = poster
+                this.year = year
+                this.score = rating?.let { Score.from10(it / 10.0) }
             }
-        }.distinctBy { it.url }
+        } else {
+            newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
+                this.posterUrl = poster
+                this.year = year
+                this.score = rating?.let { Score.from10(it / 10.0) }
+            }
+        }
+    }
+
+    private fun decodeTargetUrl(rawHref: String): String {
+        val fixed = fixUrl(rawHref)
+        val urlParam = Regex("""[?&]url=([^&]+)""").find(fixed)?.groupValues?.getOrNull(1)
+            ?: return fixed
+
+        var decoded = urlParam
+        repeat(3) {
+            val next = try {
+                URLDecoder.decode(decoded, "UTF-8")
+            } catch (_: Exception) {
+                decoded
+            }
+            if (next == decoded) return@repeat
+            decoded = next
+        }
+        return decoded
+    }
+
+    private fun extractQualityLabel(rawHref: String, fallbackText: String): String {
+        val fixed = fixUrl(rawHref)
+        val qParam = Regex("""[?&]quality=([^&]+)""").find(fixed)?.groupValues?.getOrNull(1)
+        val decodedQ = qParam?.let {
+            try {
+                URLDecoder.decode(URLDecoder.decode(it, "UTF-8"), "UTF-8")
+            } catch (_: Exception) {
+                it
+            }
+        }?.replace("+", " ")?.trim()
+
+        return if (!decodedQ.isNullOrBlank()) decodedQ else fallbackText.trim()
     }
 
     override suspend fun load(url: String): LoadResponse {
         val doc = app.get(url).document
 
-        val rawTitle = doc.selectFirst("h1, .entry-title, .post-title")?.text()?.trim()
-            ?: doc.title().trim()
-        val cleanTitle = rawTitle
-            .replace(Regex("""(?i)\b(download|watch\s+online|full\s+series|complete|dual\s+audio.*|hindi.*|\[\d+p.*\]|\(\d{4}\))"""), "")
-            .replace(Regex("""\s{2,}"""), " ")
-            .trim()
-            .ifBlank { rawTitle }
+        val rawTitle = doc.selectFirst("h1, .movie-title, meta[property=og:title]")?.let { el ->
+            if (el.tagName() == "meta") el.attr("content") else el.text()
+        }?.trim().orEmpty().ifBlank { doc.title() }
+
+        val cleanTitle = cleanReleaseTitle(rawTitle)
 
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-            ?: doc.selectFirst(".poster img, .entry-content img, article img")?.attr("src")
+            ?: doc.selectFirst(".movie-poster-container img, img[itemprop=image]")?.attr("src")
                 ?.let { fixUrl(it) }
 
-        val plot = doc.selectFirst(".entry-content p, .plot, .synopsis, .description")?.text()?.trim()
+        val plot = doc.selectFirst("meta[itemprop=description]")?.attr("content")?.trim()
+            ?: doc.selectFirst(".synopsis, .plot, .description, main p")?.text()?.trim()
 
-        val tags = doc.select(".genres a, .tags a, .category a, .post-tags a")
+        val tags = doc.select(".genre-badge, .season-badge, a[href*='genre=']")
             .map { it.text().trim() }
             .filter { it.isNotBlank() }
             .distinct()
 
+        val isSeriesPage = url.contains("/webseries/", ignoreCase = true) ||
+            doc.selectFirst("[itemtype*=TVSeries]") != null ||
+            rawTitle.contains(Regex("""(?i)\b(season|s\d+|episode|ep\s*\d+)\b"""))
+
+        if (!isSeriesPage) {
+            return newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.tags = tags
+            }
+        }
+
         val episodes = mutableListOf<Episode>()
-        val contentRoot = doc.selectFirst(".entry-content, .post-body, article, #content") ?: doc.body()
+        val root = doc.selectFirst("main") ?: doc.body()
 
-        // 1. Direct episode links / headings / buttons nikaalo
-        collectEpisodesFromContainer(contentRoot, defaultSeason = 1, out = episodes)
+        // 1. Series page par direct .pack-clean-title ya episode links hon toh nikaalo
+        collectPackEpisodes(root, basePageUrl = url, defaultSeason = 1, out = episodes)
 
-        // 2. Agar series page par direct episodes nahi mile ya intermediate download/episode links hain,
-        //    toh andar ke pages ko scan karke episodes nikaalo
-        if (episodes.size <= 1) {
-            val candidateSubPages = contentRoot.select("a[href]")
-                .mapNotNull { a ->
-                    val href = fixUrl(a.attr("href"))
-                    val text = a.text().trim()
-                    if (href.isBlank() || href == url || href.startsWith("#")) return@mapNotNull null
-                    val looksLikeEpPage = text.contains(
-                        Regex("""(?i)(episode|ep\s*\d+|season|s\d+|pack|download|watch|links?|batch)""")
-                    ) || href.contains(Regex("""(?i)(episode|season|drive|hubcloud|gdflix|link)"""))
-                    if (looksLikeEpPage) href to text else null
-                }
-                .distinctBy { it.first }
-                .take(15)
+        // 2. /download-prepare ya pack links (hubdrive.blog/packs/...) nikaalo
+        val packLinks = root.select("a[href]").mapNotNull { a ->
+            val rawHref = a.attr("href").trim()
+            if (rawHref.isBlank() || rawHref.startsWith("#")) return@mapNotNull null
 
-            for ((subUrl, subText) in candidateSubPages) {
-                val subSeason = Regex("""(?i)(?:season|s)\s*0?(\d{1,2})""")
-                    .find(subText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+            val isPrepareOrPack = rawHref.contains("/download-prepare", ignoreCase = true) ||
+                a.hasClass("quality-option") ||
+                rawHref.contains("hubdrive", ignoreCase = true) ||
+                rawHref.contains("hubcloud", ignoreCase = true) ||
+                a.text().contains("PACK", ignoreCase = true) ||
+                a.text().contains("EP", ignoreCase = true)
 
-                if (subUrl.contains("hubcloud", ignoreCase = true) ||
-                    subUrl.contains("gdflix", ignoreCase = true) ||
-                    subUrl.endsWith(".zip", ignoreCase = true) ||
-                    subText.contains("PACK", ignoreCase = true)
-                ) {
-                    // Agar yeh direct host/pack link hai aur alag episodes nahi mile, toh fallback entry
-                    if (episodes.isEmpty()) {
-                        val epNum = Regex("""(?i)(?:E|Ep(?:isode)?[\s._-]?)\s*0?(\d{1,2})""")
-                            .find(subText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+            if (!isPrepareOrPack) return@mapNotNull null
+
+            val targetUrl = decodeTargetUrl(rawHref)
+            val label = extractQualityLabel(rawHref, a.text())
+            if (targetUrl.isBlank() || targetUrl == url) return@mapNotNull null
+            targetUrl to label
+        }.distinctBy { it.first }
+
+        for ((packUrl, label) in packLinks) {
+            val seasonNo = Regex("""(?i)(?:season|s)\s*0?(\d{1,2})""")
+                .find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+
+            if (packUrl.contains("hubdrive", ignoreCase = true) || packUrl.contains("/packs/", ignoreCase = true)) {
+                try {
+                    val packDoc = app.get(packUrl, referer = mainUrl).document
+                    val beforeSize = episodes.size
+                    collectPackEpisodes(
+                        root = packDoc.body(),
+                        basePageUrl = packUrl,
+                        defaultSeason = seasonNo,
+                        out = episodes
+                    )
+
+                    if (episodes.size == beforeSize) {
+                        val epNo = episodes.size + 1
                         episodes.add(
-                            newEpisode(subUrl) {
-                                this.name = subText.ifBlank { "Episode $epNum" }
-                                this.season = subSeason
-                                this.episode = epNum
+                            newEpisode(packUrl) {
+                                this.name = "$label — Episode $epNo".trim()
+                                this.season = seasonNo
+                                this.episode = epNo
                             }
                         )
                     }
-                    continue
-                }
-
-                try {
-                    val subDoc = app.get(subUrl).document
-                    val beforeCount = episodes.size
-                    collectEpisodesFromContainer(subDoc, defaultSeason = subSeason, out = episodes)
-
-                    // Agar sub-page mein alag episode labels nahi mile par playable/host links mile
-                    if (episodes.size == beforeCount) {
-                        val hostLinks = subDoc.select("a[href]").map { it.attr("href") }.filter { link ->
-                            link.contains("hubcloud", true) ||
-                                link.contains("gdflix", true) ||
-                                link.contains("streamtape", true) ||
-                                link.contains("filemoon", true) ||
-                                link.contains("voe", true)
-                        }
-                        if (hostLinks.isNotEmpty()) {
-                            val epNum = episodes.size + 1
-                            episodes.add(
-                                newEpisode(subUrl) {
-                                    this.name = subText.ifBlank { "Episode $epNum" }
-                                    this.season = subSeason
-                                    this.episode = epNum
-                                }
-                            )
-                        }
-                    }
                 } catch (_: Exception) {
-                    // Ignore unreachable sub-page
+                    val epNo = episodes.size + 1
+                    episodes.add(
+                        newEpisode(packUrl) {
+                            this.name = label.ifBlank { "Episode $epNo" }
+                            this.season = seasonNo
+                            this.episode = epNo
+                        }
+                    )
                 }
+            } else {
+                val epNo = episodes.size + 1
+                episodes.add(
+                    newEpisode(packUrl) {
+                        this.name = label.ifBlank { "Pack $epNo" }
+                        this.season = seasonNo
+                        this.episode = epNo
+                    }
+                )
             }
         }
 
-        // Duplicate episode URLs hatayein aur clean list banayein
         val finalEpisodes = episodes
             .distinctBy { "${it.season ?: 1}-${it.episode ?: 0}-${it.data}" }
-            .mapIndexed { idx, ep ->
-                val epNo = ep.episode ?: (idx + 1)
-                val sNo = ep.season ?: 1
-                ep.apply {
-                    this.season = sNo
-                    this.episode = epNo
-                    if (this.name.isNullOrBlank()) {
-                        this.name = "Episode $epNo"
-                    }
-                }
-            }
+            .sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 0 }))
 
-        // Agar episodes mil gaye hain toh TvSeries return karo, warna Movie
-        return if (finalEpisodes.isNotEmpty()) {
-            newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, finalEpisodes) {
-                this.posterUrl = poster
-                this.plot = plot
-                this.tags = tags
-            }
-        } else {
-            newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
-                this.posterUrl = poster
-                this.plot = plot
-                this.tags = tags
-            }
+        return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, finalEpisodes) {
+            this.posterUrl = poster
+            this.plot = plot
+            this.tags = tags
         }
     }
 
-    private fun collectEpisodesFromContainer(
+    private fun collectPackEpisodes(
         root: Element,
+        basePageUrl: String,
         defaultSeason: Int,
         out: MutableList<Episode>
     ) {
-        var currentSeason = defaultSeason
+        val epRegex = Regex("""(?i)s(\d{1,2})e(\d{1,3})""")
 
-        // Season headings track karein agar page par Season 1 / Season 2 headings hon
-        root.select("h1, h2, h3, h4, p, div, a").forEach { el ->
-            val text = el.text().trim()
-            val seasonMatch = Regex("""(?i)\b(?:season|s)\s*0?(\d{1,2})\b""").find(text)
-            if (seasonMatch != null && !text.contains(Regex("""(?i)\b(?:e|ep|episode)\s*0?\d{1,2}\b"""))) {
-                seasonMatch.groupValues.getOrNull(1)?.toIntOrNull()?.let { s ->
-                    currentSeason = s
+        // Pattern A: .pack-clean-title ke saath associated download link (.manual-download-btn ya sibling/parent anchor)
+        val cleanTitles = root.select(".pack-clean-title")
+        for (titleEl in cleanTitles) {
+            val cleanFileName = titleEl.text().trim()
+            if (cleanFileName.isBlank()) continue
+
+            val container = titleEl.parents().firstOrNull { p ->
+                p.selectFirst("a.manual-download-btn, a[href*='thedailysamachar'], a[href*='hubcloud'], a[href*='hubdrive']") != null
+            } ?: titleEl.parent()
+
+            val btnHref = container?.selectFirst("a.manual-download-btn, a[href*='thedailysamachar'], a[href*='hubcloud'], a[href*='hubdrive'], a[href]")
+                ?.attr("href")
+                ?.trim()
+                .orEmpty()
+
+            if (btnHref.isBlank() || btnHref.startsWith("#")) continue
+
+            val resolvedHref = resolveRelative(basePageUrl, decodeTargetUrl(btnHref))
+            val match = epRegex.find(cleanFileName) ?: epRegex.find(resolvedHref)
+
+            val seasonNo = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: defaultSeason
+            val epNo = match?.groupValues?.getOrNull(2)?.toIntOrNull()
+                ?: Regex("""(?i)(?:\b(?:ep(?:isode)?|e)\s*0?(\d{1,3})\b)""")
+                    .find(cleanFileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: (out.size + 1)
+
+            val resTag = Regex("""(?i)\b(480p|720p|1080p|2160p|4k)\b""")
+                .find(cleanFileName)?.value?.let { " [$it]" }.orEmpty()
+
+            out.add(
+                newEpisode(resolvedHref) {
+                    this.name = "Episode $epNo$resTag"
+                    this.season = seasonNo
+                    this.episode = epNo
                 }
-            }
+            )
+        }
 
-            if (el.tagName() == "a") {
-                val href = fixUrl(el.attr("href"))
-                if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:", true)) return@forEach
+        // Pattern B: Agar .pack-clean-title nahi mila toh direct episode links scan karein
+        if (out.isEmpty()) {
+            var currentSeason = defaultSeason
+            root.select("h1, h2, h3, h4, p, div, tr, li, a").forEach { el ->
+                val text = el.text().trim()
+                val sMatch = Regex("""(?i)\b(?:season|s)\s*0?(\d{1,2})\b""").find(text)
+                if (sMatch != null && !text.contains(Regex("""(?i)\b(?:e|ep|episode)\s*0?\d{1,2}\b"""))) {
+                    sMatch.groupValues.getOrNull(1)?.toIntOrNull()?.let { currentSeason = it }
+                }
 
-                val epMatch = Regex("""(?i)(?:\b(?:ep(?:isode)?|e)\s*0?(\d{1,3})\b|\b0?(\d{1,2})\s*(?:st|nd|rd|th)?\s*episode\b)""")
-                    .find(text)
-                    ?: Regex("""(?i)[._-]?s(\d{1,2})e(\d{1,3})""").find(href)
-                    ?: Regex("""(?i)[._-]?e(\d{1,3})""").find(href)
-
-                if (epMatch != null) {
-                    val groups = epMatch.groupValues.drop(1).filter { it.isNotBlank() }
-                    val parsedSeason = if (groups.size >= 2) {
-                        groups[0].toIntOrNull() ?: currentSeason
-                    } else {
-                        currentSeason
+                if (el.tagName() == "a") {
+                    val rawHref = el.attr("href").trim()
+                    if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) {
+                        return@forEach
                     }
-                    val parsedEp = groups.lastOrNull()?.toIntOrNull() ?: (out.size + 1)
-
-                    out.add(
-                        newEpisode(href) {
-                            this.name = text.ifBlank { "Episode $parsedEp" }
-                            this.season = parsedSeason
-                            this.episode = parsedEp
-                        }
-                    )
+                    val href = resolveRelative(basePageUrl, decodeTargetUrl(rawHref))
+                    val m = epRegex.find(text) ?: epRegex.find(href)
+                    if (m != null) {
+                        val sNo = m.groupValues.getOrNull(1)?.toIntOrNull() ?: currentSeason
+                        val epNo = m.groupValues.getOrNull(2)?.toIntOrNull() ?: (out.size + 1)
+                        out.add(
+                            newEpisode(href) {
+                                this.name = text.ifBlank { "Episode $epNo" }
+                                this.season = sNo
+                                this.episode = epNo
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -261,27 +328,78 @@ class HDMovieWorldProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val targetUrl = fixUrl(data)
+        var currentUrl = decodeTargetUrl(data)
+        val visited = mutableSetOf<String>()
 
-        // Direct known host extractors call karein
-        loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
+        repeat(5) {
+            if (currentUrl.isBlank() || !visited.add(currentUrl)) return@repeat
+            loadExtractor(currentUrl, mainUrl, subtitleCallback, callback)
 
-        // Agar targetUrl ek intermediate page hai jisme multiple mirror/host links hain
-        try {
-            val doc = app.get(targetUrl).document
-            val links = doc.select("a[href], iframe[src]").mapNotNull { el ->
-                val raw = el.attr("href").ifBlank { el.attr("src") }
-                if (raw.isBlank()) null else fixUrl(raw)
-            }.distinct()
+            try {
+                val resp = app.get(currentUrl, referer = mainUrl)
+                val finalUrl = resp.url
+                if (finalUrl.isNotBlank() && finalUrl != currentUrl && visited.add(finalUrl)) {
+                    loadExtractor(finalUrl, currentUrl, subtitleCallback, callback)
+                }
 
-            for (link in links) {
-                loadExtractor(link, targetUrl, subtitleCallback, callback)
+                val doc = resp.document
+                val candidateLinks = doc.select("a[href], iframe[src]")
+                    .mapNotNull { el ->
+                        val raw = el.attr("href").ifBlank { el.attr("src") }.trim()
+                        if (raw.isBlank() || raw.startsWith("#")) return@mapNotNull null
+                        resolveRelative(finalUrl.ifBlank { currentUrl }, decodeTargetUrl(raw))
+                    }
+                    .distinct()
+
+                for (link in candidateLinks) {
+                    loadExtractor(link, finalUrl.ifBlank { currentUrl }, subtitleCallback, callback)
+                }
+
+                // Agar /MLUppQ/2 -> /MLUppQ/3 jaisa next step link hai toh agla step follow karo
+                val nextStep = candidateLinks.firstOrNull { l ->
+                    l.contains(Regex("""/[A-Za-z0-9_-]+/(2|3)$""")) ||
+                        l.contains("thedailysamachar", ignoreCase = true)
+                }
+                if (nextStep != null && !visited.contains(nextStep)) {
+                    currentUrl = nextStep
+                } else {
+                    return@repeat
+                }
+            } catch (_: Exception) {
+                return@repeat
             }
-        } catch (_: Exception) {
-            // Ignore if direct URL is already handled by loadExtractor
         }
 
         return true
+    }
+
+    private fun resolveRelative(base: String, target: String): String {
+        if (target.startsWith("http://", true) || target.startsWith("https://", true)) {
+            return target
+        }
+        val baseUri = try {
+            java.net.URI(base)
+        } catch (_: Exception) {
+            null
+        }
+        return if (baseUri != null) {
+            try {
+                baseUri.resolve(target).toString()
+            } catch (_: Exception) {
+                fixUrl(target)
+            }
+        } else {
+            fixUrl(target)
+        }
+    }
+
+    private fun cleanReleaseTitle(raw: String): String {
+        return raw
+            .replace(Regex("""(?i)^download\s+"""), "")
+            .replace(Regex("""(?i)\b(full\s+movie|complete|dual\s+audio.*|hindi.*|480p.*|720p.*|1080p.*|web-dl.*|bluray.*|hdtc.*)"""), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+            .ifBlank { raw }
     }
 }
 
