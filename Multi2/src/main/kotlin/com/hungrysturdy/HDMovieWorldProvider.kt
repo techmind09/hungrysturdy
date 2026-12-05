@@ -261,7 +261,12 @@ class HDMovieWorldProvider : MainAPI() {
 
         if (links.isEmpty() && !parsedPayload?.pageUrl.isNullOrBlank()) {
             val freshDoc = runCatching {
-                app.get(parsedPayload!!.pageUrl, referer = "$mainUrl/", headers = defaultHeaders, cookies = defaultCookies).document
+                app.get(
+                    parsedPayload!!.pageUrl,
+                    referer = "$mainUrl/",
+                    headers = defaultHeaders,
+                    cookies = defaultCookies
+                ).document
             }.getOrNull()
             if (freshDoc != null) {
                 links = extractQualityButtons(freshDoc)
@@ -280,145 +285,36 @@ class HDMovieWorldProvider : MainAPI() {
         }
 
         val dispatched = mutableSetOf<String>()
+        val hdExtractor = HDMovieWorldExtractor()
 
         links.amap { item ->
-            val candidates = collectCandidateUrls(item.url)
-            for (targetUrl in candidates) {
-                if (!dispatched.add(targetUrl)) continue
-                val lower = targetUrl.lowercase()
-                when {
-                    lower.contains("multicloudlinks.com") -> {
-                        MultiCloudLinksExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("reqinstant.") -> {
-                        ReqInstantExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("dlinstant.") -> {
-                        DlInstantExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("hubcloud") || lower.contains("hubcdn") || lower.contains("gamerxyt") -> {
-                        HubCloudExtractor().getUrl(targetUrl, item.label, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("gdflix") -> {
-                        GDFlixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("mcloud") -> {
-                        MCloudExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("vegadrive") -> {
-                        VegaDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("dotflix") -> {
-                        DotflixExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("drive.google.com") -> {
-                        GDriveExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("pixeldrain") -> {
-                        PixeldrainExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("voe.") -> {
-                        VoeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    lower.contains("streamtape") ||
-                        lower.contains("shavetape") ||
-                        lower.contains("strcloud") ||
-                        lower.contains("strtape") ||
-                        lower.contains("stape.fun") -> {
-                        StreamTapeExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
-                    else -> {
-                        loadExtractor(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
-                    }
+            val targetUrl = item.url.replace("&amp;", "&").trim()
+            if (targetUrl.isBlank() || !dispatched.add(targetUrl)) return@amap
+
+            val lower = targetUrl.lowercase()
+            when {
+                lower.contains("thedailysamachar.in") ||
+                    lower.contains("hubcloud") ||
+                    lower.contains("hubcdn") ||
+                    lower.contains("gamerxyt") -> {
+                    hdExtractor.getUrl(targetUrl, item.label, subtitleCallback, wrappedCallback)
+                }
+                lower.contains("multicloudlinks.com") -> {
+                    MultiCloudLinksExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
+                }
+                lower.contains("reqinstant.") -> {
+                    ReqInstantExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
+                }
+                lower.contains("dlinstant.") -> {
+                    DlInstantExtractor().getUrl(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
+                }
+                else -> {
+                    loadExtractor(targetUrl, mainUrl, subtitleCallback, wrappedCallback)
                 }
             }
         }
 
         return emittedCount > 0
-    }
-
-    private suspend fun collectCandidateUrls(rawUrl: String): List<String> {
-        val ordered = linkedSetOf<String>()
-        val initial = rawUrl.replace("&amp;", "&").trim()
-        if (!initial.startsWith("http", ignoreCase = true)) return emptyList()
-        ordered.add(initial)
-
-        if (initial.contains("thedailysamachar.in", ignoreCase = true) ||
-            initial.contains("link.", ignoreCase = true)
-        ) {
-            ordered.addAll(resolveDailySamacharSteps(initial))
-        }
-
-        return ordered.toList()
-    }
-
-    private suspend fun resolveDailySamacharSteps(startUrl: String): List<String> {
-        val results = linkedSetOf<String>()
-        var currentUrl = startUrl
-        var currentReferer = "$mainUrl/"
-
-        repeat(6) {
-            val resp = runCatching {
-                app.get(
-                    currentUrl,
-                    referer = currentReferer,
-                    headers = defaultHeaders,
-                    cookies = defaultCookies
-                )
-            }.getOrNull() ?: return@repeat
-
-            val landed = resp.url.trim()
-            if (landed.startsWith("http", ignoreCase = true)) {
-                results.add(landed)
-                if (landed.contains("hubcloud", true) ||
-                    landed.contains("hubcdn", true) ||
-                    landed.contains("gamerxyt", true) ||
-                    landed.contains("gdflix", true)
-                ) {
-                    return results.toList()
-                }
-            }
-
-            val doc = resp.document
-            val html = resp.text
-
-            // Direct target host links in page
-            doc.select(
-                "a[href*='hubcloud'], a[href*='hubcdn'], a[href*='gamerxyt'], " +
-                    "a[href*='gdflix'], a[href*='mcloud'], a[href*='vegadrive'], " +
-                    "a[href*='dotflix'], a[href*='drive.google.com'], a[href*='pixeldrain']"
-            ).mapNotNull { it.absUrl("href").ifBlank { it.attr("href") }.trim().takeIf { h -> h.startsWith("http") } }
-                .forEach { results.add(it) }
-
-            if (results.any { it.contains("hubcloud", true) || it.contains("gamerxyt", true) }) {
-                return results.toList()
-            }
-
-            // Next step / Continue / Get link button or form
-            val nextButtonHref = doc.select("a[href]")
-                .firstOrNull { a ->
-                    val txt = a.text().trim().lowercase()
-                    val h = a.attr("href").trim()
-                    h.startsWith("http") &&
-                        !h.contains("hai8g.com", true) &&
-                        (txt.contains("continue") || txt.contains("get link") || txt.contains("next") || txt.contains("download"))
-                }
-                ?.let { it.absUrl("href").ifBlank { it.attr("href") }.trim() }
-
-            val jsHref = Regex("""(?:window\.location(?:\.href)?|location\.href)\s*=\s*['"](https?://[^'"]+)['"]""")
-                .find(html)?.groupValues?.getOrNull(1)
-                ?.takeIf { !it.contains("hai8g.com", true) }
-
-            val nextStep = nextButtonHref ?: jsHref
-            if (!nextStep.isNullOrBlank() && nextStep != currentUrl) {
-                currentReferer = landed.ifBlank { currentUrl }
-                currentUrl = nextStep
-            } else {
-                return@repeat
-            }
-        }
-
-        return results.toList()
     }
 
     private fun decodeDownloadPrepareUrl(href: String): String? {
