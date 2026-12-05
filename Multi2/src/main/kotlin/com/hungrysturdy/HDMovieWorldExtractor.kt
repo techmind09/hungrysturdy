@@ -89,7 +89,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
                 }
             }
 
-            // 1. Middleware / shortener page par `a#manualDownloadBtn` ko sabse pehle check karein
             val manualBtnHref = doc.selectFirst("a#manualDownloadBtn[href], a.manual-download-btn[href]")
                 ?.let { it.absUrl("href").ifBlank { it.attr("href") }.trim() }
                 ?.takeIf { it.startsWith("http", true) && !isAdOrBlockedHost(it) }
