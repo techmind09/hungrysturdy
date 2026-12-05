@@ -2,349 +2,172 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import java.net.URI
-import java.net.URLDecoder
 import org.jsoup.nodes.Element
+import java.net.URLDecoder
 
 class HDMovieWorldProvider : MainAPI() {
     override var mainUrl = "https://hdmovieworld.pro"
-    override var name = "HDMovieWorld"
+    override var name = "HDMovieHub"
     override val hasMainPage = true
     override var lang = "hi"
+    override val hasDownloadSupport = true
     override val supportedTypes = setOf(
         TvType.Movie,
-        TvType.TvSeries,
-        TvType.AsianDrama
-    )
-
-    private val defaultHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
-        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language" to "en-US,en;q=0.9"
-    )
-
-    private val defaultCookies = mapOf(
-        "_ga" to "GA1.1.1207315733.1796399968"
+        TvType.TvSeries
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/?sort=latest&type=all" to "Latest",
-        "$mainUrl/webseries" to "Web Series",
-        "$mainUrl/dual-audio-movies" to "Dual Audio",
-        "$mainUrl/bollywood-movies" to "Bollywood",
-        "$mainUrl/hollywood-movies" to "Hollywood Dubbed",
-        "$mainUrl/300mb-movies" to "300MB Movies"
+        "$mainUrl/?page=" to "Latest Movies",
+        "$mainUrl/webseries?page=" to "Web Series",
+        "$mainUrl/dual-audio-movies?page=" to "Dual Audio",
+        "$mainUrl/300mb-movies?page=" to "300MB Movies"
     )
 
-    override suspend fun getMainPage(
-        page: Int,
-        request: MainPageRequest
-    ): HomePageResponse {
-        val url = if (page <= 1) {
-            request.data
-        } else {
-            val sep = if (request.data.contains("?")) "&" else "?"
-            "${request.data}${sep}page=$page"
-        }
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val url = if (page == 1) request.data.substringBefore("?page=") else "${request.data}$page"
+        val doc = app.get(url).document
+        val items = doc.select("a.similar-movie-item, .movie-card a, article a")
+            .mapNotNull { it.toSearchResult() }
+            .distinctBy { it.url }
 
-        val doc = app.get(url, headers = defaultHeaders, cookies = defaultCookies).document
-        val items = doc.select(".movie-grid > article").mapNotNull { it.toSearchResult() }
-        val hasNext = doc.selectFirst(".pagination a[rel=next]") != null
-
-        return newHomePageResponse(
-            list = HomePageList(request.name, items),
-            hasNext = hasNext
-        )
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val searchUrl = "$mainUrl/search?q=${query.trim().replace(" ", "+")}"
-        val doc = app.get(searchUrl, headers = defaultHeaders, cookies = defaultCookies).document
-        return doc.select(".movie-grid > article").mapNotNull { it.toSearchResult() }
+        val doc = app.get("$mainUrl/search?q=${query.trim().replace(" ", "+")}").document
+        return doc.select("a.similar-movie-item, .movie-card a, article a")
+            .mapNotNull { it.toSearchResult() }
+            .distinctBy { it.url }
     }
 
     private fun Element.toSearchResult(): SearchResponse? {
-        val anchor = selectFirst("a[href]") ?: return null
-        val href = fixUrl(anchor.attr("href"))
+        val href = fixUrlNull(this.attr("href")) ?: return null
+        if (!href.contains("/movie/") && !href.contains("/series/")) return null
 
-        val rawTitle = selectFirst(".movie-title")?.text()?.trim()
-            ?: anchor.attr("title").trim()
-        if (rawTitle.isBlank()) return null
+        val title = this.selectFirst(".similar-movie-title, .movie-title, h2, h3")?.text()?.trim()
+            ?: this.attr("title").trim()
+        if (title.isBlank()) return null
 
-        val cleanTitle = cleanReleaseTitle(rawTitle)
-
-        val poster = selectFirst(".movie-poster-container img")?.let { img ->
-            img.attr("data-src").ifBlank { img.attr("src") }
-        }?.let { fixUrl(it) }
-
-        val year = selectFirst("meta[itemprop=dateCreated]")?.attr("content")?.toIntOrNull()
-        val ratingNum = selectFirst(".rating-badge")?.text()
-            ?.replace("⭐", "")
-            ?.substringBefore("/")
-            ?.trim()
-            ?.toDoubleOrNull()
-
-        val itemType = attr("itemtype")
-        val badgeText = selectFirst(".content-type-badge")?.text().orEmpty()
-        val isSeries = itemType.contains("TVSeries", ignoreCase = true) ||
-            href.contains("/webseries/", ignoreCase = true) ||
-            badgeText.contains("SERIES", ignoreCase = true)
+        val posterUrl = fixUrlNull(
+            this.selectFirst("img")?.attr("data-src")?.ifBlank { null }
+                ?: this.selectFirst("img")?.attr("src")
+        )
+        val isSeries = title.contains(Regex("S\\d+|Season|Episode|Series", RegexOption.IGNORE_CASE))
 
         return if (isSeries) {
-            newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
-                this.posterUrl = poster
-                this.year = year
-                this.score = ratingNum?.let { Score.from10(it) }
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                this.posterUrl = posterUrl
             }
         } else {
-            newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
-                this.posterUrl = poster
-                this.year = year
-                this.score = ratingNum?.let { Score.from10(it) }
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = posterUrl
             }
         }
     }
 
-    private fun decodeTargetUrl(rawHref: String): String {
-        val fixed = fixUrl(rawHref.replace("&amp;", "&").trim())
-        val urlParam = Regex("""[?&]url=([^&]+)""").find(fixed)?.groupValues?.getOrNull(1)
-            ?: return fixed
+    override suspend fun load(url: String): LoadResponse? {
+        val doc = app.get(url).document
 
-        var decoded = urlParam
-        repeat(3) {
-            val next = try {
-                URLDecoder.decode(decoded, "UTF-8")
-            } catch (_: Exception) {
-                decoded
-            }
-            if (next == decoded) return@repeat
-            decoded = next
-        }
-        return decoded.replace("&amp;", "&").trim()
-    }
+        val title = doc.selectFirst("h1.movie-title")?.text()?.trim() ?: return null
+        val poster = fixUrlNull(doc.selectFirst(".poster-float img")?.attr("src"))
+        val backdrop = fixUrlNull(doc.selectFirst("img.backdrop-image")?.attr("src"))
+        val plot = doc.selectFirst(".movie-description-full, .movie-description")?.text()?.trim()
+        val year = doc.selectFirst(".badge.year")?.text()?.trim()?.toIntOrNull()
+        val rating = doc.selectFirst(".badge.rating")?.text()
+            ?.replace(Regex("[^0-9.]"), "")
+            ?.toRatingInt()
+        val tags = doc.select(".genre-pill:not(.brand-genre-pill)").map { it.text().trim() }
 
-    private fun extractQualityLabel(rawHref: String, fallbackText: String): String {
-        val fixed = fixUrl(rawHref.replace("&amp;", "&").trim())
-        val qParam = Regex("""[?&]quality=([^&]+)""").find(fixed)?.groupValues?.getOrNull(1)
-        val decodedQ = qParam?.let {
-            try {
-                URLDecoder.decode(URLDecoder.decode(it, "UTF-8"), "UTF-8")
-            } catch (_: Exception) {
-                it
-            }
-        }?.replace("+", " ")?.trim()
+        // Trailer extraction from yt-facade onclick="loadYouTube('ID')"
+        val ytOnClick = doc.selectFirst("#ytFacade")?.attr("onclick") ?: ""
+        val ytId = Regex("loadYouTube\\('([^']+)'\\)").find(ytOnClick)?.groupValues?.get(1)
+        val trailerUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" }
 
-        return if (!decodedQ.isNullOrBlank()) decodedQ else fallbackText.replace(Regex("""\s+"""), " ").trim()
-    }
+        // Extract all quality download links from #downloadSection
+        val downloadButtons = doc.select("#downloadSection a.quality-download-btn")
+        val extractedLinks = mutableListOf<Pair<String, String>>() // Pair(QualityLabel, DecodedTargetUrl)
 
-    override suspend fun load(url: String): LoadResponse {
-        val doc = app.get(url, headers = defaultHeaders, cookies = defaultCookies).document
-
-        val rawTitle = doc.selectFirst("h1, .movie-title, meta[property=og:title]")?.let { el ->
-            if (el.tagName() == "meta") el.attr("content") else el.text()
-        }?.trim().orEmpty().ifBlank { doc.title() }
-
-        val cleanTitle = cleanReleaseTitle(rawTitle)
-
-        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-            ?: doc.selectFirst(".movie-poster-container img, img[itemprop=image]")?.attr("src")
-                ?.let { fixUrl(it) }
-
-        val plot = doc.selectFirst("meta[itemprop=description]")?.attr("content")?.trim()
-            ?: doc.selectFirst(".synopsis, .plot, .description, main p")?.text()?.trim()
-
-        val tags = doc.select(".genre-badge, .season-badge, a[href*='genre=']")
-            .map { it.text().trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-
-        val isSeriesPage = url.contains("/webseries/", ignoreCase = true) ||
-            doc.selectFirst("[itemtype*=TVSeries]") != null ||
-            rawTitle.contains(Regex("""(?i)\b(season|s\d+|episode|ep\s*\d+)\b"""))
-
-        if (!isSeriesPage) {
-            return newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
-                this.posterUrl = poster
-                this.plot = plot
-                this.tags = tags
+        for (btn in downloadButtons) {
+            val rawHref = btn.attr("href")
+            val label = btn.selectFirst(".quality-label")?.text()?.trim() ?: "Server"
+            val targetUrl = extractTargetUrl(rawHref)
+            if (targetUrl.isNotBlank()) {
+                extractedLinks.add(label to targetUrl)
             }
         }
 
-        val episodes = mutableListOf<Episode>()
-        val root = doc.selectFirst("main") ?: doc.body()
+        // Check if it's a Series (either by title or if links point to HubDrive pack pages)
+        val isSeries = title.contains(Regex("S\\d+|Season|Web\\s*Series", RegexOption.IGNORE_CASE)) ||
+                extractedLinks.any { it.second.contains("hubdrive", ignoreCase = true) }
 
-        // Sirf download / pack / episode buttons ya links nikaalein (recommended/other cards ignore karein)
-        val downloadSection = doc.selectFirst("#downloadSection, .download-section, .quality-list, .downloads") ?: root
-        val packLinks = downloadSection.select("a[href]").mapNotNull { a ->
-            val rawHref = a.attr("href").trim()
-            val txt = a.text().replace(Regex("""\s+"""), " ").trim()
-            if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) {
-                return@mapNotNull null
-            }
+        if (isSeries) {
+            // Map of (Season, Episode) -> List of "Quality|Url"
+            val episodeMap = linkedMapOf<Pair<Int, Int>, MutableList<String>>()
+            val episodeNames = mutableMapOf<Pair<Int, Int>, String>()
 
-            val isPackOrDownload = rawHref.contains("/download-prepare", ignoreCase = true) ||
-                a.hasClass("quality-option") ||
-                a.hasClass("quality-download-btn") ||
-                rawHref.contains("hubdrive", ignoreCase = true) ||
-                rawHref.contains("hubcloud", ignoreCase = true) ||
-                rawHref.contains("thedailysamachar", ignoreCase = true) ||
-                txt.contains(Regex("""(?i)\b(pack|ep|episode|download|480p|720p|1080p|2160p|4k)\b"""))
+            for ((qualityLabel, link) in extractedLinks) {
+                if (link.contains("hubdrive", ignoreCase = true)) {
+                    // Fetch HubDrive Pack Page (.pack-clean-file)
+                    runCatching {
+                        val packDoc = app.get(link).document
+                        val baseUri = link.substringBefore("/pack").substringBefore("/file").trimEnd('/')
+                        packDoc.select(".pack-clean-list .pack-clean-file").forEach { row ->
+                            val epTitle = row.selectFirst(".pack-clean-title")?.text()?.trim() ?: ""
+                            val epHref = row.selectFirst("a.pack-clean-link")?.attr("href")
+                                ?: Regex("window\\.open\\('([^']+)'").find(row.attr("onclick"))?.groupValues?.get(1)
+                                ?: return@forEach
 
-            if (!isPackOrDownload) return@mapNotNull null
+                            val fullEpUrl = if (epHref.startsWith("http")) epHref else "$baseUri$epHref"
+                            val seMatch = Regex("S(\\d+)E(\\d+)", RegexOption.IGNORE_CASE).find(epTitle)
+                            val seasonNum = seMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                            val epNum = seMatch?.groupValues?.get(2)?.toIntOrNull() ?: (episodeMap.size + 1)
 
-            val targetUrl = decodeTargetUrl(rawHref)
-            val label = extractQualityLabel(rawHref, txt)
-            if (targetUrl.isBlank() || targetUrl == url) return@mapNotNull null
-            targetUrl to label
-        }.distinctBy { it.first }
-
-        for ((packUrl, label) in packLinks) {
-            val seasonNo = Regex("""(?i)(?:season|s)\s*0?(\d{1,2})""")
-                .find("$cleanTitle $label")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
-
-            if (packUrl.contains("hubdrive", ignoreCase = true) || packUrl.contains("/packs/", ignoreCase = true)) {
-                val packEpisodes = mutableListOf<Episode>()
-                try {
-                    val packDoc = app.get(
-                        packUrl,
-                        referer = mainUrl,
-                        headers = defaultHeaders,
-                        cookies = defaultCookies
-                    ).document
-                    collectEpisodesFromPackDoc(
-                        root = packDoc.body(),
-                        basePageUrl = packUrl,
-                        defaultSeason = seasonNo,
-                        qualityHint = label,
-                        out = packEpisodes
-                    )
-                } catch (_: Exception) {
-                }
-
-                if (packEpisodes.isNotEmpty()) {
-                    episodes.addAll(packEpisodes)
-                } else {
-                    val epNo = episodes.size + 1
-                    episodes.add(
-                        newEpisode(packUrl) {
-                            this.name = if (label.isNotBlank()) "$label (Ep $epNo)" else "Episode $epNo"
-                            this.season = seasonNo
-                            this.episode = epNo
+                            val key = seasonNum to epNum
+                            episodeMap.getOrPut(key) { mutableListOf() }.add("$qualityLabel|$fullEpUrl")
+                            episodeNames.putIfAbsent(key, epTitle.ifBlank { "Episode $epNum" })
                         }
-                    )
-                }
-            } else {
-                val epNo = episodes.size + 1
-                episodes.add(
-                    newEpisode(packUrl) {
-                        this.name = if (label.isNotBlank()) label else "Episode $epNo"
-                        this.season = seasonNo
-                        this.episode = epNo
                     }
-                )
-            }
-        }
-
-        // Agar pack links se kuch nahi mila tabhi series page ke actual episode items dekhein
-        if (episodes.isEmpty()) {
-            collectEpisodesFromPackDoc(
-                root = downloadSection,
-                basePageUrl = url,
-                defaultSeason = 1,
-                qualityHint = "",
-                out = episodes
-            )
-        }
-
-        val finalEpisodes = episodes
-            .distinctBy { "${it.season ?: 1}-${it.episode ?: 0}-${it.name}-${it.data}" }
-            .sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 0 }, { it.name }))
-
-        return newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, finalEpisodes) {
-            this.posterUrl = poster
-            this.plot = plot
-            this.tags = tags
-        }
-    }
-
-    private fun collectEpisodesFromPackDoc(
-        root: Element,
-        basePageUrl: String,
-        defaultSeason: Int,
-        qualityHint: String,
-        out: MutableList<Episode>
-    ) {
-        val seRegex = Regex("""(?i)\bs(\d{1,2})e(\d{1,3})\b""")
-        val epOnlyRegex = Regex("""(?i)\b(?:episode|ep|e)[\s._-]*0?(\d{1,3})\b""")
-
-        // Sirf `.pack-clean-title` items parse karein taaki doosri series/recommendations na aayein
-        val cleanTitles = root.select(".pack-clean-title")
-        if (cleanTitles.isNotEmpty()) {
-            for ((idx, titleEl) in cleanTitles.withIndex()) {
-                val cleanFileName = titleEl.text().trim()
-                if (cleanFileName.isBlank()) continue
-
-                val row = titleEl.parents().firstOrNull { p ->
-                    p.hasClass("pack-clean-file") ||
-                        p.selectFirst("a.manual-download-btn, a[href*='thedailysamachar'], a[href*='hubcloud'], a[href*='hubdrive']") != null
-                } ?: titleEl.parent()
-
-                val btnHref = row?.selectFirst(
-                    "a.manual-download-btn, a[href*='thedailysamachar'], a[href*='hubcloud'], a[href*='hubdrive'], a[href]"
-                )?.attr("href")?.trim().orEmpty()
-
-                val targetData = if (btnHref.isNotBlank() && !btnHref.startsWith("#")) {
-                    resolveRelative(basePageUrl, decodeTargetUrl(btnHref))
                 } else {
-                    basePageUrl
+                    // Direct season/episode link fallback (e.g., HubCloud single/zip)
+                    val seMatch = Regex("S(\\d+)(?:E(\\d+))?", RegexOption.IGNORE_CASE).find("$title $qualityLabel")
+                    val seasonNum = seMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val epNum = seMatch?.groupValues?.get(2)?.toIntOrNull() ?: 1
+                    val key = seasonNum to epNum
+                    episodeMap.getOrPut(key) { mutableListOf() }.add("$qualityLabel|$link")
+                    episodeNames.putIfAbsent(key, "Season $seasonNum Episode $epNum")
                 }
-
-                val seMatch = seRegex.find(cleanFileName)
-                val seasonNo = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: defaultSeason
-                val epNo = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
-                    ?: epOnlyRegex.find(cleanFileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: (idx + 1)
-
-                val resTag = Regex("""(?i)\b(480p|720p|1080p|2160p|4k)\b""")
-                    .find(cleanFileName)?.value
-                    ?.let { " [$it]" }
-                    ?: qualityHint.takeIf { it.isNotBlank() }?.let { " [$it]" }
-                    ?: ""
-
-                out.add(
-                    newEpisode(targetData) {
-                        this.name = "Episode $epNo$resTag"
-                        this.season = seasonNo
-                        this.episode = epNo
-                    }
-                )
             }
-            return
+
+            if (episodeMap.isNotEmpty()) {
+                val episodes = episodeMap.entries.sortedWith(compareBy({ it.key.first }, { it.key.second }))
+                    .map { (key, links) ->
+                        newEpisode(links.joinToString(",,,")) {
+                            this.name = episodeNames[key] ?: "Episode ${key.second}"
+                            this.season = key.first
+                            this.episode = key.second
+                        }
+                    }
+
+                return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                    this.posterUrl = poster
+                    this.backgroundPosterUrl = backdrop
+                    this.plot = plot
+                    this.year = year
+                    this.rating = rating
+                    this.tags = tags
+                }
+            }
         }
 
-        // Fallback: sirf explicit episode anchors (S01E01 / Episode 1)
-        root.select("a[href]").forEachIndexed { idx, a ->
-            val rawHref = a.attr("href").trim()
-            val text = a.text().replace(Regex("""\s+"""), " ").trim()
-            if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) {
-                return@forEachIndexed
-            }
-            val seMatch = seRegex.find(text) ?: seRegex.find(rawHref)
-            val epMatch = epOnlyRegex.find(text)
-            if (seMatch != null || epMatch != null) {
-                val sNo = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: defaultSeason
-                val epNo = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
-                    ?: epMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: (idx + 1)
-                val href = resolveRelative(basePageUrl, decodeTargetUrl(rawHref))
-                out.add(
-                    newEpisode(href) {
-                        this.name = text.ifBlank { "Episode $epNo" }
-                        this.season = sNo
-                        this.episode = epNo
-                    }
-                )
-            }
+        // Movie Response: pass all quality links joined by ",,,"
+        val movieData = extractedLinks.joinToString(",,,") { "${it.first}|${it.second}" }
+        return newMovieLoadResponse(title, url, TvType.Movie, movieData) {
+            this.posterUrl = poster
+            this.backgroundPosterUrl = backdrop
+            this.plot = plot
+            this.year = year
+            this.rating = rating
+            this.tags = tags
         }
     }
 
@@ -354,107 +177,48 @@ class HDMovieWorldProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val startUrl = decodeTargetUrl(data)
-        if (startUrl.isBlank()) return false
+        val entries = data.split(",,,").filter { it.isNotBlank() }
 
-        var emittedAny = false
-        val trackedCallback: (ExtractorLink) -> Unit = { link ->
-            emittedAny = true
-            callback.invoke(link)
-        }
+        entries.apmap { entry ->
+            val parts = entry.split("|", limit = 2)
+            val qualityLabel = if (parts.size == 2) parts[0] else ""
+            var targetUrl = if (parts.size == 2) parts[1] else parts[0]
 
-        val hdExtractor = HDMovieWorldExtractor()
-        val lower = startUrl.lowercase()
-
-        when {
-            lower.contains("thedailysamachar") ||
-                lower.contains("hubcloud") ||
-                lower.contains("hubcdn") ||
-                lower.contains("gamerxyt") ||
-                lower.contains("hubdrive") -> {
-                hdExtractor.getUrl(startUrl, mainUrl, subtitleCallback, trackedCallback)
+            // Agar link abhi bhi /download-prepare middleware hai toh resolve karo
+            if (targetUrl.contains("/download-prepare")) {
+                val fullMiddleware = fixUrl(targetUrl)
+                val middlewareDoc = app.get(fullMiddleware).document
+                targetUrl = middlewareDoc.selectFirst("a#manualDownloadBtn")?.attr("href")
+                    ?: extractTargetUrl(targetUrl)
             }
-            else -> {
-                loadExtractor(startUrl, mainUrl, subtitleCallback, trackedCallback)
-            }
-        }
 
-        // Agar pehle step se link emit nahi hua toh page ke andar ke host/next links ko HDMovieWorldExtractor / loadExtractor se try karein
-        if (!emittedAny) {
-            runCatching {
-                val resp = app.get(startUrl, referer = mainUrl, headers = defaultHeaders, cookies = defaultCookies)
-                val base = resp.url.ifBlank { startUrl }
-                val candidates = resp.document.select("a[href], iframe[src]")
-                    .mapNotNull { el ->
-                        val raw = el.attr("href").ifBlank { el.attr("src") }.trim()
-                        if (raw.isBlank() || raw.startsWith("#") || raw.startsWith("javascript:", true)) {
-                            return@mapNotNull null
-                        }
-                        val resolved = resolveRelative(base, decodeTargetUrl(raw))
-                        val l = resolved.lowercase()
-                        if (l.contains("directyp.org") ||
-                            l.contains("hai8g.com") ||
-                            l.contains("aarems.org") ||
-                            l.contains("llvpn.com") ||
-                            l.contains("t.me/") ||
-                            l.contains("telegram")
-                        ) {
-                            null
-                        } else {
-                            resolved
-                        }
-                    }
-                    .distinct()
-
-                for (cand in candidates) {
-                    if (emittedAny) break
-                    val cl = cand.lowercase()
-                    if (cl.contains("thedailysamachar") ||
-                        cl.contains("hubcloud") ||
-                        cl.contains("hubcdn") ||
-                        cl.contains("gamerxyt") ||
-                        cl.contains("hubdrive")
-                    ) {
-                        hdExtractor.getUrl(cand, base, subtitleCallback, trackedCallback)
-                    } else {
-                        loadExtractor(cand, base, subtitleCallback, trackedCallback)
-                    }
+            // Extractors ko call karo (HubCloud, HubDrive, HubCDN, etc.)
+            when {
+                targetUrl.contains("hubcloud", ignoreCase = true) -> {
+                    HubCloudExtractor().getUrl(targetUrl, qualityLabel, subtitleCallback, callback)
+                }
+                targetUrl.contains("hubdrive", ignoreCase = true) -> {
+                    HubDriveExtractor().getUrl(targetUrl, qualityLabel, subtitleCallback, callback)
+                }
+                else -> {
+                    loadExtractor(targetUrl, mainUrl, subtitleCallback, callback)
                 }
             }
         }
-
-        return emittedAny
+        return true
     }
 
-    private fun resolveRelative(base: String, target: String): String {
-        val cleaned = target.replace("&amp;", "&").trim()
-        if (cleaned.startsWith("http://", true) || cleaned.startsWith("https://", true)) {
-            return cleaned
+    /**
+     * /download-prepare?url=https%253A%252F%252Fhubcloud.mov... ko double-decode karta hai
+     */
+    private fun extractTargetUrl(href: String): String {
+        if (!href.contains("url=")) return fixUrl(href)
+        val rawParam = href.substringAfter("url=").substringBefore("&")
+        var decoded = rawParam
+        repeat(2) {
+            runCatching { decoded = URLDecoder.decode(decoded, "UTF-8") }
         }
-        val baseUri = try {
-            URI(base)
-        } catch (_: Exception) {
-            null
-        }
-        return if (baseUri != null) {
-            try {
-                baseUri.resolve(cleaned).toString()
-            } catch (_: Exception) {
-                fixUrl(cleaned)
-            }
-        } else {
-            fixUrl(cleaned)
-        }
-    }
-
-    private fun cleanReleaseTitle(raw: String): String {
-        return raw
-            .replace(Regex("""(?i)^download\s+"""), "")
-            .replace(Regex("""(?i)\s+all\s+seasons?\s+in.*$"""), "")
-            .replace(Regex("""(?i)\b(full\s+movie|complete|dual\s+audio.*|hindi.*|480p.*|720p.*|1080p.*|2160p.*|web-dl.*|bluray.*|hdtc.*)"""), "")
-            .replace(Regex("""\s{2,}"""), " ")
-            .trim()
-            .ifBlank { raw }
+        return decoded
     }
 }
 
