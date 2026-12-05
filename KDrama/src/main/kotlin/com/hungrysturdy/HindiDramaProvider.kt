@@ -1186,7 +1186,7 @@ class HindiDramaProvider : MainAPI() {
                         }
 
                         var anyNested = false
-                        nestedLinks.amap { subUrl ->
+                        nestedLinks.toList().amap { subUrl: String ->
                             if (subUrl != url && routeServerUrl(subUrl, url, qualityStr, subtitleCallback, callback)) {
                                 anyNested = true
                             }
