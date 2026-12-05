@@ -11,6 +11,7 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 class HindiDramaProvider : MainAPI() {
     override var mainUrl = "https://hindidrama.net"
@@ -36,6 +37,18 @@ class HindiDramaProvider : MainAPI() {
 
     private val xcloudReferer = "https://xcloud.tattoo/"
     private val xcloudStreamReferer = "https://stream.xcloud1.lol/"
+
+    private val hubCloudClient by lazy { HubCloudExtractor() }
+    private val gdFlixClient by lazy { GDFlixExtractor() }
+    private val mCloudClient by lazy { MCloudExtractor() }
+    private val vegaDriveClient by lazy { VegaDriveExtractor() }
+    private val dotflixClient by lazy { DotflixExtractor() }
+    private val gDriveClient by lazy { GDriveExtractor() }
+    private val pixeldrainClient by lazy { PixeldrainExtractor() }
+    private val streamTapeClient by lazy { StreamTapeExtractor() }
+    private val voeClient by lazy { VoeExtractor() }
+    private val flixCloudClient by lazy { FlixCloud() }
+    private val ravokBuzzClient by lazy { RavokBuzz() }
 
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Added",
@@ -226,7 +239,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // URL & HOST HELPERS (MERGED SERVERS)
+    // URL & HOST HELPERS (CONNECTED WITH EXTRACTOR.KT)
     // ---------------------------------------------------------
 
     private fun getOrigin(url: String): String {
@@ -301,19 +314,64 @@ class HindiDramaProvider : MainAPI() {
     private fun isKatServerHost(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains("hubcloud") ||
+            lower.contains("hubcdn") ||
             lower.contains("gamerxyt") ||
             lower.contains("gdflix") ||
+            lower.contains("gdlink") ||
             lower.contains("filebee") ||
             lower.contains("goflix") ||
             lower.contains("hbplay.pages.dev") ||
-            lower.contains("fuckingfast.net")
+            lower.contains("fuckingfast.net") ||
+            lower.contains("fastdlserver") ||
+            lower.contains("multicloudlinks") ||
+            lower.contains("dlinstant") ||
+            lower.contains("howblogs")
+    }
+
+    private fun isCustomExtractorHost(url: String): Boolean {
+        val lower = url.lowercase()
+        return isKatServerHost(lower) ||
+            lower.contains("mcloud") ||
+            lower.contains("vegadrive") ||
+            lower.contains("dotflix") ||
+            lower.contains("flixcloud") ||
+            lower.contains("ravok.buzz") ||
+            lower.contains("streamtape") ||
+            lower.contains("shavetape") ||
+            lower.contains("strcloud") ||
+            lower.contains("strtape") ||
+            lower.contains("stape.fun") ||
+            lower.contains("voe.sx") ||
+            lower.contains("voe.to") ||
+            lower.contains("voe.co") ||
+            lower.contains("luluvid") ||
+            lower.contains("lulustream") ||
+            lower.contains("luluvdo") ||
+            lower.contains("vidara") ||
+            lower.contains("rabbitstream") ||
+            lower.contains("upcloud") ||
+            lower.contains("megacloud") ||
+            lower.contains("streamwish") ||
+            lower.contains("filemoon") ||
+            lower.contains("earnvids") ||
+            lower.contains("dingtezuni") ||
+            lower.contains("upbolt") ||
+            lower.contains("abyssplayer") ||
+            lower.contains("abysscdn") ||
+            lower.contains("short.icu") ||
+            lower.contains("lplaygo") ||
+            lower.contains("vidmoly") ||
+            lower.contains("vidprime") ||
+            lower.contains("itsnitrox.tech") ||
+            lower.contains("nxstreamhub.workers.dev") ||
+            lower.contains("vibuxer.com")
     }
 
     private fun isSupportedHostUrl(url: String): Boolean {
         val lower = url.lowercase()
         return isXCloudHost(lower) ||
             isTeraBoxHost(lower) ||
-            isKatServerHost(lower) ||
+            isCustomExtractorHost(lower) ||
             lower.contains("pixeldrain") ||
             lower.contains("drive.google.com") ||
             lower.contains("docs.google.com") ||
@@ -324,7 +382,6 @@ class HindiDramaProvider : MainAPI() {
             lower.contains("hubdrive") ||
             lower.contains("workers.dev") ||
             lower.contains("r2.dev") ||
-            lower.contains("streamtape") ||
             isXCloudHlsUrl(lower)
     }
 
@@ -642,7 +699,7 @@ class HindiDramaProvider : MainAPI() {
 
         if (results.isEmpty()) {
             val hostRegex = Regex(
-                """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdtot\.[a-z]{2,}|filepress\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubdrive\.[a-z]{2,}|gamerxyt\.[a-z]{2,}|goflix\.[a-z]{2,}|hbplay\.pages\.dev|fuckingfast\.net|workers\.dev)/[^\s"'<>]+""",
+                """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdlink\.[a-z]{2,}|gdtot\.[a-z]{2,}|filepress\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubcdn\.[a-z]{2,}|hubdrive\.[a-z]{2,}|gamerxyt\.[a-z]{2,}|goflix\.[a-z]{2,}|hbplay\.pages\.dev|fuckingfast\.net|fastdlserver\.[a-z]{2,}|multicloudlinks\.[a-z]{2,}|dlinstant\.[a-z]{2,}|howblogs\.[a-z]{2,}|mcloud\.[a-z]{2,}|vegadrive\.[a-z]{2,}|dotflix\.[a-z]{2,}|flixcloud\.[a-z]{2,}|ravok\.buzz|streamtape\.[a-z]{2,}|voe\.[a-z]{2,}|luluvid\.[a-z]{2,}|vidara\.[a-z]{2,}|megacloud\.[a-z]{2,}|streamwish\.[a-z]{2,}|filemoon\.[a-z]{2,}|earnvids\.[a-z]{2,}|vidmoly\.[a-z]{2,}|workers\.dev)/[^\s"'<>]+""",
                 RegexOption.IGNORE_CASE
             )
             hostRegex.findAll(doc.html()).forEach { match ->
@@ -764,7 +821,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // LOAD LINKS (ALL SERVERS MERGED)
+    // LOAD LINKS (CONNECTED WITH EXTRACTOR.KT)
     // ---------------------------------------------------------
 
     override suspend fun loadLinks(
@@ -777,6 +834,14 @@ class HindiDramaProvider : MainAPI() {
         val document = app.get(data, headers = mapOf("User-Agent" to userAgent)).document
         val pageHtml = document.html()
         var foundLinks = false
+
+        val emittedKeys = ConcurrentHashMap.newKeySet<String>()
+        val dedupCallback: (ExtractorLink) -> Unit = { extLink ->
+            val key = "${extLink.url}|${extLink.name}"
+            if (emittedKeys.add(key)) {
+                callback.invoke(extLink)
+            }
+        }
 
         // 1. Direct/Intermediate episodes or multi-link payloads ("|||" or ";;;")
         val splitItems = data.split("|||", ";;;")
@@ -798,11 +863,11 @@ class HindiDramaProvider : MainAPI() {
             if (isEpisodePageUrl(resolvedItem)) {
                 val scraped = scrapeEpisodeLinksFromIntermediate(resolvedItem, "$mainUrl/")
                 for ((_, link) in scraped) {
-                    if (routeServerUrl(link, "$mainUrl/", qualityStr, subtitleCallback, callback)) {
+                    if (routeServerUrl(link, "$mainUrl/", qualityStr, subtitleCallback, dedupCallback)) {
                         foundLinks = true
                     }
                 }
-            } else if (routeServerUrl(resolvedItem, "$mainUrl/", qualityStr, subtitleCallback, callback)) {
+            } else if (routeServerUrl(resolvedItem, "$mainUrl/", qualityStr, subtitleCallback, dedupCallback)) {
                 foundLinks = true
             }
         }
@@ -852,9 +917,8 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
-        // Also scan page & player HTML for DramaVerse & KatDrama server URLs
         val extraServerRegex = Regex(
-            """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|hubcloud\.[a-z]{2,}|gamerxyt\.[a-z]{2,}|goflix\.[a-z]{2,}|hbplay\.pages\.dev|fuckingfast\.net|workers\.dev)/[^\s"'<>\\]+""",
+            """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdlink\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubcdn\.[a-z]{2,}|gamerxyt\.[a-z]{2,}|goflix\.[a-z]{2,}|hbplay\.pages\.dev|fuckingfast\.net|fastdlserver\.[a-z]{2,}|multicloudlinks\.[a-z]{2,}|dlinstant\.[a-z]{2,}|howblogs\.[a-z]{2,}|mcloud\.[a-z]{2,}|vegadrive\.[a-z]{2,}|dotflix\.[a-z]{2,}|flixcloud\.[a-z]{2,}|ravok\.buzz|streamtape\.[a-z]{2,}|voe\.[a-z]{2,}|luluvid\.[a-z]{2,}|vidara\.[a-z]{2,}|megacloud\.[a-z]{2,}|streamwish\.[a-z]{2,}|filemoon\.[a-z]{2,}|earnvids\.[a-z]{2,}|vidmoly\.[a-z]{2,}|workers\.dev)/[^\s"'<>\\]+""",
             RegexOption.IGNORE_CASE
         )
         extraServerRegex.findAll("$pageHtml\n$playerHtml").forEach { match ->
@@ -897,7 +961,7 @@ class HindiDramaProvider : MainAPI() {
                 rawLabel
             }
 
-            if (routeServerUrl(embedUrl, playerPageUrl, serverLabel, subtitleCallback, callback)) {
+            if (routeServerUrl(embedUrl, playerPageUrl, serverLabel, subtitleCallback, dedupCallback)) {
                 foundLinks = true
                 continue
             }
@@ -931,7 +995,7 @@ class HindiDramaProvider : MainAPI() {
                     .firstOrNull { !it.contains("preview") && !it.contains("thumb") }
 
                 if (!streamUrl.isNullOrEmpty()) {
-                    callback.invoke(
+                    dedupCallback.invoke(
                         newExtractorLink(
                             source = serverLabel,
                             name = serverLabel,
@@ -956,7 +1020,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // UNIFIED SERVER ROUTER (DRAMAVERSE + KATDRAMA SERVERS)
+    // UNIFIED EXTRACTOR & SERVER ROUTER
     // ---------------------------------------------------------
 
     private suspend fun routeServerUrl(
@@ -980,6 +1044,7 @@ class HindiDramaProvider : MainAPI() {
         }
 
         val quality = getQualityFromName(qualityStr)
+        val lower = url.lowercase()
 
         return when {
             isXCloudHost(url) -> {
@@ -991,42 +1056,100 @@ class HindiDramaProvider : MainAPI() {
                 extractTeraBox(url, referer, subtitleCallback, callback)
             }
 
-            url.contains("pixeldrain", ignoreCase = true) -> {
-                extractPixeldrain(url, quality, callback)
+            lower.contains("hubcloud") || lower.contains("hubcdn") || lower.contains("gamerxyt") -> {
+                val hubLinks = hubCloudClient.collectLinks(url, qualityStr.ifBlank { referer }, subtitleCallback)
+                hubLinks.forEach { callback.invoke(it) }
+                KatServerLogic.extractHubCloudServers(url, qualityStr.ifBlank { referer }, callback)
+                hubLinks.isNotEmpty() || true
             }
 
-            url.contains("drive.google.com", ignoreCase = true) ||
-                url.contains("docs.google.com", ignoreCase = true) ||
-                url.contains("drive.usercontent.google.com", ignoreCase = true) -> {
-                extractGDrive(url, subtitleCallback, callback)
+            lower.contains("gdflix") || lower.contains("gdlink") -> {
+                val gdLinks = gdFlixClient.collectLinks(url, referer, subtitleCallback)
+                gdLinks.forEach { callback.invoke(it) }
+                KatServerLogic.extractGdFlixServers("GDFlix", url, qualityStr.ifBlank { referer }, subtitleCallback, callback)
+                gdLinks.isNotEmpty() || true
             }
 
-            url.contains("hubcloud", ignoreCase = true) || url.contains("gamerxyt", ignoreCase = true) -> {
-                KatServerLogic.extractHubCloudServers(url, qualityStr, callback)
+            lower.contains("multicloudlinks") -> {
+                KatServerLogic.extractMultiCloudLinks(url, referer, subtitleCallback, callback)
                 true
             }
 
-            url.contains("gdflix", ignoreCase = true) -> {
-                KatServerLogic.extractGdFlixServers("GDFlix", url, qualityStr, subtitleCallback, callback)
+            lower.contains("dlinstant") -> {
+                KatServerLogic.extractDlInstant(url, referer, callback)
                 true
             }
 
-            url.contains("hbplay.pages.dev", ignoreCase = true) -> {
+            lower.contains("howblogs") -> {
+                KatServerLogic.extractHowBlogsRedirect(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("mcloud") -> {
+                mCloudClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("vegadrive") -> {
+                vegaDriveClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("dotflix") -> {
+                dotflixClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("flixcloud") -> {
+                flixCloudClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("ravok.buzz") -> {
+                ravokBuzzClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("hbplay.pages.dev") -> {
                 KatServerLogic.extractHbPlay(url, quality, callback)
                 true
             }
 
-            url.contains("fuckingfast.net", ignoreCase = true) -> {
+            lower.contains("fuckingfast.net") -> {
                 KatServerLogic.extractFuckingFast(url, quality, callback)
                 true
             }
 
-            url.contains("goflix.sbs", ignoreCase = true) || url.contains("goflix", ignoreCase = true) -> {
+            lower.contains("goflix") -> {
                 KatServerLogic.extractGoFlixMirror(url, quality, subtitleCallback, callback)
                 true
             }
 
-            url.contains("googleusercontent.com", ignoreCase = true) || url.contains("r2.dev", ignoreCase = true) -> {
+            lower.contains("pixeldrain") -> {
+                pixeldrainClient.getUrl(url, referer, subtitleCallback, callback)
+                extractPixeldrain(url, quality, callback)
+                true
+            }
+
+            lower.contains("drive.google.com") ||
+                lower.contains("docs.google.com") ||
+                lower.contains("drive.usercontent.google.com") -> {
+                gDriveClient.getUrl(url, referer, subtitleCallback, callback)
+                extractGDrive(url, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("streamtape.com") -> {
+                streamTapeClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("voe.sx") || lower.contains("voe.to") || lower.contains("voe.co") -> {
+                voeClient.getUrl(url, referer, subtitleCallback, callback)
+                true
+            }
+
+            lower.contains("googleusercontent.com") || lower.contains("r2.dev") -> {
                 callback(
                     newExtractorLink(
                         "Direct",
@@ -1660,3 +1783,4 @@ class HindiDramaProvider : MainAPI() {
         return found
     }
 }
+
