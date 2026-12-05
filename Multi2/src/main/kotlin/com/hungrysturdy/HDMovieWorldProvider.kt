@@ -85,10 +85,6 @@ class HDMovieWorldProvider : MainAPI() {
             ?.toDoubleOrNull()
         val tags = doc.select(".genre-pill:not(.brand-genre-pill)").map { it.text().trim() }
 
-        val ytOnClick = doc.selectFirst("#ytFacade")?.attr("onclick") ?: ""
-        val ytId = Regex("loadYouTube\\('([^']+)'\\)").find(ytOnClick)?.groupValues?.get(1)
-        val trailerUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" }
-
         val downloadButtons = doc.select("#downloadSection a.quality-download-btn")
         val extractedLinks = mutableListOf<Pair<String, String>>()
 
@@ -157,7 +153,6 @@ class HDMovieWorldProvider : MainAPI() {
                     this.year = year
                     this.score = Score.from10(scoreValue)
                     this.tags = tags
-                    if (trailerUrl != null) addTrailer(trailerUrl)
                 }
             }
         }
@@ -170,7 +165,6 @@ class HDMovieWorldProvider : MainAPI() {
             this.year = year
             this.score = Score.from10(scoreValue)
             this.tags = tags
-            if (trailerUrl != null) addTrailer(trailerUrl)
         }
     }
 
