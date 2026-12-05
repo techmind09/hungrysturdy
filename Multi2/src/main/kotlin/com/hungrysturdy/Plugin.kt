@@ -13,7 +13,6 @@ class Plugin : Plugin() {
         registerMainAPI(OlaMoviesProvider())
         registerMainAPI(KMMoviesProvider())
         registerMainAPI(India4MoviesProvider())
-        registerMainAPI(HDMovieWorldProvider())
 
         // MultiCloud / Instant / HDMovieWorld Extractors
         registerExtractorAPI(MultiCloudLinksExtractor())
