@@ -67,11 +67,11 @@ class HDMovieWorldProvider : MainAPI() {
         }?.let { fixUrl(it) }
 
         val year = selectFirst("meta[itemprop=dateCreated]")?.attr("content")?.toIntOrNull()
-        val rating = selectFirst(".rating-badge")?.text()
+        val ratingNum = selectFirst(".rating-badge")?.text()
             ?.replace("⭐", "")
             ?.substringBefore("/")
             ?.trim()
-            ?.toRatingInt()
+            ?.toDoubleOrNull()
 
         val itemType = attr("itemtype")
         val badgeText = selectFirst(".content-type-badge")?.text().orEmpty()
@@ -83,13 +83,13 @@ class HDMovieWorldProvider : MainAPI() {
             newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
                 this.posterUrl = poster
                 this.year = year
-                this.score = rating?.let { Score.from10(it / 10.0) }
+                this.score = ratingNum?.let { Score.from10(it) }
             }
         } else {
             newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
                 this.posterUrl = poster
                 this.year = year
-                this.score = rating?.let { Score.from10(it / 10.0) }
+                this.score = ratingNum?.let { Score.from10(it) }
             }
         }
     }
@@ -162,10 +162,8 @@ class HDMovieWorldProvider : MainAPI() {
         val episodes = mutableListOf<Episode>()
         val root = doc.selectFirst("main") ?: doc.body()
 
-        // 1. Series page par direct .pack-clean-title ya episode links hon toh nikaalo
         collectPackEpisodes(root, basePageUrl = url, defaultSeason = 1, out = episodes)
 
-        // 2. /download-prepare ya pack links (hubdrive.blog/packs/...) nikaalo
         val packLinks = root.select("a[href]").mapNotNull { a ->
             val rawHref = a.attr("href").trim()
             if (rawHref.isBlank() || rawHref.startsWith("#")) return@mapNotNull null
@@ -251,7 +249,6 @@ class HDMovieWorldProvider : MainAPI() {
     ) {
         val epRegex = Regex("""(?i)s(\d{1,2})e(\d{1,3})""")
 
-        // Pattern A: .pack-clean-title ke saath associated download link (.manual-download-btn ya sibling/parent anchor)
         val cleanTitles = root.select(".pack-clean-title")
         for (titleEl in cleanTitles) {
             val cleanFileName = titleEl.text().trim()
@@ -289,7 +286,6 @@ class HDMovieWorldProvider : MainAPI() {
             )
         }
 
-        // Pattern B: Agar .pack-clean-title nahi mila toh direct episode links scan karein
         if (out.isEmpty()) {
             var currentSeason = defaultSeason
             root.select("h1, h2, h3, h4, p, div, tr, li, a").forEach { el ->
@@ -355,7 +351,6 @@ class HDMovieWorldProvider : MainAPI() {
                     loadExtractor(link, finalUrl.ifBlank { currentUrl }, subtitleCallback, callback)
                 }
 
-                // Agar /MLUppQ/2 -> /MLUppQ/3 jaisa next step link hai toh agla step follow karo
                 val nextStep = candidateLinks.firstOrNull { l ->
                     l.contains(Regex("""/[A-Za-z0-9_-]+/(2|3)$""")) ||
                         l.contains("thedailysamachar", ignoreCase = true)
