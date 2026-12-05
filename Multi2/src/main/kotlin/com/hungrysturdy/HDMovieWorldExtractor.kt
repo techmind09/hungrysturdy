@@ -49,7 +49,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
             val doc = resp.document
             val html = resp.text
 
-            // Agar server page mil chuka hai toh links extract karein
             if (hasServerButtons(doc, html, landedUrl)) {
                 extractFromHostPage(
                     hostUrl = landedUrl,
@@ -64,7 +63,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
                 if (emittedUrls.isNotEmpty()) return
             }
 
-            // `/drive/...` page par "Generate Direct Download Link" ya next host URL dhoondhein
             val generatedTarget = findNextHostUrl(doc, html, landedUrl)
             if (!generatedTarget.isNullOrBlank() && generatedTarget != landedUrl) {
                 val genResp = runCatching {
@@ -91,8 +89,12 @@ class HDMovieWorldExtractor : ExtractorApi() {
                 }
             }
 
-            // Shortener (`thedailysamachar.in`) ka agla step (`Continue ->` / `Get link ->` / JS redirect)
-            val nextBtn = doc.select("a[href]")
+            // 1. Middleware / shortener page par `a#manualDownloadBtn` ko sabse pehle check karein
+            val manualBtnHref = doc.selectFirst("a#manualDownloadBtn[href], a.manual-download-btn[href]")
+                ?.let { it.absUrl("href").ifBlank { it.attr("href") }.trim() }
+                ?.takeIf { it.startsWith("http", true) && !isAdOrBlockedHost(it) }
+
+            val nextBtn = manualBtnHref ?: doc.select("a[href]")
                 .firstOrNull { a ->
                     val href = a.absUrl("href").ifBlank { a.attr("href") }.trim()
                     val text = a.text().trim().lowercase()
@@ -129,7 +131,12 @@ class HDMovieWorldExtractor : ExtractorApi() {
     ): Boolean {
         val lower = url.lowercase()
         if (lower.contains("gamerxyt")) return true
-        if (doc.select("a[href*='r2.cloudflarestorage.com'], a[href*='hbplay.pages.dev'], a[href*='pixeldrain'], a[href*='fuckingfast.net']").isNotEmpty()) {
+        if (doc.select(
+                "a[href*='r2.cloudflarestorage.com'], a[href*='hbplay.pages.dev'], " +
+                    "a[href*='gpdl.hubcloud'], a[href*='pixel.hubcloud'], " +
+                    "a[href*='pixeldrain'], a[href*='fuckingfast.net']"
+            ).isNotEmpty()
+        ) {
             return true
         }
         return html.contains("r2.cloudflarestorage.com", ignoreCase = true) ||
@@ -141,7 +148,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
         html: String,
         baseUrl: String
     ): String? {
-        // Direct anchors to gamerxyt / hubcloud / hubcdn / file / bgmi / dl
         val anchorMatch = doc.select("a[href]")
             .mapNotNull { it.absUrl("href").ifBlank { it.attr("href") }.trim() }
             .firstOrNull { h ->
@@ -149,6 +155,7 @@ class HDMovieWorldExtractor : ExtractorApi() {
                     !isAdOrBlockedHost(h) &&
                     (
                         h.contains("gamerxyt", true) ||
+                            h.contains("hubcloud.php", true) ||
                             h.contains("/bgmi/", true) ||
                             h.contains("/dl/", true) ||
                             h.contains("/file/", true) ||
@@ -157,11 +164,10 @@ class HDMovieWorldExtractor : ExtractorApi() {
             }
         if (!anchorMatch.isNullOrBlank()) return resolveUrl(anchorMatch, baseUrl)
 
-        // onclick or inline script URL
         val combined = doc.select("button[onclick], a[onclick], script")
             .joinToString("\n") { "${it.attr("onclick")} ${it.data()}" }
         val scriptMatch = Regex(
-            """(https?://[^\s"'<>]+(?:gamerxyt|hubcloud|hubcdn)[^\s"'<>]*)""",
+            """(https?://[^\s"'<>]+(?:gamerxyt|hubcloud\.php|hubcdn)[^\s"'<>]*)""",
             RegexOption.IGNORE_CASE
         ).find(combined)?.groupValues?.getOrNull(1)
             ?.takeIf { !isAdOrBlockedHost(it) && !it.contains("/drive/", true) }
@@ -190,7 +196,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
             val clean = unescapeUrl(mediaUrl).trim()
             if (clean.isBlank() || !clean.startsWith("http", ignoreCase = true)) return
             if (isAdOrBlockedHost(clean)) return
-            // HTML drive/shortener pages ko kabhi video stream ke roop mein emit na karein
             if (isWebpageNotMedia(clean)) return
             if (!emittedUrls.add(clean)) return
 
@@ -227,6 +232,7 @@ class HDMovieWorldExtractor : ExtractorApi() {
             if (isAdOrBlockedHost(fullHref)) continue
 
             val btnText = a.text().replace(Regex("""\s+"""), " ").trim()
+                .removePrefix("Download").trim()
             val lower = fullHref.lowercase()
 
             when {
@@ -234,25 +240,47 @@ class HDMovieWorldExtractor : ExtractorApi() {
                     lower.endsWith(".mkv") ||
                     lower.endsWith(".mp4") ||
                     lower.contains(".m3u8") -> {
-                    val label = btnText.ifBlank { "Cloud R2 Server" }
+                    val label = btnText.ifBlank {
+                        when {
+                            lower.contains("t3") -> "[T3 Server]"
+                            lower.contains("hub3") -> "[FSLv2 Server]"
+                            else -> "[FSL Server]"
+                        }
+                    }
                     pushMediaLink(label, fullHref, hostUrl, lower.contains(".m3u8"))
                 }
 
                 lower.contains("hbplay.pages.dev") -> {
                     val decoded = decodeBase64ParamU(fullHref)
                     if (!decoded.isNullOrBlank()) {
-                        pushMediaLink("Watch Online", decoded, hostUrl, decoded.contains(".m3u8", true))
+                        pushMediaLink("[Watch Online]", decoded, hostUrl, decoded.contains(".m3u8", true))
                     }
                 }
 
-                lower.contains("pixel.hubcloud") ||
-                    lower.contains("gpdl.hubcloud") ||
+                lower.contains("gpdl.hubcloud") ||
+                    lower.contains("pixel.hubcloud") ||
                     lower.contains("hubcdn.") -> {
                     if (handledMirrors.add(fullHref)) {
-                        val label = btnText.ifBlank { "10Gbps Server" }
-                        val subDoc = runCatching {
-                            app.get(fullHref, referer = hostUrl, headers = defaultHeaders, cookies = defaultCookies).document
+                        val label = btnText.ifBlank { "[Server : 10Gbps]" }
+                        val subResp = runCatching {
+                            app.get(
+                                fullHref,
+                                referer = hostUrl,
+                                headers = defaultHeaders,
+                                cookies = defaultCookies
+                            )
                         }.getOrNull()
+
+                        val subLanded = subResp?.url.orEmpty()
+                        if (subLanded.contains("r2.cloudflarestorage.com", true) ||
+                            subLanded.contains(".mkv", true) ||
+                            subLanded.contains(".mp4", true) ||
+                            subLanded.contains(".m3u8", true)
+                        ) {
+                            pushMediaLink(label, subLanded, fullHref, subLanded.contains(".m3u8", true))
+                        }
+
+                        val subDoc = subResp?.document
                         val subLinks = subDoc?.select("a[href], source[src], video[src]")
                             ?.mapNotNull { el ->
                                 val raw = if (el.tagName().equals("a", true)) el.attr("href") else el.attr("src")
@@ -283,7 +311,7 @@ class HDMovieWorldExtractor : ExtractorApi() {
                             .find(fullHref)?.groupValues?.getOrNull(1)
                         if (!fileId.isNullOrBlank()) {
                             pushMediaLink(
-                                btnText.ifBlank { "PixelServer" },
+                                btnText.ifBlank { "[PixelServer]" },
                                 "https://pixeldrain.com/api/file/$fileId?download",
                                 "https://pixeldrain.com/",
                                 false
@@ -309,7 +337,6 @@ class HDMovieWorldExtractor : ExtractorApi() {
             }
         }
 
-        // Script array `L=[...]` fallback for R2 mirrors
         val lMatch = Regex("""L\s*=\s*\[(.*?)]""", setOf(RegexOption.DOT_MATCHES_ALL)).find(html)
         val arrayBody = lMatch?.groupValues?.getOrNull(1).orEmpty()
         if (arrayBody.isNotBlank()) {
@@ -318,7 +345,7 @@ class HDMovieWorldExtractor : ExtractorApi() {
                 .map { it.value.trim() }
                 .distinct()
                 .forEachIndexed { idx, r2Url ->
-                    pushMediaLink("T3 Mirror ${idx + 1}", r2Url, hostUrl, false)
+                    pushMediaLink("[T3 Mirror ${idx + 1}]", r2Url, hostUrl, false)
                 }
         }
     }
@@ -332,7 +359,8 @@ class HDMovieWorldExtractor : ExtractorApi() {
 
     private fun isAdOrBlockedHost(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.contains("hai8g.com") ||
+        return lower.contains("directyp.org") ||
+            lower.contains("hai8g.com") ||
             lower.contains("aarems.org") ||
             lower.contains("llvpn.com") ||
             lower.contains("t.me/") ||
@@ -356,7 +384,7 @@ class HDMovieWorldExtractor : ExtractorApi() {
         return try {
             val query = URI(url).rawQuery ?: return null
             val encodedPart = query.split("&")
-                .firstOrNull { it.startsWith("u=", true) }
+                .firstOrNull { it.startsWith("u=", ignoreCase = true) }
                 ?.substringAfter("=")
                 ?: return null
             val decodedParam = URLDecoder.decode(encodedPart, "UTF-8")
