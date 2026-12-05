@@ -1,0 +1,151 @@
+[
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/AllowTV.cs3",
+    "status": 1,
+    "version": 6,
+    "name": "AllowTV",
+    "internalName": "AllowTV",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "AllowTV - Indian Hindi+English Movies&Web Series",
+    "fileSize": 33796,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movies&Series"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-a68f9ca942c5c8ab18d3434a9bf5532d6bc86abf24ae2ffc234cc28aeb1b34eb"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Big Boss.cs3",
+    "status": 1,
+    "version": 6,
+    "name": "Big Boss",
+    "internalName": "Big Boss",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Big Boss- Indian Hindi+Others Web Series",
+    "fileSize": 250207,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Series"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-e3d77e7ebee6b81073e7d953c38d4518aa0b4c0137451f88ce02e75ec12eeae7"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/KDrama.cs3",
+    "status": 1,
+    "version": 10,
+    "name": "KDrama",
+    "internalName": "KDrama",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "KDrama - Indian Others Web Series",
+    "fileSize": 213786,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries",
+      "Anime",
+      "Cartoon",
+      "AsianDrama"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-0d1b0753e95d56aa56b140140e05549e53f31ebd53cc80c466bff6f72e4b8076"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Live.cs3",
+    "status": 1,
+    "version": 7,
+    "name": "Live",
+    "internalName": "Live",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Live - Sports International Match Others Sports",
+    "fileSize": 55717,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Live",
+      "TvSeries"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-14f710c97cc5d38d18d40c0267c34eac63cdffb2fe887c7f21b819bbefdd3617"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/MovieFox.cs3",
+    "status": 1,
+    "version": 4,
+    "name": "MovieFox",
+    "internalName": "MovieFox",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "MovieFox - Indian Hindi+English Movies&Web Series",
+    "fileSize": 507957,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movies&Series"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-6337189d53456d58e949bc0b10616873a07b2d2ba02bbe32b3ff164d428d95e9"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Multi.cs3",
+    "status": 1,
+    "version": 10,
+    "name": "Multi",
+    "internalName": "Multi",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Multi - Indian Hindi+English+Other Movies&Web Series",
+    "fileSize": 299056,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries",
+      "Anime",
+      "Cartoon",
+      "AsianDrama"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-bda8e298ba6414f2a3a62c5188687ba65fa0582428b364dbf07b6674ee17878b"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Multi2.cs3",
+    "status": 1,
+    "version": 6,
+    "name": "Multi2",
+    "internalName": "Multi2",
+    "authors": [
+      "sturdyfishstick1"
+    ],
+    "description": "Multi2 - Indian Hindi+English Movies&Web Series",
+    "fileSize": 282034,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movies&Series"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-ed2cfbdbcb0fd2e26b8260ea13f8daf05ff4d1e2e7c3eea38335d3ac7be463e7"
+  }
+]
