@@ -13,10 +13,14 @@ class Plugin : Plugin() {
         registerMainAPI(OlaMoviesProvider())
         registerMainAPI(KMMoviesProvider())
         registerMainAPI(India4MoviesProvider())
+        registerMainAPI(HDMovieWorldProvider())
+
+        // MultiCloud / Instant / HDMovieWorld Extractors
         registerExtractorAPI(MultiCloudLinksExtractor())
         registerExtractorAPI(DlInstantExtractor())
         registerExtractorAPI(ReqInstantExtractor())
-        registerMainAPI(HDMovieWorldProvider())
+        registerExtractorAPI(HDHubCloudExtractor())
+        registerExtractorAPI(HubDriveExtractor())
 
         // KMMovies Extractors
         registerExtractorAPI(KMCloudExtractor())
@@ -29,7 +33,6 @@ class Plugin : Plugin() {
         registerExtractorAPI(HubCloudCxExtractor())
         registerExtractorAPI(HubCloudInExtractor())
         registerExtractorAPI(HubCdnClubExtractor())
-        registerExtractorAPI(HubDriveExtractor())
         registerExtractorAPI(GDFlixExtractor())
         registerExtractorAPI(MCloudExtractor())
         registerExtractorAPI(VegaDriveExtractor())
@@ -100,4 +103,3 @@ class Plugin : Plugin() {
         registerExtractorAPI(StapeFunExtractor())
     }
 }
-
