@@ -3,9 +3,9 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 
-class HubCloudExtractor : ExtractorApi() {
-    override val name = "HubCloud"
-    override val mainUrl = "https://hubcloud.mov"
+class HDHubCloudExtractor : ExtractorApi() {
+    override var name = "HubCloud"
+    override var mainUrl = "https://hubcloud.mov"
     override val requiresReferer = false
 
     override suspend fun getUrl(
@@ -16,18 +16,21 @@ class HubCloudExtractor : ExtractorApi() {
     ) {
         val doc = app.get(url, referer = mainUrl).document
         val quality = getQualityFromName(referer ?: doc.title())
+        val emittedUrls = mutableSetOf<String>()
 
         // 1. FSL Server (Cloudflare R2 / Direct)
         doc.selectFirst("a#fsl")?.attr("href")?.takeIf { it.startsWith("http") }?.let { fslUrl ->
-            callback.invoke(
-                newExtractorLink(
-                    source = "$name [FSL Server]",
-                    name = "$name [FSL] ${referer ?: ""}".trim(),
-                    url = fslUrl
-                ) {
-                    this.quality = quality
-                }
-            )
+            if (emittedUrls.add(fslUrl)) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = "$name [FSL Server]",
+                        name = "$name [FSL] ${referer ?: ""}".trim(),
+                        url = fslUrl
+                    ) {
+                        this.quality = quality
+                    }
+                )
+            }
         }
 
         // 2. ZipDisk Server (Google Storage)
@@ -35,29 +38,32 @@ class HubCloudExtractor : ExtractorApi() {
             .firstOrNull { it.attr("href").startsWith("http") }
             ?.attr("href")
             ?.let { zipUrl ->
-                callback.invoke(
-                    newExtractorLink(
-                        source = "$name [ZipDisk]",
-                        name = "$name [ZipDisk] ${referer ?: ""}".trim(),
-                        url = zipUrl
-                    ) {
-                        this.quality = quality
-                    }
-                )
+                if (emittedUrls.add(zipUrl)) {
+                    callback.invoke(
+                        newExtractorLink(
+                            source = "$name [ZipDisk]",
+                            name = "$name [ZipDisk] ${referer ?: ""}".trim(),
+                            url = zipUrl
+                        ) {
+                            this.quality = quality
+                        }
+                    )
+                }
             }
 
-        // 3. Fallback: Any other direct download buttons (PixelDrain, Direct, etc.)
-        doc.select("a.btn-success, a.btn-primary, a.btn-info").forEach { btn ->
+        // 3. Other Servers / Direct & Mirror Buttons (PixelDrain, Direct, etc.)
+        doc.select("a.btn-success, a.btn-primary, a.btn-info, a.btn-warning").forEach { btn ->
             val href = btn.attr("href")
-            val text = btn.text().trim()
+            val text = btn.text().trim().ifBlank { "Server" }
             if (href.startsWith("http") &&
-                !href.contains("t.me") &&
-                !href.contains("google.com/search") &&
-                btn.id() != "fsl"
+                !href.contains("t.me", ignoreCase = true) &&
+                !href.contains("google.com/search", ignoreCase = true) &&
+                btn.id() != "fsl" &&
+                emittedUrls.add(href)
             ) {
                 callback.invoke(
                     newExtractorLink(
-                        source = name,
+                        source = "$name [$text]",
                         name = "$name [$text] ${referer ?: ""}".trim(),
                         url = href
                     ) {
@@ -70,8 +76,8 @@ class HubCloudExtractor : ExtractorApi() {
 }
 
 class HubDriveExtractor : ExtractorApi() {
-    override val name = "HubDrive"
-    override val mainUrl = "https://hubdrive.blog"
+    override var name = "HubDrive"
+    override var mainUrl = "https://hubdrive.blog"
     override val requiresReferer = false
 
     override suspend fun getUrl(
@@ -81,23 +87,28 @@ class HubDriveExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val doc = app.get(url, referer = mainUrl).document
-        val quality = getQualityFromName(referer ?: doc.title())
 
-        // HubDrive file page se HubCloud ya direct download link nikalo
         val hubCloudLink = doc.select("a[href*='hubcloud']").attr("href")
         if (hubCloudLink.startsWith("http")) {
-            HubCloudExtractor().getUrl(hubCloudLink, referer, subtitleCallback, callback)
+            HDHubCloudExtractor().getUrl(hubCloudLink, referer, subtitleCallback, callback)
             return
         }
 
-        // Direct download button fallback
-        doc.select("a.btn-success, a.btn-primary, a#dl").forEach { btn ->
+        val quality = getQualityFromName(referer ?: doc.title())
+        val emittedUrls = mutableSetOf<String>()
+
+        doc.select("a.btn-success, a.btn-primary, a.btn-danger, a.btn-info, a#dl").forEach { btn ->
             val href = btn.attr("href")
-            if (href.startsWith("http") && !href.contains("hubdrive.blog/page/")) {
+            val text = btn.text().trim().ifBlank { "Direct" }
+            if (href.startsWith("http") &&
+                !href.contains("hubdrive.blog/page/", ignoreCase = true) &&
+                !href.contains("t.me", ignoreCase = true) &&
+                emittedUrls.add(href)
+            ) {
                 callback.invoke(
                     newExtractorLink(
-                        source = name,
-                        name = "$name ${referer ?: ""}".trim(),
+                        source = "$name [$text]",
+                        name = "$name [$text] ${referer ?: ""}".trim(),
                         url = href
                     ) {
                         this.quality = quality
