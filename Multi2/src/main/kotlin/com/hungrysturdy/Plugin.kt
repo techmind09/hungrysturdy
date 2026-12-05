@@ -17,6 +17,8 @@ class Plugin : Plugin() {
         registerExtractorAPI(DlInstantExtractor())
         registerExtractorAPI(ReqInstantExtractor())
         registerMainAPI(HDMovieWorldProvider())
+        registerExtractorAPI(HDMovieWorldExtractor())
+
 
         // KMMovies Extractors
         registerExtractorAPI(KMCloudExtractor())
