@@ -978,9 +978,18 @@ open class GDFlixExtractor : ExtractorApi() {
 // HubCloud Extractor
 // ==========================================
 open class HubCloudExtractor : ExtractorApi() {
-    override var name = "HubCloud"
-    override var mainUrl = "https://hubcloud.mov"
-    override val requiresReferer = true
+    override val name = "HubCloud"
+    override val mainUrl = "https://hubcloud.mov"
+    override val requiresReferer = false
+
+    private val hubHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    )
+
+    private val hubCookies = mapOf(
+        "_ga" to "GA1.1.1207315733.1796399968"
+    )
 
     internal suspend fun collectLinks(
         url: String,
@@ -994,10 +1003,33 @@ open class HubCloudExtractor : ExtractorApi() {
         val pageReferer = referer?.takeIf { it.startsWith("http") } ?: mainUrl
 
         val pageUrl: String = resolveUrl(url, mainUrl)
-        val response = app.get(pageUrl, referer = pageReferer)
-        val basePageUrl: String = response.url.ifBlank { pageUrl }
-        val doc = response.document
-        val html: String = response.text
+        var response = app.get(pageUrl, referer = pageReferer, headers = hubHeaders, cookies = hubCookies)
+        var basePageUrl: String = response.url.ifBlank { pageUrl }
+        var doc = response.document
+        var html: String = response.text
+
+        val generateLink = doc.select("a[href], button[onclick], script")
+            .firstNotNullOfOrNull { el ->
+                val raw = el.attr("href") + " " + el.attr("onclick") + " " + el.data()
+                Regex("""(https?://[^\s"'<>]+/(?:bgmi|dl|generate)[^\s"'<>]*)""", RegexOption.IGNORE_CASE)
+                    .find(raw)?.groupValues?.getOrNull(1)
+            }
+        if (!generateLink.isNullOrBlank() && !basePageUrl.contains("gamerxyt", true)) {
+            val genResp = runCatching {
+                app.get(
+                    resolveUrl(generateLink, basePageUrl),
+                    referer = basePageUrl,
+                    headers = hubHeaders,
+                    cookies = hubCookies
+                )
+            }.getOrNull()
+            if (genResp != null && genResp.text.length > 200) {
+                response = genResp
+                basePageUrl = genResp.url.ifBlank { basePageUrl }
+                doc = genResp.document
+                html = genResp.text
+            }
+        }
 
         val titleText: String = doc.selectFirst(".card-header")
             ?.text()
@@ -1062,7 +1094,7 @@ open class HubCloudExtractor : ExtractorApi() {
                     fullHref.contains(".mkv", ignoreCase = true) ||
                     fullHref.contains(".mp4", ignoreCase = true) ||
                     fullHref.contains(".m3u8", ignoreCase = true) -> {
-                    val serverName: String = btnText.ifBlank { "Direct Server" }
+                    val serverName: String = btnText.ifBlank { "R2 Server" }
                     addDirectLink(serverName, fullHref)
                 }
 
@@ -1076,7 +1108,7 @@ open class HubCloudExtractor : ExtractorApi() {
                 fullHref.contains("pixel.hubcloud", ignoreCase = true) ||
                     fullHref.contains("gpdl.hubcloud", ignoreCase = true) ||
                     fullHref.contains("hubcdn.", ignoreCase = true) -> {
-                    val serverName: String = btnText.ifBlank { "10Gbps / HubCDN" }
+                    val serverName: String = btnText.ifBlank { "10Gbps Server" }
                     val subLinks = extractServerLinks(fullHref, basePageUrl, labelPrefix, serverName, baseQuality)
                     if (subLinks.isNotEmpty()) {
                         for (sub in subLinks) {
@@ -1084,15 +1116,24 @@ open class HubCloudExtractor : ExtractorApi() {
                                 results.add(sub)
                             }
                         }
-                    } else if (fullHref.contains("hubcdn.", ignoreCase = true) ||
-                        fullHref.contains("gpdl.hubcloud", ignoreCase = true)
-                    ) {
+                    } else {
                         addDirectLink(serverName, fullHref)
                     }
                 }
 
-                fullHref.contains("fuckingfast.net", ignoreCase = true) ||
-                    fullHref.contains("pixeldrain.dev", ignoreCase = true) ||
+                fullHref.contains("fuckingfast.net", ignoreCase = true) -> {
+                    val serverName: String = btnText.ifBlank { "Buzz Server" }
+                    if (seenUrls.add(fullHref)) {
+                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                            results.add(extLink)
+                        }
+                        if (results.none { it.url == fullHref }) {
+                            addDirectLink(serverName, fullHref)
+                        }
+                    }
+                }
+
+                fullHref.contains("pixeldrain.dev", ignoreCase = true) ||
                     fullHref.contains("pixeldrain.com", ignoreCase = true) -> {
                     if (seenUrls.add(fullHref)) {
                         loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
@@ -1152,7 +1193,7 @@ open class HubCloudExtractor : ExtractorApi() {
     ): List<ExtractorLink> {
         val out = mutableListOf<ExtractorLink>()
         val doc = try {
-            app.get(serverUrl, referer = refererUrl).document
+            app.get(serverUrl, referer = refererUrl, headers = hubHeaders, cookies = hubCookies).document
         } catch (_: Exception) {
             return out
         }
