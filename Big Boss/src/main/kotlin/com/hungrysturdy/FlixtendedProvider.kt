@@ -1,16 +1,25 @@
 package com.hungrysturdy
 
 import android.net.Uri
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.AcraApplication.Companion.getKey
+import com.lagradost.cloudstream3.AcraApplication.Companion.setKey
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
+import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,12 +31,28 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.io.ByteArrayInputStream
+import java.math.BigInteger
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.text.SimpleDateFormat
+import java.util.Arrays
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +67,7 @@ class FlixtendedProvider : MainAPI() {
     private val imgBase = "https://image.tmdb.org/t/p/w500"
 
     private val scraperBaseUrl = "https://scraper.flix.quest"
+    private val anivortexBaseUrl = "https://api.anivortex.in"
 
     private val sflixMain = "https://sflix.film"
     private val sflixPlayerDomain = "https://mzfi.me"
@@ -279,6 +305,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         TvType.TvSeries,
         TvType.AsianDrama,
         TvType.Anime,
+        TvType.AnimeMovie,
         TvType.Live
     )
 
@@ -298,6 +325,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
         "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
         "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc" to "Popular TV Series",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action Movies",
         "$sflixMain/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Popular Movies",
         "$sflixMain/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Hollywood",
         "$sflixMain/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Bollywood",
@@ -307,6 +336,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$sflixMain/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "K-Drama",
         "$sflixMain/ranking-list?id=8624142774394406504&page_from=more_SUBJECTS_MOVIE" to "C-Drama",
         "$sflixMain/ranking-list?id=8434602210994128512&page_from=more_SUBJECTS_MOVIE" to "Top Anime",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=first_air_date.desc&with_genres=16&with_original_language=ja" to "Latest Anime",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=vote_average.desc&vote_count.gte=150&with_genres=16&with_original_language=ja" to "Top Rated Anime",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,10759&with_original_language=ja" to "Action Anime",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,10749&with_original_language=ja" to "Romance Anime",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,35&with_original_language=ja" to "Comedy Anime",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16&with_original_language=ja" to "Anime Movies",
         "$sflixMain/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Turkish Drama",
         "$sflixMain/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Western TV",
         "$sflixMain/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Hot Short TV",
@@ -319,6 +354,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
+        "ott:sonyliv" to "SonyLiv",
+        "ott:zee5" to "Zee5",
+        "ott:mxplayer" to "MX Player",
+        "ott:showmax" to "Showmax",
+        "ott:aha" to "Aha",
         "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
         "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
         "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
@@ -346,7 +386,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val playerUrl: String? = null,
         val sflixSubjectId: String? = null,
         val sflixDetailPath: String? = null,
-        val sflixDubsJson: String? = null
+        val sflixDubsJson: String? = null,
+        val anivortexTitleId: Int? = null,
+        val anivortexEpisodeId: Int? = null
     ) {
         fun encode(): String {
             val json = JSONObject().apply {
@@ -367,6 +409,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 sflixSubjectId?.let { put("sflixSubjectId", it) }
                 sflixDetailPath?.let { put("sflixDetailPath", it) }
                 sflixDubsJson?.let { put("sflixDubsJson", it) }
+                anivortexTitleId?.let { put("anivortexTitleId", it) }
+                anivortexEpisodeId?.let { put("anivortexEpisodeId", it) }
             }.toString()
             return "flixtended://" + Base64.encodeToString(
                 json.toByteArray(Charsets.UTF_8),
@@ -418,7 +462,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         playerUrl = obj.optString("playerUrl", "").takeIf { it.isNotBlank() },
                         sflixSubjectId = obj.optString("sflixSubjectId", "").takeIf { it.isNotBlank() },
                         sflixDetailPath = obj.optString("sflixDetailPath", "").takeIf { it.isNotBlank() },
-                        sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() }
+                        sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() },
+                        anivortexTitleId = obj.optInt("anivortexTitleId", -1).takeIf { it > 0 },
+                        anivortexEpisodeId = obj.optInt("anivortexEpisodeId", -1).takeIf { it > 0 }
                     ).takeIf { it.title.isNotBlank() }
                 } catch (_: Exception) {
                     null
@@ -469,6 +515,19 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         @JsonProperty("results") val results: List<TmdbItem>? = null
     )
 
+    data class EnrichedTmdbData(
+        val tmdbId: Int? = null,
+        val imdbId: String? = null,
+        val logoUrl: String? = null,
+        val backdropUrl: String? = null,
+        val posterUrl: String? = null,
+        val overview: String? = null,
+        val rating: Double? = null,
+        val genres: List<String>? = null,
+        val actors: List<ActorData>? = null,
+        val trailerUrl: String? = null
+    )
+
     private fun TmdbItem.toSearchResponse(forceType: TvType? = null): SearchResponse? {
         val itemId = id ?: return null
         val itemTitle = (title ?: name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -487,6 +546,681 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 posterUrl = poster
             }
         }
+    }
+
+    // =================================================================
+    // AniVortex Auth, Registration & Metadata Helper
+    // =================================================================
+    private object FlixAniVortexAuth {
+        private const val EMPTY_BODY_SHA256 =
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        private const val BASE_URL = "https://api.anivortex.in"
+        private const val KEY_ALIAS_DER_CN = "Android Keystore Key"
+        private const val REGISTER_PREFIX = "ANIVORTEX-INSTALL-REGISTER-V1"
+        private const val KEYSTORE_ALIAS = "anivortex_install_signing_v1"
+
+        private val revokedInstallIds = mutableSetOf(
+            "bb318836-f481-4ff9-89ff-8e6f980263b1",
+            "b0e13a35-06d9-48ea-a5f2-d86477c79514"
+        )
+        private val regHeaders = mapOf(
+            "user-agent" to "Dart/3.10 (dart:io)",
+            "content-type" to "application/json",
+            "accept" to "application/json"
+        )
+        private val mutex = Mutex()
+        private val pushSyncMutex = Mutex()
+
+        @Volatile
+        private var cachedKeyB64: String? = null
+
+        @Volatile
+        private var cachedPrivateKey: PrivateKey? = null
+
+        @Volatile
+        private var lastAttemptMs: Long = 0L
+
+        @Volatile
+        private var rateLimitUntilMs: Long = 0L
+
+        @Volatile
+        var lastFailure: String? = null
+            private set
+
+        private val ECDSA_WITH_SHA256 = byteArrayOf(
+            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x04, 0x03, 0x02
+        )
+        private val ID_EC_PUBLIC_KEY = byteArrayOf(
+            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x02, 0x01
+        )
+        private val PRIME256V1 = byteArrayOf(
+            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x03, 0x01, 0x07
+        )
+
+        private enum class RegOutcome {
+            SUCCESS, FAILED, RATE_LIMITED, SERVER_REJECTED
+        }
+
+        private fun stored(key: String): String? {
+            return try {
+                getKey<String>(key)?.takeIf { it.isNotBlank() }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        val installationId: String
+            get() = stored("ANIVORTEX_INSTALL_ID")?.takeUnless { it in revokedInstallIds } ?: ""
+
+        val keyId: String
+            get() = stored("ANIVORTEX_KEY_ID") ?: ""
+
+        private val privateKeyB64: String
+            get() = stored("ANIVORTEX_PRIVATE_KEY") ?: ""
+
+        fun hasValidCredentials(): Boolean {
+            return installationId.isNotBlank() &&
+                keyId.isNotBlank() &&
+                (getKeystorePrivateKey() != null || privateKeyB64.isNotBlank())
+        }
+
+        fun invalidateCache() {
+            cachedKeyB64 = null
+            cachedPrivateKey = null
+        }
+
+        fun markCurrentCredentialsInvalid() {
+            stored("ANIVORTEX_INSTALL_ID")?.let { revokedInstallIds.add(it) }
+            try {
+                setKey("ANIVORTEX_INSTALL_ID", "")
+                setKey("ANIVORTEX_KEY_ID", "")
+                setKey("ANIVORTEX_PRIVATE_KEY", "")
+                setKey("ANIVORTEX_USE_KEYSTORE", false)
+            } catch (_: Throwable) {
+            }
+            invalidateCache()
+        }
+
+        fun clearKeystoreKey() {
+            try {
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (ks.containsAlias(KEYSTORE_ALIAS)) ks.deleteEntry(KEYSTORE_ALIAS)
+                if (ks.containsAlias("anivortex_cs3_v1")) ks.deleteEntry("anivortex_cs3_v1")
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun getKeystorePrivateKey(): PrivateKey? {
+            return try {
+                val useKs = try {
+                    getKey<Boolean>("ANIVORTEX_USE_KEYSTORE")
+                } catch (_: Throwable) {
+                    null
+                } ?: false
+                if (!useKs) return null
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (!ks.containsAlias(KEYSTORE_ALIAS)) return null
+                ks.getKey(KEYSTORE_ALIAS, null) as? PrivateKey
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun getPrivateKey(): PrivateKey {
+            getKeystorePrivateKey()?.let { return it }
+            val currentB64 = privateKeyB64
+            if (currentB64.isBlank()) {
+                throw IllegalStateException("AniVortex credentials missing")
+            }
+            if (cachedKeyB64 == currentB64 && cachedPrivateKey != null) {
+                return cachedPrivateKey!!
+            }
+            val keyBytes = Base64.decode(currentB64, Base64.DEFAULT)
+            val spec = PKCS8EncodedKeySpec(keyBytes)
+            val key = KeyFactory.getInstance("EC").generatePrivate(spec)
+            cachedKeyB64 = currentB64
+            cachedPrivateKey = key
+            return key
+        }
+
+        fun buildHeaders(
+            method: String = "GET",
+            path: String,
+            queryParams: Map<String, String> = emptyMap(),
+            body: ByteArray? = null
+        ): Pair<String, Map<String, String>> {
+            val sortedQuery = if (queryParams.isNotEmpty()) {
+                queryParams.entries
+                    .sortedBy { it.key }
+                    .joinToString("&") { (k, v) ->
+                        val encodedVal = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+                        "$k=$encodedVal"
+                    }
+            } else {
+                ""
+            }
+
+            val currentInstallId = installationId
+            val currentKeyId = keyId
+            if (currentInstallId.isBlank() || currentKeyId.isBlank()) {
+                throw IllegalStateException("AniVortex install/key id missing")
+            }
+
+            val requestId = UUID.randomUUID().toString()
+            val timestamp = (System.currentTimeMillis() / 1000L).toString()
+            val bodySha256 = if (body != null && body.isNotEmpty()) {
+                sha256Hex(body)
+            } else {
+                EMPTY_BODY_SHA256
+            }
+
+            val canonicalMessage = listOf(
+                "ANIVORTEX-SIGNED-REQUEST-V1",
+                currentInstallId,
+                currentKeyId,
+                requestId,
+                timestamp,
+                method.uppercase(Locale.ROOT),
+                path,
+                sortedQuery,
+                bodySha256
+            ).joinToString("\n")
+
+            val signer = Signature.getInstance("SHA256withECDSA")
+            signer.initSign(getPrivateKey())
+            signer.update(canonicalMessage.toByteArray(Charsets.UTF_8))
+            val signature = Base64.encodeToString(
+                signer.sign(),
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            ).trimEnd('=')
+
+            val headers = mapOf(
+                "user-agent" to "Dart/3.10 (dart:io)",
+                "x-anivortex-installation-id" to currentInstallId,
+                "x-anivortex-key-id" to currentKeyId,
+                "x-anivortex-request-id" to requestId,
+                "x-anivortex-timestamp" to timestamp,
+                "x-anivortex-signature" to signature
+            )
+            return sortedQuery to headers
+        }
+
+        suspend fun ensureRegistered(): Boolean {
+            if (hasValidCredentials()) return true
+            mutex.withLock {
+                if (hasValidCredentials()) return true
+                val now = System.currentTimeMillis()
+                if (now - lastAttemptMs < 5000L) return false
+                lastAttemptMs = now
+                return resolveCredentials()
+            }
+        }
+
+        suspend fun reRegister(): Boolean {
+            mutex.withLock {
+                lastAttemptMs = 0L
+                rateLimitUntilMs = 0L
+                markCurrentCredentialsInvalid()
+                return resolveCredentials()
+            }
+        }
+
+        private suspend fun resolveCredentials(): Boolean {
+            lastFailure = null
+            val now = System.currentTimeMillis()
+            if (now < rateLimitUntilMs) return false
+            var outcome = performRegistration(attested = false)
+            if (outcome == RegOutcome.FAILED) {
+                outcome = performRegistration(attested = true)
+            }
+            return outcome == RegOutcome.SUCCESS
+        }
+
+        private fun generateAttestedKey(challengeBytes: ByteArray, strongbox: Boolean): KeyPair {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(KEYSTORE_ALIAS)) {
+                try {
+                    ks.deleteEntry(KEYSTORE_ALIAS)
+                } catch (_: Throwable) {
+                }
+            }
+            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            val specBuilder = KeyGenParameterSpec.Builder(KEYSTORE_ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setUserAuthenticationRequired(false)
+                .setAttestationChallenge(challengeBytes)
+            if (strongbox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                specBuilder.setIsStrongBoxBacked(true)
+            }
+            kpg.initialize(specBuilder.build())
+            return kpg.generateKeyPair()
+        }
+
+        private suspend fun performRegistration(attested: Boolean): RegOutcome {
+            return try {
+                val challengeBody =
+                    """{"platform":"android","package_name":"app.anivortex.mobile","version_name":"5.0.1","version_code":503}"""
+                val challengeResp = app.post(
+                    url = "$BASE_URL/api/v1/install/challenge",
+                    headers = regHeaders,
+                    json = challengeBody
+                )
+                if (challengeResp.code == 429) {
+                    val retryAfter = challengeResp.headers["retry-after"]?.toLongOrNull() ?: 60L
+                    rateLimitUntilMs = System.currentTimeMillis() + (1000L * retryAfter)
+                    lastFailure = "Challenge rate-limited"
+                    return RegOutcome.RATE_LIMITED
+                }
+                if (!challengeResp.isSuccessful) {
+                    lastFailure = "Challenge failed: ${challengeResp.code}"
+                    return RegOutcome.SERVER_REJECTED
+                }
+
+                val cObj = JSONObject(challengeResp.text)
+                val challengeId = cObj.optString("challenge_id", "")
+                val challengeStr = cObj.optString("challenge", "")
+                if (challengeId.isBlank() || challengeStr.isBlank()) {
+                    lastFailure = "Invalid challenge"
+                    return RegOutcome.FAILED
+                }
+
+                val challengeBytes = Base64.decode(
+                    challengeStr,
+                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                )
+
+                val privateKey: PrivateKey
+                val chainB64: List<String>
+
+                if (attested) {
+                    val keyPair = try {
+                        generateAttestedKey(challengeBytes, strongbox = true)
+                    } catch (_: Throwable) {
+                        generateAttestedKey(challengeBytes, strongbox = false)
+                    }
+                    privateKey = keyPair.private
+                    val ks2 = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    val chain = ks2.getCertificateChain(KEYSTORE_ALIAS)
+                    if (chain == null || chain.isEmpty()) {
+                        lastFailure = "No attestation chain"
+                        return RegOutcome.FAILED
+                    }
+                    chainB64 = chain.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
+                } else {
+                    val kpg = KeyPairGenerator.getInstance("EC")
+                    kpg.initialize(ECGenParameterSpec("secp256r1"))
+                    val keyPair = kpg.generateKeyPair()
+                    privateKey = keyPair.private
+                    val publicKey = keyPair.public as? ECPublicKey ?: run {
+                        lastFailure = "Software key is not EC"
+                        return RegOutcome.FAILED
+                    }
+                    val leafDer = buildLeafCertificate(privateKey, publicKey)
+                    CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(leafDer))
+                    val leafB64 = Base64.encodeToString(leafDer, Base64.NO_WRAP)
+                    chainB64 = listOf(leafB64, leafB64)
+                }
+
+                val canonical = "$REGISTER_PREFIX\n$challengeId\n${b64UrlNoPad(sha256(challengeBytes))}"
+                val signer = Signature.getInstance("SHA256withECDSA")
+                signer.initSign(privateKey)
+                signer.update(canonical.toByteArray(Charsets.UTF_8))
+                val proofSig = b64UrlNoPad(signer.sign())
+
+                val chainJson = chainB64.joinToString(",") { "\"$it\"" }
+                val registerBody =
+                    """{"challenge_id":"$challengeId","certificate_chain":[$chainJson],"proof_signature":"$proofSig"}"""
+
+                val registerResp = app.post(
+                    url = "$BASE_URL/api/v1/install/register",
+                    headers = regHeaders,
+                    json = registerBody
+                )
+                if (registerResp.code == 429) {
+                    val retryAfter = registerResp.headers["retry-after"]?.toLongOrNull() ?: 60L
+                    rateLimitUntilMs = System.currentTimeMillis() + (1000L * retryAfter)
+                    lastFailure = "Register rate-limited"
+                    return RegOutcome.RATE_LIMITED
+                }
+                if (!registerResp.isSuccessful) {
+                    lastFailure = "Register rejected: ${registerResp.code}"
+                    return RegOutcome.SERVER_REJECTED
+                }
+
+                val rObj = JSONObject(registerResp.text)
+                val installId = rObj.optString("installation_id", "")
+                val kId = rObj.optString("key_id", "")
+                if (installId.isBlank() || kId.isBlank()) {
+                    lastFailure = "Missing registration fields"
+                    return RegOutcome.FAILED
+                }
+
+                setKey("ANIVORTEX_INSTALL_ID", installId)
+                setKey("ANIVORTEX_KEY_ID", kId)
+                if (attested) {
+                    setKey("ANIVORTEX_USE_KEYSTORE", true)
+                    setKey("ANIVORTEX_PRIVATE_KEY", "")
+                } else {
+                    setKey("ANIVORTEX_USE_KEYSTORE", false)
+                    setKey("ANIVORTEX_PRIVATE_KEY", Base64.encodeToString(privateKey.encoded, Base64.NO_WRAP))
+                    clearKeystoreKey()
+                }
+                invalidateCache()
+                lastFailure = null
+
+                try {
+                    syncInstallationPush(force = false)
+                } catch (_: Throwable) {
+                }
+
+                RegOutcome.SUCCESS
+            } catch (e: Throwable) {
+                lastFailure = e.message
+                Log.w("FlixtendedAV", "Registration error: ${e.message}")
+                RegOutcome.FAILED
+            }
+        }
+
+        suspend fun syncInstallationPush(force: Boolean = false): Boolean {
+            if (!hasValidCredentials()) return false
+            pushSyncMutex.withLock {
+                val now = System.currentTimeMillis()
+                val lastSync = try {
+                    getKey<Long>("ANIVORTEX_LAST_PUSH_SYNC")
+                } catch (_: Throwable) {
+                    null
+                } ?: 0L
+                if (!force && now - lastSync < 10_000L) return false
+                return try {
+                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val isoTime = sdf.format(Date())
+                    val jsonBody =
+                        """{"environment":"prod","platform":"android","version_code":503,"notification_status":"authorized","movie_series_subscribed":true,"anime_subscribed":false,"synchronized_at":"$isoTime"}"""
+                    val (_, headers) = buildHeaders(
+                        method = "PUT",
+                        path = "/api/v1/push/installation",
+                        body = jsonBody.toByteArray(Charsets.UTF_8)
+                    )
+                    val resp = app.put(
+                        url = "$BASE_URL/api/v1/push/installation",
+                        headers = headers,
+                        json = jsonBody
+                    )
+                    if (resp.isSuccessful) {
+                        setKey("ANIVORTEX_LAST_PUSH_SYNC", System.currentTimeMillis())
+                        true
+                    } else {
+                        false
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
+        suspend fun apiGet(url: String): NiceResponse {
+            val (query, headers) = buildHeadersFromFullUrl(url)
+            val targetUrl = if (query.isNotEmpty()) {
+                "${url.substringBefore("?")}?$query"
+            } else {
+                url.substringBefore("?")
+            }
+            val resp = app.get(targetUrl, headers = headers)
+            if (resp.code == 401 && reRegister()) {
+                val (freshQuery, freshHeaders) = buildHeadersFromFullUrl(url)
+                val freshUrl = if (freshQuery.isNotEmpty()) {
+                    "${url.substringBefore("?")}?$freshQuery"
+                } else {
+                    url.substringBefore("?")
+                }
+                return app.get(freshUrl, headers = freshHeaders)
+            }
+            return resp
+        }
+
+        private fun buildHeadersFromFullUrl(url: String): Pair<String, Map<String, String>> {
+            val path = url.substringAfter(BASE_URL).substringBefore("?")
+            val queryStr = if (url.contains("?")) url.substringAfter("?") else ""
+            val queryMap = if (queryStr.isNotEmpty()) {
+                queryStr.split("&").mapNotNull { part ->
+                    val kv = part.split("=", limit = 2)
+                    if (kv.size == 2) kv[0] to URLDecoder.decode(kv[1], "UTF-8") else null
+                }.toMap()
+            } else {
+                emptyMap()
+            }
+            return buildHeaders(method = "GET", path = path, queryParams = queryMap)
+        }
+
+        private fun buildLeafCertificate(privateKey: PrivateKey, publicKey: ECPublicKey): ByteArray {
+            val tbs = buildTbsCertificate(publicKey)
+            val signer = Signature.getInstance("SHA256withECDSA")
+            signer.initSign(privateKey)
+            signer.update(tbs)
+            val certSig = signer.sign()
+            val sigAlg = derSequence(derOid(ECDSA_WITH_SHA256))
+            return derSequence(tbs, sigAlg, derBitString(certSig))
+        }
+
+        private fun buildTbsCertificate(publicKey: ECPublicKey): ByteArray {
+            val point = ByteArray(65)
+            point[0] = 0x04
+            toFixedLengthBytes(publicKey.w.affineX, point, 1, 32)
+            toFixedLengthBytes(publicKey.w.affineY, point, 33, 32)
+
+            val serial = BigInteger(159, SecureRandom()).abs().add(BigInteger.ONE)
+            val version = derExplicitContextZero(derInteger(BigInteger.valueOf(2L)))
+            val serialDer = derInteger(serial)
+            val sigAlg = derSequence(derOid(ECDSA_WITH_SHA256))
+            val issuer = derCnName()
+            val nowMs = System.currentTimeMillis()
+            val validity = derSequence(
+                derUtcTime(getUtcTime(nowMs - 86_400_000L)),
+                derUtcTime(getUtcTime(nowMs + 31_536_000_000L))
+            )
+            val subject = derCnName()
+            val spki = derSequence(
+                derSequence(derOid(ID_EC_PUBLIC_KEY), derOid(PRIME256V1)),
+                derBitString(point)
+            )
+            return derSequence(version, serialDer, sigAlg, issuer, validity, subject, spki)
+        }
+
+        private fun derCnName(): ByteArray {
+            val cnOid = byteArrayOf(0x06, 0x03, 0x55, 0x04, 0x03)
+            val atv = derSequence(cnOid, derUtf8String(KEY_ALIAS_DER_CN))
+            return derSequence(derSet(atv))
+        }
+
+        private fun derLength(len: Int): ByteArray {
+            if (len < 0x80) return byteArrayOf(len.toByte())
+            var body = BigInteger.valueOf(len.toLong()).toByteArray()
+            if (body.size > 1 && body[0] == 0.toByte()) {
+                body = body.copyOfRange(1, body.size)
+            }
+            return byteArrayOf((0x80 or body.size).toByte()) + body
+        }
+
+        private fun derTagged(tag: Byte, content: ByteArray, primitive: Boolean = false): ByteArray {
+            val constructed = if (primitive) 0 else 0x20
+            val outTag = (tag.toInt() or constructed).toByte()
+            return byteArrayOf(outTag) + derLength(content.size) + content
+        }
+
+        private fun derSequence(vararg parts: ByteArray): ByteArray {
+            val combined = parts.fold(ByteArray(0)) { acc, b -> acc + b }
+            return derTagged(0x30, combined, primitive = false)
+        }
+
+        private fun derSet(content: ByteArray): ByteArray = derTagged(0x31, content, primitive = false)
+        private fun derExplicitContextZero(content: ByteArray): ByteArray =
+            derTagged(0xa0.toByte(), content, primitive = false)
+
+        private fun derInteger(value: BigInteger): ByteArray {
+            var bytes = value.toByteArray()
+            if (bytes.isEmpty()) bytes = byteArrayOf(0)
+            if ((bytes[0].toInt() and 0x80) != 0) bytes = byteArrayOf(0) + bytes
+            return derTagged(0x02, bytes, primitive = true)
+        }
+
+        private fun derOid(oidBytes: ByteArray): ByteArray = derTagged(0x06, oidBytes, primitive = true)
+        private fun derUtf8String(value: String): ByteArray =
+            derTagged(0x0c, value.toByteArray(Charsets.UTF_8), primitive = true)
+
+        private fun getUtcTime(epochMs: Long): String {
+            val sdf = SimpleDateFormat("yyMMddHHmmss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            return sdf.format(Date(epochMs))
+        }
+
+        private fun derUtcTime(value: String): ByteArray =
+            derTagged(0x17, value.toByteArray(Charsets.US_ASCII), primitive = true)
+
+        private fun derBitString(content: ByteArray): ByteArray =
+            derTagged(0x03, byteArrayOf(0) + content, primitive = true)
+
+        private fun toFixedLengthBytes(value: BigInteger, out: ByteArray, offset: Int, length: Int) {
+            val raw = value.toByteArray()
+            val rawNoSign = if (raw.size > 1 && raw[0] == 0.toByte()) raw.copyOfRange(1, raw.size) else raw
+            Arrays.fill(out, offset, offset + length, 0.toByte())
+            if (rawNoSign.size <= length) {
+                System.arraycopy(rawNoSign, 0, out, offset + (length - rawNoSign.size), rawNoSign.size)
+            } else {
+                System.arraycopy(rawNoSign, rawNoSign.size - length, out, offset, length)
+            }
+        }
+
+        private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+        private fun sha256Hex(data: ByteArray): String =
+            sha256(data).joinToString("") { String.format("%02x", it) }
+
+        private fun b64UrlNoPad(data: ByteArray): String =
+            Base64.encodeToString(data, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    private fun extractLogoFromTmdbImages(imagesObj: JSONObject?): String? {
+        val logos = imagesObj?.optJSONArray("logos") ?: return null
+        if (logos.length() == 0) return null
+
+        fun pathOf(o: JSONObject): String = o.optString("file_path")
+        fun isSvg(o: JSONObject): Boolean = pathOf(o).endsWith(".svg", ignoreCase = true)
+        fun urlOf(o: JSONObject): String = "https://image.tmdb.org/t/p/w500${pathOf(o)}"
+
+        for (i in 0 until logos.length()) {
+            val logo = logos.optJSONObject(i) ?: continue
+            val p = pathOf(logo)
+            if (p.isBlank() || isSvg(logo)) continue
+            val lang = logo.optString("iso_639_1").trim().lowercase(Locale.ROOT)
+            if (lang == "en") return urlOf(logo)
+        }
+        for (i in 0 until logos.length()) {
+            val logo = logos.optJSONObject(i) ?: continue
+            val p = pathOf(logo)
+            if (p.isBlank()) continue
+            val lang = logo.optString("iso_639_1").trim().lowercase(Locale.ROOT)
+            if (lang == "en") return urlOf(logo)
+        }
+        for (i in 0 until logos.length()) {
+            val logo = logos.optJSONObject(i) ?: continue
+            val p = pathOf(logo)
+            if (p.isBlank() || isSvg(logo)) continue
+            return urlOf(logo)
+        }
+        val first = logos.optJSONObject(0) ?: return null
+        val p = pathOf(first)
+        return if (p.isNotBlank()) urlOf(first) else null
+    }
+
+    private suspend fun fetchEnrichedTmdbMetadata(
+        title: String,
+        year: Int? = null,
+        isMovie: Boolean = false,
+        explicitTmdbId: Int? = null
+    ): EnrichedTmdbData? {
+        val tmdbType = if (isMovie) "movie" else "tv"
+        val resolvedId = explicitTmdbId?.takeIf { it > 0 } ?: run {
+            val clean = title
+                .replace(Regex("\\((?:19|20)\\d{2}\\)"), "")
+                .replace(Regex("(?i)\\b(?:season|s)\\s*\\d+.*"), "")
+                .replace(Regex("\\[.*?]|\\(.*?\\)|\\{.*?\\}"), "")
+                .trim()
+            if (clean.isBlank()) return null
+            val qUrl = "$tmdbBase/search/$tmdbType?api_key=$tmdbApiKey&query=${urlEncode(clean)}&include_adult=false"
+            val arr = runCatching { JSONObject(app.get(qUrl).text).optJSONArray("results") }.getOrNull()
+            arr?.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 }
+        } ?: return null
+
+        val detailUrl =
+            "$tmdbBase/$tmdbType/$resolvedId?api_key=$tmdbApiKey&append_to_response=images,credits,external_ids,videos&include_image_language=en,hi,ja,null"
+        val text = runCatching { app.get(detailUrl).text }.getOrNull() ?: return null
+        val json = JSONObject(text)
+
+        val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
+        val backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" }
+        val posterPath = json.optString("poster_path").takeIf { it.isNotBlank() }
+        val posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        val logoUrl = extractLogoFromTmdbImages(json.optJSONObject("images"))
+        val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.isNotBlank() }
+        val overview = json.optString("overview").takeIf { it.isNotBlank() }
+        val rating = json.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+
+        val genres = json.optJSONArray("genres")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
+            }
+        }
+
+        val actors = json.optJSONObject("credits")?.optJSONArray("cast")?.let { arr ->
+            (0 until minOf(arr.length(), 15)).mapNotNull { idx ->
+                val actorObj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val name = actorObj.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val profilePath = actorObj.optString("profile_path").takeIf { it.isNotBlank() }
+                val profileUrl = profilePath?.let { "https://image.tmdb.org/t/p/w500$it" }
+                val character = actorObj.optString("character").takeIf { it.isNotBlank() }
+                ActorData(Actor(name = name, img = profileUrl), roleString = character)
+            }
+        }
+
+        val trailerUrl = json.optJSONObject("videos")?.optJSONArray("results")?.let { arr ->
+            var key: String? = null
+            for (i in 0 until arr.length()) {
+                val vid = arr.optJSONObject(i) ?: continue
+                if (vid.optString("site").equals("YouTube", true) &&
+                    vid.optString("type").equals("Trailer", true) &&
+                    vid.optString("key").isNotBlank()
+                ) {
+                    key = vid.optString("key")
+                    break
+                }
+            }
+            if (key == null) {
+                for (i in 0 until arr.length()) {
+                    val vid = arr.optJSONObject(i) ?: continue
+                    if (vid.optString("site").equals("YouTube", true) && vid.optString("key").isNotBlank()) {
+                        key = vid.optString("key")
+                        break
+                    }
+                }
+            }
+            key?.let { "https://www.youtube.com/watch?v=$it" }
+        }
+
+        return EnrichedTmdbData(
+            tmdbId = resolvedId,
+            imdbId = imdbId,
+            logoUrl = logoUrl,
+            backdropUrl = backdropUrl,
+            posterUrl = posterUrl,
+            overview = overview,
+            rating = rating,
+            genres = genres,
+            actors = actors,
+            trailerUrl = trailerUrl
+        )
     }
 
     private fun normalizeSflixPoster(raw: String?): String? {
@@ -603,6 +1337,40 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return results
     }
 
+    private suspend fun fetchAniVortexOttCatalog(slug: String): List<SearchResponse> {
+        return try {
+            if (!FlixAniVortexAuth.ensureRegistered()) return emptyList()
+            val url = "$anivortexBaseUrl/api/v1/catalog/ott-platforms/$slug/titles?sort=popular&include_adult=false&limit=20"
+            val res = FlixAniVortexAuth.apiGet(url)
+            val itemsArr = JSONObject(res.text).optJSONArray("items") ?: return emptyList()
+            val list = mutableListOf<SearchResponse>()
+            for (i in 0 until itemsArr.length()) {
+                val item = itemsArr.optJSONObject(i) ?: continue
+                val id = item.optInt("id", 0)
+                val title = item.optString("title", "").trim()
+                if (id <= 0 || title.isBlank()) continue
+                val poster = item.optString("posterUrl", "").ifBlank { item.optString("backdropUrl", "") }.takeIf { it.isNotBlank() }
+                val typeStr = item.optString("contentType", "").lowercase(Locale.ROOT)
+                val encoded = StreamPayload(
+                    mediaType = if (typeStr == "movie" || typeStr == "anime_movie") "movie" else "tv",
+                    tmdbId = 0,
+                    title = title,
+                    releaseYear = item.optInt("releaseYear", -1).takeIf { it > 0 },
+                    poster = poster,
+                    anivortexTitleId = id
+                ).encode()
+                if (typeStr == "movie" || typeStr == "anime_movie") {
+                    list.add(newMovieSearchResponse(title, encoded, TvType.Movie) { posterUrl = poster })
+                } else {
+                    list.add(newTvSeriesSearchResponse(title, encoded, TvType.TvSeries) { posterUrl = poster })
+                }
+            }
+            list
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -620,6 +1388,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 list = HomePageList(name = request.name, list = channels, isHorizontalImages = true),
                 hasNext = false
             )
+        }
+        if (request.data.startsWith("ott:")) {
+            if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            val slug = request.data.removePrefix("ott:")
+            val items = fetchAniVortexOttCatalog(slug)
+            return newHomePageResponse(request.name, items, hasNext = false)
         }
         if (request.data.startsWith(sflixMain, ignoreCase = true)) {
             val targetUrl = if (page <= 1) request.data else "${request.data}${if (request.data.contains("?")) "&" else "?"}page=$page"
@@ -675,9 +1449,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     override suspend fun load(url: String): LoadResponse? {
         if (url.contains("flixtended://")) {
             val payload = StreamPayload.decode(url) ?: return null
-            return newLiveStreamLoadResponse(payload.title, url, payload.encode()) {
-                posterUrl = payload.poster
-                plot = "Live TV Channel · ${payload.title}"
+            if (payload.mediaType == "live") {
+                return newLiveStreamLoadResponse(payload.title, url, payload.encode()) {
+                    posterUrl = payload.poster
+                    plot = "Live TV Channel · ${payload.title}"
+                }
             }
         }
 
@@ -691,14 +1467,28 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val tmdbId = details.id ?: return null
 
         val itemTitle = (details.title ?: details.name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val poster = details.posterPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
+        val basePoster = details.posterPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
         val dateStr = details.releaseDate ?: details.firstAirDate
         val year = dateStr?.take(4)?.toIntOrNull()
+
+        val enriched = runCatching {
+            fetchEnrichedTmdbMetadata(
+                title = itemTitle,
+                year = year,
+                isMovie = !isTv,
+                explicitTmdbId = tmdbId
+            )
+        }.getOrNull()
+
+        val poster = basePoster ?: enriched?.posterUrl
+        val backdrop = enriched?.backdropUrl ?: poster
+        val plot = details.overview?.takeIf { it.isNotBlank() } ?: enriched?.overview
 
         val countries = details.productionCountries.orEmpty().mapNotNull {
             it.name?.takeIf { s -> s.isNotBlank() } ?: it.isoCountry
         }
         val genres = details.genres.orEmpty().mapNotNull { it.name?.takeIf { s -> s.isNotBlank() } }
+            .ifEmpty { enriched?.genres.orEmpty() }
         val languages = details.spokenLanguages.orEmpty().mapNotNull {
             it.name?.takeIf { s -> s.isNotBlank() } ?: it.isoLang
         }
@@ -786,8 +1576,19 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             newTvSeriesLoadResponse(itemTitle, url, TvType.TvSeries, episodes) {
                 posterUrl = poster
-                plot = details.overview
+                backgroundPosterUrl = backdrop
+                try {
+                    logoUrl = enriched?.logoUrl
+                } catch (_: Throwable) {
+                }
+                this.plot = plot
                 this.year = year
+                this.tags = genres
+                enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
+                enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
+                enriched?.trailerUrl?.let { addTrailer(it) }
+                enriched?.imdbId?.let { addImdbId(this, it) }
+                addTMDbId(this, tmdbId.toString())
             }
         } else {
             val payloadData = StreamPayload(
@@ -803,8 +1604,19 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             newMovieLoadResponse(itemTitle, url, TvType.Movie, payloadData) {
                 posterUrl = poster
-                plot = details.overview
+                backgroundPosterUrl = backdrop
+                try {
+                    logoUrl = enriched?.logoUrl
+                } catch (_: Throwable) {
+                }
+                this.plot = plot
                 this.year = year
+                this.tags = genres
+                enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
+                enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
+                enriched?.trailerUrl?.let { addTrailer(it) }
+                enriched?.imdbId?.let { addImdbId(this, it) }
+                addTMDbId(this, tmdbId.toString())
             }
         }
     }
@@ -1081,6 +1893,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             launch {
                 val ok = withTimeoutOrNull(25_000L) {
                     resolveScraperApi(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveAniVortex(payload, subtitleCallback, callback)
                 } == true
                 if (ok) foundAny.set(true)
             }
@@ -1973,6 +2791,171 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     // =================================================================
+    // Direct 7: AniVortex Signed API Resolver
+    // =================================================================
+    private suspend fun resolveAniVortex(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            if (!FlixAniVortexAuth.ensureRegistered()) return false
+
+            var titleId = payload.anivortexTitleId ?: 0
+            if (titleId <= 0) {
+                val searchUrl = "$anivortexBaseUrl/api/v1/search?q=${urlEncode(payload.title)}"
+                val searchResp = FlixAniVortexAuth.apiGet(searchUrl)
+                val items = JSONObject(searchResp.text).optJSONArray("items") ?: return false
+                var bestId = 0
+                var bestScore = 0.0
+                for (i in 0 until items.length()) {
+                    val it = items.optJSONObject(i) ?: continue
+                    val candTitle = it.optString("title", "").trim()
+                    if (candTitle.isBlank()) continue
+                    var score = matchTitleScore(payload.title, candTitle)
+                    val cYear = it.optInt("releaseYear", -1).takeIf { y -> y > 0 }
+                    if (payload.releaseYear != null && cYear != null && payload.releaseYear == cYear) score += 15.0
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestId = it.optInt("id", 0)
+                    }
+                }
+                if (bestScore < 35.0 || bestId <= 0) return false
+                titleId = bestId
+            }
+
+            var episodeId = payload.anivortexEpisodeId
+            if (payload.mediaType == "tv" && episodeId == null) {
+                val targetSeason = payload.season ?: 1
+                val targetEp = payload.episode ?: 1
+                val watchUrl = "$anivortexBaseUrl/api/v1/titles/$titleId/watch?include_adult=false"
+                val watchJson = JSONObject(FlixAniVortexAuth.apiGet(watchUrl).text)
+                val seasons = watchJson.optJSONArray("seasons")
+                if (seasons != null) {
+                    for (s in 0 until seasons.length()) {
+                        val sObj = seasons.optJSONObject(s) ?: continue
+                        val sNum = sObj.optInt("seasonNumber", -1)
+                        val sId = sObj.optInt("id", 0)
+                        if (sId > 0 && (sNum == targetSeason || seasons.length() == 1)) {
+                            val epUrl = "$anivortexBaseUrl/api/v1/seasons/$sId/episodes?include_adult=false"
+                            val epJson = JSONObject(FlixAniVortexAuth.apiGet(epUrl).text)
+                            val eps = epJson.optJSONArray("episodes")
+                            if (eps != null) {
+                                for (e in 0 until eps.length()) {
+                                    val eObj = eps.optJSONObject(e) ?: continue
+                                    if (eObj.optInt("episodeNumber", -1) == targetEp) {
+                                        episodeId = eObj.optInt("id", 0).takeIf { it > 0 }
+                                        break
+                                    }
+                                }
+                            }
+                            if (episodeId != null) break
+                        }
+                    }
+                }
+            }
+
+            val queryParts = mutableListOf("include_adult=false")
+            if (payload.mediaType == "tv" && episodeId != null && episodeId > 0) {
+                queryParts.add("episode_id=$episodeId")
+            }
+            val playbackUrl = "$anivortexBaseUrl/api/v1/titles/$titleId/playback?${queryParts.joinToString("&")}"
+            val playbackResp = FlixAniVortexAuth.apiGet(playbackUrl)
+            val playbackJson = JSONObject(playbackResp.text)
+            val serverObj = playbackJson.optJSONObject("server") ?: return false
+            val serverName = serverObj.optString("name", "AniVortex").ifBlank { "AniVortex" }
+
+            var emitted = false
+            val seenUrls = mutableSetOf<String>()
+
+            val langs = serverObj.optJSONArray("languages")
+            if (langs != null) {
+                for (l in 0 until langs.length()) {
+                    val langObj = langs.optJSONObject(l) ?: continue
+                    val langLabel = langObj.optString("name", "").ifBlank { langObj.optString("code", "MULTI") }
+
+                    val qualities = langObj.optJSONObject("playback")?.optJSONArray("qualities")
+                    if (qualities != null) {
+                        for (q in 0 until qualities.length()) {
+                            val st = qualities.optJSONObject(q) ?: continue
+                            val sUrl = st.optString("url", "").trim()
+                            if (sUrl.isBlank() || !seenUrls.add(sUrl)) continue
+                            val qLabel = normalizeQualityLabel(st.optString("quality", "720p"))
+                            val hMap = mutableMapOf<String, String>()
+                            st.optJSONObject("headers")?.let { ho ->
+                                val keys = ho.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = ho.optString(k, "")
+                                    if (v.isNotBlank()) hMap[k] = v
+                                }
+                            }
+                            if (emitLink(
+                                    callback = callback,
+                                    sourceName = serverName,
+                                    streamName = shortServerTitle(serverName, langLabel, qLabel),
+                                    url = sUrl,
+                                    isM3u8 = sUrl.contains(".m3u8", ignoreCase = true),
+                                    headers = hMap,
+                                    quality = parseQuality(qLabel)
+                                )
+                            ) {
+                                emitted = true
+                            }
+                        }
+                    }
+
+                    val downloads = langObj.optJSONArray("downloadOptions")
+                    if (downloads != null) {
+                        for (d in 0 until downloads.length()) {
+                            val dl = downloads.optJSONObject(d) ?: continue
+                            val dUrl = dl.optString("url", "").trim()
+                            if (dUrl.isBlank() || !seenUrls.add(dUrl)) continue
+                            val qLabel = normalizeQualityLabel(dl.optString("quality", "720p"))
+                            val hMap = mutableMapOf<String, String>()
+                            dl.optJSONObject("headers")?.let { ho ->
+                                val keys = ho.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = ho.optString(k, "")
+                                    if (v.isNotBlank()) hMap[k] = v
+                                }
+                            }
+                            if (emitLink(
+                                    callback = callback,
+                                    sourceName = serverName,
+                                    streamName = shortServerTitle(serverName, langLabel, qLabel),
+                                    url = dUrl,
+                                    isM3u8 = dUrl.contains(".m3u8", ignoreCase = true),
+                                    headers = hMap,
+                                    quality = parseQuality(qLabel)
+                                )
+                            ) {
+                                emitted = true
+                            }
+                        }
+                    }
+                }
+            }
+
+            val subs = serverObj.optJSONArray("subtitles")
+            if (subs != null) {
+                for (s in 0 until subs.length()) {
+                    val subObj = subs.optJSONObject(s) ?: continue
+                    val subUrl = subObj.optString("url", "").trim()
+                    if (subUrl.isBlank()) continue
+                    val label = subObj.optString("label", "").ifBlank { subObj.optString("language", "Subtitle") }
+                    subtitleCallback.invoke(newSubtitleFile(label, subUrl))
+                }
+            }
+
+            emitted
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    // =================================================================
     // Live TV / Indian (Ganga) + International (DLHD + Local Proxy)
     // =================================================================
     private val dlhdBrowserUa =
@@ -2073,7 +3056,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val emittedUrls = mutableSetOf<String>()
         var foundAny = false
 
-        // Step 1: Local Watch Page Walk
         val watchPlayers = fetchDlhdWatchPlayers(watchUrl)
         if (watchPlayers.isNotEmpty()) {
             for (player in watchPlayers) {
@@ -2085,7 +3067,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
         if (foundAny) return true
 
-        // Step 2: Scraper /embeds Fallback -> Local Embed Walk
         if (scraperBaseUrl.isNotBlank()) {
             val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
             val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
@@ -2118,7 +3099,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
             if (foundAny) return true
 
-            // Step 3: Scraper /stream Fallback
             runCatching {
                 val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/stream", timeout = 25).text)
                 val streamObj = resObj.optJSONObject("stream") ?: resObj.optJSONObject("data") ?: resObj
