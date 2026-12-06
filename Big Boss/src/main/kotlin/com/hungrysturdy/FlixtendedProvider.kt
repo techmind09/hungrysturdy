@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.AcraApplication
+import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
@@ -603,7 +603,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         private fun readStringPref(key: String): String? {
             return try {
-                val ctx = AcraApplication.context ?: return null
+                val ctx = CloudStreamApp.context ?: return null
                 with(DataStore) {
                     ctx.getKey<String>(key)?.takeIf { it.isNotBlank() }
                 }
@@ -614,7 +614,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         private fun readBooleanPref(key: String): Boolean {
             return try {
-                val ctx = AcraApplication.context ?: return false
+                val ctx = CloudStreamApp.context ?: return false
                 with(DataStore) {
                     ctx.getKey<Boolean>(key) ?: false
                 }
@@ -625,7 +625,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         private fun readLongPref(key: String): Long {
             return try {
-                val ctx = AcraApplication.context ?: return 0L
+                val ctx = CloudStreamApp.context ?: return 0L
                 with(DataStore) {
                     ctx.getKey<Long>(key) ?: 0L
                 }
@@ -636,7 +636,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         private fun <T : Any> writePref(key: String, value: T) {
             try {
-                val ctx = AcraApplication.context ?: return
+                val ctx = CloudStreamApp.context ?: return
                 with(DataStore) {
                     ctx.setKey(key, value)
                 }
