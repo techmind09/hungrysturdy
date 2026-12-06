@@ -18,9 +18,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "hungrysturdy"
-include(":Multi")
-include(":Multi2")
 include(":MovieFox")
 include(":AllowTV")
 include(":Big Boss")
 include(":KDrama")
+include(":Anime")
