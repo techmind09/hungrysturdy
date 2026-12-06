@@ -68,6 +68,7 @@ class FlixtendedProvider : MainAPI() {
 
     private val scraperBaseUrl = "https://scraper.flix.quest"
     private val anivortexBaseUrl = "https://api.anivortex.in"
+    private val flixCfKiller = CloudflareKiller()
 
     private val sflixMain = "https://sflix.film"
     private val sflixPlayerDomain = "https://mzfi.me"
@@ -2078,7 +2079,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         for (base in domains) {
             val searchDoc = runCatching {
-                app.get("$base/?s=$encoded", headers = prHeaders, interceptor = katCfKiller).document
+                app.get("$base/?s=$encoded", headers = prHeaders, interceptor = flixCfKiller).document
             }.getOrNull() ?: continue
 
             val candidates = searchDoc.select("article a[href], .ml-item a[href], .result-item a[href], h2 a[href], h3 a[href], a[href]")
@@ -2102,7 +2103,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             val best = candidates.firstOrNull() ?: continue
             val fetched = runCatching {
-                app.get(best.second, referer = "$base/", headers = prHeaders, interceptor = katCfKiller).document
+                app.get(best.second, referer = "$base/", headers = prHeaders, interceptor = flixCfKiller).document
             }.getOrNull()
             if (fetched != null) {
                 itemDoc = fetched
@@ -2207,29 +2208,29 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     private fun shortLangTag(raw: String?): String {
-        val v = raw?.trim()?.lowercase().orEmpty()
+        val v = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (v.isEmpty() || v == "original" || v == "audio" || v == "unknown") return ""
         return when {
             v.contains("hindi") || v == "hi" || v == "hin" -> "HI"
             v.contains("english") || v == "en" || v == "eng" -> "EN"
-            v.contains("korean") || v == "korea") || v == "ko" || v == "kor" -> "KO"
+            v.contains("korean") || v.contains("korea") || v == "ko" || v == "kor" -> "KO"
             v.contains("tamil") || v == "ta" || v == "tam" -> "TA"
             v.contains("telugu") || v == "te" || v == "tel" -> "TE"
             v.contains("malayalam") || v == "ml" || v == "mal" -> "ML"
             v.contains("kannada") || v == "kn" || v == "kan" -> "KN"
-            v.contains("japanese") || v == "japan") || v == "ja" || v == "jp" -> "JA"
-            v.contains("chinese") || v == "mandarin") || v == "zh" -> "ZH"
+            v.contains("japanese") || v.contains("japan") || v == "ja" || v == "jp" -> "JA"
+            v.contains("chinese") || v.contains("mandarin") || v == "zh" -> "ZH"
             v.contains("turkish") || v == "tr" -> "TR"
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
-            v.contains("multi") || v == "dual") -> "MULTI"
-            v.length <= 4 -> v.uppercase()
-            else -> v.take(3).uppercase()
+            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.length <= 4 -> v.uppercase(Locale.ROOT)
+            else -> v.take(3).uppercase(Locale.ROOT)
         }
     }
 
     private fun normalizeQualityLabel(raw: String?): String {
-        val clean = raw?.trim()?.lowercase().orEmpty()
+        val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
         return when {
             clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
             clean.contains("1080") || clean.contains("fhd") -> "1080p"
