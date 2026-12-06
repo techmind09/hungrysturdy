@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.AcraApplication
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
@@ -600,22 +601,57 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             SUCCESS, FAILED, RATE_LIMITED, SERVER_REJECTED
         }
 
-        private fun stored(key: String): String? {
+        private fun readStringPref(key: String): String? {
             return try {
-                getKey<String>(key)?.takeIf { it.isNotBlank() }
+                val ctx = AcraApplication.context ?: return null
+                with(DataStore) {
+                    ctx.getKey<String>(key)?.takeIf { it.isNotBlank() }
+                }
             } catch (_: Throwable) {
                 null
             }
         }
 
+        private fun readBooleanPref(key: String): Boolean {
+            return try {
+                val ctx = AcraApplication.context ?: return false
+                with(DataStore) {
+                    ctx.getKey<Boolean>(key) ?: false
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        private fun readLongPref(key: String): Long {
+            return try {
+                val ctx = AcraApplication.context ?: return 0L
+                with(DataStore) {
+                    ctx.getKey<Long>(key) ?: 0L
+                }
+            } catch (_: Throwable) {
+                0L
+            }
+        }
+
+        private fun <T : Any> writePref(key: String, value: T) {
+            try {
+                val ctx = AcraApplication.context ?: return
+                with(DataStore) {
+                    ctx.setKey(key, value)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
         val installationId: String
-            get() = stored("ANIVORTEX_INSTALL_ID")?.takeUnless { it in revokedInstallIds } ?: ""
+            get() = readStringPref("ANIVORTEX_INSTALL_ID")?.takeUnless { it in revokedInstallIds } ?: ""
 
         val keyId: String
-            get() = stored("ANIVORTEX_KEY_ID") ?: ""
+            get() = readStringPref("ANIVORTEX_KEY_ID") ?: ""
 
         private val privateKeyB64: String
-            get() = stored("ANIVORTEX_PRIVATE_KEY") ?: ""
+            get() = readStringPref("ANIVORTEX_PRIVATE_KEY") ?: ""
 
         fun hasValidCredentials(): Boolean {
             return installationId.isNotBlank() &&
@@ -629,14 +665,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         fun markCurrentCredentialsInvalid() {
-            stored("ANIVORTEX_INSTALL_ID")?.let { revokedInstallIds.add(it) }
-            try {
-                setKey("ANIVORTEX_INSTALL_ID", "")
-                setKey("ANIVORTEX_KEY_ID", "")
-                setKey("ANIVORTEX_PRIVATE_KEY", "")
-                setKey("ANIVORTEX_USE_KEYSTORE", false)
-            } catch (_: Throwable) {
-            }
+            readStringPref("ANIVORTEX_INSTALL_ID")?.let { revokedInstallIds.add(it) }
+            writePref("ANIVORTEX_INSTALL_ID", "")
+            writePref("ANIVORTEX_KEY_ID", "")
+            writePref("ANIVORTEX_PRIVATE_KEY", "")
+            writePref("ANIVORTEX_USE_KEYSTORE", false)
             invalidateCache()
         }
 
@@ -651,12 +684,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         fun getKeystorePrivateKey(): PrivateKey? {
             return try {
-                val useKs = try {
-                    getKey<Boolean>("ANIVORTEX_USE_KEYSTORE")
-                } catch (_: Throwable) {
-                    null
-                } ?: false
-                if (!useKs) return null
+                if (!readBooleanPref("ANIVORTEX_USE_KEYSTORE")) return null
                 val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 if (!ks.containsAlias(KEYSTORE_ALIAS)) return null
                 ks.getKey(KEYSTORE_ALIAS, null) as? PrivateKey
@@ -895,14 +923,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     return RegOutcome.FAILED
                 }
 
-                setKey("ANIVORTEX_INSTALL_ID", installId)
-                setKey("ANIVORTEX_KEY_ID", kId)
+                writePref("ANIVORTEX_INSTALL_ID", installId)
+                writePref("ANIVORTEX_KEY_ID", kId)
                 if (attested) {
-                    setKey("ANIVORTEX_USE_KEYSTORE", true)
-                    setKey("ANIVORTEX_PRIVATE_KEY", "")
+                    writePref("ANIVORTEX_USE_KEYSTORE", true)
+                    writePref("ANIVORTEX_PRIVATE_KEY", "")
                 } else {
-                    setKey("ANIVORTEX_USE_KEYSTORE", false)
-                    setKey("ANIVORTEX_PRIVATE_KEY", Base64.encodeToString(privateKey.encoded, Base64.NO_WRAP))
+                    writePref("ANIVORTEX_USE_KEYSTORE", false)
+                    writePref("ANIVORTEX_PRIVATE_KEY", Base64.encodeToString(privateKey.encoded, Base64.NO_WRAP))
                     clearKeystoreKey()
                 }
                 invalidateCache()
@@ -925,11 +953,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             if (!hasValidCredentials()) return false
             pushSyncMutex.withLock {
                 val now = System.currentTimeMillis()
-                val lastSync = try {
-                    getKey<Long>("ANIVORTEX_LAST_PUSH_SYNC")
-                } catch (_: Throwable) {
-                    null
-                } ?: 0L
+                val lastSync = readLongPref("ANIVORTEX_LAST_PUSH_SYNC")
                 if (!force && now - lastSync < 10_000L) return false
                 return try {
                     val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
@@ -949,7 +973,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         json = jsonBody
                     )
                     if (resp.isSuccessful) {
-                        setKey("ANIVORTEX_LAST_PUSH_SYNC", System.currentTimeMillis())
+                        writePref("ANIVORTEX_LAST_PUSH_SYNC", System.currentTimeMillis())
                         true
                     } else {
                         false
