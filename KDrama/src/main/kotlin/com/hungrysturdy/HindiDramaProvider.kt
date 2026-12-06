@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.AcraApplication.Companion.getKey
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
@@ -57,12 +58,17 @@ class HindiDramaProvider : MainAPI() {
         "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
     )
 
-    // DashReels configs
+    // DashReels configs (Free + VIP Refresh/Bearer Token support)
     private val dashReelsUrl = "https://dashreels.com"
     private val dashApiBase = "https://lb.dashtoon.ai/reels/api"
     private val dashFirebaseApiKey = "AIzaSyB_2aDH3U9GS2J9CDahwqGPSZkTF59mzNc"
     private val dashSessionId = UUID.randomUUID().toString()
+    private val dashOriginHeaders = mapOf(
+        "Referer" to "$dashReelsUrl/",
+        "Origin" to dashReelsUrl
+    )
     private var dashCachedToken: String? = null
+    private var dashCachedForRefreshToken: String? = null
     private var dashTokenExpiryMillis: Long = 0L
 
     // KatDrama Category & Parser configs
@@ -139,14 +145,64 @@ class HindiDramaProvider : MainAPI() {
     )
 
     // ---------------------------------------------------------
-    // DASHREELS HELPERS & PARSERS
+    // DASHREELS HELPERS & PARSERS (WITH VIP TOKEN SUPPORT)
     // ---------------------------------------------------------
+
+    private fun hasDashCustomAccount(): Boolean {
+        val r = getKey<String>(DashReelsSettingsFragment.KEY_REFRESH_TOKEN).orEmpty().trim()
+        val b = getKey<String>(DashReelsSettingsFragment.KEY_BEARER_TOKEN).orEmpty().trim()
+        return r.isNotEmpty() || b.isNotEmpty()
+    }
 
     private suspend fun getDashAuthToken(): String {
         val now = System.currentTimeMillis()
-        val current = dashCachedToken
-        if (!current.isNullOrBlank() && now < dashTokenExpiryMillis - 60_000L) {
-            return current
+        val savedRefresh = getKey<String>(DashReelsSettingsFragment.KEY_REFRESH_TOKEN).orEmpty().trim()
+        val savedBearer = getKey<String>(DashReelsSettingsFragment.KEY_BEARER_TOKEN).orEmpty()
+            .removePrefix("Bearer ").trim()
+
+        // 1. Saved Refresh Token (Auto-renews VIP JWT every hour)
+        if (savedRefresh.isNotEmpty()) {
+            if (!dashCachedToken.isNullOrBlank() &&
+                dashCachedForRefreshToken == savedRefresh &&
+                now < dashTokenExpiryMillis - 60_000L
+            ) {
+                return dashCachedToken!!
+            }
+
+            runCatching {
+                val url = "https://securetoken.googleapis.com/v1/token?key=$dashFirebaseApiKey"
+                val body = "grant_type=refresh_token&refresh_token=$savedRefresh"
+                    .toRequestBody("application/x-www-form-urlencoded".toMediaType())
+
+                val res = app.post(
+                    url = url,
+                    requestBody = body,
+                    headers = dashOriginHeaders
+                ).text
+
+                val json = JSONObject(res)
+                val newIdToken = json.optString("id_token")
+                val expiresInSec = json.optString("expires_in", "3600").toLongOrNull() ?: 3600L
+                if (newIdToken.isNotBlank()) {
+                    dashCachedToken = newIdToken
+                    dashCachedForRefreshToken = savedRefresh
+                    dashTokenExpiryMillis = now + (expiresInSec * 1000L)
+                    return newIdToken
+                }
+            }
+        }
+
+        // 2. Direct Saved Bearer Token
+        if (savedBearer.isNotEmpty()) {
+            return savedBearer
+        }
+
+        // 3. Default: Anonymous Free Token (Episodes 1–9)
+        if (!dashCachedToken.isNullOrBlank() &&
+            dashCachedForRefreshToken == null &&
+            now < dashTokenExpiryMillis - 60_000L
+        ) {
+            return dashCachedToken!!
         }
 
         val url = "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$dashFirebaseApiKey"
@@ -155,7 +211,7 @@ class HindiDramaProvider : MainAPI() {
         val res = app.post(
             url = url,
             requestBody = body,
-            headers = mapOf("Referer" to "$dashReelsUrl/", "Origin" to dashReelsUrl)
+            headers = dashOriginHeaders
         ).text
 
         val json = JSONObject(res)
@@ -164,6 +220,7 @@ class HindiDramaProvider : MainAPI() {
 
         if (idToken.isNotBlank()) {
             dashCachedToken = idToken
+            dashCachedForRefreshToken = null
             dashTokenExpiryMillis = now + (expiresInSec * 1000L)
         }
         return idToken
@@ -183,6 +240,68 @@ class HindiDramaProvider : MainAPI() {
         }
     }
 
+    private fun extractDashPoster(showObj: JSONObject?): String? {
+        if (showObj == null) return null
+
+        val metaArr = showObj.optJSONArray("metadata")
+        if (metaArr != null) {
+            val priorityTypes = listOf("THUMBNAIL_4X5", "THUMBNAIL_5X8", "THUMBNAIL_2X1_2", "THUMBNAIL_24X7")
+            for (pType in priorityTypes) {
+                for (i in 0 until metaArr.length()) {
+                    val m = metaArr.optJSONObject(i) ?: continue
+                    if (m.optString("type").equals(pType, ignoreCase = true)) {
+                        val v = m.optString("value")
+                        if (v.startsWith("http")) return v
+                    }
+                }
+            }
+        }
+
+        val fallbackKeys = listOf("posterUrl", "thumbnailUrl", "portraitThumbnailUrl", "portraitSrc", "bannerUrl")
+        for (k in fallbackKeys) {
+            val raw = showObj.optString(k)
+            if (raw.startsWith("http")) return raw
+        }
+        return null
+    }
+
+    private fun extractDashTotalEpisodes(showObj: JSONObject): Int {
+        val direct = showObj.optInt("totalEpisodes", 0).takeIf { it > 0 }
+            ?: showObj.optInt("episodeCount", 0).takeIf { it > 0 }
+        if (direct != null) return direct
+
+        val metaArr = showObj.optJSONArray("metadata")
+        if (metaArr != null) {
+            for (i in 0 until metaArr.length()) {
+                val m = metaArr.optJSONObject(i) ?: continue
+                if (m.optString("type") == "VIDEO_THUMBNAIL_9X16") {
+                    val seqStr = m.optString("sequence")
+                    if (seqStr.startsWith("[")) {
+                        runCatching {
+                            val arr = JSONArray(seqStr)
+                            if (arr.length() > 0) return arr.length()
+                        }
+                    }
+                }
+            }
+        }
+        return showObj.optJSONArray("reels")?.length()?.takeIf { it > 0 } ?: 1
+    }
+
+    private fun JSONObject.toDashSearchResponse(): SearchResponse? {
+        val id = optString("id").ifBlank { optString("showId") }
+        if (id.isBlank()) return null
+
+        val title = optString("name").ifBlank { optString("title") }
+        if (title.isBlank()) return null
+
+        val poster = extractDashPoster(this)
+        return newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$id", TvType.TvSeries) {
+            this.posterUrl = poster
+            this.posterHeaders = dashOriginHeaders
+        }
+    }
+
     private suspend fun getDashReelsMainPage(tabId: String, sectionName: String): HomePageResponse {
         val items = mutableListOf<SearchResponse>()
         val seenIds = mutableSetOf<String>()
@@ -195,52 +314,60 @@ class HindiDramaProvider : MainAPI() {
             ).text
 
             val root = JSONObject(res)
+
+            val showsMap = mutableMapOf<String, JSONObject>()
+            val showsArr = root.optJSONArray("shows") ?: JSONArray()
+            for (i in 0 until showsArr.length()) {
+                val sObj = showsArr.optJSONObject(i) ?: continue
+                val sId = sObj.optString("id")
+                if (sId.isNotBlank()) showsMap[sId] = sObj
+            }
+
             val tabs = root.optJSONArray("tabs") ?: JSONArray()
             for (i in 0 until tabs.length()) {
                 val tab = tabs.optJSONObject(i) ?: continue
                 val id = tab.optString("id")
                 val nameStr = tab.optString("displayName")
-                if (!id.equals(tabId, ignoreCase = true) &&
-                    !nameStr.equals(cleanTabName, ignoreCase = true)
-                ) continue
 
-                val slides = tab.optJSONObject("hero")?.optJSONArray("slides")
-                if (slides != null) {
-                    for (s in 0 until slides.length()) {
-                        val slide = slides.optJSONObject(s) ?: continue
-                        val showId = slide.optString("id").takeIf { it.isNotBlank() } ?: continue
-                        val title = slide.optString("name").takeIf { it.isNotBlank() } ?: continue
-                        if (!seenIds.add(showId)) continue
+                if (!id.equals(tabId, ignoreCase = true) && !nameStr.equals(cleanTabName, ignoreCase = true)) {
+                    continue
+                }
 
-                        val poster = slide.optString("portraitSrc").ifBlank {
-                            slide.optString("bannerSrc").ifBlank { null }
-                        }
-                        items.add(
-                            newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$showId", TvType.TvSeries) {
-                                this.posterUrl = poster
-                            }
-                        )
+                // New schema: sections -> entityIds mapped via showsMap
+                val sections = tab.optJSONArray("sections") ?: JSONArray()
+                for (s in 0 until sections.length()) {
+                    val sec = sections.optJSONObject(s) ?: continue
+                    val entityIds = sec.optJSONArray("entityIds") ?: continue
+
+                    for (e in 0 until entityIds.length()) {
+                        val showId = entityIds.optString(e)
+                        if (showId.isBlank() || !seenIds.add(showId)) continue
+
+                        showsMap[showId]?.toDashSearchResponse()?.let { items.add(it) }
                     }
                 }
 
-                val grids = tab.optJSONArray("grids")
-                if (grids != null) {
-                    for (g in 0 until grids.length()) {
-                        val cards = grids.optJSONObject(g)?.optJSONArray("cards") ?: continue
-                        for (c in 0 until cards.length()) {
-                            val card = cards.optJSONObject(c) ?: continue
-                            val showId = card.optString("id").takeIf { it.isNotBlank() } ?: continue
+                // Legacy schema fallback: hero slides & grids
+                if (items.isEmpty()) {
+                    val slides = tab.optJSONObject("hero")?.optJSONArray("slides")
+                    if (slides != null) {
+                        for (s in 0 until slides.length()) {
+                            val slide = slides.optJSONObject(s) ?: continue
+                            val showId = slide.optString("id").takeIf { it.isNotBlank() } ?: continue
                             if (!seenIds.add(showId)) continue
-
-                            val title = card.optString("title").ifBlank { "Untitled" }
-                            val poster = card.optString("posterSrc").ifBlank {
-                                card.optString("portraitSrc").ifBlank { null }
+                            slide.toDashSearchResponse()?.let { items.add(it) }
+                        }
+                    }
+                    val grids = tab.optJSONArray("grids")
+                    if (grids != null) {
+                        for (g in 0 until grids.length()) {
+                            val cards = grids.optJSONObject(g)?.optJSONArray("cards") ?: continue
+                            for (c in 0 until cards.length()) {
+                                val card = cards.optJSONObject(c) ?: continue
+                                val showId = card.optString("id").takeIf { it.isNotBlank() } ?: continue
+                                if (!seenIds.add(showId)) continue
+                                card.toDashSearchResponse()?.let { items.add(it) }
                             }
-                            items.add(
-                                newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$showId", TvType.TvSeries) {
-                                    this.posterUrl = poster
-                                }
-                            )
                         }
                     }
                 }
@@ -275,29 +402,19 @@ class HindiDramaProvider : MainAPI() {
                 headers = headers
             ).text
 
-            val arr = when {
-                res.trim().startsWith("[") -> JSONArray(res)
-                else -> JSONObject(res).optJSONArray("shows")
-                    ?: JSONObject(res).optJSONArray("data")
-                    ?: JSONArray()
+            val arr = if (res.trim().startsWith("[")) {
+                JSONArray(res)
+            } else {
+                val obj = JSONObject(res)
+                obj.optJSONArray("shows") ?: obj.optJSONArray("data") ?: JSONArray()
             }
 
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
-                val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val title = item.optString("title").ifBlank { item.optString("name") }
-                if (title.isBlank() || !seenIds.add(id)) continue
-
-                val poster = item.optString("posterUrl").ifBlank {
-                    item.optString("portraitSrc").ifBlank {
-                        item.optString("thumbnailUrl").ifBlank { null }
-                    }
-                }
-                results.add(
-                    newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$id", TvType.TvSeries) {
-                        this.posterUrl = poster
-                    }
-                )
+                val id = item.optString("id")
+                val title = item.optString("name").ifBlank { item.optString("title") }
+                if (id.isBlank() || !title.contains(query, ignoreCase = true) || !seenIds.add(id)) continue
+                item.toDashSearchResponse()?.let { results.add(it) }
             }
         }
 
@@ -307,27 +424,13 @@ class HindiDramaProvider : MainAPI() {
                     url = "$dashApiBase/v2/home?loadAllTabs=true&invalidateCache=false",
                     headers = headers
                 ).text
-                val tabs = JSONObject(res).optJSONArray("tabs") ?: JSONArray()
-                for (i in 0 until tabs.length()) {
-                    val grids = tabs.optJSONObject(i)?.optJSONArray("grids") ?: continue
-                    for (g in 0 until grids.length()) {
-                        val cards = grids.optJSONObject(g)?.optJSONArray("cards") ?: continue
-                        for (c in 0 until cards.length()) {
-                            val card = cards.optJSONObject(c) ?: continue
-                            val id = card.optString("id").takeIf { it.isNotBlank() } ?: continue
-                            val title = card.optString("title")
-                            if (!title.contains(query, ignoreCase = true) || !seenIds.add(id)) continue
-
-                            val poster = card.optString("posterSrc").ifBlank {
-                                card.optString("portraitSrc").ifBlank { null }
-                            }
-                            results.add(
-                                newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$id", TvType.TvSeries) {
-                                    this.posterUrl = poster
-                                }
-                            )
-                        }
-                    }
+                val showsArr = JSONObject(res).optJSONArray("shows") ?: JSONArray()
+                for (i in 0 until showsArr.length()) {
+                    val showObj = showsArr.optJSONObject(i) ?: continue
+                    val id = showObj.optString("id")
+                    val title = showObj.optString("name").ifBlank { showObj.optString("title") }
+                    if (id.isBlank() || !title.contains(query, ignoreCase = true) || !seenIds.add(id)) continue
+                    showObj.toDashSearchResponse()?.let { results.add(it) }
                 }
             }
         }
@@ -338,35 +441,29 @@ class HindiDramaProvider : MainAPI() {
     private suspend fun loadDashReelsShow(url: String): LoadResponse {
         val cleanUrl = url.substringBefore("#").substringBefore("?")
         val showId = cleanUrl.substringAfterLast("/")
+        val headers = getDashApiHeaders()
 
         var title = "DashReels Show"
         var poster: String? = null
         var description: String? = null
-        var totalEpisodes = 0
+        var totalEpisodes = 1
         val tags = mutableListOf<String>()
-        val recommendations = mutableListOf<SearchResponse>()
 
         runCatching {
             val res = app.get(
                 url = "$dashApiBase/v1/shows/$showId",
-                headers = getDashApiHeaders()
+                headers = headers
             ).text
 
             val root = JSONObject(res)
             val showObj = root.optJSONObject("show") ?: root
 
-            title = showObj.optString("title").ifBlank {
-                showObj.optString("name").ifBlank { title }
+            title = showObj.optString("name").ifBlank {
+                showObj.optString("title").ifBlank { title }
             }
-            poster = showObj.optString("posterUrl").ifBlank {
-                showObj.optString("thumbnailUrl").ifBlank {
-                    showObj.optString("portraitThumbnailUrl").ifBlank { null }
-                }
-            }
+            poster = extractDashPoster(showObj)
             description = showObj.optString("description").ifBlank { null }
-            totalEpisodes = showObj.optInt("totalEpisodes", 0)
-                .takeIf { it > 0 }
-                ?: showObj.optInt("episodeCount", 0)
+            totalEpisodes = extractDashTotalEpisodes(showObj)
 
             val genresArr = showObj.optJSONArray("genres")
             if (genresArr != null) {
@@ -378,55 +475,18 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
-        if (totalEpisodes <= 0 || title == "DashReels Show") {
+        if (totalEpisodes <= 2) {
             runCatching {
-                val doc = app.get("$dashReelsUrl/series/$showId").document
-                val unescaped = getDashUnescapedFlightData(doc)
-
-                val showIdx = unescaped.indexOf("\"initialShow\":{")
-                if (showIdx != -1) {
-                    val showJsonStr = extractBalancedJson(unescaped, showIdx + 14)
-                    if (showJsonStr != null) {
-                        val showObj = JSONObject(showJsonStr)
-                        if (title == "DashReels Show") title = showObj.optString("title").ifBlank { title }
-                        if (poster.isNullOrBlank()) poster = showObj.optString("posterUrl").ifBlank { null }
-                        if (description.isNullOrBlank()) description = showObj.optString("description").ifBlank { null }
-                        if (totalEpisodes <= 0) totalEpisodes = showObj.optInt("totalEpisodes", 1)
-
-                        if (tags.isEmpty()) {
-                            val genresArr = showObj.optJSONArray("genres")
-                            if (genresArr != null) {
-                                for (i in 0 until genresArr.length()) {
-                                    genresArr.optString(i).takeIf { it.isNotBlank() }?.let { tags.add(it) }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                val relatedIdx = unescaped.indexOf("\"initialRelated\":[")
-                if (relatedIdx != -1) {
-                    val arrStart = unescaped.indexOf('[', relatedIdx)
-                    val arrEnd = unescaped.indexOf("]}]]", arrStart)
-                    if (arrStart != -1 && arrEnd != -1) {
-                        val relArray = JSONArray(unescaped.substring(arrStart, arrEnd + 1))
-                        for (i in 0 until relArray.length()) {
-                            val item = relArray.optJSONObject(i) ?: continue
-                            val relId = item.optString("id").takeIf { it.isNotBlank() } ?: continue
-                            val relTitle = item.optString("title").ifBlank { continue }
-                            val relPoster = item.optString("posterUrl").ifBlank { null }
-
-                            recommendations.add(
-                                newTvSeriesSearchResponse(relTitle, "$dashReelsUrl/series/$relId", TvType.TvSeries) {
-                                    this.posterUrl = relPoster
-                                }
-                            )
-                        }
-                    }
+                val html = app.get("$dashReelsUrl/series/$showId").text
+                val match = Regex("""\\?"totalEpisodes\\?":(\d+)""").find(html)
+                val count = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (count != null && count > totalEpisodes) {
+                    totalEpisodes = count
                 }
             }
         }
 
+        val isVip = hasDashCustomAccount()
         val epCount = totalEpisodes.coerceAtLeast(1)
         val episodes = (1..epCount).map { seq ->
             val epData = JSONObject().apply {
@@ -435,7 +495,7 @@ class HindiDramaProvider : MainAPI() {
             }.toString()
 
             newEpisode(epData) {
-                this.name = "Episode $seq"
+                this.name = if (seq >= 10 && !isVip) "Episode $seq (VIP)" else "Episode $seq"
                 this.episode = seq
                 this.posterUrl = poster
             }
@@ -443,9 +503,9 @@ class HindiDramaProvider : MainAPI() {
 
         return newTvSeriesLoadResponse(title, cleanUrl, TvType.TvSeries, episodes) {
             this.posterUrl = poster
+            this.posterHeaders = dashOriginHeaders
             this.plot = description
             this.tags = tags
-            this.recommendations = recommendations
         }
     }
 
@@ -488,11 +548,6 @@ class HindiDramaProvider : MainAPI() {
         }
 
         var hasLinks = false
-        val videoHeaders = mapOf(
-            "Referer" to "$dashReelsUrl/",
-            "Origin" to dashReelsUrl
-        )
-
         val linksMap = targetReel.optJSONObject("videoLinksMap")
         if (linksMap != null && linksMap.length() > 0) {
             val keys = linksMap.keys()
@@ -509,7 +564,7 @@ class HindiDramaProvider : MainAPI() {
                         type = if (streamUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     ) {
                         this.referer = "$dashReelsUrl/"
-                        this.headers = videoHeaders
+                        this.headers = dashOriginHeaders
                         this.quality = getQualityFromName(qualityLabel)
                     }
                 )
@@ -528,7 +583,7 @@ class HindiDramaProvider : MainAPI() {
                         type = if (fallbackUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     ) {
                         this.referer = "$dashReelsUrl/"
-                        this.headers = videoHeaders
+                        this.headers = dashOriginHeaders
                         this.quality = Qualities.Unknown.value
                     }
                 )
@@ -565,16 +620,7 @@ class HindiDramaProvider : MainAPI() {
                         val card = cards.optJSONObject(j) ?: continue
                         val id = card.optString("id").takeIf { it.isNotBlank() } ?: continue
                         if (!seenIds.add(id)) continue
-
-                        val title = card.optString("title").ifBlank { "Untitled" }
-                        val poster = card.optString("posterSrc").ifBlank {
-                            card.optString("portraitSrc").ifBlank { null }
-                        }
-                        results.add(
-                            newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$id", TvType.TvSeries) {
-                                this.posterUrl = poster
-                            }
-                        )
+                        card.toDashSearchResponse()?.let { results.add(it) }
                     }
                 }
             }
@@ -1148,7 +1194,7 @@ class HindiDramaProvider : MainAPI() {
             v.contains("turkish") || v == "tr" -> "TR"
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
-            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.contains("multi") || v == "dual") -> "MULTI"
             v.length <= 4 -> v.uppercase()
             else -> v.take(3).uppercase()
         }
