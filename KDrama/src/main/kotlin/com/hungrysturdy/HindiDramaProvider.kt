@@ -1,6 +1,5 @@
 package com.hungrysturdy
 
-import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
@@ -12,6 +11,7 @@ import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -288,7 +288,7 @@ class HindiDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): (ExtractorLink) -> Unit = { link ->
         val brandedName = formatServerTitle(link.name.ifBlank { link.source })
-        callback.invoke(
+        val wrappedLink = runBlocking {
             newExtractorLink(
                 source = name,
                 name = brandedName,
@@ -300,7 +300,8 @@ class HindiDramaProvider : MainAPI() {
                 this.headers = link.headers
                 this.extractorData = link.extractorData
             }
-        )
+        }
+        callback.invoke(wrappedLink)
     }
 
     private suspend fun emitLink(
