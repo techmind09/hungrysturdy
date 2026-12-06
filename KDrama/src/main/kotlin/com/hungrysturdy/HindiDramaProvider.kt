@@ -1,21 +1,39 @@
 package com.hungrysturdy
 
+import android.net.Uri
 import android.util.Base64
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64 as JavaBase64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class HindiDramaProvider : MainAPI() {
     override var mainUrl = "https://hindidrama.net"
@@ -31,45 +49,55 @@ class HindiDramaProvider : MainAPI() {
         TvType.Movie
     )
 
-    private val dramaVerseUrl = "https://mydverse.com"
-    private val katDramaUrl = "https://katdrama.org"
-
-    private val cfKiller by lazy { CloudflareKiller() }
-
     private val defaultHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
     )
 
-    private val katCookieHeader =
-        "_ga=GA1.1.878454062.1794569904; pp_main_566600af372321e7774c451466cdc753=1; vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724; pp_sub_566600af372321e7774c451466cdc753=2; _ga_99XT71GGK6=GS2.1.s1794569904\$o1\$g1\$t1794569925\$j39\$l0\$h0; xla=s4t"
+    // TMDB & Scraper configs
+    private val tmdbBase = "https://api.themoviedb.org/3"
+    private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
+    private val scraperBaseUrl = "https://scraper.flix.quest"
 
-    private val katHeaders by lazy {
-        mapOf(
-            "Cookie" to katCookieHeader,
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Referer" to "$katDramaUrl/"
-        )
-    }
+    // India4Movies config
+    private val india4MoviesUrl = "https://go4.india4movies.click"
 
+    // XCloud configs
     private val xcloudReferer = "https://xcloud.tattoo/"
     private val xcloudStreamReferer = "https://stream.xcloud1.lol/"
 
-    // Connected Extractors from Extractor.kt
-    private val hubCloudClient by lazy { HubCloudExtractor() }
-    private val gdFlixClient by lazy { GDFlixExtractor() }
-    private val mCloudClient by lazy { MCloudExtractor() }
-    private val vegaDriveClient by lazy { VegaDriveExtractor() }
-    private val dotflixClient by lazy { DotflixExtractor() }
-    private val gDriveClient by lazy { GDriveExtractor() }
-    private val pixeldrainClient by lazy { PixeldrainExtractor() }
-    private val streamTapeClient by lazy { StreamTapeExtractor() }
-    private val voeClient by lazy { VoeExtractor() }
-    private val flixCloudClient by lazy { FlixCloud() }
-    private val ravokBuzzClient by lazy { RavokBuzz() }
+    // OlaMovies & Sflix configs
+    private val olaMainUrl = "https://v6.olamovies.mov"
+    private val olaDriveBaseUrl = "https://drive.olamovies.download"
+    private val sflixUrl = "https://sflix.film"
+    private val sflixPlayerUrl = "https://mzfi.me"
+    private val sflixDomains = listOf(
+        "https://sflix.film",
+        "https://h5-api.aoneroom.com",
+        "https://movie-box.co",
+        "https://123moviesfree.club"
+    )
 
-    // Categories sirf HindiDrama ki
+    private val mapper = jacksonObjectMapper()
+    private val random = SecureRandom()
+    private val deviceId: String = generateDeviceId()
+
+    private val sflixCookies =
+        "sflix_i18n_lang=en; _ga=GA1.1.622965780.1794742147; " +
+            "sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; " +
+            "vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; " +
+            "dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724"
+
+    private val modernUserAgent =
+        "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+
+    private val modernClientInfo =
+        "{\"package_name\":\"com.community.mbox.in\",\"version_name\":\"4.0.03.0920.03\",\"version_code\":50020130," +
+            "\"os\":\"android\",\"os_version\":\"14\",\"device_id\":\"$deviceId\",\"install_store\":\"official\"," +
+            "\"gaid\":\"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d\",\"brand\":\"Google\",\"model\":\"Pixel 8\"," +
+            "\"system_language\":\"en\",\"net\":\"NETWORK_WIFI\",\"region\":\"IN\",\"timezone\":\"Asia/Calcutta\",\"sp_code\":\"\"}"
+
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Added",
         "$mainUrl/trending" to "Trending",
@@ -78,68 +106,6 @@ class HindiDramaProvider : MainAPI() {
         "$mainUrl/Japanese" to "Japanese Drama",
         "$mainUrl/Indian" to "Indian Drama"
     )
-
-    // ---------------------------------------------------------
-    // TITLE CLEANING & MATCHING
-    // ---------------------------------------------------------
-
-    private fun cleanTitle(raw: String): String {
-        return raw
-            .replace(Regex("""\[.*?\]"""), " ")
-            .replace(Regex("""\(.*?(?:Dubbed|Subbed|Hindi|English|Season|Ep|Episode|\d{4}).*?\)""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\|.*$"""), " ")
-            .replace(Regex("""–\s*(?:All Episodes|Episode\s*\d+).*$""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""-\s*(?:Episode\s*\d+|Hindi Dubbed|All Episodes).*$""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\b(?:Hindi Dubbed|Dual Audio|Multi Audio|Complete|K-Drama|C-Drama|J-Drama|Drama|Season\s*\d+|S\d{1,2})\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-    }
-
-    private fun normalizeForMatch(text: String): String {
-        return cleanTitle(text)
-            .lowercase()
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-    }
-
-    private fun scoreTitleMatch(candidateTitle: String, targetTitle: String): Int {
-        val normTarget = normalizeForMatch(targetTitle)
-        val normCandidate = normalizeForMatch(candidateTitle)
-        if (normTarget.isEmpty() || normCandidate.isEmpty()) return 0
-
-        var score = 0
-        if (normCandidate == normTarget) score += 120
-        if (normCandidate.startsWith(normTarget) || normTarget.startsWith(normCandidate)) score += 60
-        if (normCandidate.contains(normTarget) || normTarget.contains(normCandidate)) score += 45
-
-        val targetTokens = normTarget.split(" ").filter { it.length >= 2 }
-        val candidateTokens = normCandidate.split(" ").filter { it.length >= 2 }.toSet()
-        if (targetTokens.isNotEmpty()) {
-            val matched = targetTokens.count { it in candidateTokens }
-            val ratio = (matched * 100) / targetTokens.size
-            if (ratio >= 80) score += 50
-            else if (ratio >= 60) score += 30
-            else if (ratio >= 50) score += 15
-            else score -= 30
-        }
-        return score
-    }
-
-    private fun buildSearchQueries(title: String): List<String> {
-        val cleaned = cleanTitle(title).ifBlank { title.trim() }
-        val queries = linkedSetOf<String>()
-        if (cleaned.isNotBlank()) queries.add(cleaned)
-        if (cleaned.contains(":")) {
-            val beforeColon = cleaned.substringBefore(":").trim()
-            if (beforeColon.length >= 3) queries.add(beforeColon)
-        }
-        val words = cleaned.split(" ").filter { it.isNotBlank() }
-        if (words.size > 4) {
-            queries.add(words.take(3).joinToString(" "))
-        }
-        return queries.toList()
-    }
 
     // ---------------------------------------------------------
     // MAIN PAGE & SEARCH
@@ -183,8 +149,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     private fun Element.toTop10SearchResponse(): SearchResponse? {
-        val rawTitle = this.selectFirst("h3")?.text()?.trim() ?: return null
-        val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
+        val title = this.selectFirst("h3")?.text()?.trim() ?: return null
         val href = this.extractHref() ?: return null
         val posterUrl = this.extractPoster()
         val ratingText = this.selectFirst(".t10-rate")?.text()?.replace("★", "")?.trim()
@@ -196,8 +161,7 @@ class HindiDramaProvider : MainAPI() {
     }
 
     private fun Element.toSearchResponse(): SearchResponse? {
-        val rawTitle = this.selectFirst("h3")?.text()?.trim() ?: return null
-        val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
+        val title = this.selectFirst("h3")?.text()?.trim() ?: return null
         val href = this.extractHref() ?: return null
         val posterUrl = this.extractPoster()
         val pillType = this.selectFirst(".pill")?.text()?.trim()
@@ -217,110 +181,32 @@ class HindiDramaProvider : MainAPI() {
         }
     }
 
-    override suspend fun search(query: String): List<SearchResponse> = coroutineScope {
-        val cleanQ = cleanTitle(query).ifEmpty { query.trim() }
-        val collected = linkedMapOf<String, SearchResponse>()
+    override suspend fun search(query: String): List<SearchResponse> {
+        val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val document = app.get("$mainUrl/search.php?q=$encodedQuery", headers = defaultHeaders).document
+        return document.select(".grid .card, .ac a.it").mapNotNull { el ->
+            val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapNotNull null
+            val title = anchor.selectFirst("h3, .t")?.text()?.trim()
+                ?: anchor.attr("title").trim().ifEmpty { return@mapNotNull null }
+            val rawHref = anchor.attr("href").trim()
+            if (rawHref.isEmpty()) return@mapNotNull null
+            val href = fixUrl(rawHref)
+            val posterUrl = anchor.extractPoster()
 
-        val hdDeferred = async {
-            runCatching {
-                val encoded = URLEncoder.encode(cleanQ, "UTF-8")
-                val doc = app.get("$mainUrl/search.php?q=$encoded", headers = defaultHeaders).document
-                doc.select(".grid .card, .ac a.it").mapNotNull { el ->
-                    val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapNotNull null
-                    val rawTitle = anchor.selectFirst("h3, .t")?.text()?.trim()
-                        ?: anchor.attr("title").trim().ifEmpty { return@mapNotNull null }
-                    val rawHref = anchor.attr("href").trim()
-                    if (rawHref.isEmpty()) return@mapNotNull null
-                    val href = fixUrl(rawHref)
-                    val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
-                    newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
-                        this.posterUrl = anchor.extractPoster()
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-
-        val dvDeferred = async {
-            runCatching {
-                val encoded = URLEncoder.encode(cleanQ, "UTF-8")
-                val doc = app.get("$dramaVerseUrl/?s=$encoded", headers = defaultHeaders).document
-                doc.select("li.post-item, article.item-list, div.post-element").mapNotNull { el ->
-                    val titleEl = el.selectFirst("h2.post-title a, h3.post-title a")
-                    val thumbEl = el.selectFirst("a.post-thumb")
-                    val href = titleEl?.absUrl("href") ?: thumbEl?.absUrl("href") ?: return@mapNotNull null
-                    val rawTitle = titleEl?.text()?.trim()
-                        ?: thumbEl?.attr("aria-label")?.substringBefore("|")?.trim()
-                        ?: return@mapNotNull null
-                    val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
-                    val posterUrl = el.selectFirst("img")?.let {
-                        it.absUrl("data-src").ifEmpty { it.absUrl("src") }
-                    }
-                    newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
-                        this.posterUrl = posterUrl
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-
-        val katDeferred = async {
-            runCatching {
-                val encoded = URLEncoder.encode(cleanQ, "UTF-8")
-                val doc = app.get("$katDramaUrl/?s=$encoded", headers = katHeaders, interceptor = cfKiller).document
-                doc.select("article.latest-card, article.post").mapNotNull { el ->
-                    val titleEl = el.selectFirst("h3.latest-title a, h2.entry-title a, h2.post-title a, a") ?: return@mapNotNull null
-                    val href = resolveRelativeUrl(katDramaUrl, titleEl.attr("href"))
-                    val rawTitle = titleEl.text().trim()
-                    if (href.isBlank() || rawTitle.isBlank()) return@mapNotNull null
-                    val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
-                    val posterUrl = el.selectFirst("div.latest-poster img, img")?.let {
-                        resolveRelativeUrl(katDramaUrl, it.attr("src").ifEmpty { it.attr("data-src") })
-                    }
-                    newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
-                        this.posterUrl = posterUrl
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-
-        val allResults = hdDeferred.await() + dvDeferred.await() + katDeferred.await()
-        for (item in allResults) {
-            collected.putIfAbsent(item.url, item)
-        }
-
-        collected.values.sortedByDescending { item ->
-            scoreTitleMatch(item.name, cleanQ)
+            newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                this.posterUrl = posterUrl
+            }
         }
     }
 
     // ---------------------------------------------------------
-    // LOAD (PACKS TITLE + EPISODE NUMBER FOR ALL 3 SOURCES)
+    // LOAD
     // ---------------------------------------------------------
-
-    private fun packEpisodeData(
-        title: String,
-        episode: Int,
-        sourceUrl: String,
-        isMovie: Boolean = false
-    ): String {
-        return JSONObject().apply {
-            put("title", title)
-            put("episode", episode)
-            put("url", sourceUrl)
-            put("isMovie", isMovie)
-        }.toString()
-    }
 
     override suspend fun load(url: String): LoadResponse? {
-        val isKatPage = url.contains("katdrama", ignoreCase = true)
-        val isDvPage = url.contains("mydverse", ignoreCase = true) || isEpisodePageUrl(url)
+        val document = app.get(url, headers = defaultHeaders).document
 
-        val document = if (isKatPage) {
-            app.get(url, headers = katHeaders, interceptor = cfKiller).document
-        } else {
-            app.get(url, headers = defaultHeaders).document
-        }
-
-        val rawTitle = document.selectFirst("h1.entry-title, h1.post-title, h1.pTtl, h1")?.text()
+        val title = document.selectFirst("h1")?.text()
             ?.substringBefore("– Episode")
             ?.substringBefore("- Episode")
             ?.trim()
@@ -333,18 +219,16 @@ class HindiDramaProvider : MainAPI() {
                 ?.trim()
             ?: return null
 
-        val title = cleanTitle(rawTitle).ifEmpty { rawTitle }
-
         val poster = fixUrlNull(
-            document.selectFirst("img[src*='themoviedb.org'], .dcard img, .poster img, a.post-thumb img, .post-thumb img, img.poster-img")?.let {
+            document.selectFirst("img[src*='themoviedb.org'], .dcard img, .poster img")?.let {
                 it.attr("data-src").ifEmpty { it.attr("src") }
             } ?: document.selectFirst("meta[property=og:image]")?.attr("content")
         )
 
-        val description = document.selectFirst(".about p, .entry-content p, .post-body p")?.text()?.trim()
+        val description = document.selectFirst(".about p")?.text()?.trim()
             ?: document.selectFirst("meta[name=description]")?.attr("content")?.trim()
 
-        val genreTags = document.select(".meta .chip:not(.star), .genres a, div.tags a, a[rel=tag]")
+        val genreTags = document.select(".meta .chip:not(.star), .genres a")
             .map { it.text().trim() }
             .filter {
                 it.isNotEmpty() &&
@@ -352,92 +236,34 @@ class HindiDramaProvider : MainAPI() {
                     !it.matches(Regex("""^\d{4}$""")) &&
                     !it.matches(Regex("""^\d+h.*"""))
             }
-            .distinct()
 
-        // 1) If opened from DramaVerse directly
-        if (isDvPage) {
-            val dvMap = extractDramaVerseEpisodeMap(document, url)
-            val eps = dvMap.toSortedMap().map { (epNum, links) ->
-                val packed = packEpisodeData(title, epNum, links.distinct().joinToString("|||"), false)
-                newEpisode(packed) {
-                    this.name = "Episode $epNum"
-                    this.episode = epNum
-                    this.posterUrl = poster
-                }
-            }
-            return if (eps.isNotEmpty()) {
-                newTvSeriesLoadResponse(title, url, TvType.AsianDrama, eps) {
-                    this.posterUrl = poster
-                    this.plot = description
-                    this.tags = genreTags
-                }
-            } else {
-                newMovieLoadResponse(title, url, TvType.Movie, packEpisodeData(title, 1, url, true)) {
-                    this.posterUrl = poster
-                    this.plot = description
-                    this.tags = genreTags
-                }
-            }
-        }
-
-        // 2) If opened from KatDrama directly
-        if (isKatPage) {
-            val katMap = extractKatDramaEpisodeMap(document, url)
-            val eps = katMap.toSortedMap().map { (epNum, links) ->
-                val uniqueLinks = links.distinct()
-                val quals = uniqueLinks.map { it.substringBefore("|") }.distinct().joinToString(" • ")
-                val packed = packEpisodeData(title, epNum, uniqueLinks.joinToString(";;;"), false)
-                newEpisode(packed) {
-                    this.name = if (quals.isNotBlank()) "Episode $epNum [$quals]" else "Episode $epNum"
-                    this.episode = epNum
-                    this.posterUrl = poster
-                }
-            }
-            return if (eps.isNotEmpty()) {
-                newTvSeriesLoadResponse(title, url, TvType.AsianDrama, eps) {
-                    this.posterUrl = poster
-                    this.plot = description
-                    this.tags = genreTags
-                }
-            } else {
-                newMovieLoadResponse(title, url, TvType.Movie, packEpisodeData(title, 1, url, true)) {
-                    this.posterUrl = poster
-                    this.plot = description
-                    this.tags = genreTags
-                }
-            }
-        }
-
-        // 3) HindiDrama page (default) -> Pack title + epNum so loadLinks fetches HindiDrama + DramaVerse + KatDrama!
-        val hindiDramaEpisodes = document.select(".eplist ul li a, a[href*='/hindi-dubbed/watch-']").mapIndexedNotNull { idx, el ->
-            val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapIndexedNotNull null
+        val episodes = document.select(".eplist ul li a, a[href*='/hindi-dubbed/watch-']").mapNotNull { el ->
+            val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapNotNull null
             val rawHref = anchor.attr("href").trim()
-            if (rawHref.isEmpty() || rawHref.contains("/hindi-dubbed-online/")) return@mapIndexedNotNull null
+            if (rawHref.isEmpty() || rawHref.contains("/hindi-dubbed-online/")) return@mapNotNull null
             val epHref = fixUrl(rawHref)
 
-            val epTitle = anchor.text().trim().ifEmpty { "Episode ${idx + 1}" }
-            val epNum = Regex("""(?:Episode|Ep|E|e)\s*0*(\d+)""")
+            val epTitle = anchor.text().trim().ifEmpty { "Episode" }
+            val epNum = Regex("""(?:Episode|Ep|E|e)\s*(\d+)""")
                 .find(epTitle)
                 ?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(epHref)?.groupValues?.get(1)?.toIntOrNull()
-                ?: (idx + 1)
+                ?: Regex("""-e(\d+)""").find(epHref)?.groupValues?.get(1)?.toIntOrNull()
 
-            val packed = packEpisodeData(title, epNum, epHref, false)
-            newEpisode(packed) {
+            newEpisode(epHref) {
                 this.name = epTitle
                 this.episode = epNum
                 this.posterUrl = poster
             }
-        }.distinctBy { it.episode to it.name }
+        }.distinctBy { it.data }
 
-        return if (hindiDramaEpisodes.isNotEmpty()) {
-            newTvSeriesLoadResponse(title, url, TvType.AsianDrama, hindiDramaEpisodes) {
+        return if (episodes.isNotEmpty()) {
+            newTvSeriesLoadResponse(title, url, TvType.AsianDrama, episodes) {
                 this.posterUrl = poster
                 this.plot = description
                 this.tags = genreTags
             }
         } else {
-            newMovieLoadResponse(title, url, TvType.Movie, packEpisodeData(title, 1, url, true)) {
+            newMovieLoadResponse(title, url, TvType.Movie, url) {
                 this.posterUrl = poster
                 this.plot = description
                 this.tags = genreTags
@@ -446,672 +272,109 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // LOAD LINKS: FETCHES HINDIDRAMA + DRAMAVERSE + KATDRAMA TOGETHER
+    // TITLE BRANDING & LINK EMISSION HELPERS
     // ---------------------------------------------------------
 
-    override suspend fun loadLinks(
-        data: String,
-        isCasting: Boolean,
-        subtitleCallback: (SubtitleFile) -> Unit,
+    private fun formatServerTitle(label: String): String {
+        val clean = label.trim()
+        return when {
+            clean.isEmpty() -> name
+            clean.startsWith(name, ignoreCase = true) -> clean
+            else -> "$name - $clean"
+        }
+    }
+
+    private fun wrapCallbackWithHindiDrama(
         callback: (ExtractorLink) -> Unit
-    ): Boolean = coroutineScope {
-        val foundLinks = AtomicBoolean(false)
-        val emittedKeys = ConcurrentHashMap.newKeySet<String>()
-
-        val dedupCallback: (ExtractorLink) -> Unit = { extLink ->
-            val key = "${extLink.url}|${extLink.name}"
-            if (emittedKeys.add(key)) {
-                foundLinks.set(true)
-                callback.invoke(extLink)
-            }
-        }
-
-        val trimmed = data.trim()
-        var dramaTitle = ""
-        var episodeNum = 1
-        var primaryData = trimmed
-
-        if (trimmed.startsWith("{")) {
-            runCatching {
-                val json = JSONObject(trimmed)
-                dramaTitle = json.optString("title", "").trim()
-                episodeNum = json.optInt("episode", 1).coerceAtLeast(1)
-                primaryData = json.optString("url", "").trim()
-            }
-        }
-
-        val jobs = mutableListOf(
-            // Source 1: Primary source (HindiDrama page or direct multi-link payload)
-            async {
-                runCatching {
-                    loadPrimarySourceLinks(primaryData, subtitleCallback, dedupCallback)
-                }
+    ): (ExtractorLink) -> Unit = { link ->
+        val brandedName = formatServerTitle(link.name.ifBlank { link.source })
+        callback.invoke(
+            newExtractorLink(
+                source = name,
+                name = brandedName,
+                url = link.url,
+                type = link.type
+            ) {
+                this.referer = link.referer
+                this.quality = link.quality
+                this.headers = link.headers
+                this.extractorData = link.extractorData
             }
         )
-
-        // Source 2: Auto-match & fetch DramaVerse servers by title + episodeNum
-        if (dramaTitle.isNotBlank() && !primaryData.contains("|||")) {
-            jobs.add(
-                async {
-                    runCatching {
-                        fetchDramaVerseByTitle(dramaTitle, episodeNum, subtitleCallback, dedupCallback)
-                    }
-                }
-            )
-        }
-
-        // Source 3: Auto-match & fetch KatDrama servers by title + episodeNum
-        if (dramaTitle.isNotBlank() && !primaryData.contains(";;;")) {
-            jobs.add(
-                async {
-                    runCatching {
-                        fetchKatDramaByTitle(dramaTitle, episodeNum, subtitleCallback, dedupCallback)
-                    }
-                }
-            )
-        }
-
-        jobs.awaitAll()
-        foundLinks.get()
     }
 
-    // ---------------------------------------------------------
-    // SOURCE 1: HINDIDRAMA / DIRECT PAYLOAD LOADER
-    // ---------------------------------------------------------
-
-    private suspend fun loadPrimarySourceLinks(
-        primaryData: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        if (primaryData.isBlank()) return
-        val userAgent = defaultHeaders["User-Agent"].orEmpty()
-
-        // Multi-link payload from DramaVerse ("|||") or KatDrama (";;;")
-        if (primaryData.contains("|||") || primaryData.contains(";;;") || isSupportedHostUrl(primaryData) || isEpisodePageUrl(primaryData)) {
-            val items = primaryData.split("|||", ";;;").map { it.trim() }.filter { it.isNotEmpty() }
-            items.amap { item: String ->
-                val parts = item.split("|", limit = 2)
-                val qualityStr = if (parts.size == 2) parts[0] else ""
-                val rawUrl = if (parts.size == 2) parts[1] else parts[0]
-                if (rawUrl.isBlank() || isIgnoredOrAdUrl(rawUrl)) return@amap
-
-                val resolved = if (isXCloudHlsUrl(rawUrl) || isTeraBoxHost(rawUrl)) {
-                    rawUrl
-                } else {
-                    resolveIntermediateUrl(rawUrl)
-                }
-
-                if (isEpisodePageUrl(resolved)) {
-                    val scraped = scrapeEpisodeLinksFromIntermediate(resolved, "$dramaVerseUrl/")
-                    scraped.amap { pair: Pair<Int, String> ->
-                        routeServerUrl(pair.second, resolved, qualityStr, subtitleCallback, callback)
-                    }
-                } else {
-                    routeServerUrl(resolved, "$mainUrl/", qualityStr, subtitleCallback, callback)
-                }
-            }
-            return
-        }
-
-        // Native HindiDrama episode page
-        if (!primaryData.startsWith("http", ignoreCase = true)) return
-
-        val document = app.get(primaryData, headers = mapOf("User-Agent" to userAgent)).document
-        val pageHtml = document.html()
-
-        val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
-            ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
-                .find(pageHtml)
-                ?.groupValues?.get(1)
-                ?.replace("\\/", "/")
-
-        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else primaryData
-        val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
-            app.get(
-                playerPageUrl,
-                referer = primaryData,
-                headers = mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to primaryData
-                )
-            ).text
-        } else {
-            pageHtml
-        }
-
-        val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
-        val serverList = linkedMapOf<String, String>()
-
-        playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
-            val sName = el.text().trim().ifEmpty { "Server" }
-            val rawUrl = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
-                .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotEmpty() } }
-                ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
-
-            if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
-                val fullUrl = fixUrl(rawUrl)
-                if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
-                    serverList[fullUrl] = sName
-                }
-            }
-        }
-
-        playerDoc.select("iframe").forEach { el ->
-            val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
-            if (src.isNotEmpty() && !src.startsWith("about:")) {
-                serverList.putIfAbsent(fixUrl(src), "Embed")
-            }
-        }
-
-        val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]+)""")
-        urlRegex.findAll(playerHtml).forEach { match ->
-            val cleanUrl = match.value.replace("\\/", "/")
-            if (!cleanUrl.contains("hindidrama.net") &&
-                !cleanUrl.contains("googletagmanager") &&
-                !cleanUrl.contains("cloudflare") &&
-                !cleanUrl.contains("bancadeltempoidea") &&
-                !cleanUrl.contains("themoviedb") &&
-                !cleanUrl.contains("googleapis") &&
-                !cleanUrl.contains("gstatic") &&
-                !cleanUrl.contains("jsdelivr") &&
-                !cleanUrl.contains("w3.org")
-            ) {
-                val hostLabel = try {
-                    URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".")?.replaceFirstChar { it.uppercase() } ?: "Server"
-                } catch (_: Exception) {
-                    "Server"
-                }
-                serverList.putIfAbsent(cleanUrl, hostLabel)
-            }
-        }
-
-        serverList.entries.toList().amap { entry: Map.Entry<String, String> ->
-            val embedUrl = normalizeStreamTapeUrl(entry.key)
-            val serverLabel = if (embedUrl.contains("streamtape.com", ignoreCase = true)) {
-                "StreamTape"
-            } else {
-                entry.value
-            }
-
-            if (routeServerUrl(embedUrl, playerPageUrl, serverLabel, subtitleCallback, callback)) {
-                return@amap
-            }
-
-            try {
-                val embedOrigin = getOrigin(embedUrl)
-                val embedHtml = app.get(
-                    embedUrl,
-                    referer = playerPageUrl,
-                    headers = mapOf("User-Agent" to userAgent, "Referer" to playerPageUrl)
-                ).text
-                val unpacked = JsUnpacker(embedHtml).unpack() ?: embedHtml
-
-                val decodedChunks = StringBuilder("$embedHtml\n$unpacked")
-                Regex("""["']([A-Za-z0-9+/=]{60,})["']""").findAll(embedHtml).forEach { b64Match ->
-                    try {
-                        val decoded = String(Base64.decode(b64Match.groupValues[1], Base64.DEFAULT))
-                        if (decoded.contains("http")) decodedChunks.append("\n").append(decoded)
-                    } catch (_: Exception) {
-                    }
-                }
-
-                val streamUrl = Regex(
-                    """["'](https?://[^"'\s<>]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>]*)?)["']""",
-                    RegexOption.IGNORE_CASE
-                ).findAll(decodedChunks.toString())
-                    .map { it.groupValues[1].replace("\\/", "/") }
-                    .firstOrNull { !it.contains("preview") && !it.contains("thumb") }
-
-                if (!streamUrl.isNullOrEmpty()) {
-                    callback.invoke(
-                        newExtractorLink(
-                            source = "HindiDrama - $serverLabel",
-                            name = "HindiDrama - $serverLabel",
-                            url = streamUrl
-                        ) {
-                            this.referer = embedUrl
-                            this.quality = Qualities.Unknown.value
-                            this.headers = mapOf(
-                                "User-Agent" to userAgent,
-                                "Referer" to embedUrl,
-                                "Origin" to embedOrigin
-                            )
-                        }
-                    )
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    // ---------------------------------------------------------
-    // SOURCE 2: DRAMAVERSE AUTO-SEARCH & SERVER EXTRACTOR
-    // ---------------------------------------------------------
-
-    private suspend fun fetchDramaVerseByTitle(
-        title: String,
-        episodeNum: Int,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val candidates = mutableListOf<Pair<String, String>>()
-        for (q in buildSearchQueries(title)) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val doc = runCatching {
-                app.get("$dramaVerseUrl/?s=$encoded", headers = defaultHeaders).document
-            }.getOrNull() ?: continue
-
-            doc.select("li.post-item, article.item-list, div.post-element").forEach { el ->
-                val titleEl = el.selectFirst("h2.post-title a, h3.post-title a")
-                val thumbEl = el.selectFirst("a.post-thumb")
-                val href = titleEl?.absUrl("href") ?: thumbEl?.absUrl("href") ?: return@forEach
-                val candTitle = titleEl?.text()?.trim()
-                    ?: thumbEl?.attr("aria-label")?.substringBefore("|")?.trim()
-                    ?: return@forEach
-                candidates.add(candTitle to href)
-            }
-
-            if (candidates.isEmpty()) {
-                doc.select("a.post-thumb").forEach { thumb ->
-                    val href = thumb.absUrl("href")
-                    val candTitle = thumb.attr("aria-label").substringBefore("|").trim()
-                        .ifEmpty { thumb.selectFirst("img")?.attr("alt")?.trim().orEmpty() }
-                    if (href.isNotBlank() && candTitle.isNotBlank()) {
-                        candidates.add(candTitle to href)
-                    }
-                }
-            }
-
-            if (candidates.isNotEmpty()) break
-        }
-
-        val bestMatch = candidates
-            .distinctBy { it.second }
-            .map { (candTitle, href) -> Triple(candTitle, href, scoreTitleMatch(candTitle, title)) }
-            .filter { it.third >= 40 }
-            .maxByOrNull { it.third }
-            ?: return
-
-        val postUrl = bestMatch.second
-        val postDoc = runCatching {
-            app.get(postUrl, headers = defaultHeaders, referer = "$dramaVerseUrl/").document
-        }.getOrNull() ?: return
-
-        val epMap = extractDramaVerseEpisodeMap(postDoc, postUrl)
-        val epLinks = epMap[episodeNum]
-            ?: if (episodeNum == 1 && epMap.size == 1) epMap.values.firstOrNull() else null
-
-        if (epLinks.isNullOrEmpty()) return
-
-        epLinks.distinct().amap { rawLink: String ->
-            if (isIgnoredOrAdUrl(rawLink)) return@amap
-            val resolved = if (isXCloudHlsUrl(rawLink) || isTeraBoxHost(rawLink)) {
-                rawLink
-            } else {
-                resolveIntermediateUrl(rawLink)
-            }
-            if (isEpisodePageUrl(resolved)) {
-                val scraped = scrapeEpisodeLinksFromIntermediate(resolved, postUrl)
-                scraped.filter { it.first == episodeNum }.amap { pair: Pair<Int, String> ->
-                    routeServerUrl(pair.second, resolved, "DramaVerse", subtitleCallback, callback)
-                }
-            } else {
-                routeServerUrl(resolved, postUrl, "DramaVerse", subtitleCallback, callback)
-            }
-        }
-    }
-
-    private suspend fun extractDramaVerseEpisodeMap(
-        document: Document,
-        url: String
-    ): Map<Int, MutableList<String>> {
-        val episodeMap = linkedMapOf<Int, MutableList<String>>()
-
-        if (document.select("div.EpItem").isNotEmpty()) {
-            for ((epNum, epHref) in parseEpisodesFromDocument(document, url)) {
-                episodeMap.getOrPut(epNum) { mutableListOf() }.add(epHref)
-            }
-            if (episodeMap.isNotEmpty()) return episodeMap
-        }
-
-        val candidateUrls = linkedSetOf<Pair<String, String>>()
-
-        document.select(
-            ".btn-container a.btn-slide[href], a.btn-slide[href], .entry-content a[href], .post-body a[href], article a[href], a.button[href]"
-        ).forEach { el ->
-            val href = el.absUrl("href").ifEmpty { resolveRelativeUrl(url, el.attr("href")) }
-            val label = el.text().trim().ifEmpty { el.selectFirst(".btn-title")?.text()?.trim().orEmpty() }
-            if (href.isNotEmpty() && href != url && !isIgnoredOrAdUrl(href)) {
-                val isInternalPost = href.startsWith(dramaVerseUrl) &&
-                    !href.contains("?") &&
-                    !href.contains("go") &&
-                    !href.contains("link") &&
-                    !href.contains("watch") &&
-                    !href.contains("download")
-                if (!isInternalPost) {
-                    candidateUrls.add(href to label)
-                }
-            }
-        }
-
-        val rawLinkRegex = Regex(
-            """https?://[a-zA-Z0-9.-]*(?:blogspot\.com|sohojgyan\.[a-z]+|xcloud\.[a-z]+|xcloud\d*\.[a-z]+|1024tera\.[a-z]+|terabox\.[a-z]+|pixeldrain\.[a-z]+|drive\.google\.com)/[^\s"'<>\\]+""",
-            RegexOption.IGNORE_CASE
-        )
-        rawLinkRegex.findAll(document.html()).forEach { match ->
-            val cleanHref = match.value.replace("\\/", "/").replace("&amp;", "&").trim()
-            if (
-                !isIgnoredOrAdUrl(cleanHref) &&
-                !cleanHref.contains("/feeds/") &&
-                !cleanHref.contains("/favicon") &&
-                !cleanHref.contains("blogger.com")
-            ) {
-                candidateUrls.add(cleanHref to "Episode")
-            }
-        }
-
-        for ((candUrl, candLabel) in candidateUrls) {
-            val resolved = resolveIntermediateUrl(candUrl)
-            if (
-                isEpisodePageUrl(resolved) ||
-                isEpisodePageUrl(candUrl) ||
-                isSafelinkUrl(candUrl) ||
-                isSafelinkUrl(resolved)
-            ) {
-                val scraped = scrapeEpisodeLinksFromIntermediate(resolved, url)
-                for ((epNum, epHref) in scraped) {
-                    episodeMap.getOrPut(epNum) { mutableListOf() }.add(epHref)
-                }
-            } else if (isSupportedHostUrl(resolved)) {
-                val epNum = parseEpNumber(candLabel, (episodeMap.keys.maxOrNull() ?: 0) + 1)
-                episodeMap.getOrPut(epNum) { mutableListOf() }.add(resolved)
-            }
-        }
-
-        return episodeMap
-    }
-
-    // ---------------------------------------------------------
-    // SOURCE 3: KATDRAMA AUTO-SEARCH & SERVER EXTRACTOR
-    // ---------------------------------------------------------
-
-    private suspend fun fetchKatDramaByTitle(
-        title: String,
-        episodeNum: Int,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val candidates = mutableListOf<Pair<String, String>>()
-        for (q in buildSearchQueries(title)) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val doc = runCatching {
-                app.get("$katDramaUrl/?s=$encoded", headers = katHeaders, interceptor = cfKiller).document
-            }.getOrNull() ?: continue
-
-            doc.select("article.latest-card, article.post").forEach { el ->
-                val titleEl = el.selectFirst("h3.latest-title a, h2.entry-title a, h2.post-title a, a") ?: return@forEach
-                val href = resolveRelativeUrl(katDramaUrl, titleEl.attr("href"))
-                val candTitle = titleEl.text().trim()
-                if (href.isNotBlank() && candTitle.isNotBlank()) {
-                    candidates.add(candTitle to href)
-                }
-            }
-            if (candidates.isNotEmpty()) break
-        }
-
-        val bestMatch = candidates
-            .distinctBy { it.second }
-            .map { (candTitle, href) -> Triple(candTitle, href, scoreTitleMatch(candTitle, title)) }
-            .filter { it.third >= 40 }
-            .maxByOrNull { it.third }
-            ?: return
-
-        val postUrl = bestMatch.second
-        val postDoc = runCatching {
-            app.get(postUrl, headers = katHeaders, interceptor = cfKiller).document
-        }.getOrNull() ?: return
-
-        val epMap = extractKatDramaEpisodeMap(postDoc, postUrl)
-        val epLinks = epMap[episodeNum]
-            ?: if (episodeNum == 1 && epMap.size == 1) epMap.values.firstOrNull() else null
-
-        if (epLinks.isNullOrEmpty()) return
-
-        epLinks.distinct().amap { item: String ->
-            val parts = item.split("|", limit = 2)
-            val qualityStr = if (parts.size == 2) parts[0] else "HD"
-            val rawUrl = if (parts.size == 2) parts[1] else parts[0]
-            val cleanUrl = rawUrl.replace("&amp;", "&").trim()
-            if (cleanUrl.isNotBlank() && !isIgnoredOrAdUrl(cleanUrl)) {
-                routeServerUrl(cleanUrl, postUrl, qualityStr, subtitleCallback, callback)
-            }
-        }
-    }
-
-    private suspend fun extractKatDramaEpisodeMap(
-        document: Document,
-        url: String
-    ): Map<Int, MutableList<String>> {
-        val episodeMap = linkedMapOf<Int, MutableList<String>>()
-        val mainArticle = document.selectFirst("article.post, article, main, div.site-main, div.entry-content") ?: document
-        val visitedArchives = mutableSetOf<String>()
-
-        val archiveLinks = mainArticle.select("a[href], button[data-href], a[data-href]")
-            .mapNotNull { el ->
-                val href = extractCandidateUrl(el, url)
-                val text = el.text().trim()
-                if (
-                    href.startsWith("http") &&
-                    href != url &&
-                    !isIgnoredOrAdUrl(href) &&
-                    !isSupportedHostUrl(href) &&
-                    (
-                        href.contains("dramashindi", true) ||
-                            href.contains("/archives/", true) ||
-                            href.contains("katworld", true) ||
-                            text.contains("480p", true) ||
-                            text.contains("720p", true) ||
-                            text.contains("1080p", true) ||
-                            text.contains("Download", true) ||
-                            text.contains("Episode", true)
-                        )
-                ) {
-                    href to text
-                } else {
-                    null
-                }
-            }
-
-        for ((archiveUrl, btnText) in archiveLinks) {
-            if (!visitedArchives.add(archiveUrl)) continue
-            val qualityLabel = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE).find(btnText)?.groupValues?.get(1) ?: "HD"
-            runCatching {
-                val archiveDoc = app.get(archiveUrl, headers = katHeaders, interceptor = cfKiller).document
-                parseArchiveDocument(archiveDoc, archiveUrl, qualityLabel, episodeMap)
-            }
-        }
-
-        if (episodeMap.isEmpty()) {
-            parseArchiveDocument(document, url, "HD", episodeMap)
-        }
-
-        return episodeMap
-    }
-
-    // ---------------------------------------------------------
-    // UNIFIED SERVER & EXTRACTOR.KT ROUTER
-    // ---------------------------------------------------------
-
-    private suspend fun routeServerUrl(
-        rawUrl: String,
-        referer: String,
-        qualityStr: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+    private suspend fun emitLink(
+        callback: (ExtractorLink) -> Unit,
+        streamName: String,
+        url: String,
+        isM3u8: Boolean,
+        isDash: Boolean = false,
+        headers: Map<String, String> = emptyMap(),
+        quality: Int = Qualities.Unknown.value
     ): Boolean {
-        if (isIgnoredOrAdUrl(rawUrl)) return false
-
-        val normalizedUrl = normalizeStreamTapeUrl(rawUrl)
-        val url = if (isXCloudHlsUrl(normalizedUrl) || isTeraBoxHost(normalizedUrl)) {
-            normalizedUrl
-        } else {
-            resolveIntermediateUrl(normalizedUrl)
+        if (url.isBlank()) return false
+        val linkType = when {
+            isDash || url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+            isM3u8 || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+            else -> ExtractorLinkType.VIDEO
         }
+        callback.invoke(
+            newExtractorLink(
+                source = name,
+                name = formatServerTitle(streamName),
+                url = url,
+                type = linkType
+            ) {
+                this.referer = headers["Referer"] ?: headers["referer"] ?: mainUrl
+                this.headers = headers
+                this.quality = quality
+            }
+        )
+        return true
+    }
 
-        if (isXCloudHlsUrl(url)) {
-            return emitXCloudHls(url, xcloudStreamReferer, callback)
+    private fun shortServerTitle(server: String, rawLang: String? = null, rawQuality: String? = null): String {
+        val langTag = shortLangTag(rawLang)
+        val qTag = normalizeQualityLabel(rawQuality)
+        val base = buildString {
+            append(server.trim())
+            if (langTag.isNotEmpty()) append(" [$langTag]")
+            if (qTag.isNotEmpty()) append(" $qTag")
         }
+        return formatServerTitle(base)
+    }
 
-        val quality = getQualityFromName(qualityStr)
-        val lower = url.lowercase()
-        val emittedHere = AtomicBoolean(false)
-        val trackCallback: (ExtractorLink) -> Unit = { link ->
-            emittedHere.set(true)
-            callback.invoke(link)
+    private fun shortLangTag(raw: String?): String {
+        val v = raw?.trim()?.lowercase().orEmpty()
+        if (v.isEmpty() || v == "original" || v == "audio" || v == "unknown") return ""
+        return when {
+            v.contains("hindi") || v == "hi" || v == "hin" -> "HI"
+            v.contains("english") || v == "en" || v == "eng" -> "EN"
+            v.contains("korean") || v.contains("korea") || v == "ko" || v == "kor" -> "KO"
+            v.contains("tamil") || v == "ta" || v == "tam" -> "TA"
+            v.contains("telugu") || v == "te" || v == "tel" -> "TE"
+            v.contains("malayalam") || v == "ml" || v == "mal" -> "ML"
+            v.contains("kannada") || v == "kn" || v == "kan" -> "KN"
+            v.contains("japanese") || v.contains("japan") || v == "ja" || v == "jp" -> "JA"
+            v.contains("chinese") || v.contains("mandarin") || v == "zh" -> "ZH"
+            v.contains("turkish") || v == "tr" -> "TR"
+            v.contains("spanish") || v == "es" -> "ES"
+            v.contains("french") || v == "fr" -> "FR"
+            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.length <= 4 -> v.uppercase()
+            else -> v.take(3).uppercase()
         }
+    }
 
-        when {
-            isXCloudHost(url) -> {
-                val found = extractXCloud(url, subtitleCallback, trackCallback)
-                if (!found) loadExtractor(url, referer, subtitleCallback, trackCallback)
-            }
-
-            isTeraBoxHost(url) -> {
-                extractTeraBox(url, referer, subtitleCallback, trackCallback)
-            }
-
-            lower.contains("hubcloud") || lower.contains("hubcdn") || lower.contains("gamerxyt") -> {
-                runCatching {
-                    KatServerLogic.extractHubCloudServers(url, qualityStr.ifBlank { referer }, trackCallback)
-                }
-                runCatching {
-                    val hubLinks = hubCloudClient.collectLinks(url, qualityStr.ifBlank { referer }, subtitleCallback)
-                    hubLinks.forEach { trackCallback.invoke(it) }
-                }
-            }
-
-            lower.contains("gdflix") || lower.contains("gdlink") -> {
-                runCatching {
-                    KatServerLogic.extractGdFlixServers("GDFlix", url, qualityStr.ifBlank { referer }, subtitleCallback, trackCallback)
-                }
-                runCatching {
-                    val gdLinks = gdFlixClient.collectLinks(url, referer, subtitleCallback)
-                    gdLinks.forEach { trackCallback.invoke(it) }
-                }
-            }
-
-            lower.contains("multicloudlinks") -> {
-                runCatching { KatServerLogic.extractMultiCloudLinks(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("dlinstant") -> {
-                runCatching { KatServerLogic.extractDlInstant(url, referer, trackCallback) }
-            }
-
-            lower.contains("howblogs") -> {
-                runCatching { KatServerLogic.extractHowBlogsRedirect(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("mcloud") -> {
-                runCatching { mCloudClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("vegadrive") -> {
-                runCatching { vegaDriveClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("dotflix") -> {
-                runCatching { dotflixClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("flixcloud") -> {
-                runCatching { flixCloudClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("ravok.buzz") -> {
-                runCatching { ravokBuzzClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("hbplay.pages.dev") -> {
-                runCatching { KatServerLogic.extractHbPlay(url, quality, trackCallback) }
-            }
-
-            lower.contains("fuckingfast.net") -> {
-                runCatching { KatServerLogic.extractFuckingFast(url, quality, trackCallback) }
-            }
-
-            lower.contains("goflix") -> {
-                runCatching { KatServerLogic.extractGoFlixMirror(url, quality, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("pixeldrain") -> {
-                runCatching { KatServerLogic.extractPixelDrain(url, quality, trackCallback) }
-                runCatching { pixeldrainClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("drive.google.com") ||
-                lower.contains("docs.google.com") ||
-                lower.contains("drive.usercontent.google.com") -> {
-                runCatching { gDriveClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-                runCatching { extractGDrive(url, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("streamtape.com") -> {
-                runCatching { streamTapeClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("voe.sx") || lower.contains("voe.to") || lower.contains("voe.co") -> {
-                runCatching { voeClient.getUrl(url, referer, subtitleCallback, trackCallback) }
-            }
-
-            lower.contains("googleusercontent.com") || lower.contains("r2.dev") || lower.contains("r2.cloudflarestorage.com") -> {
-                trackCallback(
-                    newExtractorLink(
-                        "Direct",
-                        "Direct Stream",
-                        url,
-                        ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = referer
-                        this.quality = quality
-                    }
-                )
-            }
-
-            else -> {
-                val loaded = loadExtractor(url, referer, subtitleCallback, trackCallback) ||
-                    loadExtractor(url, "$mainUrl/", subtitleCallback, trackCallback) ||
-                    loadExtractor(url, null, subtitleCallback, trackCallback)
-
-                if (!loaded && !emittedHere.get()) {
-                    runCatching {
-                        val subDoc = app.get(url, headers = defaultHeaders + mapOf("Referer" to referer), interceptor = cfKiller).document
-                        val nestedLinks = linkedSetOf<String>()
-
-                        subDoc.select("a[href], button[data-href], a[data-href], iframe[src]").forEach { el ->
-                            val candidate = el.attr("href")
-                                .ifEmpty { el.attr("data-href") }
-                                .ifEmpty { el.attr("data-url") }
-                                .ifEmpty { el.attr("src") }
-                                .replace("&amp;", "&")
-                                .trim()
-                            if (candidate.startsWith("http") && !isIgnoredOrAdUrl(candidate) && isSupportedHostUrl(candidate)) {
-                                nestedLinks.add(candidate)
-                            }
-                        }
-
-                        nestedLinks.toList().amap { subUrl: String ->
-                            if (subUrl != url) {
-                                routeServerUrl(subUrl, url, qualityStr, subtitleCallback, trackCallback)
-                            }
-                        }
-                    }
-                }
-            }
+    private fun normalizeQualityLabel(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        return when {
+            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
+            clean.contains("1080") || clean.contains("fhd") -> "1080p"
+            clean.contains("720") || clean.contains("hd") -> "720p"
+            clean.contains("480") || clean.contains("sd") -> "480p"
+            else -> "720p"
         }
-
-        return emittedHere.get()
     }
 
     // ---------------------------------------------------------
@@ -1187,62 +450,28 @@ class HindiDramaProvider : MainAPI() {
             lower.contains("nephobox")
     }
 
-    private fun isKatServerHost(url: String): Boolean {
+    private fun isKatLogicHost(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains("hubcloud") ||
-            lower.contains("hubcdn") ||
             lower.contains("gamerxyt") ||
             lower.contains("gdflix") ||
-            lower.contains("gdlink") ||
-            lower.contains("filebee") ||
-            lower.contains("goflix") ||
             lower.contains("hbplay.pages.dev") ||
             lower.contains("fuckingfast.net") ||
-            lower.contains("fastdlserver") ||
-            lower.contains("multicloudlinks") ||
-            lower.contains("dlinstant") ||
-            lower.contains("howblogs")
-    }
-
-    private fun isSupportedHostUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return isXCloudHost(lower) ||
-            isTeraBoxHost(lower) ||
-            isKatServerHost(lower) ||
-            lower.contains("mcloud") ||
-            lower.contains("vegadrive") ||
-            lower.contains("dotflix") ||
-            lower.contains("flixcloud") ||
-            lower.contains("ravok.buzz") ||
-            lower.contains("streamtape") ||
-            lower.contains("voe.sx") ||
-            lower.contains("voe.to") ||
-            lower.contains("voe.co") ||
-            lower.contains("pixeldrain") ||
-            lower.contains("drive.google.com") ||
-            lower.contains("docs.google.com") ||
-            lower.contains("drive.usercontent.google.com") ||
-            lower.contains("googleusercontent.com") ||
-            lower.contains("gdtot") ||
-            lower.contains("filepress") ||
-            lower.contains("hubdrive") ||
-            lower.contains("workers.dev") ||
-            lower.contains("r2.dev") ||
-            isXCloudHlsUrl(lower)
-    }
-
-    private fun isEpisodePageUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return lower.contains("blogspot.com") || lower.contains("mydverse0")
-    }
-
-    private fun isSafelinkUrl(url: String): Boolean {
-        return url.lowercase().contains("sohojgyan.com")
+            lower.contains("goflix.sbs")
     }
 
     private fun isIgnoredOrAdUrl(href: String): Boolean {
         val lower = href.lowercase()
         return !lower.startsWith("http") ||
+            lower.contains("hindidrama.net") ||
+            lower.contains("googletagmanager") ||
+            lower.contains("cloudflare") ||
+            lower.contains("bancadeltempoidea") ||
+            lower.contains("themoviedb") ||
+            lower.contains("googleapis") ||
+            lower.contains("gstatic") ||
+            lower.contains("jsdelivr") ||
+            lower.contains("w3.org") ||
             lower.contains("ardance.org") ||
             lower.contains("invoke_layer") ||
             lower.contains("fifa2026") ||
@@ -1261,26 +490,18 @@ class HindiDramaProvider : MainAPI() {
             lower.contains("facebook.com") ||
             lower.contains("twitter.com") ||
             lower.contains("instagram.com") ||
-            lower.contains("/search/label/") ||
-            lower.contains("/category/") ||
-            lower.contains("/tag/") ||
-            lower.contains("/author/") ||
-            lower.contains("#comment") ||
             (
                 lower.contains("google.com") &&
                     !lower.contains("drive.google.com") &&
                     !lower.contains("docs.google.com") &&
                     !lower.contains("drive.usercontent.google.com") &&
                     !lower.contains("googleusercontent.com")
-                )
+            )
     }
 
-    // ---------------------------------------------------------
-    // SAFELINK, REDIRECT & ARCHIVE PARSERS
-    // ---------------------------------------------------------
-
     private fun extractCodeParam(url: String): String? {
-        val match = Regex("""[?&]code=([^&#]+)""", RegexOption.IGNORE_CASE).find(url) ?: return null
+        val match = Regex("""[?&]code=([^&#]+)""", RegexOption.IGNORE_CASE).find(url)
+            ?: return null
         return try {
             URLDecoder.decode(match.groupValues[1], "UTF-8").trim().ifBlank { null }
         } catch (_: Exception) {
@@ -1300,7 +521,9 @@ class HindiDramaProvider : MainAPI() {
 
             val root = JSONObject(jsonText)
             if (root.optBoolean("success", false)) {
-                val originalUrl = root.optJSONObject("data")?.optString("original_url", "")?.trim()
+                val originalUrl = root.optJSONObject("data")
+                    ?.optString("original_url", "")
+                    ?.trim()
                 if (!originalUrl.isNullOrBlank() && originalUrl.startsWith("http")) {
                     return resolveRelativeUrl(referer, originalUrl)
                 }
@@ -1312,17 +535,13 @@ class HindiDramaProvider : MainAPI() {
     }
 
     private fun extractTargetUrlFromHtml(html: String, baseUrl: String): String? {
-        val blogspotMatch = Regex(
-            """https?://[a-zA-Z0-9.-]*blogspot\.com/p/[^\s"'<>\\]+""",
-            RegexOption.IGNORE_CASE
-        ).find(html)?.value
-        if (!blogspotMatch.isNullOrBlank()) return resolveRelativeUrl(baseUrl, blogspotMatch)
-
         val b64Regex = Regex("""atob\(\s*["']([A-Za-z0-9+/=]{12,})["']\s*\)""")
         for (m in b64Regex.findAll(html)) {
             try {
                 val decoded = String(Base64.decode(m.groupValues[1], Base64.DEFAULT)).trim()
-                if (decoded.startsWith("http") && !isIgnoredOrAdUrl(decoded)) return decoded
+                if (decoded.startsWith("http") && !isIgnoredOrAdUrl(decoded)) {
+                    return decoded
+                }
             } catch (_: Exception) {
             }
         }
@@ -1331,17 +550,14 @@ class HindiDramaProvider : MainAPI() {
             """(?:window\.location(?:\.href)?|location\.href|location\.replace|href\s*=|url\s*[:=])\s*["'](https?://[^"']+)["']""",
             RegexOption.IGNORE_CASE
         ).findAll(html)
-            .map { it.groupValues[1] }
-            .firstOrNull { candidate ->
-                val clean = candidate.replace("\\/", "/").replace("&amp;", "&").trim()
-                !isIgnoredOrAdUrl(clean) && (isEpisodePageUrl(clean) || isSupportedHostUrl(clean))
-            }
+            .map { it.groupValues[1].replace("\\/", "/").replace("&amp;", "&").trim() }
+            .firstOrNull { !isIgnoredOrAdUrl(it) }
 
         return if (!jsUrlMatch.isNullOrBlank()) resolveRelativeUrl(baseUrl, jsUrlMatch) else null
     }
 
     private suspend fun resolveIntermediateUrl(url: String): String {
-        if (isXCloudHlsUrl(url) || isEpisodePageUrl(url) || isTeraBoxHost(url)) return url
+        if (isXCloudHlsUrl(url) || isTeraBoxHost(url) || isKatLogicHost(url)) return url
 
         extractCodeParam(url)?.let { code ->
             decodeSafelinkByCode(code, url)?.let { decoded ->
@@ -1354,14 +570,14 @@ class HindiDramaProvider : MainAPI() {
         var sessionCookies = emptyMap<String, String>()
         val visited = mutableSetOf<String>()
 
-        while (attempts < 10) {
+        while (attempts < 8) {
             attempts++
             if (!visited.add(current)) break
             try {
                 val resp = app.get(
                     current,
                     headers = defaultHeaders,
-                    referer = "$dramaVerseUrl/",
+                    referer = "$mainUrl/",
                     cookies = sessionCookies,
                     allowRedirects = false
                 )
@@ -1377,14 +593,14 @@ class HindiDramaProvider : MainAPI() {
                     }
                     if (!isIgnoredOrAdUrl(next)) {
                         current = next
-                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) return current
+                        if (isXCloudHlsUrl(current) || isTeraBoxHost(current) || isKatLogicHost(current)) {
+                            return current
+                        }
                         continue
                     }
                 }
 
                 val html = resp.text
-                if (html.contains("EpList") || html.contains("EpItem")) return current
-
                 val inlineCode = Regex("""[?&]code=([A-Za-z0-9_-]+)""").find(html)?.groupValues?.getOrNull(1)
                     ?: Regex("""safelink_code["']?\s*[,:]\s*["']([A-Za-z0-9_-]+)["']""").find(html)?.groupValues?.getOrNull(1)
                 if (!inlineCode.isNullOrBlank()) {
@@ -1396,42 +612,24 @@ class HindiDramaProvider : MainAPI() {
                 val extracted = extractTargetUrlFromHtml(html, current)
                 if (!extracted.isNullOrBlank() && !isIgnoredOrAdUrl(extracted)) {
                     current = extracted
-                    if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) return current
+                    if (isXCloudHlsUrl(current) || isTeraBoxHost(current) || isKatLogicHost(current)) {
+                        return current
+                    }
                     continue
                 }
 
-                val metaMatch = Regex("""content\s*=\s*["'][0-9]+;\s*url=([^"']+)["']""", RegexOption.IGNORE_CASE).find(html)
+                val metaMatch = Regex(
+                    """content\s*=\s*["'][0-9]+;\s*url=([^"']+)["']""",
+                    RegexOption.IGNORE_CASE
+                ).find(html)
                 if (metaMatch != null) {
                     val nextUrl = resolveRelativeUrl(current, metaMatch.groupValues[1])
                     if (!isIgnoredOrAdUrl(nextUrl)) {
                         current = nextUrl
-                        if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) return current
-                        continue
-                    }
-                }
-
-                val form = resp.document.selectFirst("form[action]")
-                if (form != null) {
-                    val action = resolveRelativeUrl(current, form.attr("action").ifEmpty { current })
-                    val formData = form.select("input[name]").associate { it.attr("name") to it.attr("value") }
-                    if (formData.isNotEmpty()) {
-                        val postResp = app.post(
-                            action,
-                            headers = defaultHeaders,
-                            referer = current,
-                            cookies = sessionCookies,
-                            data = formData,
-                            allowRedirects = false
-                        )
-                        sessionCookies = sessionCookies + postResp.cookies
-                        val postLoc = postResp.headers["location"] ?: postResp.headers["Location"]
-                        if (!postLoc.isNullOrEmpty()) {
-                            current = resolveRelativeUrl(action, postLoc)
-                            if (isXCloudHlsUrl(current) || isEpisodePageUrl(current) || isTeraBoxHost(current)) return current
-                            continue
+                        if (isXCloudHlsUrl(current) || isTeraBoxHost(current) || isKatLogicHost(current)) {
+                            return current
                         }
-                        val postExtracted = extractTargetUrlFromHtml(postResp.text, action)
-                        if (!postExtracted.isNullOrBlank()) return postExtracted
+                        continue
                     }
                 }
 
@@ -1444,135 +642,2674 @@ class HindiDramaProvider : MainAPI() {
         return current
     }
 
-    private fun parseEpNumber(text: String, fallback: Int): Int {
-        return Regex("""(?i)(?:episode|ep|e)\s*0*(\d+)""")
-            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: Regex("""\b0*(\d+)\b""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: fallback
+    // ---------------------------------------------------------
+    // LOAD LINKS (ALL MERGED SERVERS -> TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private data class ResolvedMediaQuery(
+        val mediaType: String,
+        val tmdbId: Int,
+        val title: String,
+        val season: Int,
+        val episode: Int,
+        val releaseYear: Int?
+    )
+
+    private suspend fun findTmdbId(title: String, year: Int?, isSeries: Boolean): Int {
+        return try {
+            val typePath = if (isSeries) "tv" else "movie"
+            val yearParam = if (year != null && year > 1900) {
+                if (isSeries) "&first_air_date_year=$year" else "&year=$year"
+            } else {
+                ""
+            }
+            val url = "$tmdbBase/search/$typePath?api_key=$tmdbApiKey&query=${urlEncode(title)}$yearParam"
+            val resObj = JSONObject(app.get(url).text)
+            val results = resObj.optJSONArray("results")
+            if (results != null && results.length() > 0) {
+                return results.getJSONObject(0).optInt("id", 0)
+            }
+            if (yearParam.isNotEmpty()) {
+                val fallbackUrl = "$tmdbBase/search/$typePath?api_key=$tmdbApiKey&query=${urlEncode(title)}"
+                val fallbackObj = JSONObject(app.get(fallbackUrl).text)
+                val fallbackResults = fallbackObj.optJSONArray("results")
+                if (fallbackResults != null && fallbackResults.length() > 0) {
+                    return fallbackResults.getJSONObject(0).optInt("id", 0)
+                }
+            }
+            0
+        } catch (_: Exception) {
+            0
+        }
     }
 
-    private fun extractCandidateUrl(el: Element, baseUrl: String): String {
-        val raw = el.attr("href").ifEmpty {
-            el.attr("data-href").ifEmpty {
-                el.attr("data-url").ifEmpty {
-                    Regex("""https?://[^\s"'<>]+""").find(el.attr("onclick"))?.value.orEmpty()
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val brandedCallback = wrapCallbackWithHindiDrama(callback)
+        val document = app.get(data, headers = defaultHeaders).document
+        val pageHtml = document.html()
+        val foundAny = AtomicBoolean(false)
+
+        // Extract Show/Movie metadata from current HindiDrama page
+        val rawHeading = document.selectFirst("h1")?.text()?.trim()
+            ?: document.selectFirst(".dcard h3")?.text()?.trim()
+            ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+            ?: ""
+
+        val cleanTitle = rawHeading
+            .removePrefix("Watch ")
+            .substringBefore("– Episode")
+            .substringBefore("- Episode")
+            .substringBefore(" Episode ")
+            .substringBefore(" Hindi Dubbed")
+            .substringBefore("|")
+            .replace(Regex("""\(\d{4}\)"""), "")
+            .replace(Regex("""\bSeason\s*\d+.*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\bS\d{1,2}\b.*""", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+        val year = Regex("""\((\d{4})\)""").find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
+            ?: document.select(".meta .chip").firstOrNull { it.text().trim().matches(Regex("""^\d{4}$""")) }
+                ?.text()?.trim()?.toIntOrNull()
+
+        val seasonNum = Regex("""(?:Season|S)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+            .find("$rawHeading $data")?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
+        val episodeNum = Regex("""(?:Episode|Ep|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(data)?.groupValues?.get(1)?.toIntOrNull()
+
+        val isSeries = episodeNum != null ||
+            data.contains("/watch-", ignoreCase = true) ||
+            document.select(".eplist ul li a").isNotEmpty()
+
+        // 1. Native HindiDrama Player + DramaVerse (XCloud, TeraBox, GDrive, Pixeldrain) + KatDrama (HubCloud, GDFlix, HBPlay, FuckingFast, GoFlix)
+        val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
+            ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
+                .find(pageHtml)
+                ?.groupValues?.get(1)
+                ?.replace("\\/", "/")
+
+        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else data
+        val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
+            app.get(
+                playerPageUrl,
+                referer = data,
+                headers = defaultHeaders + mapOf("Referer" to data)
+            ).text
+        } else {
+            pageHtml
+        }
+
+        val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
+        val serverList = linkedMapOf<String, String>()
+
+        playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
+            val sName = el.text().trim().ifEmpty { "Server" }
+            val rawUrl = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
+                .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotEmpty() } }
+                ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
+
+            if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
+                val fullUrl = fixUrl(rawUrl)
+                if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
+                    serverList[fullUrl] = formatServerTitle(sName)
                 }
             }
         }
-        return resolveRelativeUrl(baseUrl, raw)
-    }
 
-    private fun parseEpisodesFromDocument(doc: Document, baseUrl: String): List<Pair<Int, String>> {
-        val results = mutableListOf<Pair<Int, String>>()
-        val seenPairs = mutableSetOf<Pair<Int, String>>()
+        playerDoc.select("iframe").forEach { el ->
+            val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
+            if (src.isNotEmpty() && !src.startsWith("about:")) {
+                serverList.putIfAbsent(fixUrl(src), formatServerTitle("Embed"))
+            }
+        }
 
-        val epItems = doc.select("div.EpItem")
-        if (epItems.isNotEmpty()) {
-            epItems.forEachIndexed { index, item ->
-                val epNameText = item.selectFirst(".EpName")?.text()?.trim().orEmpty()
-                val epNum = parseEpNumber(epNameText, index + 1)
-                item.select("a[href]").forEach { aTag ->
-                    val href = resolveRelativeUrl(baseUrl, aTag.attr("href"))
-                    if (href.isNotEmpty() && !isIgnoredOrAdUrl(href) && !href.contains("blogspot.com") && seenPairs.add(epNum to href)) {
-                        results.add(epNum to href)
+        val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]+)""")
+        urlRegex.findAll(playerHtml).forEach { match ->
+            val cleanUrl = match.value.replace("\\/", "/").replace("&amp;", "&").trim()
+            if (!isIgnoredOrAdUrl(cleanUrl)) {
+                val hostLabel = try {
+                    URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".")?.replaceFirstChar { it.uppercase() } ?: "Server"
+                } catch (_: Exception) {
+                    "Server"
+                }
+                serverList.putIfAbsent(cleanUrl, formatServerTitle(hostLabel))
+            }
+        }
+
+        serverList.entries.toList().amap { (rawEmbedUrl, rawLabel) ->
+            if (processSingleServerLink(rawEmbedUrl, rawLabel, playerPageUrl, subtitleCallback, brandedCallback)) {
+                foundAny.set(true)
+            }
+        }
+
+        // 2. External Multi-Server Aggregation (Sflix, OlaMovies, India4Movies, Scraper API, Castle, NetMirror, MX, Dramacool, VixSrc, RKMovies, Prmovies, YouTube)
+        if (cleanTitle.isNotBlank()) {
+            val tmdbId = findTmdbId(cleanTitle, year, isSeries)
+            val mediaQuery = ResolvedMediaQuery(
+                mediaType = if (isSeries) "tv" else "movie",
+                tmdbId = tmdbId,
+                title = cleanTitle,
+                season = seasonNum,
+                episode = episodeNum ?: 1,
+                releaseYear = year
+            )
+
+            coroutineScope {
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        loadSflixServers(cleanTitle, isSeries, seasonNum, episodeNum ?: 1, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        loadOlaMoviesServers(cleanTitle, year, isSeries, seasonNum, episodeNum ?: 1, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        loadIndia4MoviesServers(cleanTitle, year, isSeries, seasonNum, episodeNum ?: 1, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(22_000L) {
+                        resolveScraperApi(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        resolveCastle(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        resolveNetMirror(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(15_000L) {
+                        resolveMxPlayer(mediaQuery, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(15_000L) {
+                        resolveDramacool(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(15_000L) {
+                        resolveVixSrc(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        resolveRKMoviesByTitle(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                launch {
+                    val ok = withTimeoutOrNull(18_000L) {
+                        resolvePrmoviesByTitle(mediaQuery, subtitleCallback, brandedCallback)
+                    } == true
+                    if (ok) foundAny.set(true)
+                }
+                if (!isSeries) {
+                    launch {
+                        val ok = withTimeoutOrNull(15_000L) {
+                            resolveYouTube(mediaQuery, subtitleCallback, brandedCallback)
+                        } == true
+                        if (ok) foundAny.set(true)
+                    }
+                }
+                launch {
+                    withTimeoutOrNull(10_000L) {
+                        fetchScraperSubtitles(mediaQuery, subtitleCallback)
                     }
                 }
             }
-            if (results.isNotEmpty()) return results
         }
 
-        var autoIdx = 1
-        doc.select("#postBody a[href], .entry-content a[href], .post-body a[href]").forEach { aTag ->
-            val href = resolveRelativeUrl(baseUrl, aTag.attr("href"))
-            if (href.isNotEmpty() && !isIgnoredOrAdUrl(href) && !href.contains("blogspot.com") && isSupportedHostUrl(href)) {
-                val contextText = aTag.parent()?.selectFirst(".EpName")?.text()
-                    ?: aTag.previousElementSibling()?.text()
-                    ?: aTag.text()
-                val epNum = parseEpNumber(contextText, autoIdx)
-                if (seenPairs.add(epNum to href)) {
-                    results.add(epNum to href)
-                    autoIdx++
-                }
-            }
-        }
-
-        if (results.isEmpty()) {
-            val hostRegex = Regex(
-                """https?://(?:[a-zA-Z0-9-]+\.)*(?:xcloud\.[a-z]{2,}|xcloud\d*\.[a-z]{2,}|1024tera\.[a-z]{2,}|terabox\.[a-z]{2,}|teraboxapp\.[a-z]{2,}|pixeldrain\.[a-z]{2,}|drive\.google\.com|docs\.google\.com|gdflix\.[a-z]{2,}|gdtot\.[a-z]{2,}|filepress\.[a-z]{2,}|hubcloud\.[a-z]{2,}|hubdrive\.[a-z]{2,}|workers\.dev)/[^\s"'<>]+""",
-                RegexOption.IGNORE_CASE
-            )
-            hostRegex.findAll(doc.html()).forEach { match ->
-                var href = match.value.replace("\\/", "/").replace("&amp;", "&").trim().trimEnd(',', ';', ')', ']', '}')
-                if (href.contains("refer=")) {
-                    runCatching { href = URLDecoder.decode(href.substringAfter("refer=").substringBefore("&"), "UTF-8") }
-                }
-                if (!isIgnoredOrAdUrl(href) && seenPairs.add(autoIdx to href)) {
-                    results.add(autoIdx to href)
-                    autoIdx++
-                }
-            }
-        }
-
-        return results
+        return foundAny.get()
     }
 
-    private suspend fun scrapeEpisodeLinksFromIntermediate(pageUrl: String, refererUrl: String): List<Pair<Int, String>> {
-        return try {
-            val resolvedStart = resolveIntermediateUrl(pageUrl)
-            val resp = app.get(resolvedStart, headers = defaultHeaders, referer = refererUrl)
-            val finalUrl = resp.url.ifEmpty { resolvedStart }
-            parseEpisodesFromDocument(resp.document, finalUrl)
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
+    // ---------------------------------------------------------
+    // SERVER ROUTER (KATDRAMA + DRAMAVERSE + STREAM-TAPE)
+    // ---------------------------------------------------------
 
-    private fun parseArchiveDocument(
-        doc: Document,
-        baseUrl: String,
-        fallbackQuality: String,
-        episodeMap: MutableMap<Int, MutableList<String>>
-    ) {
-        val contentRoot = doc.selectFirst("div.entry-content, article, main") ?: doc.body()
-        var currentEp = 1
-        var currentQuality = fallbackQuality
+    private suspend fun processSingleServerLink(
+        rawUrl: String,
+        rawLabel: String,
+        refererUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (isIgnoredOrAdUrl(rawUrl)) return false
 
-        val epRegex = Regex("""(?i)\b(?:episode|ep|e)\s*0*(\d+)\b""")
-        val qualRegex = Regex("""(?i)\b(480p|720p|1080p|2160p)\b""")
-
-        for (el in contentRoot.select("*")) {
-            val ownText = el.ownText().trim()
-            if (ownText.isNotEmpty() && ownText.length < 120 && el.tagName() != "a" && el.tagName() != "button") {
-                epRegex.find(ownText)?.groupValues?.get(1)?.toIntOrNull()?.let { parsedEp ->
-                    if (parsedEp in 1..500) currentEp = parsedEp
-                }
-                qualRegex.find(ownText)?.groupValues?.get(1)?.let { currentQuality = it }
-            }
-
-            if (el.tagName() == "a" || el.tagName() == "button" || el.hasAttr("data-href") || el.hasAttr("data-url")) {
-                val href = extractCandidateUrl(el, baseUrl)
-                if (href.startsWith("http") && !isIgnoredOrAdUrl(href) && isSupportedHostUrl(href)) {
-                    val linkText = el.text().trim()
-                    val epFromLink = epRegex.find(linkText)?.groupValues?.get(1)?.toIntOrNull() ?: currentEp
-                    val qualFromLink = qualRegex.find(linkText)?.groupValues?.get(1) ?: currentQuality
-                    episodeMap.getOrPut(epFromLink) { mutableListOf() }.add("$qualFromLink|$href")
-                }
-            }
+        if (isXCloudHlsUrl(rawUrl)) {
+            return emitXCloudHls(rawUrl, xcloudStreamReferer, callback)
         }
 
-        if (episodeMap.isEmpty()) {
-            Regex(
-                """https?://[^\s"'<>\\]+(?:hubcloud|gamerxyt|gdflix|pixeldrain|goflix|hbplay\.pages\.dev|fuckingfast\.net)[^\s"'<>\\]*""",
-                RegexOption.IGNORE_CASE
-            ).findAll(contentRoot.html()).forEach { m ->
-                val clean = m.value.replace("&amp;", "&").replace("\\/", "/")
-                episodeMap.getOrPut(1) { mutableListOf() }.add("$fallbackQuality|$clean")
+        val resolvedUrl = if (isTeraBoxHost(rawUrl) || isKatLogicHost(rawUrl)) {
+            rawUrl
+        } else {
+            resolveIntermediateUrl(rawUrl)
+        }
+        val embedUrl = normalizeStreamTapeUrl(resolvedUrl)
+
+        if (isXCloudHlsUrl(embedUrl)) {
+            return emitXCloudHls(embedUrl, xcloudStreamReferer, callback)
+        }
+
+        val qualityStr = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE)
+            .find(rawLabel)?.groupValues?.get(1).orEmpty()
+        val quality = getQualityFromName(qualityStr)
+        val labeledServer = formatServerTitle(rawLabel)
+
+        return when {
+            embedUrl.contains("hubcloud", ignoreCase = true) ||
+                embedUrl.contains("gamerxyt", ignoreCase = true) -> {
+                KatServerLogic.extractHubCloudServers(embedUrl, qualityStr, callback)
+                true
+            }
+
+            embedUrl.contains("gdflix", ignoreCase = true) -> {
+                KatServerLogic.extractGdFlixServers(name, embedUrl, qualityStr, subtitleCallback, callback)
+                true
+            }
+
+            embedUrl.contains("hbplay.pages.dev", ignoreCase = true) -> {
+                KatServerLogic.extractHbPlay(embedUrl, quality, callback)
+                true
+            }
+
+            embedUrl.contains("fuckingfast.net", ignoreCase = true) -> {
+                KatServerLogic.extractFuckingFast(embedUrl, quality, callback)
+                true
+            }
+
+            embedUrl.contains("goflix.sbs", ignoreCase = true) -> {
+                KatServerLogic.extractGoFlixMirror(embedUrl, quality, subtitleCallback, callback)
+                true
+            }
+
+            isXCloudHost(embedUrl) -> {
+                extractXCloud(embedUrl, subtitleCallback, callback) ||
+                    loadExtractor(embedUrl, refererUrl, subtitleCallback, callback)
+            }
+
+            isTeraBoxHost(embedUrl) -> {
+                extractTeraBox(embedUrl, refererUrl, subtitleCallback, callback)
+            }
+
+            embedUrl.contains("pixeldrain", ignoreCase = true) -> {
+                KatServerLogic.extractPixelDrain(embedUrl, quality, callback)
+                extractPixeldrain(embedUrl, callback)
+            }
+
+            embedUrl.contains("drive.google.com", ignoreCase = true) ||
+                embedUrl.contains("docs.google.com", ignoreCase = true) ||
+                embedUrl.contains("drive.usercontent.google.com", ignoreCase = true) -> {
+                extractGDrive(embedUrl, subtitleCallback, callback)
+            }
+
+            embedUrl.contains("googleusercontent.com", ignoreCase = true) ||
+                embedUrl.contains("r2.dev", ignoreCase = true) -> {
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$labeledServer Direct",
+                        url = embedUrl,
+                        type = ExtractorLinkType.VIDEO
+                    )
+                )
+                true
+            }
+
+            else -> {
+                val serverLabel = if (embedUrl.contains("streamtape.com", ignoreCase = true)) {
+                    "$name - StreamTape"
+                } else {
+                    labeledServer
+                }
+
+                val extractorLoaded = loadExtractor(embedUrl, refererUrl, subtitleCallback, callback) ||
+                    loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback) ||
+                    loadExtractor(embedUrl, null, subtitleCallback, callback)
+
+                if (extractorLoaded) return true
+
+                extractGenericFallback(embedUrl, serverLabel, refererUrl, callback)
             }
         }
     }
 
     // ---------------------------------------------------------
-    // TERABOX, XCLOUD & GDRIVE BUILT-IN EXTRACTORS
+    // INDIA4MOVIES RESOLVER (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun loadIndia4MoviesServers(
+        title: String,
+        year: Int?,
+        isSeries: Boolean,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val trimmed = title.trim()
+            if (trimmed.isBlank()) return false
+
+            val pathEncoded = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
+            val queryEncoded = URLEncoder.encode(trimmed, "UTF-8")
+
+            val primaryDoc = runCatching {
+                app.get("$india4MoviesUrl/search/$pathEncoded/", referer = "$india4MoviesUrl/").document
+            }.getOrNull()
+
+            var articles = primaryDoc?.select("div.posts-wrapper article, article.post").orEmpty()
+            if (articles.isEmpty()) {
+                val fallbackDoc = runCatching {
+                    app.get("$india4MoviesUrl/?s=$queryEncoded", referer = "$india4MoviesUrl/").document
+                }.getOrNull()
+                articles = fallbackDoc?.select("div.posts-wrapper article, article.post").orEmpty()
+            }
+
+            var bestHref: String? = null
+            var bestScore = 0.0
+            for (art in articles) {
+                val linkEl = art.selectFirst("h2.blog-entry-title a")
+                    ?: art.selectFirst("div.nv-post-thumbnail-wrap a")
+                    ?: continue
+                val href = fixUrlNull(linkEl.attr("href")) ?: continue
+                val fullTitle = linkEl.text().trim().ifBlank { linkEl.attr("aria-label").trim() }
+                if (fullTitle.isBlank()) continue
+
+                val candClean = fullTitle.substringBefore("(").trim().ifBlank { fullTitle }
+                var score = matchTitleScore(trimmed, candClean)
+                if (score <= 0.0) continue
+
+                val classes = art.attr("class")
+                val candSeries = classes.contains("category-web-series") ||
+                    classes.contains("category-tv-show") ||
+                    fullTitle.contains("Season", ignoreCase = true)
+                if (candSeries == isSeries) score += 10.0
+                if (year != null && fullTitle.contains(year.toString())) score += 15.0
+                if (isSeries && Regex("""(?:Season|S)\s*0*$season\b""", RegexOption.IGNORE_CASE).containsMatchIn(fullTitle)) {
+                    score += 12.0
+                }
+
+                if (score > bestScore) {
+                    bestScore = score
+                    bestHref = href
+                }
+            }
+
+            val postUrl = bestHref?.takeIf { bestScore >= 35.0 } ?: return false
+            val doc = app.get(postUrl, referer = "$india4MoviesUrl/").document
+
+            val buttons = doc.select("div.mp-section a.mp-btn").mapNotNull { a ->
+                val href = a.attr("href").trim()
+                val text = a.text().trim()
+                if (href.isBlank() || href == "#" || text.contains("Encoding Process", ignoreCase = true)) {
+                    null
+                } else {
+                    fixUrl(href) to text
+                }
+            }
+            if (buttons.isEmpty()) return false
+
+            val targetLinks = mutableListOf<String>()
+
+            if (isSeries) {
+                val viewButtons = buttons.filter { it.first.contains("multicloudlinks.com/view/", ignoreCase = true) }
+                val fetchedViews = viewButtons.amap { (btnUrl, btnLabel) ->
+                    val viewDoc = runCatching { app.get(btnUrl, referer = postUrl).document }.getOrNull()
+                    Triple(btnUrl, btnLabel, viewDoc)
+                }
+
+                fetchedViews.forEach { (_, _, viewDoc) ->
+                    if (viewDoc == null) return@forEach
+
+                    val dirItems = viewDoc.select("div.directory-list a.dir-item")
+                    if (dirItems.isNotEmpty()) {
+                        dirItems.forEachIndexed { idx, item ->
+                            val epHref = item.absUrl("href").ifBlank { item.attr("href").trim() }
+                            if (epHref.isBlank() || epHref == "#") return@forEachIndexed
+                            val epName = item.selectFirst("span.dir-text, div.dir-name")?.text()?.trim().orEmpty()
+                            val epNum = Regex("""(?:Episode|Ep|E)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                                .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
+                            if (epNum == episode) targetLinks.add(epHref)
+                        }
+                        return@forEach
+                    }
+
+                    val epBtns = viewDoc.select("a.premium-btn").filter { a ->
+                        val href = a.absUrl("href").ifBlank { a.attr("href").trim() }
+                        val text = a.selectFirst("div.btn-text-wrapper")?.text()?.trim() ?: a.text().trim()
+                        href.contains("/view/", ignoreCase = true) ||
+                            Regex("""(?:Episode|Ep)\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                    }
+                    epBtns.forEachIndexed { idx, a ->
+                        val epHref = a.absUrl("href").ifBlank { a.attr("href").trim() }
+                        if (epHref.isBlank() || epHref == "#") return@forEachIndexed
+                        val epName = a.selectFirst("div.btn-text-wrapper")?.text()?.trim() ?: a.text().trim()
+                        val epNum = Regex("""(?:Episode|Ep|E)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(epName)?.groupValues?.get(1)?.toIntOrNull() ?: (idx + 1)
+                        if (epNum == episode) targetLinks.add(epHref)
+                    }
+                }
+
+                if (targetLinks.isEmpty()) {
+                    buttons.forEach { (btnUrl, btnLabel) ->
+                        val epNum = Regex("""(?:Episode|Ep)[\s._-]*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(btnLabel)?.groupValues?.get(1)?.toIntOrNull()
+                        if (epNum == episode) targetLinks.add(btnUrl)
+                    }
+                }
+            } else {
+                targetLinks.addAll(buttons.map { it.first })
+            }
+
+            if (targetLinks.isEmpty()) return false
+
+            var found = false
+            targetLinks.distinct().amap { targetUrl ->
+                when {
+                    targetUrl.contains("multicloudlinks.com", ignoreCase = true) -> {
+                        MultiCloudLinksExtractor().getUrl(targetUrl, india4MoviesUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                    targetUrl.contains("dlinstant.xyz", ignoreCase = true) -> {
+                        DlInstantExtractor().getUrl(targetUrl, india4MoviesUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                    else -> {
+                        if (loadExtractor(targetUrl, india4MoviesUrl, subtitleCallback, callback)) {
+                            found = true
+                        }
+                    }
+                }
+            }
+
+            found
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---------------------------------------------------------
+    // SFLIX MULTI-SERVER (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private data class SflixSubjectInfo(
+        val subjectId: String,
+        val detailPath: String,
+        val dubs: JSONArray
+    )
+
+    private val sflixWebHeaders = mapOf(
+        "Referer" to "$sflixUrl/",
+        "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+        "Cookie" to sflixCookies,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    )
+
+    private suspend fun findSflixSubject(title: String): SflixSubjectInfo? {
+        return try {
+            val searchUrl = "$sflixUrl/search-result?keyword=${URLEncoder.encode(title, "UTF-8")}"
+            val searchDoc = app.get(searchUrl, headers = sflixWebHeaders).document
+
+            var bestHref: String? = null
+            val links = searchDoc.select("a.video-item, a[href*='/detail/']")
+            for (el in links) {
+                val href = el.attr("href").takeIf { it.contains("/detail/") } ?: continue
+                val cardTitle = el.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
+                    ?: el.attr("title")
+                if (cardTitle.contains(title, ignoreCase = true)) {
+                    bestHref = href
+                    break
+                }
+                if (bestHref == null) bestHref = href
+            }
+
+            if (bestHref == null) {
+                val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
+                if (!nuxtRaw.isNullOrEmpty()) {
+                    val arr = JSONArray(nuxtRaw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val tIdx = obj.optInt("title", -1)
+                        val pIdx = obj.optInt("detailPath", -1)
+                        if (tIdx >= 0 && pIdx >= 0) {
+                            val t = arr.optString(tIdx)
+                            val dp = arr.optString(pIdx)
+                            val sid = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { arr.optString(it) } ?: ""
+                            if (t.contains(title, ignoreCase = true) && dp.isNotEmpty()) {
+                                bestHref = if (sid.isNotEmpty()) "/detail/$dp?id=$sid" else "/detail/$dp"
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            val detailUrl = bestHref?.let {
+                if (it.startsWith("http")) it else "$sflixUrl${if (it.startsWith("/")) "" else "/"}$it"
+            } ?: return null
+
+            val detailDoc = app.get(detailUrl, headers = sflixWebHeaders).document
+            var subjectId = Regex("""[?&]id=(\d+)""").find(detailUrl)?.groupValues?.get(1) ?: ""
+            var detailPath = detailUrl.substringAfter("/detail/").substringBefore("?")
+            val dubServers = JSONArray()
+
+            val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data() ?: return null
+            val nuxtArr = JSONArray(nuxtRaw)
+            var rootObj: JSONObject? = null
+            for (i in 0 until nuxtArr.length()) {
+                val obj = nuxtArr.optJSONObject(i) ?: continue
+                if (obj.has("subject") && obj.has("resource")) {
+                    rootObj = obj
+                    break
+                }
+            }
+
+            val subjectObj = rootObj?.optInt("subject", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
+            if (subjectObj != null) {
+                subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
+                    val v = nuxtArr.optString(it)
+                    if (v.isNotEmpty()) subjectId = v
+                }
+                subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
+                    val v = nuxtArr.optString(it)
+                    if (v.isNotEmpty()) detailPath = v
+                }
+                val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
+                if (dubsArr != null) {
+                    for (d in 0 until dubsArr.length()) {
+                        val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
+                        val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
+                        val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "Server ${d + 1}"
+                        val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
+                        dubServers.put(JSONObject().apply {
+                            put("name", lanName)
+                            put("id", dubId)
+                            put("path", dubPath)
+                        })
+                    }
+                }
+            }
+
+            if (subjectId.isBlank()) return null
+            SflixSubjectInfo(subjectId, detailPath, dubServers)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun loadSflixServers(
+        title: String,
+        isSeries: Boolean,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val info = findSflixSubject(title) ?: return false
+
+        data class ServerEntry(val label: String, val id: String, val path: String)
+
+        val servers = mutableListOf<ServerEntry>()
+        servers.add(ServerEntry("Original", info.subjectId, info.detailPath))
+        for (i in 0 until info.dubs.length()) {
+            val d = info.dubs.optJSONObject(i) ?: continue
+            val dId = d.optString("id")
+            val dPath = d.optString("path").ifEmpty { info.detailPath }
+            val dName = d.optString("name").ifEmpty { "Dub ${i + 1}" }
+            if (dId.isNotEmpty() && servers.none { it.id == dId }) {
+                servers.add(ServerEntry(dName, dId, dPath))
+            } else if (dId == info.subjectId && servers.isNotEmpty()) {
+                servers[0] = ServerEntry(dName, dId, dPath)
+            }
+        }
+
+        val seParam = if (isSeries) season.coerceAtLeast(1) else 0
+        val epParam = if (isSeries) episode.coerceAtLeast(1) else 0
+        var anyFound = false
+        val emittedUrls = mutableSetOf<String>()
+
+        for (server in servers) {
+            for (domain in sflixDomains) {
+                try {
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
+                        "&se=$seParam&ep=$epParam&detailPath=${server.path}" +
+                        "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                    val referer = "$sflixPlayerUrl/spa/videoPlayPage/movies/${server.path}?id=${server.id}&type=/movie/detail&lang=en"
+                    val headers = mapOf(
+                        "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                        "Referer" to referer,
+                        "Origin" to sflixPlayerUrl,
+                        "Accept" to "application/json",
+                        "Cookie" to sflixCookies,
+                        "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
+                        "x-request-lang" to "en",
+                        "x-vip-restrict" to "0",
+                        "x-no-high-risk-restrict" to "0"
+                    )
+
+                    val resp = app.get(playUrl, headers = headers)
+                    if (resp.code != 200) continue
+                    val dataNode = mapper.readTree(resp.text).get("data") ?: continue
+
+                    suspend fun emitStream(item: JsonNode, kind: String) {
+                        val streamUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return
+                        if (!emittedUrls.add(streamUrl)) return
+
+                        val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
+                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
+                        val resolutions = item.get("resolutions")?.asText() ?: ""
+                        val streamId = item.get("id")?.asText() ?: server.id
+
+                        val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
+                        val isHls = kind == "HLS" || streamUrl.contains(".m3u8", true)
+                        val linkType = when {
+                            isDash -> ExtractorLinkType.DASH
+                            isHls -> ExtractorLinkType.M3U8
+                            else -> ExtractorLinkType.VIDEO
+                        }
+
+                        val maxRes = resolutions.split(",")
+                            .mapNotNull { it.trim().toIntOrNull() }
+                            .maxOrNull() ?: 480
+
+                        val qualityLabel = if (isDash && resolutions.contains(",")) {
+                            "1080p/720p/480p Auto"
+                        } else {
+                            "${maxRes}p"
+                        }
+
+                        val streamHeaders = mutableMapOf(
+                            "Origin" to sflixPlayerUrl,
+                            "Referer" to "$sflixPlayerUrl/",
+                            "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                            "Accept" to "*/*"
+                        )
+                        if (signCookie != null) {
+                            streamHeaders[signHeaderKey] = signCookie
+                            streamHeaders["Cookie"] = signCookie
+                        }
+
+                        anyFound = true
+                        callback.invoke(
+                            newExtractorLink(
+                                source = name,
+                                name = "$name - ${server.label} [$kind $qualityLabel]",
+                                url = streamUrl,
+                                type = linkType
+                            ) {
+                                this.referer = "$sflixPlayerUrl/"
+                                this.headers = streamHeaders
+                                this.quality = maxRes
+                            }
+                        )
+
+                        loadSflixCaptions(streamId, server.label, server.id, subtitleCallback)
+                    }
+
+                    dataNode.get("dash")?.takeIf { it.isArray }?.forEach { emitStream(it, "DASH") }
+                    dataNode.get("hls")?.takeIf { it.isArray }?.forEach { emitStream(it, "HLS") }
+                    dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitStream(it, "MP4") }
+
+                    if (anyFound) break
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+
+        return anyFound
+    }
+
+    private suspend fun loadSflixCaptions(
+        streamId: String,
+        languageLabel: String,
+        subjectId: String,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val seen = HashSet<String>()
+        try {
+            val subLink = "https://api6.aoneroom.com/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$subjectId&streamId=$streamId"
+            val ts = System.currentTimeMillis()
+            val secretBytes = JavaBase64.getDecoder().decode(String(JavaBase64.getDecoder().decode("NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==")))
+            val parsed = URI(subLink)
+            val canonical = "GET\napplication/json\napplication/json\n\n$ts\n\n${parsed.path}?${parsed.rawQuery}"
+            val mac = Mac.getInstance("HmacMD5")
+            mac.init(SecretKeySpec(secretBytes, "HmacMD5"))
+            val sig = "$ts|2|" + JavaBase64.getEncoder().encodeToString(mac.doFinal(canonical.toByteArray()))
+
+            val subHeaders = mapOf(
+                "user-agent" to modernUserAgent,
+                "accept" to "application/json",
+                "content-type" to "application/json",
+                "x-client-token" to "$ts,${md5(ts.toString().reversed().toByteArray())}",
+                "x-tr-signature" to sig,
+                "x-client-info" to modernClientInfo,
+                "x-client-status" to "0"
+            )
+            val subResponse = app.get(subLink, headers = subHeaders)
+            val subRoot = mapper.readTree(subResponse.text).get("data")?.get("extCaptions")
+            if (subRoot != null && subRoot.isArray) {
+                for (caption in subRoot) {
+                    val url = caption.get("url")?.asText()?.takeUnless { it.isBlank() } ?: continue
+                    if (!seen.add(url)) continue
+                    val rawLang = caption.get("lanName")?.asText()?.takeUnless { it.isBlank() }
+                        ?: caption.get("language")?.asText()?.takeUnless { it.isBlank() }
+                        ?: "English"
+                    subtitleCallback.invoke(newSubtitleFile("$rawLang ($languageLabel)", url))
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------------------------------------------------------
+    // OLAMOVIES & OM DRIVE SERVERS (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun loadOlaMoviesServers(
+        title: String,
+        year: Int?,
+        isSeries: Boolean,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val olaHeaders = mapOf(
+                "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Referer" to "$olaMainUrl/"
+            )
+
+            val searchUrl = "$olaMainUrl/search?q=${URLEncoder.encode(title, "UTF-8")}"
+            val searchDoc = app.get(searchUrl, headers = olaHeaders).document
+            searchDoc.select("header, nav, aside, footer").remove()
+
+            val postHref = searchDoc.select("main a[href*='/movies/'], main a[href*='/tv-series/'], main a[href*='/tv-shows/']")
+                .firstOrNull { a ->
+                    val txt = a.text().trim()
+                    val matchesTitle = txt.contains(title, ignoreCase = true)
+                    val matchesYear = year == null || txt.contains(year.toString())
+                    val matchesType = if (isSeries) {
+                        a.attr("href").contains("/tv-series/") || a.attr("href").contains("/tv-shows/")
+                    } else {
+                        a.attr("href").contains("/movies/")
+                    }
+                    matchesTitle && matchesYear && matchesType
+                }?.attr("href")
+                ?: searchDoc.selectFirst("main a[href*='/movies/'], main a[href*='/tv-series/'], main a[href*='/tv-shows/']")
+                    ?.attr("href")
+                ?: return false
+
+            val postUrl = if (postHref.startsWith("http")) postHref else "$olaMainUrl${if (postHref.startsWith("/")) "" else "/"}$postHref"
+            val postDoc = app.get(postUrl, headers = olaHeaders).document
+            postDoc.select("header, nav, aside, footer").remove()
+
+            val downloadSection = postDoc.selectFirst("#downloads") ?: postDoc.selectFirst("main") ?: postDoc
+            val htmlText = downloadSection.html()
+            var found = false
+
+            val urlRegex = Regex("""https?://[^\s"'\\<>]+""")
+            val allUrls = urlRegex.findAll(htmlText)
+                .map { it.value.trimEnd('.', ',', ';', ')').replace("\\/", "/") }
+                .distinct()
+                .toList()
+
+            for (target in allUrls) {
+                when {
+                    isDirectOlaVideoUrl(target) -> {
+                        emitOlaDirectVideo(target, "$name - Direct", postUrl, callback)
+                        found = true
+                    }
+                    target.contains("drive.olamovies.download/file/") -> {
+                        if (resolveOlaDrivePage(target, subtitleCallback, callback)) found = true
+                    }
+                    !target.startsWith(olaMainUrl) &&
+                        !isIgnoredOrAdUrl(target) &&
+                        !target.contains("/sso-login") &&
+                        !target.contains("youtube.com") &&
+                        !target.contains("olam18plus") &&
+                        !target.contains("rarbgdump") &&
+                        !target.contains("graph.org") &&
+                        !target.contains("imdb.com") -> {
+                        if (processSingleServerLink(target, "$name - Server", postUrl, subtitleCallback, callback)) {
+                            found = true
+                        }
+                    }
+                }
+            }
+
+            found
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolveOlaDrivePage(
+        driveUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        var found = false
+        val driveHeaders = mapOf(
+            "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer" to "$olaMainUrl/"
+        )
+        val res = app.get(driveUrl, headers = driveHeaders)
+        val body = res.text
+
+        val fileId = driveUrl.substringAfter("/file/").substringBefore("?").substringBefore("#").trim()
+        val fileName = Regex(""""fileName"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1) ?: ""
+        val fileSize = Regex(""""fileSize"\s*:\s*([0-9.]+)""").find(body)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+
+        if (fileId.isNotBlank()) {
+            try {
+                val payload = """{"fileId":"$fileId","fileSize":$fileSize,"fileName":"$fileName"}"""
+                val progressRes = app.post(
+                    "$olaDriveBaseUrl/api/file/cloud/progress",
+                    headers = driveHeaders + mapOf(
+                        "Referer" to driveUrl,
+                        "Content-Type" to "application/json",
+                        "Origin" to olaDriveBaseUrl
+                    ),
+                    requestBody = payload.toRequestBody("application/json".toMediaType())
+                ).text
+
+                extractOlaDirectUrls(progressRes).forEach { streamUrl ->
+                    emitOlaDirectVideo(streamUrl, "$name - Fast Cloud", driveUrl, callback)
+                    found = true
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        extractOlaDirectUrls(body).forEach { streamUrl ->
+            emitOlaDirectVideo(streamUrl, "$name - Drive", driveUrl, callback)
+            found = true
+        }
+
+        val mirrorRegex = Regex(
+            """https?://(?:[^\s"'\\<>]*(?:vikingfile|pixeldrain|gdflix|buzzheavier|gofile|hubcloud|gdlink|workers\.dev)[^\s"'\\<>]*)""",
+            RegexOption.IGNORE_CASE
+        )
+        mirrorRegex.findAll(body).map { it.value.replace("\\/", "/") }.distinct().forEach { mirrorUrl ->
+            if (processSingleServerLink(mirrorUrl, "$name - Mirror", driveUrl, subtitleCallback, callback)) {
+                found = true
+            }
+        }
+
+        return found
+    }
+
+    private fun extractOlaDirectUrls(text: String): List<String> {
+        val directRegex = Regex(
+            """https?://video-downloads\.googleusercontent\.com/[^\s"'\\<>]+|https?://[^\s"'\\<>]+\.(?:mp4|mkv|m3u8)(?:\?[^\s"'\\<>]*)?""",
+            RegexOption.IGNORE_CASE
+        )
+        return directRegex.findAll(text)
+            .map { it.value.replace("\\/", "/") }
+            .distinct()
+            .toList()
+    }
+
+    private suspend fun emitOlaDirectVideo(
+        videoUrl: String,
+        serverTitle: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val isM3u8 = videoUrl.contains(".m3u8", ignoreCase = true)
+        val quality = when {
+            videoUrl.contains("2160", ignoreCase = true) || videoUrl.contains("4k", ignoreCase = true) -> Qualities.P2160.value
+            videoUrl.contains("1080", ignoreCase = true) -> Qualities.P1080.value
+            videoUrl.contains("720", ignoreCase = true) -> Qualities.P720.value
+            else -> Qualities.Unknown.value
+        }
+
+        callback.invoke(
+            newExtractorLink(
+                source = name,
+                name = formatServerTitle(serverTitle),
+                url = videoUrl,
+                type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            ) {
+                this.referer = referer
+                this.quality = quality
+                this.headers = mapOf(
+                    "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                    "Referer" to referer
+                )
+            }
+        )
+    }
+
+    private fun isDirectOlaVideoUrl(url: String): Boolean {
+        return url.contains("video-downloads.googleusercontent.com", ignoreCase = true) ||
+            url.contains(".mp4", ignoreCase = true) ||
+            url.contains(".mkv", ignoreCase = true) ||
+            url.contains(".m3u8", ignoreCase = true)
+    }
+
+    // ---------------------------------------------------------
+    // FLIXTENDED SERVER GROUP A: RKMovies (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private data class RKListResponse(@JsonProperty("data") val data: RKListData? = null)
+    private data class RKListData(
+        @JsonProperty("subjectList") val subjectList: List<RKSubject>? = null,
+        @JsonProperty("items") val items: List<RKSubject>? = null
+    )
+    private data class RKDetailResponse(@JsonProperty("data") val data: RKDetailData? = null)
+    private data class RKDetailData(@JsonProperty("subject") val subject: RKSubject? = null)
+    private data class RKSubject(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("releaseDate") val releaseDate: String? = null,
+        @JsonProperty("subjectType") val subjectType: Int? = null,
+        @JsonProperty("dubs") val dubs: List<RKDubItem>? = null
+    )
+    private data class RKDubItem(
+        @JsonProperty("subjectId") val subjectId: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("detailPath") val detailPath: String? = null
+    )
+    private data class RKPlayResponse(@JsonProperty("data") val data: RKPlayData? = null)
+    private data class RKPlayData(
+        @JsonProperty("streams") val streams: List<RKStreamItem>? = null,
+        @JsonProperty("hls") val hls: List<RKStreamItem>? = null
+    )
+    private data class RKStreamItem(
+        @JsonProperty("id") val id: String? = null,
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("resolutions") val resolutions: String? = null,
+        @JsonProperty("format") val format: String? = null,
+        @JsonProperty("vipLocked") val vipLocked: Boolean? = null
+    )
+    private data class RKCaptionResponse(@JsonProperty("data") val data: RKCaptionData? = null)
+    private data class RKCaptionData(@JsonProperty("captions") val captions: List<RKCaptionItem>? = null)
+    private data class RKCaptionItem(
+        @JsonProperty("url") val url: String? = null,
+        @JsonProperty("lanName") val lanName: String? = null,
+        @JsonProperty("lan") val lan: String? = null
+    )
+
+    private suspend fun resolveRKMoviesByTitle(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val rkBase = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
+        val rkHeaders = mapOf(
+            "Accept" to "application/json",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "https://movie-box.co/",
+            "Origin" to "https://movie-box.co",
+            "X-Client-Info" to """{"timezone":"Asia/Kolkata"}""",
+            "X-Request-Lang" to "en",
+            "X-Forwarded-For" to "34.80.0.1",
+            "X-Real-IP" to "34.80.0.1",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+
+        val wantType = if (payload.mediaType == "tv") 2 else 1
+        val searchRes = runCatching {
+            app.post(
+                "$rkBase/subject/search",
+                headers = rkHeaders,
+                json = mapOf("keyword" to payload.title, "page" to 1, "perPage" to 24, "subjectType" to wantType)
+            ).parsedSafe<RKListResponse>()
+        }.getOrNull() ?: runCatching {
+            app.post(
+                "$rkBase/subject/search",
+                headers = rkHeaders,
+                json = mapOf("keyword" to payload.title, "page" to 1, "perPage" to 24)
+            ).parsedSafe<RKListResponse>()
+        }.getOrNull()
+
+        val candidates = (searchRes?.data?.items ?: searchRes?.data?.subjectList).orEmpty()
+        if (candidates.isEmpty()) return false
+
+        var bestSubject: RKSubject? = null
+        var bestScore = 0.0
+        for (item in candidates) {
+            val candTitle = item.title?.trim().orEmpty()
+            if (candTitle.isBlank()) continue
+            var score = matchTitleScore(payload.title, candTitle)
+            if (score <= 0.0) continue
+            val candYear = item.releaseDate?.take(4)?.toIntOrNull()
+            if (payload.releaseYear != null && candYear != null && payload.releaseYear == candYear) score += 15.0
+            if ((item.subjectType ?: 1) == wantType) score += 10.0
+            if (score > bestScore) {
+                bestScore = score
+                bestSubject = item
+            }
+        }
+
+        val matched = bestSubject ?: return false
+        if (bestScore < 35.0) return false
+        val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
+
+        val detailRes = runCatching {
+            app.get("$rkBase/detail?detailPath=${urlEncode(detailPath)}", headers = rkHeaders)
+                .parsedSafe<RKDetailResponse>()
+        }.getOrNull()
+
+        val subject = detailRes?.data?.subject ?: matched
+        val primarySid = subject.subjectId?.takeIf { it.isNotBlank() } ?: return false
+        val finalDp = subject.detailPath?.takeIf { it.isNotBlank() } ?: detailPath
+
+        data class DubTarget(val subjectId: String?, val detailPath: String, val lanName: String)
+
+        val targets = mutableListOf<DubTarget>()
+        val primaryDub = subject.dubs?.find { it.detailPath == finalDp }
+        targets.add(DubTarget(primarySid, finalDp, primaryDub?.lanName?.takeIf { it.isNotBlank() } ?: "EN"))
+        subject.dubs.orEmpty().forEach { d ->
+            val dp = d.detailPath?.trim().orEmpty()
+            if (dp.isNotBlank() && dp != finalDp) {
+                targets.add(DubTarget(d.subjectId, dp, d.lanName?.takeIf { it.isNotBlank() } ?: "MULTI"))
+            }
+        }
+
+        val sortedTargets = targets.sortedByDescending { it.lanName.contains("hindi", ignoreCase = true) }
+        val se = if (payload.mediaType == "tv") payload.season else 0
+        val ep = if (payload.mediaType == "tv") payload.episode else 0
+
+        val usedSubs = mutableSetOf<String>()
+        val usedUrls = mutableSetOf<String>()
+        var emitted = false
+
+        for (target in sortedTargets) {
+            val sid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
+                app.get("$rkBase/detail?detailPath=${urlEncode(target.detailPath)}", headers = rkHeaders)
+                    .parsedSafe<RKDetailResponse>()?.data?.subject?.subjectId
+            }.getOrNull() ?: continue
+
+            val playHeaders = rkHeaders + mapOf("Referer" to "https://movie-box.co/movies/${target.detailPath}")
+            val playUrl = "$rkBase/subject/play?subjectId=${urlEncode(sid)}&se=$se&ep=$ep&detailPath=${urlEncode(target.detailPath)}"
+            val playRes = runCatching {
+                app.get(playUrl, headers = playHeaders).parsedSafe<RKPlayResponse>()
+            }.getOrNull() ?: continue
+
+            val playData = playRes.data ?: continue
+            val streams = (playData.streams.orEmpty() + playData.hls.orEmpty())
+                .filter { it.vipLocked != true && !it.url.isNullOrBlank() }
+                .distinctBy { it.url }
+
+            if (streams.isEmpty()) continue
+
+            streams.firstOrNull()?.id?.takeIf { it.isNotBlank() }?.let { streamId ->
+                val capUrl = "$rkBase/subject/caption?id=${urlEncode(streamId)}&subjectId=${urlEncode(sid)}&detailPath=${urlEncode(target.detailPath)}"
+                runCatching {
+                    app.get(capUrl, headers = playHeaders).parsedSafe<RKCaptionResponse>()
+                }.getOrNull()?.data?.captions.orEmpty().forEach { cap ->
+                    val sUrl = cap.url?.takeIf { it.isNotBlank() } ?: return@forEach
+                    if (usedSubs.add(sUrl)) {
+                        subtitleCallback.invoke(newSubtitleFile(cap.lanName ?: cap.lan ?: "Subtitle", sUrl))
+                    }
+                }
+            }
+
+            for (s in streams) {
+                val sUrl = s.url?.takeIf { it.isNotBlank() } ?: continue
+                if (!usedUrls.add(sUrl)) continue
+                val isM3u8 = s.format.equals("HLS", ignoreCase = true) || sUrl.contains(".m3u8", ignoreCase = true)
+                val qLabel = normalizeQualityLabel(s.resolutions)
+                if (emitLink(
+                        callback = callback,
+                        streamName = shortServerTitle("RK", target.lanName, qLabel),
+                        url = sUrl,
+                        isM3u8 = isM3u8,
+                        headers = mapOf("Referer" to "https://movie-box.co/"),
+                        quality = parseQuality(qLabel)
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+
+        return emitted
+    }
+
+    // ---------------------------------------------------------
+    // FLIXTENDED SERVER GROUP B: Prmovies (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private val prMirrors = listOf(
+        "https://prmovies.com.cv",
+        "https://prmovies.kids",
+        "https://prmovies.coupons",
+        "https://prmovies.com"
+    )
+    private val prUa = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
+    private val prHeaders = mapOf(
+        "User-Agent" to prUa,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Cookie" to "_ga=GA1.1.1629448397.1794059276; domain-alert=1; fpestid=qKEJFcR_c3RLFa6Kn--eeRQW2dShUUkgk5lB1Hx76DaGCwYwnn5wDmCy7qWmMUlFPnD5Zw; _ga_7BWGJ9MXSS=GS2.1.s1794059275\$o1\$g1\$t1794059680\$j60\$l0\$h0"
+    )
+    private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
+    private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
+
+    private suspend fun prFetchSingle(targetUrl: String, referer: String? = null): NiceResponse? {
+        return try {
+            val response = app.get(targetUrl, headers = prHeaders, referer = referer)
+            val resolved = if (response.code !in listOf(403, 503)) {
+                response
+            } else {
+                val hostKey = try { Uri.parse(targetUrl).host ?: targetUrl } catch (_: Exception) { targetUrl }
+                val mutex = cfMutexMap.getOrPut(hostKey) { Mutex() }
+                mutex.withLock {
+                    val killer = cfKillerMap.getOrPut(hostKey) { CloudflareKiller() }
+                    val retry = app.get(targetUrl, headers = prHeaders, interceptor = killer, referer = referer)
+                    if (retry.code in listOf(403, 503)) {
+                        killer.savedCookies.clear()
+                        app.get(targetUrl, headers = prHeaders, interceptor = killer, referer = referer)
+                    } else {
+                        retry
+                    }
+                }
+            }
+            if (resolved.code in 200..299) resolved else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun prGetPage(url: String, referer: String? = null): NiceResponse? {
+        val matchedDomain = prMirrors.firstOrNull { url.startsWith(it, ignoreCase = true) }
+            ?: return prFetchSingle(url, referer)
+
+        for (domain in prMirrors) {
+            val candidateUrl = domain + url.substring(matchedDomain.length)
+            val resp = prFetchSingle(candidateUrl, referer)
+            if (resp != null) return resp
+        }
+        return null
+    }
+
+    private suspend fun resolvePrmoviesByTitle(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val query = payload.title.trim().replace(" ", "+")
+        val searchHtml = prGetPage("${prMirrors.first()}/?s=$query")?.text ?: return false
+        val searchDoc = Jsoup.parse(searchHtml)
+
+        var bestUrl: String? = null
+        var bestScore = 0.0
+        for (card in searchDoc.select(".ml-item")) {
+            val a = card.selectFirst("a.ml-mask") ?: continue
+            val href = a.attr("href").trim()
+            if (href.isBlank()) continue
+            val candTitle = (a.attr("oldtitle")
+                ?: a.attr("title")
+                ?: card.selectFirst(".mli-info h2")?.text()
+                ?: card.selectFirst("img.mli-thumb")?.attr("alt"))
+                ?.trim().orEmpty()
+            if (candTitle.isBlank()) continue
+
+            var score = matchTitleScore(payload.title, candTitle)
+            if (score <= 0.0) continue
+            val isSeriesUrl = href.contains("/series/", true)
+            if ((payload.mediaType == "tv") == isSeriesUrl) score += 10.0
+            if (payload.releaseYear != null && candTitle.contains(payload.releaseYear.toString())) score += 15.0
+            if (score > bestScore) {
+                bestScore = score
+                bestUrl = href
+            }
+        }
+
+        val itemUrl = bestUrl ?: return false
+        if (bestScore < 35.0) return false
+        val itemHtml = prGetPage(itemUrl)?.text ?: return false
+        val itemDoc = Jsoup.parse(itemHtml)
+
+        val targetPageUrl: String = if (payload.mediaType == "tv" && itemUrl.contains("/series/", true)) {
+            val targetSeason = payload.season
+            val targetEp = payload.episode
+            var matchedEpUrl: String? = null
+
+            for (tvseason in itemDoc.select("#seasons .tvseason")) {
+                val seasonTitle = tvseason.selectFirst(".les-title strong")?.text() ?: "Season 1"
+                val sNum = Regex("""(?i)\bseason\s*(\d+)""").find(seasonTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                if (sNum != targetSeason) continue
+                for (a in tvseason.select(".les-content a[href]")) {
+                    val label = a.text().trim()
+                    val epNum = Regex("""(?i)\bepisode\s*[-:]?\s*(\d+)""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+                    if (epNum == targetEp) {
+                        matchedEpUrl = a.attr("href").trim()
+                        break
+                    }
+                }
+                if (matchedEpUrl != null) break
+            }
+            matchedEpUrl ?: return false
+        } else {
+            itemUrl
+        }
+
+        val playerHtml = if (targetPageUrl == itemUrl) itemHtml else (prGetPage(targetPageUrl, referer = itemUrl)?.text ?: return false)
+        val playerDoc = Jsoup.parse(playerHtml)
+
+        var found = false
+        for (iframe in playerDoc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
+            val src = iframe.attr("src").trim()
+            if (src.isBlank()) continue
+            when {
+                src.contains("speedostream", true) && src.contains("embed-") -> {
+                    if (resolvePrSpeedostream(src, callback)) found = true
+                }
+                src.contains("vidsrc", true) -> {
+                    if (resolvePrVidsrc(src, targetPageUrl, callback)) found = true
+                }
+                else -> {
+                    runCatching {
+                        loadExtractor(src, targetPageUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                }
+            }
+        }
+
+        if (!found) {
+            for (a in playerDoc.select("#list-downloads a[href*=speedostream]")) {
+                val href = a.attr("href").trim()
+                if (href.isBlank() || href.contains("embed-")) continue
+                if (resolvePrSpeedostream(href, callback)) found = true
+            }
+        }
+
+        return found
+    }
+
+    private suspend fun resolvePrSpeedostream(
+        embedUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val clean = if (embedUrl.startsWith("//")) "https:$embedUrl" else embedUrl
+            if (!clean.startsWith("http")) return false
+            val host = try { Uri.parse(clean).host ?: "speedostream1.com" } catch (_: Exception) { "speedostream1.com" }
+            val r = prGetPage(clean, referer = "https://$host/") ?: return false
+            val text = r.text
+            if (text.contains("Embeds disabled", true)) return false
+
+            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
+                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+            if (m3u8.isNullOrBlank()) return false
+
+            emitLink(
+                callback = callback,
+                streamName = shortServerTitle("PR", "HI", "720p"),
+                url = m3u8,
+                isM3u8 = true,
+                headers = mapOf("User-Agent" to prUa, "Referer" to "https://$host/"),
+                quality = Qualities.P720.value
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolvePrVidsrc(
+        embedUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val clean = if (embedUrl.startsWith("//")) "https:$embedUrl" else embedUrl
+            if (!clean.startsWith("http")) return false
+            val r1 = prGetPage(clean, referer = referer) ?: return false
+            val d1 = Jsoup.parse(r1.text)
+            val playerUrl = d1.selectFirst("iframe[src]")?.attr("src")?.trim()?.let {
+                if (it.startsWith("//")) "https:$it" else it
+            } ?: return false
+            if (!playerUrl.startsWith("http")) return false
+
+            val r2 = prGetPage(playerUrl, referer = clean) ?: return false
+            val text = r2.text
+            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
+                ?: Regex("""https:[^"' ]+\.m3u8[^"' ]*""").find(text)?.groupValues?.get(0)
+            if (m3u8.isNullOrBlank()) return false
+
+            emitLink(
+                callback = callback,
+                streamName = shortServerTitle("PR", "HI", "720p"),
+                url = m3u8,
+                isM3u8 = true,
+                headers = mapOf("User-Agent" to prUa, "Referer" to playerUrl),
+                quality = Qualities.P720.value
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---------------------------------------------------------
+    // FLIXTENDED SCRAPER API + SUBTITLES (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private val scraperAliasMap = mapOf(
+        "movy" to "Zeila",
+        "cinejoy" to "Abyssinia",
+        "vidup" to "Gura",
+        "aethoflix" to "Karamara",
+        "reelix" to "Entoto",
+        "animekai" to "Lalibela",
+        "animeyy" to "Magdala",
+        "animepahe" to "Maychew",
+        "stellar" to "Debre",
+        "viv" to "Kaffa",
+        "asiaflix" to "Adulis",
+        "aether" to "Yeha",
+        "kisskh" to "Chelenqo",
+        "yoturkish" to "Sebastopol",
+        "metemma" to "Metemma"
+    )
+
+    private val scraperDefaultLangMap = mapOf(
+        "aethoflix" to "HI",
+        "movy" to "EN",
+        "cinejoy" to "EN",
+        "vidup" to "EN",
+        "reelix" to "EN",
+        "animekai" to "JA",
+        "animeyy" to "JA",
+        "animepahe" to "JA",
+        "asiaflix" to "KO",
+        "kisskh" to "KO",
+        "yoturkish" to "TR"
+    )
+
+    private val scraperPriorityOrder = listOf(
+        "movy", "cinejoy", "vidup", "aethoflix", "reelix",
+        "animekai", "animeyy", "animepahe", "stellar", "viv",
+        "asiaflix", "aether", "kisskh", "yoturkish", "metemma"
+    )
+
+    private fun extractScraperLinksArray(body: JSONObject): JSONArray? {
+        return body.optJSONArray("links")
+            ?: body.optJSONArray("streams")
+            ?: body.optJSONArray("sources")
+            ?: body.optJSONObject("data")?.let { d ->
+                d.optJSONArray("links") ?: d.optJSONArray("streams") ?: d.optJSONArray("sources")
+            }
+    }
+
+    private suspend fun resolveScraperApi(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (scraperBaseUrl.isBlank() || payload.tmdbId <= 0) return false
+        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+
+        val providers = try {
+            val body = JSONObject(app.get("$root/providers").text)
+            if (!body.optBoolean("success", false)) emptyList()
+            else {
+                val arr = body.optJSONArray("providers") ?: JSONArray()
+                val out = mutableListOf<Pair<String, String>>()
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    if (!p.optBoolean("enabled", false)) continue
+                    val id = p.optString("id", "").trim()
+                    if (id.isEmpty()) continue
+                    val label = p.optString("alias", "").trim()
+                        .ifBlank { scraperAliasMap[id.lowercase()] ?: "" }
+                        .ifBlank { p.optString("name", "").trim() }
+                        .ifBlank { id }
+                    out.add(id to label)
+                }
+                out.sortedBy { (id, _) ->
+                    val idx = scraperPriorityOrder.indexOf(id.lowercase())
+                    if (idx >= 0) idx else Int.MAX_VALUE
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (providers.isEmpty()) return false
+        val emittedAny = AtomicBoolean(false)
+
+        coroutineScope {
+            for ((provId, provLabel) in providers) {
+                launch {
+                    withTimeoutOrNull(14_000L) {
+                        val isTvEpisode = payload.mediaType == "tv"
+                        val baseParams = if (isTvEpisode) {
+                            "tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}&provider=${urlEncode(provId)}"
+                        } else {
+                            "tmdbId=${payload.tmdbId}&provider=${urlEncode(provId)}"
+                        }
+                        val path = if (isTvEpisode) "stream-tv" else "stream-movie"
+
+                        var body = runCatching {
+                            JSONObject(app.get("$root/$path?$baseParams").text)
+                        }.getOrNull() ?: return@withTimeoutOrNull
+
+                        var linksArr = extractScraperLinksArray(body)
+                        if (!body.optBoolean("success", false) || linksArr == null || linksArr.length() == 0) {
+                            body = runCatching {
+                                JSONObject(app.get("$root/$path?$baseParams&proxy=false&noProxy=true").text)
+                            }.getOrNull() ?: return@withTimeoutOrNull
+                            linksArr = extractScraperLinksArray(body)
+                        }
+                        if (!body.optBoolean("success", false) || linksArr == null) return@withTimeoutOrNull
+
+                        for (i in 0 until linksArr.length()) {
+                            val item = linksArr.optJSONObject(i) ?: continue
+                            val streamUrl = item.optString("url", "")
+                            if (streamUrl.isBlank()) continue
+                            val qLabel = normalizeQualityLabel(item.optString("quality", "720p"))
+                            val rawLang = item.optString("hlsAudioLanguage", "").ifBlank {
+                                item.optString("language", "").ifBlank {
+                                    item.optString("lang", "").ifBlank {
+                                        item.optString("audio", "").ifBlank {
+                                            scraperDefaultLangMap[provId.lowercase()] ?: "EN"
+                                        }
+                                    }
+                                }
+                            }.trim()
+                            val isM3u8 = item.optBoolean("isM3U8", false) || streamUrl.contains(".m3u8", ignoreCase = true)
+                            val isDash = item.optBoolean("isDASH", false) || streamUrl.contains(".mpd", ignoreCase = true)
+
+                            val headersMap = mutableMapOf<String, String>()
+                            item.optJSONObject("headers")?.let { hObj ->
+                                val keys = hObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = hObj.optString(k, "")
+                                    if (v.isNotBlank()) headersMap[k] = v
+                                }
+                            }
+
+                            if (emitLink(
+                                    callback = callback,
+                                    streamName = shortServerTitle(provLabel, rawLang, qLabel),
+                                    url = streamUrl,
+                                    isM3u8 = isM3u8,
+                                    isDash = isDash,
+                                    headers = headersMap,
+                                    quality = parseQuality(qLabel)
+                                )
+                            ) {
+                                emittedAny.set(true)
+                            }
+
+                            item.optJSONArray("subtitles")?.let { subsArr ->
+                                for (j in 0 until subsArr.length()) {
+                                    val sub = subsArr.optJSONObject(j) ?: continue
+                                    val subFile = sub.optString("file", "").ifBlank { sub.optString("url", "") }
+                                    if (subFile.isBlank()) continue
+                                    val lang = sub.optString("label", "").ifBlank { sub.optString("lang", "Unknown") }
+                                    subtitleCallback.invoke(newSubtitleFile(lang, subFile))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return emittedAny.get()
+    }
+
+    private suspend fun fetchScraperSubtitles(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        if (scraperBaseUrl.isBlank() || payload.tmdbId <= 0) return
+        val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
+        val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
+        val subUrl = if (payload.mediaType == "tv") {
+            "$root/subtitles/search?tmdbId=${payload.tmdbId}&season=${payload.season}&episode=${payload.episode}"
+        } else {
+            "$root/subtitles/search?tmdbId=${payload.tmdbId}"
+        }
+
+        runCatching {
+            val resObj = JSONObject(app.get(subUrl).text)
+            if (!resObj.optBoolean("success", false)) return
+            val arr = resObj.optJSONArray("subtitles") ?: return
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val fileUrl = item.optString("url", "").trim()
+                if (fileUrl.isBlank()) continue
+                val label = item.optString("display", "").ifBlank { item.optString("language", "Subtitle") }
+                subtitleCallback.invoke(newSubtitleFile(label, fileUrl))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 1: HAMPI / CASTLE (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveCastle(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val base = "https://api.fstcy.com"
+        val pkg = "com.external.castle"
+        val channel = "IndiaA"
+        val apkSignKey = "ED0955EB04E67A1D9F3305B95454FED485261475"
+        val pepper = "T!BgJB"
+        val ua = "okhttp/4.9.3"
+        val headers = mapOf(
+            "User-Agent" to ua,
+            "Accept" to "application/json",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "$base/"
+        )
+
+        val secKey = try {
+            val secUrl = "$base/v0.1/system/getSecurityKey/1?channel=$channel&clientType=1&lang=en-US"
+            val secObj = JSONObject(app.get(secUrl, headers = headers).text)
+            secObj.optString("data", "").takeIf { it.isNotBlank() } ?: return false
+        } catch (_: Exception) {
+            return false
+        }
+
+        fun decryptCastle(blobB64: String, keyB64: String): JSONObject? {
+            return try {
+                val keyBytes = Base64.decode(keyB64, Base64.DEFAULT)
+                val material = keyBytes + pepper.toByteArray(Charsets.UTF_8)
+                val aesBytes = material.copyOfRange(0, 16)
+                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesBytes, "AES"), IvParameterSpec(aesBytes))
+                val plain = String(cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
+                val outer = JSONObject(plain)
+                outer.optJSONObject("data") ?: outer
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun unwrapCastle(raw: String, keyB64: String): JSONObject? {
+            var blob = raw.trim()
+            try {
+                val obj = JSONObject(raw)
+                val d = obj.optString("data", "")
+                if (d.isNotBlank()) blob = d
+            } catch (_: Exception) {
+            }
+            return decryptCastle(blob, keyB64)
+        }
+
+        suspend fun castleGet(url: String): JSONObject? {
+            return try {
+                unwrapCastle(app.get(url, headers = headers).text, secKey)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        suspend fun castlePost(url: String, body: JSONObject): JSONObject? {
+            return try {
+                val postHeaders = headers + mapOf("Content-Type" to "application/json; charset=utf-8")
+                unwrapCastle(app.post(url, headers = postHeaders, json = body.toString()).text, secKey)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val searchUrl = "$base/film-api/v1.1.0/movie/searchByKeyword" +
+            "?channel=$channel&clientType=1&keyword=${urlEncode(payload.title).replace("+", "%20")}" +
+            "&lang=en-US&mode=1&packageName=$pkg&page=1&size=30"
+        val searchData = castleGet(searchUrl) ?: return false
+        val rows = searchData.optJSONArray("rows") ?: return false
+
+        var bestRow: JSONObject? = null
+        var bestScore = 0.0
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val candTitle = row.optString("title", "")
+            if (candTitle.isBlank()) continue
+            val score = matchTitleScore(payload.title, candTitle)
+            if (score > bestScore) {
+                bestScore = score
+                bestRow = row
+                if (score >= 100.0) break
+            }
+        }
+        val match = bestRow ?: return false
+        var seriesId = match.optString("id", "").ifBlank { match.optString("redirectId", "") }
+        if (seriesId.isBlank()) return false
+
+        var detail = castleGet("$base/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
+            ?: return false
+
+        if (payload.mediaType == "tv") {
+            val seasons = detail.optJSONArray("seasons")
+            if (seasons != null && seasons.length() > 1) {
+                for (i in 0 until seasons.length()) {
+                    val sObj = seasons.optJSONObject(i) ?: continue
+                    if (sObj.optString("number", "") == payload.season.toString()) {
+                        val seasonMovieId = sObj.optString("movieId", "")
+                        if (seasonMovieId.isNotBlank()) {
+                            seriesId = seasonMovieId
+                            detail = castleGet("$base/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
+                                ?: return false
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
+        val episodes = detail.optJSONArray("episodes") ?: return false
+        if (episodes.length() == 0) return false
+
+        val targetEp: JSONObject? = if (payload.mediaType == "tv") {
+            var found: JSONObject? = null
+            for (i in 0 until episodes.length()) {
+                val ep = episodes.optJSONObject(i) ?: continue
+                if (ep.optString("number", "") == payload.episode.toString()) {
+                    found = ep
+                    break
+                }
+            }
+            found
+        } else {
+            episodes.optJSONObject(0)
+        }
+
+        val epObj = targetEp ?: return false
+        val episodeId = epObj.optString("id", "")
+        if (episodeId.isBlank()) return false
+
+        val rawTracks = epObj.optJSONArray("tracks")
+        val trackPlans = mutableListOf<Pair<String?, String>>()
+        if (rawTracks != null && rawTracks.length() > 0) {
+            for (i in 0 until rawTracks.length()) {
+                val t = rawTracks.optJSONObject(i) ?: continue
+                val langId = t.optString("languageId", "").takeIf { it.isNotBlank() }
+                val langName = t.optString("languageName", "").trim().ifBlank { t.optString("abbreviate", "").trim() }
+                trackPlans.add(langId to langName)
+            }
+        }
+        if (trackPlans.isEmpty()) trackPlans.add(null to "HI")
+
+        val videoEndpoint = "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
+        val resolutions = listOf(3 to "1080p", 2 to "720p", 1 to "480p")
+        val seenKeys = mutableSetOf<String>()
+        var subsCollected = false
+        var emitted = false
+
+        for ((langId, langName) in trackPlans) {
+            for ((resCode, resLabel) in resolutions) {
+                val reqBody = JSONObject().apply {
+                    put("mode", "1")
+                    put("appMarket", "GuanWang")
+                    put("clientType", "1")
+                    put("woolUser", "false")
+                    put("apkSignKey", apkSignKey)
+                    put("androidVersion", "13")
+                    put("movieId", seriesId)
+                    put("episodeId", episodeId)
+                    put("isNewUser", "true")
+                    put("resolution", resCode.toString())
+                    put("packageName", pkg)
+                    if (langId != null) put("languageId", langId)
+                }
+
+                val data = castlePost(videoEndpoint, reqBody) ?: continue
+                val videoUrl = data.optString("videoUrl", "").ifBlank { data.optString("url", "") }
+                if (videoUrl.isBlank()) continue
+
+                if (!subsCollected) {
+                    val subs = data.optJSONArray("subtitles")
+                    if (subs != null) {
+                        for (i in 0 until subs.length()) {
+                            val s = subs.optJSONObject(i) ?: continue
+                            val subUrl = s.optString("url", "")
+                            if (subUrl.isBlank()) continue
+                            val subLang = s.optString("abbreviate", "").ifBlank { s.optString("title", "").ifBlank { "Unknown" } }
+                            subtitleCallback.invoke(newSubtitleFile(subLang, subUrl))
+                        }
+                    }
+                    subsCollected = true
+                }
+
+                val title = shortServerTitle("Hampi", langName, resLabel)
+                if (!seenKeys.add("$title|$videoUrl")) continue
+
+                if (emitLink(
+                        callback = callback,
+                        streamName = title,
+                        url = videoUrl,
+                        isM3u8 = videoUrl.contains("m3u8", ignoreCase = true),
+                        headers = mapOf("Referer" to "$base/", "User-Agent" to ua),
+                        quality = parseQuality(resLabel)
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+
+        return emitted
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 2: NALANDA / NETMIRROR (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveNetMirror(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (payload.tmdbId <= 0) return false
+        val bases = listOf("https://net27.cc", "https://net79.cc")
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
+            "Accept" to "application/json"
+        )
+        val streamHeaders = mapOf(
+            "Referer" to "https://videodownloader.site/",
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
+        )
+
+        var workingBase: String? = null
+        for (b in bases) {
+            try {
+                val test = JSONObject(app.get("$b/api/embed-tmdb/857598", headers = headers).text)
+                if (test.optBoolean("ok", false)) {
+                    workingBase = b
+                    break
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val base = workingBase ?: return false
+
+        val endpoint = if (payload.mediaType == "tv") {
+            "$base/api/embed-tmdb/${payload.tmdbId}?type=tv&s=${payload.season}&e=${payload.episode}"
+        } else {
+            "$base/api/embed-tmdb/${payload.tmdbId}"
+        }
+
+        val jsonStr = try {
+            app.get(endpoint, headers = headers).text
+        } catch (_: Exception) {
+            return false
+        }
+        val obj = try {
+            JSONObject(jsonStr)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!obj.optBoolean("ok", false)) return false
+
+        var emitted = false
+        val seenKeys = mutableSetOf<String>()
+
+        val streamsArr = obj.optJSONArray("streams")
+        if (streamsArr != null) {
+            val list = mutableListOf<JSONObject>()
+            for (i in 0 until streamsArr.length()) {
+                streamsArr.optJSONObject(i)?.let { list.add(it) }
+            }
+            list.sortByDescending { it.optInt("resolution", 0) }
+            for (s in list) {
+                val u = s.optString("url", "")
+                if (u.isBlank()) continue
+                val qLabel = normalizeQualityLabel(s.optString("resolution", "720p"))
+                val audioLang = s.optString("language", "").ifBlank {
+                    s.optString("lang", "").ifBlank {
+                        s.optString("audio", "").ifBlank { "MULTI" }
+                    }
+                }.trim()
+                val title = shortServerTitle("Nalanda", audioLang, qLabel)
+                if (!seenKeys.add("$title|$u")) continue
+                if (emitLink(
+                        callback = callback,
+                        streamName = title,
+                        url = u,
+                        isM3u8 = u.contains("m3u8", ignoreCase = true),
+                        headers = streamHeaders,
+                        quality = parseQuality(qLabel)
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+
+        for (pair in listOf("mp4" to obj.optString("mp4", ""), "fallbackHls" to obj.optString("fallbackHls", ""))) {
+            var u = pair.second
+            if (u.isBlank()) continue
+            if (u.startsWith("/")) u = "$base$u"
+            val qLabel = normalizeQualityLabel(obj.optString("resolution", "720p"))
+            val title = shortServerTitle("Nalanda", "MULTI", qLabel)
+            if (!seenKeys.add("$title|$u")) continue
+            if (emitLink(
+                    callback = callback,
+                    streamName = title,
+                    url = u,
+                    isM3u8 = u.contains("m3u8", ignoreCase = true),
+                    headers = streamHeaders,
+                    quality = parseQuality(qLabel)
+                )
+            ) {
+                emitted = true
+            }
+        }
+
+        val captionsArr = obj.optJSONArray("captions")
+        if (captionsArr != null) {
+            for (i in 0 until captionsArr.length()) {
+                val cap = captionsArr.optJSONObject(i) ?: continue
+                var subUrl = cap.optString("url", "")
+                if (subUrl.isBlank()) continue
+                if (subUrl.startsWith("/")) subUrl = "$base$subUrl"
+                subUrl = unwrapNetMirrorSubtitle(subUrl)
+                val lang = cap.optString("name", "").trim().ifBlank {
+                    cap.optString("lang", "").trim().ifBlank { "Unknown" }
+                }
+                subtitleCallback.invoke(newSubtitleFile(lang, subUrl))
+            }
+        }
+
+        return emitted
+    }
+
+    private fun unwrapNetMirrorSubtitle(url: String): String {
+        return try {
+            val uri = URI(url)
+            if (uri.path?.contains("/api/proxy/video") == true) {
+                val query = uri.rawQuery ?: return url
+                for (part in query.split("&")) {
+                    val idx = part.indexOf("=")
+                    if (idx > 0 && part.substring(0, idx) == "url") {
+                        val decoded = URLDecoder.decode(part.substring(idx + 1), Charsets.UTF_8.name())
+                        if (decoded.isNotBlank()) return decoded
+                    }
+                }
+            }
+            url
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 3: MX PLAYER (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveMxPlayer(
+        payload: ResolvedMediaQuery,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val apiBase = "https://api.mxplayer.in/v1/web"
+        val userId = UUID.randomUUID().toString()
+        val params = "device-density=2&platform=com.mxplay.desktop" +
+            "&content-languages=hi,en,ta,te,ml,kn&kids-mode-enabled=false&userid=$userId"
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            "Accept" to "application/json, text/plain, */*",
+            "Content-Type" to "application/json",
+            "Referer" to "https://www.mxplayer.in/",
+            "Origin" to "https://www.mxplayer.in"
+        )
+
+        val wantedType = if (payload.mediaType == "tv") "tvshow" else "movie"
+        val searchUrl = "$apiBase/search/resultv2?query=${urlEncode(payload.title)}&$params"
+        val searchObj = try {
+            JSONObject(app.post(searchUrl, headers = headers, json = "{}").text)
+        } catch (_: Exception) {
+            return false
+        }
+
+        var bestItem: JSONObject? = null
+        var bestScore = 0.0
+        val sections = searchObj.optJSONArray("sections")
+        if (sections != null) {
+            for (i in 0 until sections.length()) {
+                val sec = sections.optJSONObject(i) ?: continue
+                val items = sec.optJSONArray("items") ?: continue
+                for (j in 0 until items.length()) {
+                    val it = items.optJSONObject(j) ?: continue
+                    if (it.optString("type", "") != wantedType) continue
+                    val candTitle = it.optString("title", "")
+                    val score = matchTitleScore(payload.title, candTitle)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestItem = it
+                    }
+                }
+            }
+        }
+        if (bestScore < 40.0 || bestItem == null) return false
+        val itemId = bestItem.optString("id", "")
+        if (itemId.isBlank()) return false
+
+        val targetId: String
+        val detailType: String
+
+        if (payload.mediaType == "tv") {
+            val epId = findMxEpisodeId(apiBase, itemId, payload.season, payload.episode, params, headers)
+                ?: return false
+            targetId = epId
+            detailType = "episode"
+        } else {
+            targetId = itemId
+            detailType = "movie"
+        }
+
+        val detailObj = try {
+            JSONObject(app.get("$apiBase/detail/video?type=$detailType&id=$targetId&$params", headers = headers).text)
+        } catch (_: Exception) {
+            return false
+        }
+
+        val streamObj = detailObj.optJSONObject("stream") ?: return false
+        if (streamObj.length() == 0 || streamObj.optBoolean("drmProtect", false)) return false
+
+        val firstLang = detailObj.optJSONArray("languages")?.optString(0, "")?.trim().orEmpty().ifBlank { "HI" }
+        val hlsUrls = resolveAllMxHls(streamObj)
+        if (hlsUrls.isEmpty()) return false
+
+        var emitted = false
+        for ((tier, hlsUrl) in hlsUrls) {
+            val qLabel = if (tier.contains("HIGH", true)) "1080p" else "720p"
+            if (emitLink(
+                    callback = callback,
+                    streamName = shortServerTitle("MX", firstLang, qLabel),
+                    url = hlsUrl,
+                    isM3u8 = true,
+                    headers = mapOf("Referer" to "https://www.mxplayer.in/"),
+                    quality = parseQuality(qLabel)
+                )
+            ) {
+                emitted = true
+            }
+        }
+        return emitted
+    }
+
+    private suspend fun findMxEpisodeId(
+        apiBase: String,
+        showId: String,
+        season: Int,
+        episode: Int,
+        params: String,
+        headers: Map<String, String>
+    ): String? {
+        return try {
+            val showObj = JSONObject(app.get("$apiBase/detail/video?type=tvshow&id=$showId&$params", headers = headers).text)
+            val tabs = showObj.optJSONArray("tabs") ?: return null
+            var seasonApi: String? = null
+            for (i in 0 until tabs.length()) {
+                val tab = tabs.optJSONObject(i) ?: continue
+                val tabTitle = tab.optString("title", "").lowercase()
+                val seq = tab.optInt("sequence", -1)
+                if (seq == season || tabTitle.contains("season $season")) {
+                    seasonApi = tab.optString("api", "")
+                    break
+                }
+            }
+            if (seasonApi.isNullOrBlank() && tabs.length() > 0) {
+                seasonApi = tabs.optJSONObject(0)?.optString("api", "")
+            }
+            if (seasonApi.isNullOrBlank()) return null
+
+            var nextToken: String? = null
+            do {
+                var fullApi = seasonApi
+                if (!fullApi.startsWith("http")) {
+                    fullApi = "$apiBase/${fullApi.replaceFirst(Regex("^/+"), "")}"
+                }
+                val sep = if (fullApi.contains("?")) "&" else "?"
+                val pageUrl = if (nextToken == null) {
+                    "$fullApi${sep}$params"
+                } else {
+                    "$fullApi${sep}next=${urlEncode(nextToken)}&$params"
+                }
+                val pageObj = JSONObject(app.get(pageUrl, headers = headers).text)
+                val items = pageObj.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val it = items.optJSONObject(i) ?: continue
+                        if (it.optInt("sequence", -1) == episode) {
+                            val id = it.optString("id", "")
+                            if (id.isNotBlank()) return id
+                        }
+                    }
+                }
+                val n = pageObj.optString("next", "")
+                nextToken = n.takeIf { it.isNotBlank() }
+            } while (nextToken != null)
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveAllMxHls(stream: JSONObject): List<Pair<String, String>> {
+        val cdnBase = "https://d3sgzbosmwirao.cloudfront.net/"
+        fun norm(u: String?): String {
+            if (u.isNullOrBlank()) return ""
+            return if (u.startsWith("http")) u else "$cdnBase${u.replaceFirst(Regex("^/+"), "")}"
+        }
+
+        val out = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+
+        stream.optJSONObject("hls")?.let { hls ->
+            for (k in listOf("high", "base", "main")) {
+                val u = norm(hls.optString(k, ""))
+                if (u.isNotBlank() && seen.add(u)) out.add(k.uppercase() to u)
+            }
+        }
+        stream.optJSONObject("thirdParty")?.let { third ->
+            val u = norm(third.optString("hlsUrl", ""))
+            if (u.isNotBlank() && seen.add(u)) out.add("3RD" to u)
+        }
+        stream.optJSONObject("mxplay")?.optJSONObject("hls")?.let { hls2 ->
+            for (k in listOf("high", "base", "main")) {
+                val u = norm(hls2.optString(k, ""))
+                if (u.isNotBlank() && seen.add(u)) out.add("MX-${k.uppercase()}" to u)
+            }
+        }
+        return out
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 4: MADURAI / DRAMACOOL (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveDramacool(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val bases = listOf("https://asianc.id", "https://asianctv.do")
+        val vidBasicOrigin = "https://vidbasic.top"
+        val vidBasicKey = "94588293375053432799222445521289"
+        val vidBasicIv = "5259228356829423"
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+
+        fun resolveUrl(href: String, base: String): String {
+            if (href.startsWith("http")) return href
+            if (href.startsWith("//")) return "https:$href"
+            val cleanBase = base.trimEnd('/')
+            return "$cleanBase${if (href.startsWith("/")) "" else "/"}$href"
+        }
+
+        fun decryptVidBasic(cipherB64: String): String? {
+            return try {
+                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    SecretKeySpec(vidBasicKey.toByteArray(Charsets.UTF_8), "AES"),
+                    IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF_8))
+                )
+                String(cipher.doFinal(Base64.decode(cipherB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        var detailHtml: String? = null
+        var detailUrl: String? = null
+        var activeBase = bases.first()
+
+        for (b in bases) {
+            try {
+                val searchUrl = "$b/search?type=drama&keyword=${urlEncode(payload.title)}"
+                val doc = app.get(searchUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$b/")).document
+                val candidates = doc.select("li a[href*=/drama-detail/]")
+                var bestHref: String? = null
+                var bestScore = 0.0
+                for (a in candidates) {
+                    val href = a.attr("href")
+                    if (href.isBlank()) continue
+                    val candTitle = a.attr("title").ifBlank {
+                        a.parent()?.selectFirst("h3")?.text().orEmpty()
+                    }
+                    if (candTitle.isBlank()) continue
+                    val score = matchTitleScore(payload.title, candTitle)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestHref = href
+                    }
+                }
+                if (bestHref != null && bestScore > 0.0) {
+                    activeBase = b
+                    detailUrl = resolveUrl(bestHref, b)
+                    detailHtml = app.get(detailUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$b/")).text
+                    break
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val html = detailHtml ?: return false
+        val epLinks = mutableListOf<Pair<String, Int?>>()
+        val listIdx = html.indexOf("all-episode")
+        if (listIdx >= 0) {
+            val endIdx = html.indexOf("</ul>", listIdx).let { if (it >= 0) it else html.length }
+            val block = html.substring(listIdx, endIdx)
+            val liRegex = Regex("<li[^>]*>(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            for (m in liRegex.findAll(block)) {
+                val itemHtml = m.groupValues[1]
+                val href = Regex("""<a\s[^>]*href="([^"]+)"""", RegexOption.IGNORE_CASE)
+                    .find(itemHtml)?.groupValues?.get(1) ?: continue
+                val epTitle = Regex("<h3[^>]*>([^<]*)</h3>", RegexOption.IGNORE_CASE)
+                    .find(itemHtml)?.groupValues?.get(1)?.trim().orEmpty()
+                val epNum = Regex("""episode\s*([0-9.]+)""", RegexOption.IGNORE_CASE)
+                    .find(epTitle)?.groupValues?.get(1)?.split(".")?.firstOrNull()?.toIntOrNull()
+                epLinks.add(resolveUrl(href, activeBase) to epNum)
+            }
+        }
+        val orderedEps = epLinks.reversed()
+        if (orderedEps.isEmpty()) return false
+
+        val targetEpUrl: String = if (payload.mediaType == "tv") {
+            orderedEps.firstOrNull { it.second == payload.episode }?.first
+                ?: orderedEps.getOrNull(payload.episode - 1)?.first
+                ?: return false
+        } else {
+            orderedEps.first().first
+        }
+
+        val epHtml = try {
+            app.get(targetEpUrl, headers = mapOf("User-Agent" to ua, "Referer" to (detailUrl ?: activeBase))).text
+        } catch (_: Exception) {
+            return false
+        }
+
+        val iframeSrc = Regex("""<iframe[^>]*src="([^"]+)"""", RegexOption.IGNORE_CASE)
+            .find(epHtml)?.groupValues?.get(1) ?: return false
+        val embedUrl = resolveUrl(iframeSrc, vidBasicOrigin)
+        val embedHtml = try {
+            app.get(embedUrl, headers = mapOf("User-Agent" to ua, "Referer" to targetEpUrl)).text
+        } catch (_: Exception) {
+            return false
+        }
+
+        var emittedAny = false
+        val serverRegex = Regex("""<li[^>]*data-video="([^"]+)"[^>]*>(.*?)</li>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        for (m in serverRegex.findAll(embedHtml)) {
+            val v = m.groupValues[1].trim()
+            if (v.isBlank()) continue
+            val resolvedServer = resolveUrl(v, vidBasicOrigin)
+
+            if (v.contains("3rdplayer")) {
+                val playerHtml = try {
+                    app.get(
+                        resolvedServer,
+                        headers = mapOf("User-Agent" to ua, "Referer" to embedUrl, "Origin" to vidBasicOrigin)
+                    ).text
+                } catch (_: Exception) {
+                    continue
+                }
+
+                val crypto = Regex("""data-name=['"]crypto['"][^>]*data-value=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+                    .find(playerHtml)?.groupValues?.get(1)
+                    ?: Regex("""data-value=['"]([^'"]+)['"][^>]*data-name=['"]crypto['"]""", RegexOption.IGNORE_CASE)
+                        .find(playerHtml)?.groupValues?.get(1)
+                    ?: continue
+
+                val streamUrl = decryptVidBasic(crypto)?.takeIf { it.startsWith("http") } ?: continue
+
+                try {
+                    val subParam = URI(resolvedServer).rawQuery
+                        ?.split("&")
+                        ?.firstOrNull { it.startsWith("sub=") }
+                        ?.substringAfter("sub=")
+                    if (!subParam.isNullOrBlank()) {
+                        val decodedSubParam = URLDecoder.decode(subParam, Charsets.UTF_8.name())
+                        val subUrl = decryptVidBasic(decodedSubParam)?.takeIf { it.startsWith("http") }
+                        if (subUrl != null) {
+                            subtitleCallback.invoke(newSubtitleFile("English", subUrl))
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                if (emitLink(
+                        callback = callback,
+                        streamName = shortServerTitle("Madurai", "KO", "1080p"),
+                        url = streamUrl,
+                        isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
+                        headers = mapOf("Referer" to "$vidBasicOrigin/", "Origin" to vidBasicOrigin, "User-Agent" to ua),
+                        quality = Qualities.P1080.value
+                    )
+                ) {
+                    emittedAny = true
+                }
+            } else {
+                val lowerPath = try {
+                    URI(resolvedServer).path?.lowercase().orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (lowerPath.endsWith(".m3u8") || lowerPath.endsWith(".mp4")) {
+                    if (emitLink(
+                            callback = callback,
+                            streamName = shortServerTitle("Madurai", "KO", "720p"),
+                            url = resolvedServer,
+                            isM3u8 = lowerPath.endsWith(".m3u8"),
+                            headers = mapOf("Referer" to embedUrl, "User-Agent" to ua),
+                            quality = Qualities.P720.value
+                        )
+                    ) {
+                        emittedAny = true
+                    }
+                } else {
+                    try {
+                        loadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
+                        emittedAny = true
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
+        return emittedAny
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 5: YOUTUBE MOVIES (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveYouTube(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (payload.mediaType != "movie") return false
+
+        val searchUrl = "https://www.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8&prettyPrint=false"
+        val playerUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        val androidUa = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+        val webUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+        val officialChannels = setOf(
+            "UCrtwzlQDYRs4vReNd_Ro91w",
+            "UCvANYBOSmq2IasMM-djF-cQ",
+            "UCD85jumzboZE1k_tsbPzuVQ",
+            "UCWNylFF5xSiHkUgLBAkrg7Q",
+            "UCcGv6BE6dGAzgVGf0Ds-SXw",
+            "UCohACvzMUuJhJ7llReBHRag",
+            "UCGH6FMbhlmVDUP96nQVYe2Q",
+            "UCBOmfqgTZi7yDp4-3Lr_3lA",
+            "UCEKWXRsfUHkan-D_ljU8Asw",
+            "UCYauDsl-rswjQGpA0_-Z9Pw",
+            "UCpcsv3Ow-8IhoUGDEfPetsQ",
+            "UCyoXW-Dse7fURq30EWl_CUA",
+            "UCzqUBVAHHK6vz2e7z94tBuQ"
+        )
+
+        val blockedPhrases = listOf(
+            "explained", "explanation", "full story", "audio story", "movie story",
+            "story in malayalam", "story in hindi", "story in tamil", "story explained",
+            "movie explained", "explained in malayalam", "explained in hindi",
+            "explained in tamil", "katha", "kadhay", "vivaranam", "summary",
+            "review", "narration", "narrated", "trailer", "teaser", "songs",
+            "scenes", "climax", "comedy scenes"
+        )
+        val blockedRegexes = blockedPhrases.map { Regex("\\b${Regex.escape(it)}\\b", RegexOption.IGNORE_CASE) }
+        fun isBlocked(text: String): Boolean = blockedRegexes.any { it.containsMatchIn(text) }
+
+        fun runsText(node: JSONObject?): String {
+            if (node == null) return ""
+            val simple = node.optString("simpleText", "")
+            if (simple.isNotBlank()) return simple
+            val runs = node.optJSONArray("runs") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until runs.length()) {
+                sb.append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
+            }
+            return sb.toString()
+        }
+
+        fun parseLength(str: String?): Int? {
+            if (str.isNullOrBlank()) return null
+            val parts = str.split(":")
+            if (parts.size > 3) return null
+            var sec = 0
+            for (p in parts) {
+                val n = p.toIntOrNull() ?: return null
+                sec = sec * 60 + n
+            }
+            return sec
+        }
+
+        val queryParts = mutableListOf(payload.title)
+        payload.releaseYear?.let { if (it > 0) queryParts.add(it.toString()) }
+        queryParts.add("full movie")
+
+        val searchBody = JSONObject().apply {
+            put("context", JSONObject().put("client", JSONObject().apply {
+                put("clientName", "WEB")
+                put("clientVersion", "2.20240111.09.00")
+                put("hl", "en")
+                put("gl", "US")
+            }))
+            put("query", queryParts.joinToString(" "))
+        }
+
+        val searchJson = try {
+            JSONObject(
+                app.post(
+                    searchUrl,
+                    headers = mapOf("Content-Type" to "application/json", "User-Agent" to webUa),
+                    json = searchBody.toString()
+                ).text
+            )
+        } catch (_: Exception) {
+            return false
+        }
+
+        data class YtCand(val videoId: String, val title: String, val durationSec: Int, val channelId: String, val description: String)
+
+        val candidates = mutableListOf<YtCand>()
+        val sections = searchJson
+            .optJSONObject("contents")
+            ?.optJSONObject("twoColumnSearchResultsRenderer")
+            ?.optJSONObject("primaryContents")
+            ?.optJSONObject("sectionListRenderer")
+            ?.optJSONArray("contents")
+
+        if (sections != null) {
+            for (i in 0 until sections.length()) {
+                val secItems = sections.optJSONObject(i)
+                    ?.optJSONObject("itemSectionRenderer")
+                    ?.optJSONArray("contents") ?: continue
+                for (j in 0 until secItems.length()) {
+                    val renderer = secItems.optJSONObject(j)?.optJSONObject("videoRenderer") ?: continue
+                    val vid = renderer.optString("videoId", "")
+                    val vTitle = runsText(renderer.optJSONObject("title"))
+                    val dur = parseLength(renderer.optJSONObject("lengthText")?.optString("simpleText", ""))
+                    if (vid.isBlank() || vTitle.isBlank() || dur == null) continue
+
+                    var chanId = ""
+                    val ownerRuns = renderer.optJSONObject("ownerText")?.optJSONArray("runs")
+                    if (ownerRuns != null && ownerRuns.length() > 0) {
+                        chanId = ownerRuns.optJSONObject(0)
+                            ?.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("browseEndpoint")
+                            ?.optString("browseId", "").orEmpty()
+                    }
+                    if (chanId.isBlank()) {
+                        val bylineRuns = renderer.optJSONObject("longBylineText")?.optJSONArray("runs")
+                        if (bylineRuns != null && bylineRuns.length() > 0) {
+                            chanId = bylineRuns.optJSONObject(0)
+                                ?.optJSONObject("navigationEndpoint")
+                                ?.optJSONObject("browseEndpoint")
+                                ?.optString("browseId", "").orEmpty()
+                        }
+                    }
+                    val desc = runsText(renderer.optJSONObject("descriptionSnippet"))
+                    candidates.add(YtCand(vid, vTitle, dur, chanId, desc))
+                }
+            }
+        }
+
+        val wantedTokens = tokenize(payload.title).toSet()
+        if (wantedTokens.isEmpty()) return false
+        val wantedNorm = wantedTokens.joinToString(" ")
+
+        val ranked = candidates.mapNotNull { cand ->
+            val candTokens = tokenize(cand.title).toSet()
+            if (!wantedTokens.all { candTokens.contains(it) }) return@mapNotNull null
+            if (isBlocked("${cand.title} ${cand.description}")) return@mapNotNull null
+            if (cand.durationSec < 3600) return@mapNotNull null
+
+            val isOff = officialChannels.contains(cand.channelId)
+            val startsTitle = tokenize(cand.title).joinToString(" ").startsWith(wantedNorm)
+            if (!isOff && !startsTitle) return@mapNotNull null
+
+            var rank = 0
+            if (isOff) rank += 100
+            if (startsTitle) rank += 10
+            rank -= kotlin.math.abs(cand.durationSec - 7200) / 60
+            cand to rank
+        }.sortedByDescending { it.second }.map { it.first }
+
+        var emittedAny = false
+        for (cand in ranked.take(5)) {
+            val playerBody = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "ANDROID")
+                    put("clientVersion", "20.10.38")
+                    put("userAgent", androidUa)
+                    put("hl", "en")
+                    put("timeZone", "UTC")
+                    put("utcOffsetMinutes", 0)
+                    put("osName", "Android")
+                    put("osVersion", "11")
+                }))
+                put("videoId", cand.videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+
+            val playerJson = try {
+                JSONObject(
+                    app.post(
+                        playerUrl,
+                        headers = mapOf("Content-Type" to "application/json", "User-Agent" to androidUa),
+                        json = playerBody.toString()
+                    ).text
+                )
+            } catch (_: Exception) {
+                continue
+            }
+
+            if (playerJson.optJSONObject("playabilityStatus")?.optString("status", "") != "OK") continue
+
+            val isOfficial = officialChannels.contains(cand.channelId)
+            val shortDesc = playerJson.optJSONObject("videoDetails")?.optString("shortDescription", "").orEmpty()
+            if (!isOfficial && shortDesc.isNotBlank() && isBlocked("${cand.title} $shortDesc")) continue
+
+            val formats = playerJson.optJSONObject("streamingData")?.optJSONArray("formats") ?: continue
+            var bestUrl = ""
+            var bestHeight = -1
+            var bestLabel = ""
+            for (i in 0 until formats.length()) {
+                val f = formats.optJSONObject(i) ?: continue
+                val u = f.optString("url", "")
+                val mime = f.optString("mimeType", "")
+                if (u.isBlank() || !mime.startsWith("video/mp4")) continue
+                val h = f.optInt("height", 0)
+                if (h > bestHeight) {
+                    bestHeight = h
+                    bestUrl = u
+                    bestLabel = f.optString("qualityLabel", "${h}p")
+                }
+            }
+            if (bestUrl.isBlank()) continue
+
+            val captionTracks = playerJson
+                .optJSONObject("captions")
+                ?.optJSONObject("playerCaptionsTracklistRenderer")
+                ?.optJSONArray("captionTracks")
+            if (captionTracks != null) {
+                for (i in 0 until captionTracks.length()) {
+                    val tr = captionTracks.optJSONObject(i) ?: continue
+                    val baseSubUrl = tr.optString("baseUrl", "")
+                    if (baseSubUrl.isBlank()) continue
+                    val lang = runsText(tr.optJSONObject("name")).ifBlank { tr.optString("languageCode", "Unknown") }
+                    subtitleCallback.invoke(newSubtitleFile(lang, "$baseSubUrl&fmt=vtt"))
+                }
+            }
+
+            val qLabel = normalizeQualityLabel(bestLabel)
+            if (emitLink(
+                    callback = callback,
+                    streamName = shortServerTitle("YT", "HI", qLabel),
+                    url = bestUrl,
+                    isM3u8 = false,
+                    headers = mapOf("User-Agent" to androidUa),
+                    quality = parseQuality(qLabel)
+                )
+            ) {
+                emittedAny = true
+            }
+        }
+
+        return emittedAny
+    }
+
+    // ---------------------------------------------------------
+    // DIRECT 6: VIXSRC DIRECT (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun resolveVixSrc(
+        payload: ResolvedMediaQuery,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (payload.tmdbId <= 0) return false
+        val baseUrl = "https://vixsrc.to"
+        val ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+        val pageUrl = if (payload.mediaType == "tv") {
+            "$baseUrl/tv/${payload.tmdbId}/${payload.season}/${payload.episode}"
+        } else {
+            "$baseUrl/movie/${payload.tmdbId}"
+        }
+
+        val html = try {
+            app.get(pageUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$baseUrl/")).text
+        } catch (_: Exception) {
+            return false
+        }
+
+        val urlMatch = Regex("""window\.masterPlaylist\s*=\s*\{[\s\S]*?url:\s*['"]([^'"]+)['"]""").find(html)
+        val tokenMatch = Regex("""['"]token['"]\s*:\s*['"]([^'"]+)['"]""").find(html)
+        val expiresMatch = Regex("""['"]expires['"]\s*:\s*['"]([^'"]+)['"]""").find(html)
+
+        if (urlMatch == null || tokenMatch == null || expiresMatch == null) {
+            return try {
+                loadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val rawMaster = urlMatch.groupValues[1].let {
+            when {
+                it.startsWith("http") -> it
+                it.startsWith("//") -> "https:$it"
+                else -> "$baseUrl${if (it.startsWith("/")) "" else "/"}$it"
+            }
+        }
+        val sep = if (rawMaster.contains("?")) "&" else "?"
+        val masterUrl = "${rawMaster}${sep}token=${urlEncode(tokenMatch.groupValues[1])}&expires=${urlEncode(expiresMatch.groupValues[1])}&h=1&lang=en"
+
+        return emitLink(
+            callback = callback,
+            streamName = shortServerTitle("VixSrc", "EN", "1080p"),
+            url = masterUrl,
+            isM3u8 = true,
+            headers = mapOf("Referer" to pageUrl, "Origin" to baseUrl, "User-Agent" to ua),
+            quality = Qualities.P1080.value
+        )
+    }
+
+    // ---------------------------------------------------------
+    // GENERIC EMBED FALLBACK (JsUnpacker + Base64)
+    // ---------------------------------------------------------
+
+    private suspend fun extractGenericFallback(
+        embedUrl: String,
+        serverLabel: String,
+        refererUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val embedOrigin = getOrigin(embedUrl)
+            val embedHeaders = mapOf(
+                "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                "Referer" to refererUrl
+            )
+            val embedHtml = app.get(embedUrl, referer = refererUrl, headers = embedHeaders).text
+            val unpacked = JsUnpacker(embedHtml).unpack() ?: embedHtml
+
+            val decodedChunks = StringBuilder("$embedHtml\n$unpacked")
+            Regex("""["']([A-Za-z0-9+/=]{60,})["']""").findAll(embedHtml).forEach { b64Match ->
+                try {
+                    val decoded = String(Base64.decode(b64Match.groupValues[1], Base64.DEFAULT))
+                    if (decoded.contains("http")) {
+                        decodedChunks.append("\n").append(decoded)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            val streamRegex = Regex(
+                """["'](https?://[^"'\s<>]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>]*)?)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            val streamUrl = streamRegex.findAll(decodedChunks.toString())
+                .map { it.groupValues[1].replace("\\/", "/") }
+                .firstOrNull { !it.contains("preview") && !it.contains("thumb") }
+
+            if (!streamUrl.isNullOrEmpty()) {
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = formatServerTitle(serverLabel),
+                        url = streamUrl
+                    ) {
+                        this.referer = embedUrl
+                        this.quality = Qualities.Unknown.value
+                        this.headers = mapOf(
+                            "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                            "Referer" to embedUrl,
+                            "Origin" to embedOrigin
+                        )
+                    }
+                )
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---------------------------------------------------------
+    // TERABOX EXTRACTOR (TITLED: HindiDrama)
     // ---------------------------------------------------------
 
     private suspend fun extractTeraBox(
@@ -1584,7 +3321,9 @@ class HindiDramaProvider : MainAPI() {
         var found = false
         val emitted = mutableSetOf<String>()
 
-        if (loadExtractor(url, referer, subtitleCallback, callback)) found = true
+        if (loadExtractor(url, referer, subtitleCallback, callback)) {
+            found = true
+        }
 
         val surl = Regex("""[?&]surl=([^&#]+)""", RegexOption.IGNORE_CASE)
             .find(url)?.groupValues?.getOrNull(1)?.trim()
@@ -1600,25 +3339,28 @@ class HindiDramaProvider : MainAPI() {
             val resp = app.get(url, headers = defaultHeaders, referer = referer)
             val html = resp.text.replace("\\/", "/").replace("&amp;", "&")
 
-            Regex("""https?://[^\s"'<>\\]+(?:\.m3u8|\.mp4|dlink|stream)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
-                .findAll(html).forEach { m ->
-                    val raw = m.value.trim().trimEnd(',', ';', ')', ']', '}')
-                    if (raw.startsWith("http") && emitted.add(raw)) {
-                        val isHls = raw.substringBefore("?").lowercase().endsWith(".m3u8")
-                        callback(
-                            newExtractorLink(
-                                source = "TeraBox",
-                                name = if (isHls) "TeraBox HLS" else "TeraBox Stream",
-                                url = raw,
-                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                            ) {
-                                this.referer = url
-                                this.headers = tbHeaders
-                            }
-                        )
-                        found = true
-                    }
+            val streamRegex = Regex(
+                """https?://[^\s"'<>\\]+(?:\.m3u8|\.mp4|dlink|stream)[^\s"'<>\\]*""",
+                RegexOption.IGNORE_CASE
+            )
+            streamRegex.findAll(html).forEach { m ->
+                val raw = m.value.trim().trimEnd(',', ';', ')', ']', '}')
+                if (raw.startsWith("http") && emitted.add(raw)) {
+                    val isHls = raw.substringBefore("?").lowercase().endsWith(".m3u8")
+                    callback(
+                        newExtractorLink(
+                            source = name,
+                            name = if (isHls) "$name - TeraBox HLS" else "$name - TeraBox Stream",
+                            url = raw,
+                            type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = url
+                            this.headers = tbHeaders
+                        }
+                    )
+                    found = true
                 }
+            }
 
             if (!surl.isNullOrBlank()) {
                 val apiEndpoints = listOf(
@@ -1626,22 +3368,28 @@ class HindiDramaProvider : MainAPI() {
                     "https://www.1024tera.com/share/list?shorturl=${URLEncoder.encode(surl, "UTF-8")}&root=1&page=1&num=20"
                 )
                 for (api in apiEndpoints) {
-                    runCatching {
+                    try {
                         val apiResp = app.get(api, headers = tbHeaders, cookies = resp.cookies).text
-                        Regex("""["'](?:dlink|fast_dlink|stream_url|url)["']\s*:\s*["'](https?://[^"']+)["']""")
+                        val dlinks = Regex("""["'](?:dlink|fast_dlink|stream_url|url)["']\s*:\s*["'](https?://[^"']+)["']""")
                             .findAll(apiResp)
                             .map { it.groupValues[1].replace("\\/", "/").replace("&amp;", "&") }
-                            .forEach { dl ->
-                                if (emitted.add(dl)) {
-                                    callback(
-                                        newExtractorLink("TeraBox", "TeraBox Direct", dl, ExtractorLinkType.VIDEO) {
-                                            this.referer = url
-                                            this.headers = tbHeaders
-                                        }
-                                    )
-                                    found = true
-                                }
+                        for (dl in dlinks) {
+                            if (emitted.add(dl)) {
+                                callback(
+                                    newExtractorLink(
+                                        source = name,
+                                        name = "$name - TeraBox Direct",
+                                        url = dl,
+                                        type = ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.referer = url
+                                        this.headers = tbHeaders
+                                    }
+                                )
+                                found = true
                             }
+                        }
+                    } catch (_: Exception) {
                     }
                 }
             }
@@ -1651,12 +3399,129 @@ class HindiDramaProvider : MainAPI() {
         return found
     }
 
+    // ---------------------------------------------------------
+    // PIXELDRAIN EXTRACTOR (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun extractPixeldrain(
+        url: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val fileId = Regex("""/u/([a-zA-Z0-9]+)""").find(url)?.groupValues?.get(1)
+            ?: Regex("""/api/file/([a-zA-Z0-9]+)""").find(url)?.groupValues?.get(1)
+            ?: url.substringAfterLast("/").substringBefore("?")
+
+        return if (fileId.isNotEmpty()) {
+            val directApiUrl = "https://pixeldrain.com/api/file/$fileId"
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = "$name - Pixeldrain Direct",
+                    url = directApiUrl,
+                    type = ExtractorLinkType.VIDEO
+                )
+            )
+            true
+        } else {
+            false
+        }
+    }
+
+    // ---------------------------------------------------------
+    // GOOGLE DRIVE EXTRACTOR (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
+    private suspend fun extractGDrive(
+        url: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        var found = false
+        val emitted = mutableSetOf<String>()
+
+        val fileId = Regex("""(?:/d/|id=)([a-zA-Z0-9_-]{15,})""")
+            .find(url)?.groupValues?.get(1)
+
+        if (!fileId.isNullOrEmpty()) {
+            val gdriveHeaders = mapOf(
+                "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
+                "Referer" to "https://drive.google.com/",
+                "Accept" to "*/*"
+            )
+
+            val candidateUrls = listOf(
+                "https://drive.usercontent.google.com/u/0/uc?id=$fileId&export=download",
+                "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t"
+            )
+
+            for (cand in candidateUrls) {
+                var finalStreamUrl = cand
+                try {
+                    val resp = app.get(
+                        cand,
+                        headers = gdriveHeaders,
+                        allowRedirects = false
+                    )
+                    val loc = resp.headers["location"] ?: resp.headers["Location"]
+                    if (!loc.isNullOrBlank()) {
+                        finalStreamUrl = resolveRelativeUrl(cand, loc)
+                    } else {
+                        val formAction = resp.document
+                            .selectFirst("form[action]")
+                            ?.absUrl("action")
+                        if (!formAction.isNullOrBlank()) {
+                            val params = resp.document
+                                .select("form[action] input[name]")
+                                .joinToString("&") { inp ->
+                                    val k = URLEncoder.encode(inp.attr("name"), "UTF-8")
+                                    val v = URLEncoder.encode(inp.attr("value"), "UTF-8")
+                                    "$k=$v"
+                                }
+                            finalStreamUrl = if (params.isNotEmpty()) "$formAction?$params" else formAction
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                if (emitted.add(finalStreamUrl)) {
+                    callback(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name - GDrive Stream",
+                            url = finalStreamUrl,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "https://drive.google.com/"
+                            this.quality = Qualities.P720.value
+                            this.headers = gdriveHeaders
+                        }
+                    )
+                    found = true
+                }
+            }
+        }
+
+        val extractorFound = loadExtractor(
+            url,
+            "https://drive.google.com/",
+            subtitleCallback,
+            callback
+        )
+
+        return found || extractorFound
+    }
+
+    // ---------------------------------------------------------
+    // XCLOUD EXTRACTOR (TITLED: HindiDrama)
+    // ---------------------------------------------------------
+
     private suspend fun emitXCloudHls(
         hlsUrl: String,
         refererUrl: String = xcloudStreamReferer,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (!isXCloudHlsUrl(hlsUrl)) return false
+
         val originUrl = try {
             val u = URI(refererUrl)
             "${u.scheme}://${u.host}"
@@ -1665,7 +3530,12 @@ class HindiDramaProvider : MainAPI() {
         }
 
         callback(
-            newExtractorLink("XCloud", "XCloud Direct HLS", hlsUrl, ExtractorLinkType.M3U8) {
+            newExtractorLink(
+                source = name,
+                name = "$name - XCloud HLS",
+                url = hlsUrl,
+                type = ExtractorLinkType.M3U8
+            ) {
                 this.referer = refererUrl
                 this.quality = Qualities.Unknown.value
                 this.headers = mapOf(
@@ -1676,6 +3546,7 @@ class HindiDramaProvider : MainAPI() {
                 )
             }
         )
+
         return true
     }
 
@@ -1700,7 +3571,13 @@ class HindiDramaProvider : MainAPI() {
         while (hops < 4) {
             hops++
             try {
-                val resp = app.get(targetUrl, headers = defaultHeaders, referer = refererUrl, cookies = sessionCookies, allowRedirects = false)
+                val resp = app.get(
+                    targetUrl,
+                    headers = defaultHeaders,
+                    referer = refererUrl,
+                    cookies = sessionCookies,
+                    allowRedirects = false
+                )
                 val loc = resp.headers["location"] ?: resp.headers["Location"]
                 if (!loc.isNullOrBlank()) {
                     val next = resolveRelativeUrl(targetUrl, loc)
@@ -1715,13 +3592,25 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
-        if (isIgnoredOrAdUrl(targetUrl) || !emittedUrls.add(targetUrl)) return false
-        if (isXCloudHlsUrl(targetUrl)) return emitXCloudHls(targetUrl, refererUrl, callback)
+        if (isIgnoredOrAdUrl(targetUrl) || !emittedUrls.add(targetUrl)) {
+            return false
+        }
 
-        val cookieHeader = sessionCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (isXCloudHlsUrl(targetUrl)) {
+            return emitXCloudHls(targetUrl, refererUrl, callback)
+        }
+
+        val cookieHeader = sessionCookies.entries.joinToString("; ") {
+            "${it.key}=${it.value}"
+        }
 
         callback(
-            newExtractorLink("XCloud", label, targetUrl, ExtractorLinkType.VIDEO) {
+            newExtractorLink(
+                source = name,
+                name = formatServerTitle(label),
+                url = targetUrl,
+                type = ExtractorLinkType.VIDEO
+            ) {
                 this.referer = refererUrl
                 this.quality = Qualities.Unknown.value
                 val headers = mutableMapOf(
@@ -1729,62 +3618,14 @@ class HindiDramaProvider : MainAPI() {
                     "Accept" to "*/*",
                     "Referer" to refererUrl
                 )
-                if (cookieHeader.isNotEmpty()) headers["Cookie"] = cookieHeader
+                if (cookieHeader.isNotEmpty()) {
+                    headers["Cookie"] = cookieHeader
+                }
                 this.headers = headers
             }
         )
+
         return true
-    }
-
-    private suspend fun extractGDrive(
-        url: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        var found = false
-        val emitted = mutableSetOf<String>()
-        val fileId = Regex("""(?:/d/|id=)([a-zA-Z0-9_-]{15,})""").find(url)?.groupValues?.get(1)
-
-        if (!fileId.isNullOrEmpty()) {
-            val gdriveHeaders = mapOf(
-                "User-Agent" to defaultHeaders["User-Agent"].orEmpty(),
-                "Referer" to "https://drive.google.com/",
-                "Accept" to "*/*"
-            )
-            val candidateUrls = listOf(
-                "https://drive.usercontent.google.com/u/0/uc?id=$fileId&export=download",
-                "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t"
-            )
-            for (cand in candidateUrls) {
-                var finalStreamUrl = cand
-                runCatching {
-                    val resp = app.get(cand, headers = gdriveHeaders, allowRedirects = false)
-                    val loc = resp.headers["location"] ?: resp.headers["Location"]
-                    if (!loc.isNullOrBlank()) {
-                        finalStreamUrl = resolveRelativeUrl(cand, loc)
-                    } else {
-                        val formAction = resp.document.selectFirst("form[action]")?.absUrl("action")
-                        if (!formAction.isNullOrBlank()) {
-                            val params = resp.document.select("form[action] input[name]").joinToString("&") { inp ->
-                                "${URLEncoder.encode(inp.attr("name"), "UTF-8")}=${URLEncoder.encode(inp.attr("value"), "UTF-8")}"
-                            }
-                            finalStreamUrl = if (params.isNotEmpty()) "$formAction?$params" else formAction
-                        }
-                    }
-                }
-                if (emitted.add(finalStreamUrl)) {
-                    callback(
-                        newExtractorLink("GDrive", "GDrive Download/Stream", finalStreamUrl, ExtractorLinkType.VIDEO) {
-                            this.referer = "https://drive.google.com/"
-                            this.quality = Qualities.P720.value
-                            this.headers = gdriveHeaders
-                        }
-                    )
-                    found = true
-                }
-            }
-        }
-        return found || loadExtractor(url, "https://drive.google.com/", subtitleCallback, callback)
     }
 
     private fun extractXCloudConfigValue(html: String, key: String): String? {
@@ -1794,6 +3635,7 @@ class HindiDramaProvider : MainAPI() {
             Regex("""(?:var|let|const)\s+$escapedKey\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE),
             Regex("""$escapedKey\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         )
+
         for (pattern in patterns) {
             val value = pattern.find(html)?.groupValues?.getOrNull(1)
                 ?.replace("\\/", "/")
@@ -1801,8 +3643,12 @@ class HindiDramaProvider : MainAPI() {
                 ?.replace("\\u003d", "=")
                 ?.replace("&amp;", "&")
                 ?.trim()
-            if (!value.isNullOrBlank() && value != "null" && value != "undefined") return value
+
+            if (!value.isNullOrBlank() && value != "null" && value != "undefined") {
+                return value
+            }
         }
+
         return null
     }
 
@@ -1813,14 +3659,26 @@ class HindiDramaProvider : MainAPI() {
     ): Boolean {
         var found = false
         val emittedUrls = mutableSetOf<String>()
-        if (isXCloudHlsUrl(url)) return emitXCloudHls(url, xcloudStreamReferer, callback)
+
+        if (isXCloudHlsUrl(url)) {
+            return emitXCloudHls(url, xcloudStreamReferer, callback)
+        }
 
         try {
             val resolvedUrl = resolveIntermediateUrl(url)
-            if (isXCloudHlsUrl(resolvedUrl)) return emitXCloudHls(resolvedUrl, xcloudStreamReferer, callback)
+            if (isXCloudHlsUrl(resolvedUrl)) {
+                return emitXCloudHls(resolvedUrl, xcloudStreamReferer, callback)
+            }
 
-            val cleanPath = resolvedUrl.substringBefore("?").substringBefore("#").trimEnd('/')
-            val mediaId = cleanPath.substringAfterLast("/").removePrefix("stream_").trim()
+            val cleanPath = resolvedUrl
+                .substringBefore("?")
+                .substringBefore("#")
+                .trimEnd('/')
+
+            val mediaId = cleanPath
+                .substringAfterLast("/")
+                .removePrefix("stream_")
+                .trim()
 
             val streamPages = linkedSetOf<String>()
             var baseCookies = emptyMap<String, String>()
@@ -1830,7 +3688,12 @@ class HindiDramaProvider : MainAPI() {
             }
 
             try {
-                val landingResp = app.get(resolvedUrl, headers = defaultHeaders, referer = xcloudReferer)
+                val landingResp = app.get(
+                    resolvedUrl,
+                    headers = defaultHeaders,
+                    referer = xcloudReferer
+                )
+
                 val landingFinalUrl = landingResp.url.ifEmpty { resolvedUrl }
                 baseCookies = landingResp.cookies
                 streamPages.add(landingFinalUrl)
@@ -1842,17 +3705,29 @@ class HindiDramaProvider : MainAPI() {
                         el.hasAttr("data-url") -> resolveRelativeUrl(landingFinalUrl, el.attr("data-url"))
                         else -> ""
                     }
+
                     if (rawHref.isBlank() || isIgnoredOrAdUrl(rawHref)) return@forEach
 
                     when {
-                        rawHref.contains("stream.xcloud", ignoreCase = true) || rawHref.contains("/stream_", ignoreCase = true) -> {
+                        rawHref.contains("stream.xcloud", ignoreCase = true) ||
+                            rawHref.contains("/stream_", ignoreCase = true) -> {
                             streamPages.add(rawHref)
                         }
+
                         rawHref.contains("/apis/cloud/redirect/", ignoreCase = true) ||
                             rawHref.contains("/apis/cloud2/redirect/", ignoreCase = true) ||
                             rawHref.contains("/apis/redirect/", ignoreCase = true) -> {
                             val btnLabel = el.text().trim().ifEmpty { "XCloud Direct" }
-                            if (emitXCloudVideoLink(rawHref, btnLabel, landingFinalUrl, baseCookies, emittedUrls, callback)) {
+                            if (
+                                emitXCloudVideoLink(
+                                    rawHref,
+                                    btnLabel,
+                                    landingFinalUrl,
+                                    baseCookies,
+                                    emittedUrls,
+                                    callback
+                                )
+                            ) {
                                 found = true
                             }
                         }
@@ -1868,59 +3743,136 @@ class HindiDramaProvider : MainAPI() {
             }
 
             for (pageUrl in streamPages) {
-                runCatching {
-                    val resp = app.get(pageUrl, headers = defaultHeaders, referer = xcloudReferer, cookies = baseCookies)
+                try {
+                    val resp = app.get(
+                        pageUrl,
+                        headers = defaultHeaders,
+                        referer = xcloudReferer,
+                        cookies = baseCookies
+                    )
+
                     val finalPlayerUrl = resp.url.ifEmpty { pageUrl }
                     val playerCookies = baseCookies + resp.cookies
-                    val html = resp.text.replace("\\/", "/").replace("&amp;", "&").replace("\\u0026", "&").replace("\\u003d", "=")
 
-                    Regex(""""lang"\s*:\s*"([^"]+)"[^}]*?"tgid"\s*:\s*(\d+)""", RegexOption.IGNORE_CASE)
-                        .findAll(html).forEach { match ->
-                            subtitleCallback(SubtitleFile(match.groupValues[1], "https://sub.xcloud.icu/${match.groupValues[2]}"))
-                        }
+                    val html = resp.text
+                        .replace("\\/", "/")
+                        .replace("&amp;", "&")
+                        .replace("\\u0026", "&")
+                        .replace("\\u003d", "=")
 
-                    val workerDomains = Regex("""https?://[a-zA-Z0-9.-]+\.workers\.dev""", RegexOption.IGNORE_CASE)
-                        .findAll(html).map { it.value.trimEnd('/') }.distinct().toList()
+                    val subtitleRegex = Regex(
+                        """"lang"\s*:\s*"([^"]+)"[^}]*?"tgid"\s*:\s*(\d+)""",
+                        RegexOption.IGNORE_CASE
+                    )
+
+                    subtitleRegex.findAll(html).forEach { match ->
+                        subtitleCallback(
+                            SubtitleFile(
+                                match.groupValues[1],
+                                "https://sub.xcloud.icu/${match.groupValues[2]}"
+                            )
+                        )
+                    }
+
+                    val workerDomains = Regex(
+                        """https?://[a-zA-Z0-9.-]+\.workers\.dev""",
+                        RegexOption.IGNORE_CASE
+                    ).findAll(html)
+                        .map { it.value.trimEnd('/') }
+                        .distinct()
+                        .toList()
 
                     val hlsLinks = linkedSetOf<String>()
-                    for (key in listOf("hlsUrl", "photosHlsUrl", "HLS_URL", "PHOTOS_HLS_URL")) {
+
+                    val hlsConfigKeys = listOf(
+                        "hlsUrl",
+                        "photosHlsUrl",
+                        "HLS_URL",
+                        "PHOTOS_HLS_URL"
+                    )
+
+                    for (key in hlsConfigKeys) {
                         val rawVal = extractXCloudConfigValue(html, key) ?: continue
                         if (rawVal.startsWith("http://") || rawVal.startsWith("https://")) {
                             hlsLinks.add(rawVal)
                         } else if (rawVal.startsWith("/hls/") || rawVal.startsWith("/m3u8/")) {
-                            if (workerDomains.isNotEmpty()) workerDomains.forEach { hlsLinks.add("$it$rawVal") }
-                            else hlsLinks.add(resolveRelativeUrl(finalPlayerUrl, rawVal))
+                            if (workerDomains.isNotEmpty()) {
+                                workerDomains.forEach { domain ->
+                                    hlsLinks.add("$domain$rawVal")
+                                }
+                            } else {
+                                hlsLinks.add(resolveRelativeUrl(finalPlayerUrl, rawVal))
+                            }
                         }
                     }
 
                     val hlsPatterns = listOf(
-                        Regex("""https?://[a-zA-Z0-9.-]+\.workers\.dev/(?:hls|m3u8)/[^\s"'<>\\]+""", RegexOption.IGNORE_CASE),
-                        Regex("""https?://[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE),
-                        Regex("""(?:src|file|source|url|hls|playlist)\s*[:=]\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+                        Regex(
+                            """https?://[a-zA-Z0-9.-]+\.workers\.dev/(?:hls|m3u8)/[^\s"'<>\\]+""",
+                            RegexOption.IGNORE_CASE
+                        ),
+                        Regex(
+                            """https?://[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?""",
+                            RegexOption.IGNORE_CASE
+                        ),
+                        Regex(
+                            """(?:src|file|source|url|hls|playlist)\s*[:=]\s*["'](https?://[^"']+)["']""",
+                            RegexOption.IGNORE_CASE
+                        )
                     )
+
                     hlsPatterns.forEach { pattern ->
                         pattern.findAll(html).forEach { match ->
-                            val candidate = (if (match.groupValues.size > 1 && match.groupValues[1].startsWith("http")) match.groupValues[1] else match.value)
-                                .replace("\\/", "/").replace("&amp;", "&").trim().trimEnd(',', ';', ')', ']', '}')
-                            if (isXCloudHlsUrl(candidate)) hlsLinks.add(candidate)
+                            val candidate = if (
+                                match.groupValues.size > 1 &&
+                                match.groupValues[1].startsWith("http")
+                            ) {
+                                match.groupValues[1]
+                            } else {
+                                match.value
+                            }
+                                .replace("\\/", "/")
+                                .replace("&amp;", "&")
+                                .trim()
+                                .trimEnd(',', ';', ')', ']', '}')
+
+                            if (isXCloudHlsUrl(candidate)) {
+                                hlsLinks.add(candidate)
+                            }
                         }
                     }
 
                     for (hlsUrl in hlsLinks) {
-                        if (emittedUrls.add(hlsUrl) && emitXCloudHls(hlsUrl, finalPlayerUrl, callback)) found = true
+                        if (emittedUrls.add(hlsUrl)) {
+                            if (emitXCloudHls(hlsUrl, finalPlayerUrl, callback)) {
+                                found = true
+                            }
+                        }
                     }
 
-                    for ((key, label) in listOf(
+                    val videoConfigKeys = listOf(
                         "primaryUrl" to "XCloud Server 1",
                         "PRIMARY_URL" to "XCloud Server 1",
                         "wasabiUrl" to "XCloud Server 2",
                         "WASABI_URL" to "XCloud Server 2"
-                    )) {
+                    )
+
+                    for ((key, label) in videoConfigKeys) {
                         val rawVal = extractXCloudConfigValue(html, key) ?: continue
-                        if (emitXCloudVideoLink(rawVal, label, finalPlayerUrl, playerCookies, emittedUrls, callback)) {
+                        if (
+                            emitXCloudVideoLink(
+                                rawVal,
+                                label,
+                                finalPlayerUrl,
+                                playerCookies,
+                                emittedUrls,
+                                callback
+                            )
+                        ) {
                             found = true
                         }
                     }
+                } catch (_: Exception) {
                 }
             }
         } catch (_: Exception) {
@@ -1928,5 +3880,62 @@ class HindiDramaProvider : MainAPI() {
 
         return found
     }
+
+    // ---------------------------------------------------------
+    // GENERAL UTILITIES
+    // ---------------------------------------------------------
+
+    private fun tokenize(input: String): List<String> = input
+        .lowercase()
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .split(" ")
+        .filter { it.isNotBlank() }
+
+    private fun matchTitleScore(wantRaw: String, candRaw: String): Double {
+        val candCleaned = candRaw.replace(Regex("\\(\\d{4}\\)"), "").trim()
+        val want = tokenize(wantRaw).joinToString("")
+        val cand = tokenize(candCleaned).joinToString("")
+        if (want.isEmpty() || cand.isEmpty()) return 0.0
+        if (cand == want) return 100.0
+        var score = 0.0
+        if (cand.startsWith(want) || want.startsWith(cand)) {
+            score += 40.0
+        } else if (cand.contains(want) || want.contains(cand)) {
+            score += 25.0
+        }
+        val wSet = tokenize(wantRaw).toSet()
+        val cSet = tokenize(candCleaned).toSet()
+        if (wSet.isNotEmpty() && cSet.isNotEmpty()) {
+            val inter = wSet.intersect(cSet).size.toDouble()
+            val union = wSet.union(cSet).size.toDouble()
+            score += 35.0 * (inter / union)
+        }
+        return score
+    }
+
+    private fun parseQuality(raw: String): Int {
+        val clean = raw.lowercase()
+        return when {
+            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") -> Qualities.P2160.value
+            clean.contains("1080") -> Qualities.P1080.value
+            clean.contains("720") -> Qualities.P720.value
+            clean.contains("480") -> Qualities.P480.value
+            else -> Qualities.P720.value
+        }
+    }
+
+    private fun generateDeviceId(): String {
+        val bytes = ByteArray(16)
+        random.nextBytes(bytes)
+        return bytes.joinToString("") { String.format("%02x", it) }
+    }
+
+    private fun md5(input: ByteArray): String {
+        return MessageDigest.getInstance("MD5").digest(input)
+            .joinToString("") { String.format("%02x", it) }
+    }
+
+    private fun urlEncode(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name())
 }
 
