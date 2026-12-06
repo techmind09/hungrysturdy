@@ -1,23 +1,17 @@
 package com.hungrysturdy
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
 import android.text.InputType
-import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.fragment.app.FragmentActivity
-import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.lagradost.cloudstream3.AcraApplication.Companion.getKey
-import com.lagradost.cloudstream3.AcraApplication.Companion.setKey
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -28,11 +22,11 @@ class Plugin : Plugin() {
         // Provider
         registerMainAPI(HindiDramaProvider())
 
-        // Plugin Settings (DashReels VIP / Trial Token)
+        // Plugin Settings (DashReels VIP / Trial Token via standard AlertDialog)
         openSettings = { ctx ->
-            val activity = ctx as? FragmentActivity
+            val activity = ctx as? Activity
             if (activity != null && !activity.isFinishing) {
-                DashReelsSettingsFragment().show(activity.supportFragmentManager, "DashReelsSettings")
+                showDashReelsSettingsDialog(activity)
             }
         }
 
@@ -132,137 +126,98 @@ class Plugin : Plugin() {
     }
 }
 
-class DashReelsSettingsFragment : BottomSheetDialogFragment() {
+object DashReelsSettingsKeys {
+    const val KEY_REFRESH_TOKEN = "dashreels_refresh_token"
+    const val KEY_BEARER_TOKEN = "dashreels_bearer_token"
+}
 
-    companion object {
-        const val KEY_REFRESH_TOKEN = "dashreels_refresh_token"
-        const val KEY_BEARER_TOKEN = "dashreels_bearer_token"
+private fun showDashReelsSettingsDialog(activity: Activity) {
+    val dp = { v: Int -> (v * activity.resources.displayMetrics.density).toInt() }
+
+    val scrollView = ScrollView(activity).apply {
+        setBackgroundColor(Color.parseColor("#16181C"))
     }
 
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        val ctx = requireContext()
-        val dp = { v: Int -> (v * ctx.resources.displayMetrics.density).toInt() }
-
-        val root = ScrollView(ctx).apply {
-            setBackgroundColor(Color.parseColor("#16181C"))
-        }
-
-        val layout = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(28))
-        }
-
-        val titleView = TextView(ctx).apply {
-            text = "DashReels Account Settings"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, dp(6))
-        }
-
-        val subtitleView = TextView(ctx).apply {
-            text = "VIP / Trial account ka Refresh Token (recommended) ya Bearer JWT token paste karein. Khali chhodne par free episodes (1–9) chalenge."
-            textSize = 13f
-            setTextColor(Color.parseColor("#A0A5B1"))
-            setPadding(0, 0, 0, dp(16))
-        }
-
-        fun createInputBox(hintText: String, initialValue: String): EditText {
-            val bg = GradientDrawable().apply {
-                setColor(Color.parseColor("#23262E"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#383C47"))
-            }
-            return EditText(ctx).apply {
-                hint = hintText
-                setText(initialValue)
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.parseColor("#6E7380"))
-                textSize = 13f
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                maxLines = 4
-                background = bg
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-            }
-        }
-
-        val refreshLabel = TextView(ctx).apply {
-            text = "Firebase Refresh Token (Never Expires)"
-            textSize = 13f
-            setTextColor(Color.parseColor("#E2E5EC"))
-            setPadding(0, 0, 0, dp(6))
-        }
-        val refreshInput = createInputBox(
-            "Paste refreshToken here...",
-            getKey<String>(KEY_REFRESH_TOKEN).orEmpty()
-        )
-
-        val bearerLabel = TextView(ctx).apply {
-            text = "OR Direct Bearer Token (1 Hour Valid)"
-            textSize = 13f
-            setTextColor(Color.parseColor("#E2E5EC"))
-            setPadding(0, dp(14), 0, dp(6))
-        }
-        val bearerInput = createInputBox(
-            "Paste eyJhbGci... token here...",
-            getKey<String>(KEY_BEARER_TOKEN).orEmpty()
-        )
-
-        val btnRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(20), 0, 0)
-        }
-
-        val clearBtn = Button(ctx).apply {
-            text = "Clear"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2E323D"))
-            setOnClickListener {
-                refreshInput.setText("")
-                bearerInput.setText("")
-                setKey(KEY_REFRESH_TOKEN, "")
-                setKey(KEY_BEARER_TOKEN, "")
-                showToast("Tokens cleared (Free mode active)")
-                dismiss()
-            }
-        }
-
-        val spacer = View(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(12), 1)
-        }
-
-        val saveBtn = Button(ctx).apply {
-            text = "Save"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#FF375F"))
-            setOnClickListener {
-                val rToken = refreshInput.text.toString().trim()
-                val bToken = bearerInput.text.toString().removePrefix("Bearer ").trim()
-                setKey(KEY_REFRESH_TOKEN, rToken)
-                setKey(KEY_BEARER_TOKEN, bToken)
-                showToast("DashReels settings saved!")
-                dismiss()
-            }
-        }
-
-        btnRow.addView(clearBtn)
-        btnRow.addView(spacer)
-        btnRow.addView(saveBtn)
-
-        layout.addView(titleView)
-        layout.addView(subtitleView)
-        layout.addView(refreshLabel)
-        layout.addView(refreshInput)
-        layout.addView(bearerLabel)
-        layout.addView(bearerInput)
-        layout.addView(btnRow)
-
-        root.addView(layout)
-        return root
+    val layout = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(18), dp(20), dp(18))
     }
+
+    val subtitleView = TextView(activity).apply {
+        text = "VIP / Trial account ka Refresh Token (recommended) ya Bearer JWT token paste karein. Khali chhodne par free episodes (1–9) chalenge."
+        textSize = 13f
+        setTextColor(Color.parseColor("#A0A5B1"))
+        setPadding(0, 0, 0, dp(14))
+    }
+
+    fun createInputBox(hintText: String, initialValue: String): EditText {
+        val bg = GradientDrawable().apply {
+            setColor(Color.parseColor("#23262E"))
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), Color.parseColor("#383C47"))
+        }
+        return EditText(activity).apply {
+            hint = hintText
+            setText(initialValue)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#6E7380"))
+            textSize = 13f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+            background = bg
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+    }
+
+    val refreshLabel = TextView(activity).apply {
+        text = "Firebase Refresh Token (Never Expires)"
+        textSize = 13f
+        setTextColor(Color.parseColor("#E2E5EC"))
+        setPadding(0, 0, 0, dp(6))
+    }
+    val refreshInput = createInputBox(
+        "Paste refreshToken here...",
+        getKey<String>(DashReelsSettingsKeys.KEY_REFRESH_TOKEN).orEmpty()
+    )
+
+    val bearerLabel = TextView(activity).apply {
+        text = "OR Direct Bearer Token (1 Hour Valid)"
+        textSize = 13f
+        setTextColor(Color.parseColor("#E2E5EC"))
+        setPadding(0, dp(14), 0, dp(6))
+    }
+    val bearerInput = createInputBox(
+        "Paste eyJhbGci... token here...",
+        getKey<String>(DashReelsSettingsKeys.KEY_BEARER_TOKEN).orEmpty()
+    )
+
+    layout.addView(subtitleView)
+    layout.addView(refreshLabel)
+    layout.addView(refreshInput)
+    layout.addView(bearerLabel)
+    layout.addView(bearerInput)
+    scrollView.addView(layout)
+
+    AlertDialog.Builder(activity)
+        .setTitle("DashReels Account Settings")
+        .setView(scrollView)
+        .setPositiveButton("Save") { dialog, _ ->
+            val rToken = refreshInput.text.toString().trim()
+            val bToken = bearerInput.text.toString().removePrefix("Bearer ").trim()
+            setKey(DashReelsSettingsKeys.KEY_REFRESH_TOKEN, rToken)
+            setKey(DashReelsSettingsKeys.KEY_BEARER_TOKEN, bToken)
+            showToast("DashReels settings saved!")
+            dialog.dismiss()
+        }
+        .setNeutralButton("Clear") { dialog, _ ->
+            setKey(DashReelsSettingsKeys.KEY_REFRESH_TOKEN, "")
+            setKey(DashReelsSettingsKeys.KEY_BEARER_TOKEN, "")
+            showToast("Tokens cleared (Free mode active)")
+            dialog.dismiss()
+        }
+        .setNegativeButton("Cancel") { dialog, _ ->
+            dialog.dismiss()
+        }
+        .show()
 }
 
