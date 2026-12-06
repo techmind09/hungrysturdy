@@ -10,16 +10,15 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.AcraApplication.Companion.getKey
-import com.lagradost.cloudstream3.AcraApplication.Companion.setKey
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.utils.DataStore.getKey
+import com.lagradost.cloudstream3.utils.DataStore.setKey
 import com.lagradost.nicehttp.NiceResponse
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -524,7 +523,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val overview: String? = null,
         val rating: Double? = null,
         val genres: List<String>? = null,
-        val actors: List<ActorData>? = null,
+        val actors: List<Actor>? = null,
         val trailerUrl: String? = null
     )
 
@@ -1180,8 +1179,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 val name = actorObj.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val profilePath = actorObj.optString("profile_path").takeIf { it.isNotBlank() }
                 val profileUrl = profilePath?.let { "https://image.tmdb.org/t/p/w500$it" }
-                val character = actorObj.optString("character").takeIf { it.isNotBlank() }
-                ActorData(Actor(name = name, img = profileUrl), roleString = character)
+                Actor(name = name, image = profileUrl)
             }
         }
 
@@ -1587,8 +1585,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
                 enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
                 enriched?.trailerUrl?.let { addTrailer(it) }
-                enriched?.imdbId?.let { addImdbId(this, it) }
-                addTMDbId(this, tmdbId.toString())
+                enriched?.imdbId?.let { addImdbId(it) }
+                addTMDbId(tmdbId.toString())
             }
         } else {
             val payloadData = StreamPayload(
@@ -1615,8 +1613,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
                 enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
                 enriched?.trailerUrl?.let { addTrailer(it) }
-                enriched?.imdbId?.let { addImdbId(this, it) }
-                addTMDbId(this, tmdbId.toString())
+                enriched?.imdbId?.let { addImdbId(it) }
+                addTMDbId(tmdbId.toString())
             }
         }
     }
@@ -2375,7 +2373,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             if (hits.isEmpty()) {
                 val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
-                if (!nuxtRaw.isNullOrBlank()) {
+                if (!nuxtRaw.isNullOrEmpty()) {
                     runCatching {
                         val arr = JSONArray(nuxtRaw)
                         for (i in 0 until arr.length()) {
@@ -2403,7 +2401,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             detailPath = bestHit.detailPath
 
             val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data()
-            if (!nuxtRaw.isNullOrBlank()) {
+            if (!nuxtRaw.isNullOrEmpty()) {
                 runCatching {
                     val nuxtArr = JSONArray(nuxtRaw)
                     var rootObj: JSONObject? = null
