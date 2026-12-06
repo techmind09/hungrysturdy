@@ -21,6 +21,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLDecoder
@@ -54,6 +55,17 @@ class HindiDramaProvider : MainAPI() {
         "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
+    )
+
+    // KatDrama Category & Parser configs
+    private val katMainUrl = "https://katdrama.org"
+    private val katCfKiller = CloudflareKiller()
+    private val katCookieHeader =
+        "_ga=GA1.1.878454062.1794569904; pp_main_566600af372321e7774c451466cdc753=1; vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724; pp_sub_566600af372321e7774c451466cdc753=2; _ga_99XT71GGK6=GS2.1.s1794569904\$o1\$g1\$t1794569925\$j39\$l0\$h0; xla=s4t"
+    private val katHeaders = mapOf(
+        "Cookie" to katCookieHeader,
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Referer" to "$katMainUrl/"
     )
 
     // TMDB & Scraper configs
@@ -105,7 +117,12 @@ class HindiDramaProvider : MainAPI() {
         "$mainUrl/Korean" to "Korean Drama",
         "$mainUrl/Chinese" to "Chinese Drama",
         "$mainUrl/Japanese" to "Japanese Drama",
-        "$mainUrl/Indian" to "Indian Drama"
+        "$mainUrl/Indian" to "Indian Drama",
+        "$katMainUrl/category/movies" to "Movies",
+        "$katMainUrl/category/thai-drama-hindi-dubbed" to "Thai Drama",
+        "$katMainUrl/category/turkish-drama-hindi-dubbed" to "Turkish Drama",
+        "$katMainUrl/category/colombian-drama" to "Colombian Drama",
+        "$katMainUrl/category/philippines-drama" to "Philippines Drama"
     )
 
     // ---------------------------------------------------------
@@ -113,6 +130,21 @@ class HindiDramaProvider : MainAPI() {
     // ---------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (request.data.startsWith(katMainUrl, ignoreCase = true)) {
+            val katUrl = if (page == 1) {
+                "${request.data.trimEnd('/')}/"
+            } else {
+                "${request.data.trimEnd('/')}/page/$page/"
+            }
+            val katDoc = app.get(katUrl, headers = katHeaders, interceptor = katCfKiller).document
+            val katItems = katDoc.select("article.latest-card, article.post").mapNotNull { it.toKatSearchResult() }
+            val hasNextKat = katDoc.select("div.pagination a.next, a.next.page-numbers").isNotEmpty()
+            return newHomePageResponse(
+                list = HomePageList(request.name, katItems, isHorizontalImages = false),
+                hasNext = hasNextKat
+            )
+        }
+
         val url = if (page > 1) {
             if (request.data.contains("?")) "${request.data}&page=$page" else "${request.data}?page=$page"
         } else {
@@ -135,6 +167,38 @@ class HindiDramaProvider : MainAPI() {
 
         val hasNext = document.selectFirst(".pager a:contains(Next), .pager a:contains(»)") != null
         return newHomePageResponse(home, hasNext)
+    }
+
+    private fun Element.toKatSearchResult(): SearchResponse? {
+        val titleElement = this.selectFirst("h3.latest-title a, h2.entry-title a") ?: return null
+        val rawTitle = titleElement.text().trim()
+        val title = cleanKatTitle(rawTitle)
+        val href = fixUrlNull(titleElement.attr("href")) ?: return null
+
+        val imgElement = this.selectFirst("div.latest-poster img, img")
+        val posterUrl = fixUrlNull(
+            imgElement?.attr("src")?.takeIf { it.isNotBlank() }
+                ?: imgElement?.attr("data-src")
+        )
+
+        val isMovie = rawTitle.contains("Movie", ignoreCase = true) || href.contains("movie", ignoreCase = true)
+        return if (isMovie) {
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = posterUrl
+            }
+        } else {
+            newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                this.posterUrl = posterUrl
+            }
+        }
+    }
+
+    private fun cleanKatTitle(title: String): String {
+        return title.replace(Regex("""\[.*?\]"""), "")
+            .replace(Regex("""\(.*?Dubbed.*?\)""", RegexOption.IGNORE_CASE), "")
+            .replace("| Complete", "", ignoreCase = true)
+            .replace("– All Episodes", "", ignoreCase = true)
+            .trim()
     }
 
     private fun Element.extractHref(): String? {
@@ -184,27 +248,248 @@ class HindiDramaProvider : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
-        val document = app.get("$mainUrl/search.php?q=$encodedQuery", headers = defaultHeaders).document
-        return document.select(".grid .card, .ac a.it").mapNotNull { el ->
-            val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapNotNull null
-            val title = anchor.selectFirst("h3, .t")?.text()?.trim()
-                ?: anchor.attr("title").trim().ifEmpty { return@mapNotNull null }
-            val rawHref = anchor.attr("href").trim()
-            if (rawHref.isEmpty()) return@mapNotNull null
-            val href = fixUrl(rawHref)
-            val posterUrl = anchor.extractPoster()
+        val hdResults = runCatching {
+            val document = app.get("$mainUrl/search.php?q=$encodedQuery", headers = defaultHeaders).document
+            document.select(".grid .card, .ac a.it").mapNotNull { el ->
+                val anchor = if (el.tagName() == "a") el else el.selectFirst("a") ?: return@mapNotNull null
+                val title = anchor.selectFirst("h3, .t")?.text()?.trim()
+                    ?: anchor.attr("title").trim().ifEmpty { return@mapNotNull null }
+                val rawHref = anchor.attr("href").trim()
+                if (rawHref.isEmpty()) return@mapNotNull null
+                val href = fixUrl(rawHref)
+                val posterUrl = anchor.extractPoster()
 
-            newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
-                this.posterUrl = posterUrl
+                newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
+                    this.posterUrl = posterUrl
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        val katResults = runCatching {
+            val katDoc = app.get("$katMainUrl/?s=$encodedQuery", headers = katHeaders, interceptor = katCfKiller).document
+            katDoc.select("article.latest-card, article.post").mapNotNull { it.toKatSearchResult() }
+        }.getOrDefault(emptyList())
+
+        return (hdResults + katResults).distinctBy { it.url }
+    }
+
+    // ---------------------------------------------------------
+    // LOAD (HindiDrama + KatDrama Categories)
+    // ---------------------------------------------------------
+
+    private fun isKatSupportedHost(href: String): Boolean {
+        val lower = href.lowercase()
+        return lower.contains("hubcloud") ||
+            lower.contains("gamerxyt") ||
+            lower.contains("gdflix") ||
+            lower.contains("filebee") ||
+            lower.contains("goflix") ||
+            lower.contains("pixeldrain") ||
+            lower.contains("hbplay.pages.dev") ||
+            lower.contains("fuckingfast.net") ||
+            lower.contains("drive.google.com")
+    }
+
+    private fun extractKatCandidateUrl(el: Element): String {
+        val raw = el.attr("href").ifEmpty {
+            el.attr("data-href").ifEmpty {
+                el.attr("data-url").ifEmpty {
+                    Regex("""https?://[^\s"'<>]+""").find(el.attr("onclick"))?.value.orEmpty()
+                }
+            }
+        }
+        return raw.replace("&amp;", "&").trim()
+    }
+
+    private fun parseKatArchiveDocument(
+        doc: Document,
+        fallbackQuality: String,
+        episodeMap: MutableMap<Int, MutableList<String>>
+    ) {
+        val contentRoot = doc.selectFirst("div.entry-content, article, main") ?: doc.body()
+        var currentEp = 1
+        var currentQuality = fallbackQuality
+
+        val epRegex = Regex("""(?i)\b(?:episode|ep|e)\s*0*(\d+)\b""")
+        val qualRegex = Regex("""(?i)\b(480p|720p|1080p|2160p)\b""")
+
+        for (el in contentRoot.select("*")) {
+            val ownText = el.ownText().trim()
+            if (ownText.isNotEmpty() && ownText.length < 120 && el.tagName() != "a" && el.tagName() != "button") {
+                val epMatch = epRegex.find(ownText)
+                if (epMatch != null) {
+                    val parsedEp = epMatch.groupValues[1].toIntOrNull()
+                    if (parsedEp != null && parsedEp in 1..500) {
+                        currentEp = parsedEp
+                    }
+                }
+                val qMatch = qualRegex.find(ownText)
+                if (qMatch != null) {
+                    currentQuality = qMatch.groupValues[1]
+                }
+            }
+
+            if (el.tagName() == "a" || el.tagName() == "button" || el.hasAttr("data-href") || el.hasAttr("data-url")) {
+                val href = extractKatCandidateUrl(el)
+                if (href.startsWith("http") && isKatSupportedHost(href)) {
+                    val linkText = el.text().trim()
+                    val epFromLink = epRegex.find(linkText)?.groupValues?.get(1)?.toIntOrNull() ?: currentEp
+                    val qualFromLink = qualRegex.find(linkText)?.groupValues?.get(1) ?: currentQuality
+
+                    episodeMap.getOrPut(epFromLink) { mutableListOf() }.add("$qualFromLink|$href")
+                }
+            }
+        }
+
+        if (episodeMap.isEmpty()) {
+            Regex("""https?://[^\s"'<>\\]+(?:hubcloud|gamerxyt|gdflix|pixeldrain|goflix|hbplay\.pages\.dev|fuckingfast\.net)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+                .findAll(contentRoot.html())
+                .forEach { m ->
+                    val clean = m.value.replace("&amp;", "&").replace("\\/", "/")
+                    episodeMap.getOrPut(1) { mutableListOf() }.add("$fallbackQuality|$clean")
+                }
+        }
+    }
+
+    private suspend fun loadKatDramaPost(url: String): LoadResponse? {
+        val document = app.get(url, headers = katHeaders, interceptor = katCfKiller).document
+        val mainArticle = document.selectFirst("article.post, article, main, div.site-main, div.entry-content") ?: document
+
+        val rawTitle = mainArticle.selectFirst("h1.entry-title, h1.post-title, h1")?.text()?.trim()
+            ?: document.selectFirst("h1.entry-title, h1.post-title, h1")?.text()?.trim()
+            ?: return null
+        val title = cleanKatTitle(rawTitle)
+        val pureName = title.replace(Regex("""\(\d{4}\)"""), "").trim()
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+
+        val poster = fixUrlNull(
+            document.selectFirst("meta[property=og:image]")?.attr("content")
+                ?: mainArticle.selectFirst("img.poster-img")?.attr("src")
+                ?: mainArticle.selectFirst("div.entry-content img")?.let { it.attr("src").ifEmpty { it.attr("data-src") } }
+                ?: mainArticle.selectFirst("div.post-featured-image img, div.single-featured img, div.post-thumbnail img, .featured-image img, img.wp-post-image")?.attr("src")
+        )
+
+        val plot = mainArticle.selectFirst("div.entry-content p")?.text()?.trim()
+            ?: document.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
+
+        val tags = document.select("div.tags a, a[rel=tag]").map { it.text().trim() }
+
+        val episodeMap = mutableMapOf<Int, MutableList<String>>()
+        val visitedArchives = mutableSetOf<String>()
+
+        val archiveLinks = mainArticle.select("a[href], button[data-href], a[data-href]")
+            .mapNotNull { el ->
+                val href = extractKatCandidateUrl(el)
+                val text = el.text().trim()
+                if (href.startsWith("http") &&
+                    !href.contains("t.me") &&
+                    !href.contains("telegram") &&
+                    !href.contains("whatsapp") &&
+                    !href.contains("/category/") &&
+                    !href.contains("/tag/") &&
+                    !isKatSupportedHost(href) &&
+                    (href.contains("dramashindi", true) ||
+                        href.contains("/archives/", true) ||
+                        href.contains("katworld", true) ||
+                        text.contains("480p", true) ||
+                        text.contains("720p", true) ||
+                        text.contains("1080p", true) ||
+                        text.contains("Download", true) ||
+                        text.contains("Episode", true))
+                ) {
+                    href to text
+                } else {
+                    null
+                }
+            }
+
+        if (archiveLinks.isNotEmpty()) {
+            for ((archiveUrl, btnText) in archiveLinks) {
+                if (!visitedArchives.add(archiveUrl)) continue
+                val qualityLabel = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE).find(btnText)?.groupValues?.get(1) ?: "HD"
+
+                try {
+                    val archiveDoc = app.get(archiveUrl, headers = katHeaders, interceptor = katCfKiller).document
+                    parseKatArchiveDocument(archiveDoc, qualityLabel, episodeMap)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (episodeMap.isEmpty()) {
+            parseKatArchiveDocument(document, "HD", episodeMap)
+        }
+
+        val isMovie = (rawTitle.contains("Movie", ignoreCase = true) || url.contains("movie", ignoreCase = true)) && episodeMap.size <= 1
+
+        val episodes = episodeMap.entries.sortedBy { it.key }.map { (epNum, linkList) ->
+            val uniqueLinks = linkList.distinct()
+            val qualities = uniqueLinks.map { it.substringBefore("|") }.distinct().joinToString(" • ")
+            val epPayload = JSONObject().apply {
+                put("katLinks", uniqueLinks.joinToString(";;;"))
+                put("title", pureName)
+                put("year", year ?: 0)
+                put("isSeries", !isMovie)
+                put("season", 1)
+                put("episode", epNum)
+            }.toString()
+
+            newEpisode(epPayload) {
+                this.name = "Episode $epNum [$qualities]"
+                this.episode = epNum
+                this.posterUrl = poster
+            }
+        }
+
+        return if (isMovie) {
+            val movieLinks = episodes.firstOrNull()?.data ?: JSONObject().apply {
+                put("katLinks", url)
+                put("title", pureName)
+                put("year", year ?: 0)
+                put("isSeries", false)
+                put("season", 0)
+                put("episode", 0)
+            }.toString()
+
+            newMovieLoadResponse(title, url, TvType.Movie, movieLinks) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.tags = tags
+                this.year = year
+            }
+        } else {
+            val finalEpisodes = episodes.ifEmpty {
+                listOf(
+                    newEpisode(
+                        JSONObject().apply {
+                            put("katLinks", url)
+                            put("title", pureName)
+                            put("year", year ?: 0)
+                            put("isSeries", true)
+                            put("season", 1)
+                            put("episode", 1)
+                        }.toString()
+                    ) {
+                        this.name = "Episode 1"
+                        this.episode = 1
+                        this.posterUrl = poster
+                    }
+                )
+            }
+            newTvSeriesLoadResponse(title, url, TvType.AsianDrama, finalEpisodes) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.tags = tags
+                this.year = year
             }
         }
     }
 
-    // ---------------------------------------------------------
-    // LOAD
-    // ---------------------------------------------------------
-
     override suspend fun load(url: String): LoadResponse? {
+        if (url.startsWith(katMainUrl, ignoreCase = true)) {
+            return loadKatDramaPost(url)
+        }
+
         val document = app.get(url, headers = defaultHeaders).document
 
         val title = document.selectFirst("h1")?.text()
@@ -692,105 +977,168 @@ class HindiDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val brandedCallback = wrapCallbackWithHindiDrama(callback)
-        val document = app.get(data, headers = defaultHeaders).document
-        val pageHtml = document.html()
         val foundAny = AtomicBoolean(false)
 
-        // Extract Show/Movie metadata from current HindiDrama page
-        val rawHeading = document.selectFirst("h1")?.text()?.trim()
-            ?: document.selectFirst(".dcard h3")?.text()?.trim()
-            ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
-            ?: ""
+        var cleanTitle = ""
+        var year: Int? = null
+        var seasonNum = 1
+        var episodeNum: Int? = null
+        var isSeries = false
 
-        val cleanTitle = rawHeading
-            .removePrefix("Watch ")
-            .substringBefore("– Episode")
-            .substringBefore("- Episode")
-            .substringBefore(" Episode ")
-            .substringBefore(" Hindi Dubbed")
-            .substringBefore("|")
-            .replace(Regex("""\(\d{4}\)"""), "")
-            .replace(Regex("""\bSeason\s*\d+.*""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\bS\d{1,2}\b.*""", RegexOption.IGNORE_CASE), "")
-            .trim()
+        val katPayload = runCatching { JSONObject(data) }.getOrNull()
+        if (katPayload != null && katPayload.has("katLinks")) {
+            cleanTitle = katPayload.optString("title", "").trim()
+            year = katPayload.optInt("year", 0).takeIf { it > 0 }
+            isSeries = katPayload.optBoolean("isSeries", false)
+            seasonNum = katPayload.optInt("season", 1)
+            episodeNum = katPayload.optInt("episode", 1)
 
-        val year = Regex("""\((\d{4})\)""").find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
-            ?: document.select(".meta .chip").firstOrNull { it.text().trim().matches(Regex("""^\d{4}$""")) }
-                ?.text()?.trim()?.toIntOrNull()
+            val items = katPayload.optString("katLinks", "").split(";;;").filter { it.isNotBlank() }
+            items.amap { item ->
+                val parts = item.split("|", limit = 2)
+                val qualityStr = if (parts.size == 2) parts[0] else ""
+                val rawUrl = if (parts.size == 2) parts[1] else parts[0]
+                val targetUrl = rawUrl.replace("&amp;", "&").trim()
 
-        val seasonNum = Regex("""(?:Season|S)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-            .find("$rawHeading $data")?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                if (isKatSupportedHost(targetUrl)) {
+                    if (processSingleServerLink(targetUrl, "$name $qualityStr", "$katMainUrl/", subtitleCallback, brandedCallback)) {
+                        foundAny.set(true)
+                    }
+                } else if (targetUrl.startsWith("http")) {
+                    try {
+                        val subDoc = app.get(targetUrl, headers = katHeaders, interceptor = katCfKiller).document
+                        val extractedLinks = linkedSetOf<String>()
 
-        val episodeNum = Regex("""(?:Episode|Ep|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-            .find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
-            ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(data)?.groupValues?.get(1)?.toIntOrNull()
+                        subDoc.select("a[href], button[data-href], a[data-href]").forEach { el ->
+                            val cand = extractKatCandidateUrl(el)
+                            if (cand.startsWith("http") && isKatSupportedHost(cand)) {
+                                extractedLinks.add(cand)
+                            }
+                        }
 
-        val isSeries = episodeNum != null ||
-            data.contains("/watch-", ignoreCase = true) ||
-            document.select(".eplist ul li a").isNotEmpty()
+                        if (extractedLinks.isEmpty()) {
+                            Regex("""https?://[^\s"'<>\\]+(?:hubcloud|gamerxyt|gdflix|pixeldrain|goflix|hbplay\.pages\.dev|fuckingfast\.net)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+                                .findAll(subDoc.html())
+                                .forEach { m ->
+                                    extractedLinks.add(m.value.replace("&amp;", "&").replace("\\/", "/"))
+                                }
+                        }
 
-        // 1. Native HindiDrama Player + DramaVerse (XCloud, TeraBox, GDrive, Pixeldrain) + KatDrama (HubCloud, GDFlix, HBPlay, FuckingFast, GoFlix)
-        val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
-            ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
-                .find(pageHtml)
-                ?.groupValues?.get(1)
-                ?.replace("\\/", "/")
-
-        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else data
-        val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
-            app.get(
-                playerPageUrl,
-                referer = data,
-                headers = defaultHeaders + mapOf("Referer" to data)
-            ).text
+                        if (extractedLinks.isNotEmpty()) {
+                            extractedLinks.toList().amap { srvUrl ->
+                                if (processSingleServerLink(srvUrl, "$name $qualityStr", targetUrl, subtitleCallback, brandedCallback)) {
+                                    foundAny.set(true)
+                                }
+                            }
+                        } else if (loadExtractor(targetUrl, qualityStr, subtitleCallback, brandedCallback)) {
+                            foundAny.set(true)
+                        }
+                    } catch (_: Exception) {
+                        if (loadExtractor(targetUrl, qualityStr, subtitleCallback, brandedCallback)) {
+                            foundAny.set(true)
+                        }
+                    }
+                }
+            }
         } else {
-            pageHtml
-        }
+            // Standard HindiDrama page resolution
+            val document = app.get(data, headers = defaultHeaders).document
+            val pageHtml = document.html()
 
-        val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
-        val serverList = linkedMapOf<String, String>()
+            val rawHeading = document.selectFirst("h1")?.text()?.trim()
+                ?: document.selectFirst(".dcard h3")?.text()?.trim()
+                ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+                ?: ""
 
-        playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
-            val sName = el.text().trim().ifEmpty { "Server" }
-            val rawUrl = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
-                .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotEmpty() } }
-                ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
+            cleanTitle = rawHeading
+                .removePrefix("Watch ")
+                .substringBefore("– Episode")
+                .substringBefore("- Episode")
+                .substringBefore(" Episode ")
+                .substringBefore(" Hindi Dubbed")
+                .substringBefore("|")
+                .replace(Regex("""\(\d{4}\)"""), "")
+                .replace(Regex("""\bSeason\s*\d+.*""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\bS\d{1,2}\b.*""", RegexOption.IGNORE_CASE), "")
+                .trim()
 
-            if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
-                val fullUrl = fixUrl(rawUrl)
-                if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
-                    serverList[fullUrl] = formatServerTitle(sName)
+            year = Regex("""\((\d{4})\)""").find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
+                ?: document.select(".meta .chip").firstOrNull { it.text().trim().matches(Regex("""^\d{4}$""")) }
+                    ?.text()?.trim()?.toIntOrNull()
+
+            seasonNum = Regex("""(?:Season|S)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+                .find("$rawHeading $data")?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
+            episodeNum = Regex("""(?:Episode|Ep|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(data)?.groupValues?.get(1)?.toIntOrNull()
+
+            isSeries = episodeNum != null ||
+                data.contains("/watch-", ignoreCase = true) ||
+                document.select(".eplist ul li a").isNotEmpty()
+
+            val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
+                ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
+                    .find(pageHtml)
+                    ?.groupValues?.get(1)
+                    ?.replace("\\/", "/")
+
+            val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else data
+            val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
+                app.get(
+                    playerPageUrl,
+                    referer = data,
+                    headers = defaultHeaders + mapOf("Referer" to data)
+                ).text
+            } else {
+                pageHtml
+            }
+
+            val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
+            val serverList = linkedMapOf<String, String>()
+
+            playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
+                val sName = el.text().trim().ifEmpty { "Server" }
+                val rawUrl = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
+                    .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotEmpty() } }
+                    ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
+
+                if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
+                    val fullUrl = fixUrl(rawUrl)
+                    if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
+                        serverList[fullUrl] = formatServerTitle(sName)
+                    }
+                }
+            }
+
+            playerDoc.select("iframe").forEach { el ->
+                val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
+                if (src.isNotEmpty() && !src.startsWith("about:")) {
+                    serverList.putIfAbsent(fixUrl(src), formatServerTitle("Embed"))
+                }
+            }
+
+            val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]+)""")
+            urlRegex.findAll(playerHtml).forEach { match ->
+                val cleanUrl = match.value.replace("\\/", "/").replace("&amp;", "&").trim()
+                if (!isIgnoredOrAdUrl(cleanUrl)) {
+                    val hostLabel = try {
+                        URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".")?.replaceFirstChar { it.uppercase() } ?: "Server"
+                    } catch (_: Exception) {
+                        "Server"
+                    }
+                    serverList.putIfAbsent(cleanUrl, formatServerTitle(hostLabel))
+                }
+            }
+
+            serverList.entries.toList().amap { (rawEmbedUrl, rawLabel) ->
+                if (processSingleServerLink(rawEmbedUrl, rawLabel, playerPageUrl, subtitleCallback, brandedCallback)) {
+                    foundAny.set(true)
                 }
             }
         }
 
-        playerDoc.select("iframe").forEach { el ->
-            val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
-            if (src.isNotEmpty() && !src.startsWith("about:")) {
-                serverList.putIfAbsent(fixUrl(src), formatServerTitle("Embed"))
-            }
-        }
-
-        val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]+)""")
-        urlRegex.findAll(playerHtml).forEach { match ->
-            val cleanUrl = match.value.replace("\\/", "/").replace("&amp;", "&").trim()
-            if (!isIgnoredOrAdUrl(cleanUrl)) {
-                val hostLabel = try {
-                    URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".")?.replaceFirstChar { it.uppercase() } ?: "Server"
-                } catch (_: Exception) {
-                    "Server"
-                }
-                serverList.putIfAbsent(cleanUrl, formatServerTitle(hostLabel))
-            }
-        }
-
-        serverList.entries.toList().amap { (rawEmbedUrl, rawLabel) ->
-            if (processSingleServerLink(rawEmbedUrl, rawLabel, playerPageUrl, subtitleCallback, brandedCallback)) {
-                foundAny.set(true)
-            }
-        }
-
-        // 2. External Multi-Server Aggregation (Sflix, OlaMovies, India4Movies, Scraper API, Castle, NetMirror, MX, Dramacool, VixSrc, RKMovies, Prmovies, YouTube)
+        // External Multi-Server Aggregation for both HindiDrama & KatDrama Category items
         if (cleanTitle.isNotBlank()) {
             val tmdbId = findTmdbId(cleanTitle, year, isSeries)
             val mediaQuery = ResolvedMediaQuery(
@@ -3940,4 +4288,3 @@ class HindiDramaProvider : MainAPI() {
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
-
