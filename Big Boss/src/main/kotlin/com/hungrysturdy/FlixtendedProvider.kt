@@ -354,11 +354,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
-        "ott:sonyliv" to "SonyLiv",
-        "ott:zee5" to "Zee5",
-        "ott:mxplayer" to "MX Player",
-        "ott:showmax" to "Showmax",
-        "ott:aha" to "Aha",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=122&watch_region=IN" to "SonyLiv",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=232&watch_region=IN" to "Zee5",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=237&watch_region=IN" to "MX Player",
+        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=1899&watch_region=ZA" to "Showmax",
+        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=539&watch_region=IN" to "Aha",
         "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
         "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
         "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
@@ -1359,40 +1359,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return results
     }
 
-    private suspend fun fetchAniVortexOttCatalog(slug: String): List<SearchResponse> {
-        return try {
-            if (!FlixAniVortexAuth.ensureRegistered()) return emptyList()
-            val url = "$anivortexBaseUrl/api/v1/catalog/ott-platforms/$slug/titles?sort=popular&include_adult=false&limit=20"
-            val res = FlixAniVortexAuth.apiGet(url)
-            val itemsArr = JSONObject(res.text).optJSONArray("items") ?: return emptyList()
-            val list = mutableListOf<SearchResponse>()
-            for (i in 0 until itemsArr.length()) {
-                val item = itemsArr.optJSONObject(i) ?: continue
-                val id = item.optInt("id", 0)
-                val title = item.optString("title", "").trim()
-                if (id <= 0 || title.isBlank()) continue
-                val poster = item.optString("posterUrl", "").ifBlank { item.optString("backdropUrl", "") }.takeIf { it.isNotBlank() }
-                val typeStr = item.optString("contentType", "").lowercase(Locale.ROOT)
-                val encoded = StreamPayload(
-                    mediaType = if (typeStr == "movie" || typeStr == "anime_movie") "movie" else "tv",
-                    tmdbId = 0,
-                    title = title,
-                    releaseYear = item.optInt("releaseYear", -1).takeIf { it > 0 },
-                    poster = poster,
-                    anivortexTitleId = id
-                ).encode()
-                if (typeStr == "movie" || typeStr == "anime_movie") {
-                    list.add(newMovieSearchResponse(title, encoded, TvType.Movie) { posterUrl = poster })
-                } else {
-                    list.add(newTvSeriesSearchResponse(title, encoded, TvType.TvSeries) { posterUrl = poster })
-                }
-            }
-            list
-        } catch (_: Throwable) {
-            emptyList()
-        }
-    }
-
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -1410,12 +1376,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 list = HomePageList(name = request.name, list = channels, isHorizontalImages = true),
                 hasNext = false
             )
-        }
-        if (request.data.startsWith("ott:")) {
-            if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val slug = request.data.removePrefix("ott:")
-            val items = fetchAniVortexOttCatalog(slug)
-            return newHomePageResponse(request.name, items, hasNext = false)
         }
         if (request.data.startsWith(sflixMain, ignoreCase = true)) {
             val targetUrl = if (page <= 1) request.data else "${request.data}${if (request.data.contains("?")) "&" else "?"}page=$page"
@@ -1465,7 +1425,16 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val tvShows = app.get(tvUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
             .mapNotNull { it.toSearchResponse(TvType.TvSeries) }
 
-        return liveMatches + movies + tvShows
+        val sflixMatches = runCatching {
+            val doc = fetchSflixDocument("$sflixMain/search-result?keyword=$encoded")
+            val posters = doc?.let { extractSflixNuxtPosterMap(it) }.orEmpty()
+            doc?.select("a.video-item, a[href*='/detail/']")
+                ?.mapNotNull { it.toSflixSearchResult(posters) }
+                ?.distinctBy { it.url }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+
+        return liveMatches + sflixMatches + movies + tvShows
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -1661,7 +1630,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     bestId = item.id ?: 0
                 }
             }
-            if (bestScore >= 35.0) bestId else 0
+            if (bestScore >= 20.0) bestId else 0
         }.getOrDefault(0)
     }
 
@@ -1968,7 +1937,61 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
             launch {
                 val ok = withTimeoutOrNull(18_000L) {
+                    resolveSflixDirect(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
                     resolvePrmoviesByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSiteByTitle(
+                        sourceLabel = "India4Movies",
+                        domains = listOf("https://india4movies.com", "https://india4movies.in", "https://india4movies.lol"),
+                        payload = payload,
+                        subtitleCallback = subtitleCallback,
+                        callback = callback
+                    )
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSiteByTitle(
+                        sourceLabel = "Olamovies",
+                        domains = listOf("https://olamovies.mov", "https://olamovies.ws", "https://olamovies.icu"),
+                        payload = payload,
+                        subtitleCallback = subtitleCallback,
+                        callback = callback
+                    )
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSiteByTitle(
+                        sourceLabel = "KMMovies",
+                        domains = listOf("https://kmmovies.icu", "https://kmmovies.in", "https://kmmovies.lol"),
+                        payload = payload,
+                        subtitleCallback = subtitleCallback,
+                        callback = callback
+                    )
+                } == true
+                if (ok) foundAny.set(true)
+            }
+            launch {
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSiteByTitle(
+                        sourceLabel = "SkymoviesHD",
+                        domains = listOf("https://skymovieshd.mov", "https://skymovieshd.icu", "https://skymovieshd.in"),
+                        payload = payload,
+                        subtitleCallback = subtitleCallback,
+                        callback = callback
+                    )
                 } == true
                 if (ok) foundAny.set(true)
             }
@@ -1988,6 +2011,158 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         return foundAny.get()
+    }
+
+    private suspend fun resolveSflixDirect(
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val doc = fetchSflixDocument("$sflixMain/search-result?keyword=${urlEncode(payload.title)}") ?: return false
+            val best = doc.select("a.video-item, a[href*='/detail/']")
+                .mapNotNull { el ->
+                    val href = el.attr("href").trim()
+                    if (!href.contains("/detail/")) return@mapNotNull null
+                    val t = el.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
+                        .orEmpty()
+                    if (t.isBlank()) return@mapNotNull null
+                    val full = if (href.startsWith("http")) href else "$sflixMain${if (href.startsWith("/")) "" else "/"}$href"
+                    Triple(t, full, matchTitleScore(payload.title, t))
+                }
+                .filter { it.third >= 20.0 }
+                .maxByOrNull { it.third }
+                ?: return false
+
+            val detailDoc = fetchSflixDocument(best.second) ?: return false
+            var found = false
+            detailDoc.select("iframe[src], a[href*='m3u8'], a[href*='mp4']").forEach { el ->
+                val raw = el.attr("src").ifBlank { el.attr("href") }.trim()
+                val fixed = resolveAbsoluteHttpUrl(raw, best.second) ?: return@forEach
+                if (fixed.contains(".m3u8", true) || fixed.contains(".mp4", true)) {
+                    if (emitLink(
+                            callback = callback,
+                            sourceName = "Sflix",
+                            streamName = shortServerTitle("Sflix", "MULTI", "720p"),
+                            url = fixed,
+                            isM3u8 = fixed.contains(".m3u8", true),
+                            headers = sflixReqHeaders,
+                            quality = Qualities.P720.value
+                        )
+                    ) {
+                        found = true
+                    }
+                } else if (!fixed.contains("sflix.film", true)) {
+                    runCatching {
+                        loadExtractor(fixed, best.second, subtitleCallback, callback)
+                        found = true
+                    }
+                }
+            }
+            found
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun resolveSiteByTitle(
+        sourceLabel: String,
+        domains: List<String>,
+        payload: StreamPayload,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val encoded = urlEncode(payload.title.trim())
+        var itemDoc: Document? = null
+        var itemUrl: String? = null
+
+        for (base in domains) {
+            val searchDoc = runCatching {
+                app.get("$base/?s=$encoded", headers = prHeaders, interceptor = katCfKiller).document
+            }.getOrNull() ?: continue
+
+            val candidates = searchDoc.select("article a[href], .ml-item a[href], .result-item a[href], h2 a[href], h3 a[href], a[href]")
+                .mapNotNull { a ->
+                    val href = resolveAbsoluteHttpUrl(a.attr("href"), base) ?: return@mapNotNull null
+                    if (href == "$base/" || href.contains("/category/") || href.contains("/tag/") || href.contains("/page/")) {
+                        return@mapNotNull null
+                    }
+                    val t = a.attr("title").ifBlank {
+                        a.attr("oldtitle").ifBlank {
+                            a.parent()?.selectFirst("h2, h3, .mli-info h2")?.text().orEmpty().ifBlank { a.text() }
+                        }
+                    }.trim()
+                    if (t.length < 2) return@mapNotNull null
+                    var sc = matchTitleScore(payload.title, t)
+                    if (payload.releaseYear != null && t.contains(payload.releaseYear.toString())) sc += 15.0
+                    Triple(t, href, sc)
+                }
+                .filter { it.third >= 20.0 }
+                .sortedByDescending { it.third }
+
+            val best = candidates.firstOrNull() ?: continue
+            val fetched = runCatching {
+                app.get(best.second, referer = "$base/", headers = prHeaders, interceptor = katCfKiller).document
+            }.getOrNull()
+            if (fetched != null) {
+                itemDoc = fetched
+                itemUrl = best.second
+                break
+            }
+        }
+
+        val doc = itemDoc ?: return false
+        val refUrl = itemUrl ?: domains.first()
+        var found = false
+        val seen = mutableSetOf<String>()
+
+        doc.select("a[href]").forEach { a ->
+            val href = resolveAbsoluteHttpUrl(a.attr("href"), refUrl) ?: return@forEach
+            if (!seen.add(href)) return@forEach
+            val lower = href.lowercase(Locale.ROOT)
+            val txt = a.text().trim()
+
+            when {
+                lower.contains("hubcloud") || lower.contains("gamerxyt") || lower.contains("gdflix") ||
+                    lower.contains("gdlink") || lower.contains("multicloud") || lower.contains("dlinstant") ||
+                    lower.contains("howblogs") || lower.contains("kmcloud") || lower.contains("skydrop") ||
+                    lower.contains("send.now") || lower.contains("vikingfile") || lower.contains("gofile") ||
+                    lower.contains("buzzheavier") || lower.contains("bzzhr") || lower.contains("pixeldrain") ||
+                    lower.contains("streamtape") || lower.contains("voe.") || lower.contains("filemoon") ||
+                    lower.contains("streamwish") || lower.contains("megacloud") || lower.contains("vidmoly") -> {
+                    runCatching {
+                        loadExtractor(href, refUrl, subtitleCallback, callback)
+                        found = true
+                    }
+                }
+                lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.contains(".m3u8") -> {
+                    val qLabel = normalizeQualityLabel("$txt $href")
+                    if (emitLink(
+                            callback = callback,
+                            sourceName = sourceLabel,
+                            streamName = shortServerTitle(sourceLabel, "HI", qLabel),
+                            url = href,
+                            isM3u8 = lower.contains(".m3u8"),
+                            headers = mapOf("Referer" to refUrl, "User-Agent" to prUa),
+                            quality = parseQuality(qLabel)
+                        )
+                    ) {
+                        found = true
+                    }
+                }
+            }
+        }
+
+        doc.select("iframe[src]").forEach { ifr ->
+            val src = resolveAbsoluteHttpUrl(ifr.attr("src"), refUrl) ?: return@forEach
+            if (!seen.add(src)) return@forEach
+            runCatching {
+                loadExtractor(src, refUrl, subtitleCallback, callback)
+                found = true
+            }
+        }
+
+        return found
     }
 
     private suspend fun emitLink(
@@ -2037,17 +2212,17 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return when {
             v.contains("hindi") || v == "hi" || v == "hin" -> "HI"
             v.contains("english") || v == "en" || v == "eng" -> "EN"
-            v.contains("korean") || v.contains("korea") || v == "ko" || v == "kor" -> "KO"
+            v.contains("korean") || v == "korea") || v == "ko" || v == "kor" -> "KO"
             v.contains("tamil") || v == "ta" || v == "tam" -> "TA"
             v.contains("telugu") || v == "te" || v == "tel" -> "TE"
             v.contains("malayalam") || v == "ml" || v == "mal" -> "ML"
             v.contains("kannada") || v == "kn" || v == "kan" -> "KN"
-            v.contains("japanese") || v.contains("japan") || v == "ja" || v == "jp" -> "JA"
-            v.contains("chinese") || v.contains("mandarin") || v == "zh" -> "ZH"
+            v.contains("japanese") || v == "japan") || v == "ja" || v == "jp" -> "JA"
+            v.contains("chinese") || v == "mandarin") || v == "zh" -> "ZH"
             v.contains("turkish") || v == "tr" -> "TR"
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
-            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.contains("multi") || v == "dual") -> "MULTI"
             v.length <= 4 -> v.uppercase()
             else -> v.take(3).uppercase()
         }
@@ -2160,7 +2335,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         val matched = bestSubject ?: return false
-        if (bestScore < 35.0) return false
+        if (bestScore < 20.0) return false
         val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
 
         val detailRes = runCatching {
@@ -2418,7 +2593,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
 
             val bestHit = hits.maxByOrNull { matchTitleScore(payload.title, it.title) } ?: return false
-            if (matchTitleScore(payload.title, bestHit.title) < 35.0) return false
+            if (matchTitleScore(payload.title, bestHit.title) < 20.0) return false
 
             val detailDoc = fetchSflixDocument(bestHit.url) ?: return false
             subjectId = bestHit.subjectId
@@ -2685,7 +2860,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         val itemUrl = bestUrl ?: return false
-        if (bestScore < 35.0) return false
+        if (bestScore < 20.0) return false
         val itemHtml = prGetPage(itemUrl)?.text ?: return false
         val itemDoc = Jsoup.parse(itemHtml)
 
@@ -2842,7 +3017,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         bestId = it.optInt("id", 0)
                     }
                 }
-                if (bestScore < 35.0 || bestId <= 0) return false
+                if (bestScore < 20.0 || bestId <= 0) return false
                 titleId = bestId
             }
 
