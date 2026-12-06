@@ -6,7 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.AcraApplication.Companion.getKey
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
@@ -149,18 +149,17 @@ class HindiDramaProvider : MainAPI() {
     // ---------------------------------------------------------
 
     private fun hasDashCustomAccount(): Boolean {
-        val r = getKey<String>(DashReelsSettingsFragment.KEY_REFRESH_TOKEN).orEmpty().trim()
-        val b = getKey<String>(DashReelsSettingsFragment.KEY_BEARER_TOKEN).orEmpty().trim()
+        val r = getKey<String>(DashReelsSettingsKeys.KEY_REFRESH_TOKEN).orEmpty().trim()
+        val b = getKey<String>(DashReelsSettingsKeys.KEY_BEARER_TOKEN).orEmpty().trim()
         return r.isNotEmpty() || b.isNotEmpty()
     }
 
     private suspend fun getDashAuthToken(): String {
         val now = System.currentTimeMillis()
-        val savedRefresh = getKey<String>(DashReelsSettingsFragment.KEY_REFRESH_TOKEN).orEmpty().trim()
-        val savedBearer = getKey<String>(DashReelsSettingsFragment.KEY_BEARER_TOKEN).orEmpty()
+        val savedRefresh = getKey<String>(DashReelsSettingsKeys.KEY_REFRESH_TOKEN).orEmpty().trim()
+        val savedBearer = getKey<String>(DashReelsSettingsKeys.KEY_BEARER_TOKEN).orEmpty()
             .removePrefix("Bearer ").trim()
 
-        // 1. Saved Refresh Token (Auto-renews VIP JWT every hour)
         if (savedRefresh.isNotEmpty()) {
             if (!dashCachedToken.isNullOrBlank() &&
                 dashCachedForRefreshToken == savedRefresh &&
@@ -169,7 +168,7 @@ class HindiDramaProvider : MainAPI() {
                 return dashCachedToken!!
             }
 
-            runCatching {
+            try {
                 val url = "https://securetoken.googleapis.com/v1/token?key=$dashFirebaseApiKey"
                 val body = "grant_type=refresh_token&refresh_token=$savedRefresh"
                     .toRequestBody("application/x-www-form-urlencoded".toMediaType())
@@ -189,15 +188,14 @@ class HindiDramaProvider : MainAPI() {
                     dashTokenExpiryMillis = now + (expiresInSec * 1000L)
                     return newIdToken
                 }
+            } catch (_: Exception) {
             }
         }
 
-        // 2. Direct Saved Bearer Token
         if (savedBearer.isNotEmpty()) {
             return savedBearer
         }
 
-        // 3. Default: Anonymous Free Token (Episodes 1–9)
         if (!dashCachedToken.isNullOrBlank() &&
             dashCachedForRefreshToken == null &&
             now < dashTokenExpiryMillis - 60_000L
@@ -333,7 +331,6 @@ class HindiDramaProvider : MainAPI() {
                     continue
                 }
 
-                // New schema: sections -> entityIds mapped via showsMap
                 val sections = tab.optJSONArray("sections") ?: JSONArray()
                 for (s in 0 until sections.length()) {
                     val sec = sections.optJSONObject(s) ?: continue
@@ -347,7 +344,6 @@ class HindiDramaProvider : MainAPI() {
                     }
                 }
 
-                // Legacy schema fallback: hero slides & grids
                 if (items.isEmpty()) {
                     val slides = tab.optJSONObject("hero")?.optJSONArray("slides")
                     if (slides != null) {
@@ -1194,7 +1190,7 @@ class HindiDramaProvider : MainAPI() {
             v.contains("turkish") || v == "tr" -> "TR"
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
-            v.contains("multi") || v == "dual") -> "MULTI"
+            v.contains("multi") || v.contains("dual") -> "MULTI"
             v.length <= 4 -> v.uppercase()
             else -> v.take(3).uppercase()
         }
@@ -1517,6 +1513,21 @@ class HindiDramaProvider : MainAPI() {
         }
     }
 
+    private fun extractOnclickUrl(onclickAttr: String): String? {
+        if (onclickAttr.isBlank()) return null
+        val match = Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(onclickAttr)
+        return match?.groupValues?.getOrNull(1)
+    }
+
+    private fun extractServerUrlFromElement(el: Element): String? {
+        val attrs = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
+        for (attr in attrs) {
+            val valStr = el.attr(attr).trim()
+            if (valStr.isNotEmpty()) return valStr
+        }
+        return extractOnclickUrl(el.attr("onclick"))
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -1598,10 +1609,10 @@ class HindiDramaProvider : MainAPI() {
             val document = app.get(data, headers = defaultHeaders).document
             val pageHtml = document.html()
 
-            val rawHeading = document.selectFirst("h1")?.text()?.trim()
-                ?: document.selectFirst(".dcard h3")?.text()?.trim()
-                ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
-                ?: ""
+            val h1Text = document.selectFirst("h1")?.text()?.trim().orEmpty()
+            val dcardText = document.selectFirst(".dcard h3")?.text()?.trim().orEmpty()
+            val ogTitleText = document.selectFirst("meta[property=og:title]")?.attr("content")?.trim().orEmpty()
+            val rawHeading = h1Text.ifEmpty { dcardText.ifEmpty { ogTitleText } }
 
             cleanTitle = rawHeading
                 .removePrefix("Watch ")
@@ -1615,26 +1626,28 @@ class HindiDramaProvider : MainAPI() {
                 .replace(Regex("""\bS\d{1,2}\b.*""", RegexOption.IGNORE_CASE), "")
                 .trim()
 
-            year = Regex("""\((\d{4})\)""").find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
-                ?: document.select(".meta .chip").firstOrNull { it.text().trim().matches(Regex("""^\d{4}$""")) }
-                    ?.text()?.trim()?.toIntOrNull()
+            val chipYear = document.select(".meta .chip")
+                .firstOrNull { it.text().trim().matches(Regex("""^\d{4}$""")) }
+                ?.text()?.trim()?.toIntOrNull()
+            year = Regex("""\((\d{4})\)""").find(rawHeading)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: chipYear
 
             seasonNum = Regex("""(?:Season|S)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-                .find("$rawHeading $data")?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                .find("$rawHeading $data")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
 
             episodeNum = Regex("""(?:Episode|Ep|E)\s*0*(\d+)""", RegexOption.IGNORE_CASE)
-                .find(rawHeading)?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(data)?.groupValues?.get(1)?.toIntOrNull()
+                .find(rawHeading)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""-e0*(\d+)""", RegexOption.IGNORE_CASE).find(data)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
             isSeries = episodeNum != null ||
                 data.contains("/watch-", ignoreCase = true) ||
                 document.select(".eplist ul li a").isNotEmpty()
 
-            val internalEmbedSrc = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
-                ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
-                    .find(pageHtml)
-                    ?.groupValues?.get(1)
-                    ?.replace("\\/", "/")
+            val iframeSrcAttr = document.selectFirst("#player iframe, iframe[src*='/embed/']")?.attr("src")?.trim()
+            val regexEmbedSrc = Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
+                .find(pageHtml)
+                ?.groupValues?.getOrNull(1)
+                ?.replace("\\/", "/")
+            val internalEmbedSrc = if (!iframeSrcAttr.isNullOrEmpty()) iframeSrcAttr else regexEmbedSrc
 
             val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else data
             val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
@@ -1652,10 +1665,7 @@ class HindiDramaProvider : MainAPI() {
 
             playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
                 val sName = el.text().trim().ifEmpty { "Server" }
-                val rawUrl = listOf("data-src", "data-url", "data-embed", "data-link", "data-video")
-                    .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotEmpty() } }
-                    ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
-
+                val rawUrl = extractServerUrlFromElement(el)
                 if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
                     val fullUrl = fixUrl(rawUrl)
                     if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
@@ -1676,7 +1686,8 @@ class HindiDramaProvider : MainAPI() {
                 val cleanUrl = match.value.replace("\\/", "/").replace("&amp;", "&").trim()
                 if (!isIgnoredOrAdUrl(cleanUrl)) {
                     val hostLabel = try {
-                        URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".")?.replaceFirstChar { it.uppercase() } ?: "Server"
+                        val host = URI(cleanUrl).host?.removePrefix("www.")?.substringBefore(".").orEmpty()
+                        if (host.isNotEmpty()) host.replaceFirstChar { it.uppercase() } else "Server"
                     } catch (_: Exception) {
                         "Server"
                     }
