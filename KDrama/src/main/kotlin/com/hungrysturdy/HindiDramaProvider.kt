@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
