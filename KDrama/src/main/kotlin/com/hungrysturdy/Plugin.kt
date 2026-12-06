@@ -36,10 +36,13 @@ class Plugin : Plugin() {
         registerExtractorAPI(GDFlixNew9())
         registerExtractorAPI(GDFlixNew10())
 
-        // MultiCloud, DLInstant, HowBlogs & FastDL
+        // MultiCloud, DLInstant, ReqInstant, HowBlogs & FastDL
+        registerExtractorAPI(MultiCloudLinksExtractor())
         registerExtractorAPI(SkyMultiCloudExtractor())
         registerExtractorAPI(SkyMultiCloudNew3())
+        registerExtractorAPI(DlInstantExtractor())
         registerExtractorAPI(SkyDlInstantExtractor())
+        registerExtractorAPI(ReqInstantExtractor())
         registerExtractorAPI(SkyHowBlogsExtractor())
         registerExtractorAPI(KatFastDlServer())
 
@@ -102,3 +105,4 @@ class Plugin : Plugin() {
         registerExtractorAPI(VidMolyToExtractor())
     }
 }
+
