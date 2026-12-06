@@ -7,7 +7,7 @@
   "name": "Hungry Birds Extensions",
   "description": "Everyone Cloudstream Plugins",
   "manifestVersion": 2,
-  "repositoryUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/repo.json")
+  "repositoryUrl": "https://github.com/techmind09/hungrysturdy/blob/main/repo.json")
 
   
 **The Ultimate Non-SNon-Stoption for Streaming Education,*Desiecially curated for the Desi audience! 🍿
