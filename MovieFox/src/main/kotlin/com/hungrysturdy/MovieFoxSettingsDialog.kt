@@ -639,8 +639,13 @@ object MovieFoxSettingsDialog {
     @SuppressLint("ClickableViewAccessibility")
     private fun attachEdgeBackGesture(view: View, onBackSwipe: () -> Unit) {
         val detector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent?, velocityX: Float, velocityY: Float): Boolean {
-                if (e1 == null || e2 == null) return false
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null) return false
                 val dx = e2.x - e1.x
                 val dy = kotlin.math.abs(e2.y - e1.y)
                 if (dx > dp(view.context, 90) && dx > dy * 1.6f && velocityX > 500f) {
@@ -2399,7 +2404,7 @@ object MovieFoxSettingsDialog {
             HubEntry(
                 6, "🩺", "#F87171", "Health, CF & Logs",
                 "Live server probe, Cloudflare solver & console logs",
-                { if (useWebViewCf) "CF On" else "CF Off" to "#F87171" },
+                { (if (useWebViewCf) "CF On" else "CF Off") to "#F87171" },
                 "health cloudflare cf logs probe timeout error dead"
             ),
             HubEntry(
@@ -2890,7 +2895,7 @@ object MovieFoxSettingsDialog {
             parent.addView(card)
         }
 
-        // Link Appearance Live Preview Card (inspired by video's Link Appearance screen)
+        // Link Appearance Live Preview Card
         val linkPreviewBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = glassCardBg("#0B1324", "#080D1A", alphaColor("#38BDF8", 110), dpf(ctx, 15f), 2)
