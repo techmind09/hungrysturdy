@@ -1,5 +1,11 @@
 package com.hungrysturdy
 
+import com.reel.ReelFrenClient
+import com.reel.ReelFrenHomeItem
+import com.reel.ReelFrenNames
+import com.reel.ReelFrenQuality
+import com.reel.ReelFrenUrl
+
 import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -11,7 +17,6 @@ import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -167,7 +172,8 @@ class HindiDramaProvider : MainAPI() {
 
     private fun hasDashCustomAccount(): Boolean {
         val r = getKey<String>(DashReelsSettingsKeys.KEY_REFRESH_TOKEN).orEmpty().trim()
-        val b = getKey<String>(DashReelsSettingsKeys.KEY_BEARER_TOKEN).orEmpty().trim()
+        val b = getKey<String>(DashReelsSettingsKeys.KEY_BEARER_TOKEN).orEmpty()
+            .removePrefix("Bearer ").trim()
         return r.isNotEmpty() || b.isNotEmpty()
     }
 
@@ -679,8 +685,12 @@ class HindiDramaProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (request.data.startsWith("reelfren://", ignoreCase = true)) {
             val slug = request.data.substringAfter("reelfren://").trim()
-            val items = runCatching { ReelFrenClient.home(slug, page = page) }.getOrDefault(emptyList())
-            val cards = items.mapNotNull { item -> toReelFrenCard(slug, item) }
+            val items: List<ReelFrenHomeItem> = runCatching {
+                ReelFrenClient.home(slug, page = page)
+            }.getOrDefault(emptyList())
+            val cards: List<SearchResponse> = items.mapNotNull { item: ReelFrenHomeItem ->
+                toReelFrenCard(slug, item)
+            }
             return newHomePageResponse(
                 list = HomePageList(request.name, cards, isHorizontalImages = false),
                 hasNext = items.size >= 20
@@ -845,7 +855,7 @@ class HindiDramaProvider : MainAPI() {
         reelFrenSlugs.forEach { slug ->
             runCatching { ReelFrenClient.search(slug, query.trim()) }
                 .getOrDefault(emptyList())
-                .mapNotNull { item -> toReelFrenCard(slug, item) }
+                .mapNotNull { item: ReelFrenHomeItem -> toReelFrenCard(slug, item) }
                 .forEach { reelFrenResults.add(it) }
         }
 
@@ -3442,7 +3452,6 @@ class HindiDramaProvider : MainAPI() {
         }
 
         suspend fun processCastleTrack(languageId: Int?, languageName: String?, label: String) {
-            // Resolution IDs 1..4 cover SD, 720p, 1080p, and 2K (1440p)
             val streams = listOf(1, 2, 3, 4).amap { res ->
                 fetchCastleStream(languageId, res)
             }.filterNotNull()
@@ -5185,7 +5194,5 @@ class HindiDramaProvider : MainAPI() {
             }
         return emitted
     }
-
 }
-
 
