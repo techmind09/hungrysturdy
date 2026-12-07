@@ -3,7 +3,6 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.AppUtils
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Document
@@ -23,9 +22,7 @@ class WatchDramaProvider : MainAPI() {
     override val hasDownloadSupport = true
 
     override val supportedTypes = setOf(
-        TvType.TvSeries,
-        TvType.AsianDrama,
-        TvType.Movie
+        TvType.TvSeries
     )
 
     private val requestHeaders = mapOf(
@@ -35,11 +32,7 @@ class WatchDramaProvider : MainAPI() {
         "Cache-Control" to "no-cache"
     )
 
-    // ---------------------------------------------------------
-    // MAIN PAGE — WatchDrama native + HindiDrama-style categories
-    // ---------------------------------------------------------
     override val mainPage = mainPageOf(
-        // WatchDrama native
         mainUrl to "Home",
         "$mainUrl/genre/romance" to "Romance",
         "$mainUrl/genre/revenge" to "Revenge",
@@ -56,14 +49,7 @@ class WatchDramaProvider : MainAPI() {
         "$mainUrl/genre/action" to "Action",
         "$mainUrl/genre/thriller" to "Thriller & Horror",
         "$mainUrl/genre/anime" to "Anime",
-        "$mainUrl/genre/dubbed" to "English Dubbed",
-
-        // HindiDrama-style extra categories (DashReels API)
-        "dashreels://popular" to "DashReels - Popular",
-        "dashreels://top" to "DashReels - Top Rank",
-        "dashreels://new" to "DashReels - New",
-        "dashreels://indian" to "DashReels - Indian",
-        "dashreels://dubbed" to "DashReels - Dubbed"
+        "$mainUrl/genre/dubbed" to "English Dubbed"
     )
 
     data class StreamData(
@@ -83,12 +69,6 @@ class WatchDramaProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        // DashReels category handling
-        if (request.data.startsWith("dashreels://", ignoreCase = true)) {
-            val tabId = request.data.substringAfter("dashreels://").trim()
-            return getDashReelsMainPage(tabId, request.name)
-        }
-
         if (page > 1) {
             return newHomePageResponse(emptyList(), false)
         }
@@ -120,70 +100,6 @@ class WatchDramaProvider : MainAPI() {
         }
 
         return newHomePageResponse(request.name, items, false)
-    }
-
-    // ---------------------------------------------------------
-    // DashReels main page helper (added from HindiDramaProvider)
-    // ---------------------------------------------------------
-    private suspend fun getDashReelsMainPage(tabId: String, sectionName: String): HomePageResponse {
-        val dashApiBase = "https://lb.dashtoon.ai/reels/api"
-        val dashReelsUrl = "https://dashreels.com"
-        val items = mutableListOf<SearchResponse>()
-        val cleanTabName = sectionName.removePrefix("DashReels - ").trim()
-
-        runCatching {
-            val res = app.get(
-                url = "$dashApiBase/v2/home?loadAllTabs=true&invalidateCache=false",
-                headers = mapOf(
-                    "x-tenant" to "reels",
-                    "device-properties" to "Country:IN, Version:1.2.72",
-                    "Origin" to dashReelsUrl,
-                    "Referer" to "$dashReelsUrl/"
-                )
-            ).text
-
-            val root = org.json.JSONObject(res)
-            val showsMap = mutableMapOf<String, org.json.JSONObject>()
-            val showsArr = root.optJSONArray("shows") ?: org.json.JSONArray()
-            for (i in 0 until showsArr.length()) {
-                val sObj = showsArr.optJSONObject(i) ?: continue
-                val sId = sObj.optString("id")
-                if (sId.isNotBlank()) showsMap[sId] = sObj
-            }
-
-            val tabs = root.optJSONArray("tabs") ?: org.json.JSONArray()
-            for (i in 0 until tabs.length()) {
-                val tab = tabs.optJSONObject(i) ?: continue
-                val id = tab.optString("id")
-                val nameStr = tab.optString("displayName")
-                if (!id.equals(tabId, ignoreCase = true) && !nameStr.equals(cleanTabName, ignoreCase = true)) continue
-
-                val sections = tab.optJSONArray("sections") ?: org.json.JSONArray()
-                for (s in 0 until sections.length()) {
-                    val sec = sections.optJSONObject(s) ?: continue
-                    val entityIds = sec.optJSONArray("entityIds") ?: continue
-                    for (e in 0 until entityIds.length()) {
-                        val showId = entityIds.optString(e)
-                        val showObj = showsMap[showId] ?: continue
-                        val title = showObj.optString("name").ifBlank { showObj.optString("title") }
-                        if (title.isBlank()) continue
-                        val poster = showObj.optString("posterUrl").ifBlank {
-                            showObj.optString("thumbnailUrl").ifBlank { null }
-                        }
-                        items.add(
-                            newTvSeriesSearchResponse(title, "$dashReelsUrl/series/$showId", TvType.TvSeries) {
-                                this.posterUrl = poster
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        return newHomePageResponse(
-            list = HomePageList(name = sectionName, list = items.distinctBy { it.url }, isHorizontalImages = false),
-            hasNext = false
-        )
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -278,9 +194,6 @@ class WatchDramaProvider : MainAPI() {
         }
     }
 
-    // ---------------------------------------------------------
-    // LOAD LINKS — native stream + fallback multi-server aggregation
-    // ---------------------------------------------------------
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -299,7 +212,6 @@ class WatchDramaProvider : MainAPI() {
         val referer = streamData?.referer?.takeIf { it.isNotBlank() } ?: "$mainUrl/"
         val quality = extractQuality(streamUrl)
 
-        // Primary WatchDrama stream
         callback.invoke(
             newExtractorLink(
                 source = name,
@@ -311,13 +223,7 @@ class WatchDramaProvider : MainAPI() {
             }
         )
 
-        // Fallback: try loadExtractor for other server formats
-        var found = true
-        runCatching {
-            loadExtractor(streamUrl, referer, subtitleCallback, callback)
-        }
-
-        return found
+        return true
     }
 
     private fun parseHomeSections(document: Document): List<HomePageList> {
@@ -488,3 +394,4 @@ class WatchDramaProvider : MainAPI() {
         return quality?.takeIf { it > 0 } ?: Qualities.Unknown.value
     }
 }
+
