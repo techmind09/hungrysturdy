@@ -5104,7 +5104,9 @@ class HindiDramaProvider : MainAPI() {
     }
 
     private suspend fun loadReelFrenShow(url: String): LoadResponse? {
-        val (slug, id) = ReelFrenUrl.parse(url)
+        val parsedUrl = ReelFrenUrl.parse(url)
+        val slug = parsedUrl.first
+        val id = parsedUrl.second
         if (slug.isBlank() || id.isBlank()) return null
         val info = ReelFrenClient.detail(slug, id) ?: return null
         val videos = info.videos.sortedBy { it.episode }
@@ -5144,7 +5146,10 @@ class HindiDramaProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val (slug, id, episode) = ReelFrenUrl.parse(data)
+        val parsedData = ReelFrenUrl.parse(data)
+        val slug = parsedData.first
+        val id = parsedData.second
+        val episode = parsedData.third
         if (slug.isBlank() || id.isBlank()) return false
         val playback = ReelFrenClient.playback(slug, id, episode) ?: return false
         if (playback.locked) return false
