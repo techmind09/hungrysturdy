@@ -27,9 +27,13 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64 as JavaBase64
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1190,7 +1194,7 @@ class HindiDramaProvider : MainAPI() {
             v.contains("turkish") || v == "tr" -> "TR"
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
-            v.contains("multi") || v.contains("dual") -> "MULTI"
+            v.contains("multi") || v == "dual" -> "MULTI"
             v.length <= 4 -> v.uppercase()
             else -> v.take(3).uppercase()
         }
@@ -1200,6 +1204,7 @@ class HindiDramaProvider : MainAPI() {
         val clean = raw?.trim()?.lowercase().orEmpty()
         return when {
             clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
+            clean.contains("1440") || clean.contains("2k") -> "1440p"
             clean.contains("1080") || clean.contains("fhd") -> "1080p"
             clean.contains("720") || clean.contains("hd") -> "720p"
             clean.contains("480") || clean.contains("sd") -> "480p"
@@ -1740,7 +1745,7 @@ class HindiDramaProvider : MainAPI() {
                     if (ok) foundAny.set(true)
                 }
                 launch {
-                    val ok = withTimeoutOrNull(18_000L) {
+                    val ok = withTimeoutOrNull(22_000L) {
                         resolveCastle(mediaQuery, subtitleCallback, brandedCallback)
                     } == true
                     if (ok) foundAny.set(true)
@@ -3127,15 +3132,92 @@ class HindiDramaProvider : MainAPI() {
     }
 
     // ---------------------------------------------------------
-    // DIRECT 1: HAMPI / CASTLE (TITLED: HindiDrama)
+    // DIRECT 1: CASTLE SERVERS (2K 1440p / 1080p / 720p / 480p + MULTI-AUDIO)
     // ---------------------------------------------------------
+
+    private fun extractCastleQualityFromPath(path: String): Int {
+        if (Regex("[/_]2k(?:ts)?$", RegexOption.IGNORE_CASE).containsMatchIn(path)) return 1440
+        Regex("/(\\d{3,4})(?:ts)?$").find(path)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        Regex("_(\\d{3,4})(?:ts)?$").find(path)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return 720
+    }
+
+    private fun buildCastleDirectHlsCandidates(rawUrl: String): List<Pair<Int, String>> {
+        val stripped = rawUrl.substringBefore("?")
+            .replaceFirst(Regex("^(https?://)img1\\."), "$1img.")
+        val baseDir = stripped.substringBeforeLast('/')
+        val results = LinkedHashMap<String, Int>()
+
+        results["$baseDir/index.m3u8"] = extractCastleQualityFromPath(baseDir)
+
+        Regex("^(.*/(?:hls|hls_mps)/[^/]+)/\\d+$").find(baseDir)?.let { match ->
+            val root = match.groupValues[1]
+            listOf(1440, 1080, 720, 480).forEach { q ->
+                results["$root/$q/index.m3u8"] = q
+            }
+        }
+
+        Regex("^(.*/)([A-Za-z]+)_(?:\\d+|2k)(ts)?$", RegexOption.IGNORE_CASE).find(baseDir)?.let { match ->
+            val prefix = match.groupValues[1]
+            val langTag = match.groupValues[2]
+            results["$prefix${langTag}_1440/index.m3u8"] = 1440
+            results["$prefix${langTag}_1440ts/index.m3u8"] = 1440
+            results["$prefix${langTag}_2k/index.m3u8"] = 1440
+            results["$prefix${langTag}_2kts/index.m3u8"] = 1440
+            results["$prefix${langTag}_1080/index.m3u8"] = 1080
+            results["$prefix${langTag}_1080ts/index.m3u8"] = 1080
+            results["$prefix${langTag}_720ts/index.m3u8"] = 720
+            results["$prefix${langTag}_480ts/index.m3u8"] = 480
+        }
+
+        return results.map { (u, q) -> q to u }
+    }
+
+    private fun buildCastleFallbackHlsCandidates(
+        title: String?,
+        publishTimeMs: Long?,
+        languageName: String?
+    ): List<Pair<Int, String>> {
+        if (title.isNullOrBlank() || publishTimeMs == null || publishTimeMs <= 0L) return emptyList()
+
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = publishTimeMs
+        }
+        val ym = String.format(Locale.ROOT, "%04d/%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+        val slug = title.substringBefore(":").trim().replace(" ", "%20")
+        if (slug.isBlank()) return emptyList()
+
+        val shortLang = (languageName ?: "").trim().take(3)
+            .replaceFirstChar { it.uppercase(Locale.ROOT) }
+            .ifBlank { "Hin" }
+
+        val hosts = listOf("img.hlowxn.com", "img.fcxmb.com")
+        val list = mutableListOf<Pair<Int, String>>()
+        for (host in hosts) {
+            val base = "https://$host/myhls/$ym/$slug/$shortLang"
+            list.add(1440 to "${base}_1440/index.m3u8")
+            list.add(1440 to "${base}_1440ts/index.m3u8")
+            list.add(1440 to "${base}_2k/index.m3u8")
+            list.add(1080 to "${base}_1080/index.m3u8")
+            list.add(720 to "${base}_720ts/index.m3u8")
+            list.add(480 to "${base}_480ts/index.m3u8")
+        }
+        return list
+    }
+
+    private suspend fun isCastleM3u8Playable(url: String): Boolean {
+        return runCatching {
+            val res = app.get(url, headers = mapOf("Range" to "bytes=0-80"), timeout = 12L)
+            (res.code == 200 || res.code == 206) && res.text.contains("#EXTM3U")
+        }.getOrDefault(false)
+    }
 
     private suspend fun resolveCastle(
         payload: ResolvedMediaQuery,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val base = "https://api.fstcy.com"
+        val castleBases = listOf("https://api.hlowb.com", "https://api.fstcy.com")
         val pkg = "com.external.castle"
         val channel = "IndiaA"
         val apkSignKey = "ED0955EB04E67A1D9F3305B95454FED485261475"
@@ -3144,26 +3226,38 @@ class HindiDramaProvider : MainAPI() {
         val headers = mapOf(
             "User-Agent" to ua,
             "Accept" to "application/json",
-            "Accept-Language" to "en-US,en;q=0.9",
-            "Referer" to "$base/"
+            "Accept-Language" to "en-US,en;q=0.9"
         )
 
-        val secKey = try {
-            val secUrl = "$base/v0.1/system/getSecurityKey/1?channel=$channel&clientType=1&lang=en-US"
-            val secObj = JSONObject(app.get(secUrl, headers = headers).text)
-            secObj.optString("data", "").takeIf { it.isNotBlank() } ?: return false
-        } catch (_: Exception) {
-            return false
+        var activeBase = castleBases.first()
+        var secKey: String? = null
+        for (b in castleBases) {
+            val k = runCatching {
+                val secUrl = "$b/v0.1/system/getSecurityKey/1?channel=$channel&clientType=1&lang=en-US"
+                val secObj = JSONObject(app.get(secUrl, headers = headers + ("Referer" to "$b/")).text)
+                if (secObj.optInt("code", 200) == 200) {
+                    secObj.optString("data", "").takeIf { it.isNotBlank() }
+                } else null
+            }.getOrNull()
+            if (!k.isNullOrBlank()) {
+                activeBase = b
+                secKey = k
+                break
+            }
         }
+        val validKey = secKey ?: return false
 
         fun decryptCastle(blobB64: String, keyB64: String): JSONObject? {
             return try {
-                val keyBytes = Base64.decode(keyB64, Base64.DEFAULT)
-                val material = keyBytes + pepper.toByteArray(Charsets.UTF_8)
-                val aesBytes = material.copyOfRange(0, 16)
+                val raw = Base64.decode(keyB64, Base64.DEFAULT) + pepper.toByteArray(StandardCharsets.US_ASCII)
+                val aesBytes = when {
+                    raw.size < 16 -> raw + ByteArray(16 - raw.size)
+                    raw.size > 16 -> raw.copyOfRange(0, 16)
+                    else -> raw
+                }
                 val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
                 cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesBytes, "AES"), IvParameterSpec(aesBytes))
-                val plain = String(cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
+                val plain = String(cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)), StandardCharsets.UTF_8)
                 val outer = JSONObject(plain)
                 outer.optJSONObject("data") ?: outer
             } catch (_: Exception) {
@@ -3184,23 +3278,23 @@ class HindiDramaProvider : MainAPI() {
 
         suspend fun castleGet(url: String): JSONObject? {
             return try {
-                unwrapCastle(app.get(url, headers = headers).text, secKey)
+                unwrapCastle(app.get(url, headers = headers + ("Referer" to "$activeBase/")).text, validKey)
             } catch (_: Exception) {
                 null
             }
         }
 
-        suspend fun castlePost(url: String, body: JSONObject): JSONObject? {
+        suspend fun castlePost(url: String, body: String): JSONObject? {
             return try {
-                val postHeaders = headers + mapOf("Content-Type" to "application/json; charset=utf-8")
-                unwrapCastle(app.post(url, headers = postHeaders, json = body.toString()).text, secKey)
+                val reqBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
+                unwrapCastle(app.post(url, headers = headers + ("Referer" to "$activeBase/"), requestBody = reqBody).text, validKey)
             } catch (_: Exception) {
                 null
             }
         }
 
-        val searchUrl = "$base/film-api/v1.1.0/movie/searchByKeyword" +
-            "?channel=$channel&clientType=1&keyword=${urlEncode(payload.title).replace("+", "%20")}" +
+        val searchUrl = "$activeBase/film-api/v1.1.0/movie/searchByKeyword" +
+            "?channel=$channel&clientType=1&keyword=${urlEncode(payload.title)}" +
             "&lang=en-US&mode=1&packageName=$pkg&page=1&size=30"
         val searchData = castleGet(searchUrl) ?: return false
         val rows = searchData.optJSONArray("rows") ?: return false
@@ -3211,18 +3305,21 @@ class HindiDramaProvider : MainAPI() {
             val row = rows.optJSONObject(i) ?: continue
             val candTitle = row.optString("title", "")
             if (candTitle.isBlank()) continue
-            val score = matchTitleScore(payload.title, candTitle)
+            var score = matchTitleScore(payload.title, candTitle)
+            if (score <= 0.0) continue
+            val mType = row.optInt("movieType", -1)
+            val candIsSeries = mType in listOf(1, 3, 5)
+            if ((payload.mediaType == "tv") == candIsSeries) score += 10.0
             if (score > bestScore) {
                 bestScore = score
                 bestRow = row
-                if (score >= 100.0) break
             }
         }
-        val match = bestRow ?: return false
+        val match = bestRow?.takeIf { bestScore >= 35.0 } ?: return false
         var seriesId = match.optString("id", "").ifBlank { match.optString("redirectId", "") }
         if (seriesId.isBlank()) return false
 
-        var detail = castleGet("$base/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
+        var detail = castleGet("$activeBase/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
             ?: return false
 
         if (payload.mediaType == "tv") {
@@ -3230,11 +3327,11 @@ class HindiDramaProvider : MainAPI() {
             if (seasons != null && seasons.length() > 1) {
                 for (i in 0 until seasons.length()) {
                     val sObj = seasons.optJSONObject(i) ?: continue
-                    if (sObj.optString("number", "") == payload.season.toString()) {
+                    if (sObj.optInt("number", -1) == payload.season) {
                         val seasonMovieId = sObj.optString("movieId", "")
                         if (seasonMovieId.isNotBlank()) {
                             seriesId = seasonMovieId
-                            detail = castleGet("$base/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
+                            detail = castleGet("$activeBase/film-api/v1.9.9/movie?channel=$channel&clientType=1&lang=en-US&movieId=$seriesId&packageName=$pkg")
                                 ?: return false
                         }
                         break
@@ -3243,6 +3340,8 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
+        val mediaTitle = detail.optString("title", payload.title)
+        val publishTimeMs = detail.optLong("publishTime", 0L).takeIf { it > 0L }
         val episodes = detail.optJSONArray("episodes") ?: return false
         if (episodes.length() == 0) return false
 
@@ -3250,12 +3349,12 @@ class HindiDramaProvider : MainAPI() {
             var found: JSONObject? = null
             for (i in 0 until episodes.length()) {
                 val ep = episodes.optJSONObject(i) ?: continue
-                if (ep.optString("number", "") == payload.episode.toString()) {
+                if (ep.optInt("number", -1) == payload.episode) {
                     found = ep
                     break
                 }
             }
-            found
+            found ?: episodes.optJSONObject(payload.episode - 1)
         } else {
             episodes.optJSONObject(0)
         }
@@ -3264,77 +3363,156 @@ class HindiDramaProvider : MainAPI() {
         val episodeId = epObj.optString("id", "")
         if (episodeId.isBlank()) return false
 
+        data class CastleTrack(
+            val languageId: Int?,
+            val languageName: String?,
+            val label: String,
+            val existIndividualVideo: Boolean
+        )
+
         val rawTracks = epObj.optJSONArray("tracks")
-        val trackPlans = mutableListOf<Pair<String?, String>>()
+        val tracks = mutableListOf<CastleTrack>()
         if (rawTracks != null && rawTracks.length() > 0) {
             for (i in 0 until rawTracks.length()) {
                 val t = rawTracks.optJSONObject(i) ?: continue
-                val langId = t.optString("languageId", "").takeIf { it.isNotBlank() }
-                val langName = t.optString("languageName", "").trim().ifBlank { t.optString("abbreviate", "").trim() }
-                trackPlans.add(langId to langName)
+                val langId = if (t.has("languageId") && !t.isNull("languageId")) t.optInt("languageId") else null
+                val langName = t.optString("languageName", "").trim().takeIf { it.isNotBlank() }
+                val abbr = t.optString("abbreviate", "").trim().takeIf { it.isNotBlank() }
+                val label = langName ?: abbr ?: "Audio"
+                val separate = t.optBoolean("existIndividualVideo", false)
+                tracks.add(CastleTrack(langId, langName, label, separate))
             }
         }
-        if (trackPlans.isEmpty()) trackPlans.add(null to "HI")
 
-        val videoEndpoint = "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
-        val resolutions = listOf(3 to "1080p", 2 to "720p", 1 to "480p")
-        val seenKeys = mutableSetOf<String>()
-        var subsCollected = false
-        var emitted = false
+        val linkEmitted = AtomicBoolean(false)
+        val subsEmitted = AtomicBoolean(false)
+        val emittedUrls = ConcurrentHashMap.newKeySet<String>()
+        val videoEndpoint = "$activeBase/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$pkg&channel=$channel&lang=en-US"
 
-        for ((langId, langName) in trackPlans) {
-            for ((resCode, resLabel) in resolutions) {
-                val reqBody = JSONObject().apply {
-                    put("mode", "1")
-                    put("appMarket", "GuanWang")
-                    put("clientType", "1")
-                    put("woolUser", "false")
-                    put("apkSignKey", apkSignKey)
-                    put("androidVersion", "13")
-                    put("movieId", seriesId)
-                    put("episodeId", episodeId)
-                    put("isNewUser", "true")
-                    put("resolution", resCode.toString())
-                    put("packageName", pkg)
-                    if (langId != null) put("languageId", langId)
+        suspend fun fetchCastleStream(languageId: Int?, resolution: Int): JSONObject? {
+            val langField = languageId?.let { "\"languageId\":\"$it\"," } ?: ""
+            val bodyStr = """{"mode":"1","appMarket":"GuanWang","clientType":"1","woolUser":"false","apkSignKey":"$apkSignKey","androidVersion":"13",$langField"movieId":"$seriesId","episodeId":"$episodeId","isNewUser":"true","resolution":"$resolution","packageName":"$pkg"}"""
+            return castlePost(videoEndpoint, bodyStr)
+        }
+
+        suspend fun processCastleTrack(languageId: Int?, languageName: String?, label: String) {
+            // Resolution IDs 1..4 cover SD, 720p, 1080p, and 2K (1440p)
+            val streams = listOf(1, 2, 3, 4).amap { res ->
+                fetchCastleStream(languageId, res)
+            }.filterNotNull()
+
+            if (streams.isEmpty()) return
+
+            val candidateUrls = LinkedHashMap<String, Int>()
+            for (stream in streams) {
+                val vUrl = stream.optString("videoUrl", "").ifBlank { stream.optString("url", "") }
+                if (vUrl.isBlank()) continue
+                for ((q, u) in buildCastleDirectHlsCandidates(vUrl)) {
+                    if (q <= 1440 && !candidateUrls.containsKey(u)) {
+                        candidateUrls[u] = q
+                    }
                 }
+            }
 
-                val data = castlePost(videoEndpoint, reqBody) ?: continue
-                val videoUrl = data.optString("videoUrl", "").ifBlank { data.optString("url", "") }
-                if (videoUrl.isBlank()) continue
+            val workingQualities = LinkedHashMap<Int, String>()
+            candidateUrls.toList().amap { (u, q) ->
+                if (isCastleM3u8Playable(u)) q to u else null
+            }.filterNotNull().forEach { (q, u) ->
+                if (!workingQualities.containsKey(q)) workingQualities[q] = u
+            }
 
-                if (!subsCollected) {
-                    val subs = data.optJSONArray("subtitles")
-                    if (subs != null) {
-                        for (i in 0 until subs.length()) {
-                            val s = subs.optJSONObject(i) ?: continue
-                            val subUrl = s.optString("url", "")
-                            if (subUrl.isBlank()) continue
-                            val subLang = s.optString("abbreviate", "").ifBlank { s.optString("title", "").ifBlank { "Unknown" } }
-                            subtitleCallback.invoke(newSubtitleFile(subLang, subUrl))
+            if (!workingQualities.containsKey(1440) || !workingQualities.containsKey(1080)) {
+                buildCastleFallbackHlsCandidates(mediaTitle, publishTimeMs, languageName)
+                    .amap { (q, u) -> if (isCastleM3u8Playable(u)) q to u else null }
+                    .filterNotNull()
+                    .forEach { (q, u) ->
+                        if (!workingQualities.containsKey(q)) workingQualities[q] = u
+                    }
+            }
+
+            if (workingQualities.isNotEmpty()) {
+                workingQualities.entries
+                    .sortedByDescending { it.key }
+                    .forEach { (q, u) ->
+                        if (emittedUrls.add(u)) {
+                            val qLabel = if (q == 1440) "2K (1440p)" else "${q}p"
+                            if (emitLink(
+                                    callback = callback,
+                                    streamName = "Castle - $label $qLabel",
+                                    url = u,
+                                    isM3u8 = true,
+                                    headers = mapOf("Referer" to "$activeBase/", "User-Agent" to ua),
+                                    quality = q
+                                )
+                            ) {
+                                linkEmitted.set(true)
+                            }
                         }
                     }
-                    subsCollected = true
+            } else {
+                val fallbackStream = streams.firstOrNull { st ->
+                    val u = st.optString("videoUrl", "").ifBlank { st.optString("url", "") }
+                    u.isNotBlank() && !st.optBoolean("permissionDenied", false)
                 }
+                val vUrl = fallbackStream?.optString("videoUrl", "")?.ifBlank { fallbackStream.optString("url", "") }.orEmpty()
+                if (vUrl.isNotBlank() && emittedUrls.add(vUrl)) {
+                    if (emitLink(
+                            callback = callback,
+                            streamName = "Castle - $label",
+                            url = vUrl,
+                            isM3u8 = true,
+                            headers = mapOf("Referer" to "$activeBase/", "User-Agent" to ua),
+                            quality = Qualities.Unknown.value
+                        )
+                    ) {
+                        linkEmitted.set(true)
+                    }
+                }
+            }
 
-                val title = shortServerTitle("Hampi", langName, resLabel)
-                if (!seenKeys.add("$title|$videoUrl")) continue
-
-                if (emitLink(
-                        callback = callback,
-                        streamName = title,
-                        url = videoUrl,
-                        isM3u8 = videoUrl.contains("m3u8", ignoreCase = true),
-                        headers = mapOf("Referer" to "$base/", "User-Agent" to ua),
-                        quality = parseQuality(resLabel)
-                    )
-                ) {
-                    emitted = true
+            if (subsEmitted.compareAndSet(false, true)) {
+                val subStream = streams.firstOrNull { (it.optJSONArray("subtitles")?.length() ?: 0) > 0 }
+                val subsArr = subStream?.optJSONArray("subtitles")
+                if (subsArr != null) {
+                    for (i in 0 until subsArr.length()) {
+                        val s = subsArr.optJSONObject(i) ?: continue
+                        val subUrl = s.optString("url", "")
+                        if (subUrl.isNotBlank()) {
+                            val subName = s.optString("title", "").ifBlank {
+                                s.optString("abbreviate", "").ifBlank { "Unknown" }
+                            }
+                            subtitleCallback.invoke(newSubtitleFile(subName, subUrl))
+                        }
+                    }
                 }
             }
         }
 
-        return emitted
+        val hasSeparateStreams = tracks.any { it.existIndividualVideo }
+        when {
+            tracks.isEmpty() -> {
+                processCastleTrack(null, null, "Original")
+            }
+            !hasSeparateStreams -> {
+                val combinedLabel = tracks.map { it.label }
+                    .distinct()
+                    .joinToString(", ")
+                    .ifBlank { "Multi-Audio" }
+                val first = tracks.first()
+                processCastleTrack(first.languageId, first.languageName, combinedLabel)
+
+                tracks.drop(1).amap { track ->
+                    processCastleTrack(track.languageId, track.languageName, track.label)
+                }
+            }
+            else -> {
+                tracks.amap { track ->
+                    processCastleTrack(track.languageId, track.languageName, track.label)
+                }
+            }
+        }
+
+        return linkEmitted.get()
     }
 
     // ---------------------------------------------------------
@@ -4831,6 +5009,7 @@ class HindiDramaProvider : MainAPI() {
         val clean = raw.lowercase()
         return when {
             clean.contains("2160") || clean.contains("2021") || clean.contains("4k") -> Qualities.P2160.value
+            clean.contains("1440") || clean.contains("2k") -> 1440
             clean.contains("1080") -> Qualities.P1080.value
             clean.contains("720") -> Qualities.P720.value
             clean.contains("480") -> Qualities.P480.value
