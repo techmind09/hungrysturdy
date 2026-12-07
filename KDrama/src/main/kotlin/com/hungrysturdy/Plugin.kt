@@ -1,5 +1,8 @@
 package com.hungrysturdy
 
+import com.reel.ReelFrenCf
+import com.reel.ReelFrenStore
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -224,4 +227,5 @@ private fun showDashReelsSettingsDialog(activity: Activity) {
         }
         .show()
 }
+
 
