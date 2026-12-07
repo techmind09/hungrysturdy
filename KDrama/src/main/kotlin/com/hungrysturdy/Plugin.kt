@@ -21,6 +21,7 @@ class Plugin : Plugin() {
     override fun load(context: Context) {
         // Provider
         registerMainAPI(HindiDramaProvider())
+        registerMainAPI(WatchDramaProvider())
 
         // Plugin Settings (DashReels VIP / Trial Token via standard AlertDialog)
         openSettings = { ctx ->
