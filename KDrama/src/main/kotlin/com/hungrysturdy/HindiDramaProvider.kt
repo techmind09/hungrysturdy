@@ -1,5 +1,11 @@
 package com.hungrysturdy
 
+import com.reel.ReelFrenClient
+import com.reel.ReelFrenNames
+import com.reel.ReelFrenQuality
+import com.reel.ReelFrenUrl
+import com.reel.HomeItem as ReelFrenHomeItem
+
 import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -145,7 +151,20 @@ class HindiDramaProvider : MainAPI() {
         "dashreels://top" to "DashReels - Top Rank",
         "dashreels://new" to "DashReels - New",
         "dashreels://indian" to "DashReels - Indian",
-        "dashreels://dubbed" to "DashReels - Dubbed"
+        "dashreels://dubbed" to "DashReels - Dubbed",
+        "reelfren://pinedrama" to "ReelFren - PineDrama",
+        "reelfren://shorten" to "ReelFren - Shorten",
+        "reelfren://happyshort" to "ReelFren - HappyShort",
+        "reelfren://vigloo" to "ReelFren - Vigloo",
+        "reelfren://reelshort" to "ReelFren - ReelShort",
+        "reelfren://dramabox" to "ReelFren - DramaBox",
+        "reelfren://wetv" to "ReelFren - WeTV",
+        "reelfren://moviebox" to "ReelFren - MovieBox",
+        "reelfren://movieboxshorts" to "ReelFren - MovieBox Shorts",
+        "reelfren://shortmax" to "ReelFren - ShortMax",
+        "reelfren://flextv" to "ReelFren - FlexTV",
+        "reelfren://iqiyi" to "ReelFren - iQIYI",
+        "reelfren://filmbox" to "ReelFren - FilmBox"
     )
 
     // ---------------------------------------------------------
@@ -664,6 +683,16 @@ class HindiDramaProvider : MainAPI() {
     // ---------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (request.data.startsWith("reelfren://", ignoreCase = true)) {
+            val slug = request.data.substringAfter("reelfren://").trim()
+            val items = runCatching { ReelFrenClient.home(slug, page = page) }.getOrDefault(emptyList())
+            val cards = items.mapNotNull { item -> toReelFrenCard(slug, item) }
+            return newHomePageResponse(
+                list = HomePageList(request.name, cards, isHorizontalImages = false),
+                hasNext = items.size >= 20
+            )
+        }
+
         if (request.data.startsWith("dashreels://", ignoreCase = true)) {
             val tabId = request.data.substringAfter("dashreels://").trim()
             return getDashReelsMainPage(tabId, request.name)
@@ -813,7 +842,20 @@ class HindiDramaProvider : MainAPI() {
             searchDashReels(query.trim())
         }.getOrDefault(emptyList())
 
-        return (hdResults + katResults + dashResults).distinctBy { it.url }
+        val reelFrenResults = mutableListOf<SearchResponse>()
+        val reelFrenSlugs = listOf(
+            "pinedrama", "shorten", "happyshort", "vigloo", "reelshort",
+            "dramabox", "wetv", "moviebox", "movieboxshorts", "shortmax",
+            "flextv", "iqiyi", "filmbox"
+        )
+        reelFrenSlugs.forEach { slug ->
+            runCatching { ReelFrenClient.search(slug, query.trim()) }
+                .getOrDefault(emptyList())
+                .mapNotNull { item -> toReelFrenCard(slug, item) }
+                .forEach { reelFrenResults.add(it) }
+        }
+
+        return (hdResults + katResults + dashResults + reelFrenResults).distinctBy { it.url }
     }
 
     // ---------------------------------------------------------
@@ -1029,6 +1071,11 @@ class HindiDramaProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
+        if (url.startsWith("https://reelfren.net/drama/", ignoreCase = true) ||
+            url.startsWith("https://reelfren.net/watch/", ignoreCase = true)) {
+            return loadReelFrenShow(url)
+        }
+
         if (url.startsWith(dashReelsUrl, ignoreCase = true)) {
             return loadDashReelsShow(url)
         }
@@ -1542,7 +1589,12 @@ class HindiDramaProvider : MainAPI() {
         val brandedCallback = wrapCallbackWithHindiDrama(callback)
         val jsonPayload = runCatching { JSONObject(data) }.getOrNull()
 
-        // 0. DashReels Episode Links
+        // 0. ReelFren episode links
+        if (data.contains("reelfren.net/watch/", ignoreCase = true) || data.startsWith("reelfren://", ignoreCase = true)) {
+            return loadReelFrenLinks(data, subtitleCallback, brandedCallback)
+        }
+
+        // 1. DashReels Episode Links
         if (jsonPayload != null && jsonPayload.has("dashShowId")) {
             return loadDashReelsLinks(jsonPayload, subtitleCallback, brandedCallback)
         }
@@ -5030,5 +5082,111 @@ class HindiDramaProvider : MainAPI() {
 
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    // ---------------------------------------------------------
+    // REELFREN INTEGRATION (ReelFren API + DashReels remains intact)
+    // ---------------------------------------------------------
+
+    private fun toReelFrenCard(slug: String, item: ReelFrenHomeItem): SearchResponse? {
+        if (item.id.isBlank() || item.title.isBlank()) return null
+        val url = ReelFrenUrl.page(slug, item.id)
+        val poster = ReelFrenClient.absUrl(item.cover).ifBlank { null }
+        val title = if (item.episodes > 0) "${item.title} [${item.episodes} EP]" else item.title
+        return if (item.episodes > 1) {
+            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                this.posterUrl = poster
+            }
+        } else {
+            newMovieSearchResponse(title, url, TvType.Movie) {
+                this.posterUrl = poster
+            }
+        }
+    }
+
+    private suspend fun loadReelFrenShow(url: String): LoadResponse? {
+        val (slug, id) = ReelFrenUrl.parse(url)
+        if (slug.isBlank() || id.isBlank()) return null
+        val info = ReelFrenClient.detail(slug, id) ?: return null
+        val videos = info.videos.sortedBy { it.episode }
+        if (videos.isEmpty()) return null
+
+        val poster = ReelFrenClient.absUrl(info.cover).ifBlank { null }
+        val tags = listOf(ReelFrenNames.display(slug))
+        val canonicalId = info.id.ifBlank { id }
+        return if (videos.size > 1) {
+            val episodes = videos.filter { it.available }.map { video ->
+                newEpisode(ReelFrenUrl.episode(slug, canonicalId, video.episode)) {
+                    this.name = "Episode ${video.episode}"
+                    this.episode = video.episode
+                    this.posterUrl = poster
+                }
+            }
+            if (episodes.isEmpty()) return null
+            newTvSeriesLoadResponse(info.title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.plot = info.intro
+                this.tags = tags
+            }
+        } else {
+            val video = videos.first()
+            if (!video.available) return null
+            val episodeData = ReelFrenUrl.episode(slug, canonicalId, video.episode)
+            newMovieLoadResponse(info.title, url, TvType.Movie, episodeData) {
+                this.posterUrl = poster
+                this.plot = info.intro
+                this.tags = tags
+            }
+        }
+    }
+
+    private suspend fun loadReelFrenLinks(
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val (slug, id, episode) = ReelFrenUrl.parse(data)
+        if (slug.isBlank() || id.isBlank()) return false
+        val playback = ReelFrenClient.playback(slug, id, episode) ?: return false
+        if (playback.locked) return false
+
+        playback.subtitles.forEach { sub ->
+            val subUrl = ReelFrenClient.absUrl(sub.url)
+            if (subUrl.isNotBlank()) {
+                subtitleCallback(newSubtitleFile(sub.lang.ifBlank { sub.label.ifBlank { "und" } }, subUrl))
+            }
+        }
+
+        val referer = ReelFrenUrl.page(slug, id)
+        val linkHeaders = mapOf(
+            "User-Agent" to ReelFrenClient.UA,
+            "Referer" to referer,
+            "Origin" to "https://reelfren.net"
+        )
+        var emitted = false
+        playback.qualities.distinctBy { it.url }
+            .sortedBy { q -> if (q.format.equals("hls", true) || q.url.contains(".m3u8", true)) 0 else 1 }
+            .forEach { q ->
+                val absolute = ReelFrenClient.absUrl(q.url)
+                if (absolute.isBlank()) return@forEach
+                val label = ReelFrenQuality.label(q.label)
+                val hls = q.format.equals("hls", true) || absolute.contains(".m3u8", true)
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "ReelFren - $label",
+                        url = absolute,
+                        type = if (hls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = referer
+                        this.quality = ReelFrenQuality.of(label)
+                        this.headers = linkHeaders
+                    }
+                )
+                emitted = true
+            }
+        return emitted
+    }
+
 }
+
 
