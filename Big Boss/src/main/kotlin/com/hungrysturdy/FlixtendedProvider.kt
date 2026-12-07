@@ -24,7 +24,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,12 +52,15 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.text.SimpleDateFormat
 import java.util.Arrays
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
@@ -64,9 +69,11 @@ import javax.crypto.spec.SecretKeySpec
 class FlixtendedProvider : MainAPI() {
     private val tmdbBase = "https://api.themoviedb.org/3"
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
-    private val imgBase = "https://image.tmdb.org/t/p/w500"
+    private val imgBase: String
+        get() = FlixtendedSettingsStore.getPosterBaseUrl()
 
-    private val scraperBaseUrl = "https://scraper.flix.quest"
+    private val scraperBaseUrl: String
+        get() = FlixtendedSettingsStore.load().customScraperUrl.trim().ifBlank { "https://scraper.flix.quest" }
     private val anivortexBaseUrl = "https://api.anivortex.in"
     private val flixCfKiller = CloudflareKiller()
 
@@ -315,7 +322,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private val deviceId: String = ByteArray(16).apply { random.nextBytes(this) }
         .joinToString("") { String.format("%02x", it) }
 
-    override val mainPage = mainPageOf(
+    private val defaultMainPage = mainPageOf(
         "iptv://indian" to "Live TV · Indian",
         "iptv://international" to "Live TV · International",
         "$sflixMain/" to "Featured",
@@ -369,6 +376,29 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
+
+    override val mainPage: List<MainPageData>
+        get() {
+            val settings = FlixtendedSettingsStore.load()
+            val byName = defaultMainPage.associateBy { it.name.lowercase(Locale.ROOT) }
+            val ordered = mutableListOf<MainPageData>()
+            val seen = mutableSetOf<String>()
+            for (section in settings.homeSections) {
+                val key = section.title.lowercase(Locale.ROOT)
+                val item = byName[key] ?: continue
+                seen.add(key)
+                if (section.enabled && FlixtendedSettingsStore.isHomeSectionEnabled(item.name, settings)) {
+                    ordered.add(item)
+                }
+            }
+            for (item in defaultMainPage) {
+                val key = item.name.lowercase(Locale.ROOT)
+                if (seen.add(key) && FlixtendedSettingsStore.isHomeSectionEnabled(item.name, settings)) {
+                    ordered.add(item)
+                }
+            }
+            return ordered.ifEmpty { defaultMainPage }
+        }
 
     private data class StreamPayload(
         val mediaType: String,
@@ -1186,7 +1216,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
         val backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" }
         val posterPath = json.optString("poster_path").takeIf { it.isNotBlank() }
-        val posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+        val posterUrl = posterPath?.let { "$imgBase$it" }
         val logoUrl = extractLogoFromTmdbImages(json.optJSONObject("images"))
         val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.isNotBlank() }
         val overview = json.optString("overview").takeIf { it.isNotBlank() }
@@ -1364,6 +1394,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        val settings = FlixtendedSettingsStore.load()
+        if (!FlixtendedSettingsStore.isHomeSectionEnabled(request.name, settings)) {
+            return newHomePageResponse(request.name, emptyList(), hasNext = false)
+        }
         if (request.data == "iptv://indian") {
             val channels = fetchIptvChannels(mode = "indian")
             return newHomePageResponse(
@@ -1463,14 +1497,19 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val dateStr = details.releaseDate ?: details.firstAirDate
         val year = dateStr?.take(4)?.toIntOrNull()
 
-        val enriched = runCatching {
-            fetchEnrichedTmdbMetadata(
-                title = itemTitle,
-                year = year,
-                isMovie = !isTv,
-                explicitTmdbId = tmdbId
-            )
-        }.getOrNull()
+        val settings = FlixtendedSettingsStore.load()
+        val enriched = if (settings.enableTmdbEnrichment) {
+            runCatching {
+                fetchEnrichedTmdbMetadata(
+                    title = itemTitle,
+                    year = year,
+                    isMovie = !isTv,
+                    explicitTmdbId = tmdbId
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
 
         val poster = basePoster ?: enriched?.posterUrl
         val backdrop = enriched?.backdropUrl ?: poster
@@ -1880,128 +1919,162 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
+        val settings = FlixtendedSettingsStore.load()
+        val semaphore = Semaphore(settings.providersAtOnce.coerceAtLeast(1))
         val foundAny = AtomicBoolean(false)
+        val startAllMs = System.currentTimeMillis()
+        val firstLinkMs = AtomicLong(0L)
+        val totalLinksCount = AtomicInteger(0)
+        val workingSources = Collections.synchronizedSet(linkedSetOf<String>())
+        val perSourceCount = ConcurrentHashMap<String, AtomicInteger>()
+
+        fun makeProviderCallback(providerCounter: AtomicInteger): (ExtractorLink) -> Unit = { link ->
+            if (FlixtendedSettingsStore.shouldEmitLink(link.name, link.url, link.quality, settings)) {
+                val limit = settings.linksPerSource
+                val curCount = perSourceCount
+                    .getOrPut(link.source) { AtomicInteger(0) }
+                    .incrementAndGet()
+                if (limit == 0 || curCount <= limit) {
+                    if (firstLinkMs.get() == 0L) {
+                        firstLinkMs.compareAndSet(0L, System.currentTimeMillis() - startAllMs)
+                    }
+                    providerCounter.incrementAndGet()
+                    totalLinksCount.incrementAndGet()
+                    workingSources.add(link.source)
+                    foundAny.set(true)
+                    callback(link)
+                }
+            }
+        }
+
+        suspend fun runProvider(
+            providerId: String,
+            block: suspend ((ExtractorLink) -> Unit) -> Boolean
+        ) {
+            if (!FlixtendedSettingsStore.isProviderEnabled(providerId, settings)) return
+            semaphore.withPermit {
+                val t0 = System.currentTimeMillis()
+                val counter = AtomicInteger(0)
+                val pCallback = makeProviderCallback(counter)
+                val timeoutMs = FlixtendedSettingsStore.getProviderTimeoutMs(providerId, settings)
+                val ok = withTimeoutOrNull(timeoutMs) {
+                    runCatching { block(pCallback) }.getOrDefault(false)
+                } == true
+                val emittedCount = counter.get()
+                if (ok || emittedCount > 0) foundAny.set(true)
+                FlixtendedSettingsStore.recordProviderRun(
+                    providerId = providerId,
+                    linksFound = emittedCount,
+                    elapsedMs = System.currentTimeMillis() - t0
+                )
+            }
+        }
+
         coroutineScope {
             launch {
-                val ok = withTimeoutOrNull(25_000L) {
-                    resolveScraperApi(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("scraper") { cb ->
+                    resolveScraperApi(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveAniVortex(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("anivortex") { cb ->
+                    resolveAniVortex(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveCastle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("castle") { cb ->
+                    resolveCastle(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveNetMirror(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("netmirror") { cb ->
+                    resolveNetMirror(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveMxPlayer(payload, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("mxplayer") { cb ->
+                    resolveMxPlayer(payload, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveDramacool(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("dramacool") { cb ->
+                    resolveDramacool(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveVixSrc(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("vixsrc") { cb ->
+                    resolveVixSrc(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveRKMoviesByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("rkmovies") { cb ->
+                    resolveRKMoviesByTitle(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveSflixByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("sflix_api") { cb ->
+                    resolveSflixByTitle(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveSflixDirect(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("sflix_direct") { cb ->
+                    resolveSflixDirect(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolvePrmoviesByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
+                runProvider("prmovies") { cb ->
+                    resolvePrmoviesByTitle(payload, subtitleCallback, cb)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
+                runProvider("india4movies") { cb ->
                     resolveSiteByTitle(
                         sourceLabel = "India4Movies",
                         domains = listOf("https://india4movies.com", "https://india4movies.in", "https://india4movies.lol"),
                         payload = payload,
                         subtitleCallback = subtitleCallback,
-                        callback = callback
+                        callback = cb
                     )
-                } == true
-                if (ok) foundAny.set(true)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
+                runProvider("olamovies") { cb ->
                     resolveSiteByTitle(
                         sourceLabel = "Olamovies",
                         domains = listOf("https://olamovies.mov", "https://olamovies.ws", "https://olamovies.icu"),
                         payload = payload,
                         subtitleCallback = subtitleCallback,
-                        callback = callback
+                        callback = cb
                     )
-                } == true
-                if (ok) foundAny.set(true)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
+                runProvider("kmmovies") { cb ->
                     resolveSiteByTitle(
                         sourceLabel = "KMMovies",
                         domains = listOf("https://kmmovies.icu", "https://kmmovies.in", "https://kmmovies.lol"),
                         payload = payload,
                         subtitleCallback = subtitleCallback,
-                        callback = callback
+                        callback = cb
                     )
-                } == true
-                if (ok) foundAny.set(true)
+                }
             }
             launch {
-                val ok = withTimeoutOrNull(18_000L) {
+                runProvider("skymovieshd") { cb ->
                     resolveSiteByTitle(
                         sourceLabel = "SkymoviesHD",
                         domains = listOf("https://skymovieshd.mov", "https://skymovieshd.icu", "https://skymovieshd.in"),
                         payload = payload,
                         subtitleCallback = subtitleCallback,
-                        callback = callback
+                        callback = cb
                     )
-                } == true
-                if (ok) foundAny.set(true)
+                }
             }
             if (payload.mediaType == "movie") {
                 launch {
-                    val ok = withTimeoutOrNull(15_000L) {
-                        resolveYouTube(payload, subtitleCallback, callback)
-                    } == true
-                    if (ok) foundAny.set(true)
+                    runProvider("youtube") { cb ->
+                        resolveYouTube(payload, subtitleCallback, cb)
+                    }
                 }
             }
             launch {
@@ -2010,6 +2083,16 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
         }
+
+        FlixtendedSettingsStore.recordRecentSearch(
+            FlixtendedRecentSearch(
+                title = payload.title,
+                mediaType = payload.mediaType,
+                firstLinkMs = firstLinkMs.get(),
+                totalLinks = totalLinksCount.get(),
+                sources = synchronized(workingSources) { workingSources.toList() }
+            )
+        )
 
         return foundAny.get()
     }
@@ -2177,9 +2260,28 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         quality: Int = Qualities.Unknown.value
     ): Boolean {
         if (url.isBlank()) return false
+        val settings = FlixtendedSettingsStore.load()
+        val isHls = isM3u8 || url.contains(".m3u8", ignoreCase = true)
+        val resolvedQuality = if (
+            quality == Qualities.Unknown.value &&
+            isHls &&
+            settings.detectUnknownHlsQuality &&
+            Regex("""(2160|4k|1080|720|480|360)""", RegexOption.IGNORE_CASE).containsMatchIn("$streamName $url")
+        ) {
+            parseQuality("$streamName $url")
+        } else {
+            quality
+        }
+
+        if (!sourceName.equals("Live", ignoreCase = true) &&
+            !FlixtendedSettingsStore.shouldEmitLink(streamName, url, resolvedQuality, settings)
+        ) {
+            return false
+        }
+
         val linkType = when {
             isDash || url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
-            isM3u8 || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+            isHls -> ExtractorLinkType.M3U8
             else -> ExtractorLinkType.VIDEO
         }
         callback.invoke(
@@ -2191,7 +2293,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             ) {
                 this.referer = headers["Referer"] ?: headers["referer"] ?: mainUrl
                 this.headers = headers
-                this.quality = quality
+                this.quality = resolvedQuality
             }
         )
         return true
@@ -2200,11 +2302,11 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun shortServerTitle(server: String, rawLang: String? = null, rawQuality: String? = null): String {
         val langTag = shortLangTag(rawLang)
         val qTag = normalizeQualityLabel(rawQuality)
-        return buildString {
-            append(server.trim())
-            if (langTag.isNotEmpty()) append(" [$langTag]")
-            if (qTag.isNotEmpty()) append(" $qTag")
-        }
+        return FlixtendedSettingsStore.formatLinkName(
+            sourceName = server.trim(),
+            langTag = langTag,
+            qualityLabel = qTag
+        )
     }
 
     private fun shortLangTag(raw: String?): String {
@@ -4852,4 +4954,3 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
-
