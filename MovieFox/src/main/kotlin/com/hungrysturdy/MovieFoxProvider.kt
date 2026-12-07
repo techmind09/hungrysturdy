@@ -35,6 +35,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
@@ -177,6 +178,8 @@ class MovieFoxProvider : MainAPI() {
         @Volatile
         private var cachedLangFilter: String? = null
 
+        private val subtitleSessionCache = ConcurrentHashMap<String, CopyOnWriteArrayList<SubtitleFile>>()
+
         fun getPreferredLanguage(ctx: Context?): String {
             cachedLangFilter?.let { return it }
             val c = ctx ?: MovieFoxSettingsDialog.currentContext() ?: CloudStreamApp.context ?: return "ALL"
@@ -201,6 +204,10 @@ class MovieFoxProvider : MainAPI() {
                     .apply()
             }
         }
+
+        fun clearSubtitleCache() {
+            subtitleSessionCache.clear()
+        }
     }
 
     override var mainUrl = "https://moviefox.pro"
@@ -224,7 +231,6 @@ class MovieFoxProvider : MainAPI() {
 
     private val tmdbApiKey = "b030404650f279792a8d3287232358e3"
     private val tmdbBaseUrl = "https://api.themoviedb.org/3"
-    private val tmdbImageBase = "https://image.tmdb.org/t/p/w500"
 
     // CineStream endpoints
     private val csMultiDecryptApi = "https://enc-dec.app/api"
@@ -343,6 +349,10 @@ class MovieFoxProvider : MainAPI() {
         "the", "a", "an", "of", "in", "on", "at", "to", "for", "and", "or", "is", "are", "with", "by"
     )
 
+    private val fastLowBufferKeys = setOf(
+        "mf_1", "mf_2", "mf_3", "mf_4", "sflix", "play4u", "videasy", "vidzee", "hexa", "moviebox"
+    )
+
     override val supportedTypes = setOf(
         TvType.Movie,
         TvType.TvSeries,
@@ -378,6 +388,118 @@ class MovieFoxProvider : MainAPI() {
 
     private fun ctxOrNull(): Context? =
         MovieFoxSettingsDialog.currentContext() ?: CloudStreamApp.context
+
+    // =========================================================================
+    // Settings-Synced Helpers: Poster Quality/Provider, Link Style, Subtitles
+    // =========================================================================
+    private fun currentTmdbPosterBase(): String {
+        val qual = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterQuality(it) } ?: "High (w780)"
+        val sizeSlug = when {
+            qual.contains("w342", true) || qual.startsWith("Low", true) -> "w342"
+            qual.contains("w500", true) || qual.startsWith("Medium", true) -> "w500"
+            qual.contains("Original", true) -> "original"
+            else -> "w780"
+        }
+        return "https://image.tmdb.org/t/p/$sizeSlug"
+    }
+
+    private fun currentTmdbBackdropBase(): String {
+        val qual = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterQuality(it) } ?: "High (w780)"
+        val sizeSlug = when {
+            qual.contains("w342", true) || qual.startsWith("Low", true) -> "w780"
+            qual.contains("Original", true) -> "original"
+            else -> "w1280"
+        }
+        return "https://image.tmdb.org/t/p/$sizeSlug"
+    }
+
+    private fun resolvePosterAndBanner(tmdbPosterPath: String?, tmdbBackdropPath: String?, imdbId: String?): Pair<String?, String?> {
+        val provider = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterProvider(it) } ?: "TMDB"
+        val cleanImdb = imdbId?.trim().orEmpty()
+        val tmdbPoster = tmdbPosterPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbPosterBase()}$it" }
+        val tmdbBackdrop = tmdbBackdropPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbBackdropBase()}$it" }
+
+        if ((provider.equals("Cinemeta", true) || provider.equals("Stremio", true)) && cleanImdb.startsWith("tt")) {
+            val metahubPoster = "https://images.metahub.space/poster/medium/$cleanImdb/img"
+            val metahubBanner = "https://images.metahub.space/background/medium/$cleanImdb/img"
+            return (metahubPoster to (tmdbBackdrop ?: metahubBanner))
+        }
+        val fallbackBanner = tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
+            "https://images.metahub.space/background/medium/$it/img"
+        }
+        return (tmdbPoster to fallbackBanner)
+    }
+
+    private fun formatLinkLabel(
+        source: String,
+        rawName: String,
+        qualityVal: Int,
+        linkType: ExtractorLinkType,
+        langFilter: String,
+        style: String
+    ): String {
+        val qTag = when {
+            qualityVal >= 2160 -> "4K"
+            qualityVal >= 1440 -> "1440p"
+            qualityVal >= 1080 -> "1080p"
+            qualityVal >= 720 -> "720p"
+            qualityVal >= 480 -> "480p"
+            else -> ""
+        }
+        val typeTag = when (linkType) {
+            ExtractorLinkType.M3U8 -> "HLS"
+            ExtractorLinkType.DASH -> "DASH"
+            else -> "MP4"
+        }
+        val cleanDetail = rawName
+            .removePrefix(source)
+            .trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .trim()
+            .ifBlank { typeTag }
+        val langTag = if (langFilter != "ALL" && !cleanDetail.contains(langFilter, true)) langFilter else ""
+
+        return when (style) {
+            "Enhanced" -> buildString {
+                append(source)
+                append(" • ")
+                append(cleanDetail)
+                if (qTag.isNotBlank() && !cleanDetail.contains(qTag, true)) append(" ⚡ $qTag")
+                if (langTag.isNotBlank()) append(" • $langTag")
+            }
+            "Multi-Line" -> buildString {
+                append("$source >> $cleanDetail")
+                val line2 = listOfNotNull(
+                    qTag.takeIf { it.isNotBlank() },
+                    typeTag,
+                    langTag.takeIf { it.isNotBlank() }
+                ).joinToString(" • ")
+                if (line2.isNotBlank()) append("\n$line2")
+            }
+            "Boxed" -> buildString {
+                append("[$source] [$cleanDetail]")
+                if (qTag.isNotBlank() && !cleanDetail.contains(qTag, true)) append(" [$qTag]")
+                append(" [$typeTag]")
+                if (langTag.isNotBlank()) append(" [$langTag]")
+            }
+            "Sleek" -> listOfNotNull(
+                source,
+                cleanDetail,
+                qTag.takeIf { it.isNotBlank() && !cleanDetail.contains(it, true) },
+                langTag.takeIf { it.isNotBlank() }
+            ).joinToString(" • ")
+            else -> rawName.ifBlank { "$source [$cleanDetail]" }
+        }
+    }
+
+    private fun isSdhSubtitle(sub: SubtitleFile): Boolean {
+        val text = "${sub.lang} ${sub.url}".lowercase(Locale.getDefault())
+        return Regex("""\b(sdh|hearing[\s._-]*impaired|closed[\s._-]*caption)\b""").containsMatchIn(text) ||
+            text.contains("[hi]") ||
+            text.contains("(hi)") ||
+            text.contains(".hi.")
+    }
 
     private fun activeLanguageFilter(): String {
         val ctx = ctxOrNull()
@@ -446,7 +568,9 @@ class MovieFoxProvider : MainAPI() {
     }
 
     private fun directHeaders(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
-        val savedCookie = MovieFoxSettingsDialog.getCookieForDomain(ctxOrNull(), url)
+        val ctx = ctxOrNull()
+        val allowWebViewCookie = ctx?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true
+        val savedCookie = if (allowWebViewCookie) MovieFoxSettingsDialog.getCookieForDomain(ctx, url) else null
         val out = mutableMapOf<String, String>()
         out["User-Agent"] = effectiveUa
         out["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -465,11 +589,12 @@ class MovieFoxProvider : MainAPI() {
         useCloudflareBypass: Boolean = false
     ): String? {
         val headers = directHeaders(url, extraHeaders)
+        val allowCfBypass = useCloudflareBypass && (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
         repeat(retries.coerceAtLeast(1)) { attempt ->
             val start = System.currentTimeMillis()
             try {
                 var res = app.get(url, headers = headers, timeout = timeoutSec)
-                if (useCloudflareBypass && res.code in listOf(403, 503)) {
+                if (allowCfBypass && res.code in listOf(403, 503)) {
                     res = mutexFor(url).withLock {
                         app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec)
                     }
@@ -620,6 +745,7 @@ class MovieFoxProvider : MainAPI() {
     ): List<SearchResponse> = supervisorScope {
         val mediaEndpoint = if (isTv) "tv" else "movie"
         val low = requestUrl.lowercase()
+        val posterBase = currentTmdbPosterBase()
 
         val allItems = languages.map { langCode ->
             async(Dispatchers.IO) {
@@ -639,7 +765,7 @@ class MovieFoxProvider : MainAPI() {
                     if (title.isBlank()) continue
                     val pPath = item.safeStr("poster_path")
                     if (pPath.isBlank()) continue
-                    val poster = if (pPath.startsWith("/")) "$tmdbImageBase$pPath" else null
+                    val poster = if (pPath.startsWith("/")) "$posterBase$pPath" else null
                     val popularity = item.optDouble("popularity", 0.0)
                     val detailUrl = when {
                         low.contains("/anime") -> "$mainUrl/anime/anime-$id"
@@ -673,6 +799,7 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchTmdbFallbackHomeItems(requestUrl: String, page: Int, langFilter: String = "ALL"): List<SearchResponse> {
         val low = requestUrl.lowercase()
         val isTv = low.contains("/tv") || low.contains("/anime") || low.contains("/dramas/")
+        val posterBase = currentTmdbPosterBase()
 
         if (low.contains("lang=ta,te,ml,kn")) {
             return fetchTmdbMultiLangItems(
@@ -759,7 +886,7 @@ class MovieFoxProvider : MainAPI() {
             val title = item.safeStr("title").ifBlank { item.safeStr("name") }
             if (title.isBlank()) continue
             val pPath = item.safeStr("poster_path")
-            val poster = if (pPath.startsWith("/")) "$tmdbImageBase$pPath" else null
+            val poster = if (pPath.startsWith("/")) "$posterBase$pPath" else null
             val detailUrl = when {
                 low.contains("/anime") -> "$mainUrl/anime/anime-$id"
                 low.contains("/dramas/") -> "$mainUrl/dramas/drama-$id"
@@ -891,6 +1018,7 @@ class MovieFoxProvider : MainAPI() {
             }
         }
 
+        val posterBase = currentTmdbPosterBase()
         val tmdbUrl = "$tmdbBaseUrl/search/multi?api_key=$tmdbApiKey&query=$encoded&page=1"
         val tmdbRaw = safeGetText(tmdbUrl, timeoutSec = timeoutSec, sourceTag = "TMDB").orEmpty()
         val results = runCatching { JSONObject(tmdbRaw).optJSONArray("results") }.onFailure {
@@ -907,7 +1035,7 @@ class MovieFoxProvider : MainAPI() {
             val title = item.safeStr("title").ifBlank { item.safeStr("name") }
             if (title.isBlank()) continue
             val pPath = item.safeStr("poster_path")
-            val poster = if (pPath.startsWith("/")) "$tmdbImageBase$pPath" else null
+            val poster = if (pPath.startsWith("/")) "$posterBase$pPath" else null
             val isTv = mType == "tv"
             val detailUrl = if (isTv) "$mainUrl/tv/series-$id" else "$mainUrl/movie/movie-$id"
             if (isTv) {
@@ -967,13 +1095,17 @@ class MovieFoxProvider : MainAPI() {
 
             val title = obj.safeStr("title").ifBlank { obj.safeStr("name") }.ifBlank { fallbackTitle }
             val imdbId = obj.optJSONObject("external_ids")?.safeStr("imdb_id").orEmpty().ifBlank { obj.safeStr("imdb_id") }
-            val pPath = obj.safeStr("poster_path")
-            val poster = if (pPath.startsWith("/")) "$tmdbImageBase$pPath" else null
+            val (poster, banner) = resolvePosterAndBanner(
+                obj.safeStr("poster_path"),
+                obj.safeStr("backdrop_path"),
+                imdbId
+            )
             val plot = obj.safeStr("overview")
 
             if (!isTv) {
                 return newMovieLoadResponse(title, url, TvType.Movie, encodeLoadData(url, title, id, imdbId, false)) {
                     this.posterUrl = poster
+                    this.backgroundPosterUrl = banner ?: poster
                     this.plot = plot
                 }
             }
@@ -997,6 +1129,7 @@ class MovieFoxProvider : MainAPI() {
             }
             return newTvSeriesLoadResponse(title, url, type, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
                 this.plot = plot
             }
         }
@@ -1012,7 +1145,8 @@ class MovieFoxProvider : MainAPI() {
         val imdbId = Regex("\"imdbId\":\"(tt\\d+)\"").find(flightText)?.groupValues?.get(1)
             ?: Regex("tt\\d{6,10}").find(responseText)?.value
         val posterPath: String? = Regex("\"posterPath\":\"(/[^\"\\\\]+)\"").find(flightText)?.groupValues?.get(1)
-        val poster: String? = if (!posterPath.isNullOrBlank()) "$tmdbImageBase$posterPath" else null
+        val backdropPath: String? = Regex("\"backdropPath\":\"(/[^\"\\\\]+)\"").find(flightText)?.groupValues?.get(1)
+        val (poster, banner) = resolvePosterAndBanner(posterPath, backdropPath, imdbId)
         val description = Regex("\"overview\":\"((?:\\\\.|[^\"\\\\])*)\"")
             .find(flightText)?.groupValues?.get(1)
             ?.let { raw -> runCatching { JSONObject("{\"v\":\"$raw\"}").getString("v") }.getOrDefault(raw) }
@@ -1021,6 +1155,7 @@ class MovieFoxProvider : MainAPI() {
         return if (type == TvType.Movie) {
             newMovieLoadResponse(title, url, TvType.Movie, encodeLoadData(url, title, tmdbId, imdbId, false)) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
                 this.plot = description
             }
         } else {
@@ -1036,6 +1171,7 @@ class MovieFoxProvider : MainAPI() {
             }
             newTvSeriesLoadResponse(title, url, type, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
                 this.plot = description
             }
         }
@@ -1054,6 +1190,8 @@ class MovieFoxProvider : MainAPI() {
         val reqTimeoutSec: Long,
         val downloadOnly: Boolean,
         val langFilter: String,
+        val linkStyle: String,
+        val skipSdhSubs: Boolean,
         val allow4k: Boolean,
         val allow1080: Boolean,
         val allow720: Boolean,
@@ -3480,7 +3618,7 @@ class MovieFoxProvider : MainAPI() {
     }
 
     // =========================================================================
-    // LOAD LINKS: Fast Manifests (mf_1-mf_4) + Bounded Per-Server Execution
+    // LOAD LINKS: Synced with Link Appearance, Language, Subtitle Cache & Speed
     // =========================================================================
     override suspend fun loadLinks(
         data: String,
@@ -3492,6 +3630,10 @@ class MovieFoxProvider : MainAPI() {
         return try {
             val ctx = ctxOrNull()
             val langFilter = activeLanguageFilter()
+            val linkStyle = ctx?.let { MovieFoxSettingsDialog.getLinkAppearanceStyle(it) } ?: "Standard"
+            val skipSdhSubs = ctx?.let { MovieFoxSettingsDialog.isSkipSdhSubs(it) } ?: false
+            val useSubCache = ctx?.let { MovieFoxSettingsDialog.isSubSessionCache(it) } ?: true
+            val lowBufferMode = ctx?.let { MovieFoxSettingsDialog.isLowBufferMode(it) } ?: true
             val reqTimeoutSec = currentTimeoutSec(25L)
             val serverCapMs = (reqTimeoutSec * 1000L).coerceIn(12_000L, 30_000L)
 
@@ -3541,6 +3683,8 @@ class MovieFoxProvider : MainAPI() {
                 reqTimeoutSec = reqTimeoutSec,
                 downloadOnly = ctx?.let { MovieFoxSettingsDialog.isDownloadOnly(it) } ?: false,
                 langFilter = langFilter,
+                linkStyle = linkStyle,
+                skipSdhSubs = skipSdhSubs,
                 allow4k = ctx?.let { MovieFoxSettingsDialog.isQuality4kEnabled(it) } ?: true,
                 allow1080 = ctx?.let { MovieFoxSettingsDialog.isQuality1080Enabled(it) } ?: true,
                 allow720 = ctx?.let { MovieFoxSettingsDialog.isQuality720Enabled(it) } ?: true,
@@ -3550,12 +3694,29 @@ class MovieFoxProvider : MainAPI() {
 
             val emitLock = Any()
             val subLock = Any()
+            val seenSubUrls = ConcurrentHashMap.newKeySet<String>()
             val foundFlag = AtomicBoolean(false)
             val totalEmitted = AtomicInteger(0)
 
-            val emitSub: (SubtitleFile) -> Unit = { sub ->
-                synchronized(subLock) { subtitleCallback(sub) }
+            val subCacheKey = "${imdbId.ifBlank { normalizeTitleKey(pageTitle) }}_${if (isTv) "${season}x$episode" else "movie"}"
+            if (useSubCache) {
+                subtitleSessionCache[subCacheKey]?.forEach { cachedSub ->
+                    if ((!lc.skipSdhSubs || !isSdhSubtitle(cachedSub)) && seenSubUrls.add(cachedSub.url)) {
+                        synchronized(subLock) { subtitleCallback(cachedSub) }
+                    }
+                }
             }
+
+            val emitSub: (SubtitleFile) -> Unit = { sub ->
+                if (sub.url.startsWith("http") && (!lc.skipSdhSubs || !isSdhSubtitle(sub)) && seenSubUrls.add(sub.url)) {
+                    if (useSubCache) {
+                        val bucket = subtitleSessionCache.getOrPut(subCacheKey) { CopyOnWriteArrayList() }
+                        if (bucket.none { it.url == sub.url }) bucket.add(sub)
+                    }
+                    synchronized(subLock) { subtitleCallback(sub) }
+                }
+            }
+
             val emitLink: (ExtractorLink) -> Unit = { link ->
                 if (!isJunkCandidateUrl(link.url) && link.url.startsWith("http")) {
                     val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
@@ -3563,22 +3724,52 @@ class MovieFoxProvider : MainAPI() {
                     val allowedQual = isQualityAllowed(lc, link.quality, link.name)
                     val allowedLang = matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
                     if (allowedMode && (allowedQual || isStream) && allowedLang) {
+                        val formattedName = formatLinkLabel(
+                            source = link.source,
+                            rawName = link.name,
+                            qualityVal = link.quality,
+                            linkType = link.type,
+                            langFilter = lc.langFilter,
+                            style = lc.linkStyle
+                        )
+                        val styledLink = if (formattedName == link.name) {
+                            link
+                        } else {
+                            ExtractorLink(
+                                source = link.source,
+                                name = formattedName,
+                                url = link.url,
+                                referer = link.referer,
+                                quality = link.quality,
+                                headers = link.headers,
+                                extractorData = link.extractorData,
+                                type = link.type
+                            )
+                        }
                         synchronized(emitLock) {
                             foundFlag.set(true)
                             totalEmitted.incrementAndGet()
-                            callback(link)
+                            callback(styledLink)
                         }
                     }
                 }
             }
 
-            val orderedKeys = (ctx?.let { MovieFoxSettingsDialog.getOrderedEnabledKeys(it) }
+            val rawOrderedKeys = (ctx?.let { MovieFoxSettingsDialog.getOrderedEnabledKeys(it) }
                 ?: listOf(
                     "mf_1", "mf_2", "mf_3", "mf_4",
                     "sflix", "play4u", "prmovies", "hindidrama", "themoviesflix",
                     "dramaverse", "katdrama", "animeworld", "vegamovies", "bollyflix",
                     "cinestream", "videasy", "vidzee", "hexa", "moviebox"
                 )).distinct()
+
+            val orderedKeys = if (lowBufferMode) {
+                val fastFirst = rawOrderedKeys.filter { it.lowercase() in fastLowBufferKeys }
+                val others = rawOrderedKeys.filterNot { it.lowercase() in fastLowBufferKeys }
+                fastFirst + others
+            } else {
+                rawOrderedKeys
+            }
 
             val nuvioByKey = MovieFoxSettingsDialog.getNuvioManifestServers(ctx).associateBy { it.key.lowercase() }
 
@@ -3636,7 +3827,7 @@ class MovieFoxProvider : MainAPI() {
                 lc.pageTitle.ifBlank { cleanPageUrl },
                 totalEmitted.get(),
                 totalMs,
-                "servers=${orderedKeys.size}, lang=$langFilter"
+                "servers=${orderedKeys.size}, lang=$langFilter, style=$linkStyle"
             )
             foundFlag.get()
         } catch (e: CancellationException) {
