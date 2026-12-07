@@ -1,7 +1,6 @@
 package com.hungrysturdy
 
 import android.content.Context
-import androidx.appcompat.app.AppCompatActivity
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
@@ -15,13 +14,7 @@ class Plugin : Plugin() {
 
         // Settings Dialog Hook (Extensions Gear Icon)
         openSettings = { ctx ->
-            val activity = ctx as? AppCompatActivity
-            if (activity != null) {
-                FlixtendedSettingsDialog().show(
-                    activity.supportFragmentManager,
-                    "FlixtendedSettingsDialog"
-                )
-            }
+            FlixtendedSettingsDialog(ctx).show()
         }
 
         // Cloud & Direct Extractors
