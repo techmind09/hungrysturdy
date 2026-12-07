@@ -1,7 +1,8 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.AppUtils
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -171,7 +172,7 @@ class WatchDramaProvider : MainAPI() {
             .sortedBy { it.number }
             .map { ep ->
                 val streamData = StreamData(ep.streamUrl, url)
-                newEpisode(AppUtils.toJson(streamData)) {
+                newEpisode(streamData.toJson()) {
                     this.name = ep.title.ifBlank { "Episode ${ep.number + 1}" }
                     this.season = 1
                     this.episode = ep.number + 1
@@ -201,7 +202,7 @@ class WatchDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val streamData = runCatching {
-            AppUtils.parseJson<StreamData>(data)
+            parseJson<StreamData>(data)
         }.getOrNull()
 
         val streamUrl = streamData?.url?.takeIf { it.isNotBlank() } ?: data.trim()
