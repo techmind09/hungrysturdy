@@ -1,5 +1,9 @@
 package com.hungrysturdy
 
+// FIXED: Changed com.reel to com.hungrysturdy
+import com.hungrysturdy.ReelFrenCf
+import com.hungrysturdy.ReelFrenStore
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -19,10 +23,14 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
-        // Provider
+        // Init Reelfren Store & Cloudflare Solver
+        ReelFrenStore.init(context)
+        ReelFrenCf.setContext(context)
+
+        // Register Main Provider
         registerMainAPI(HindiDramaProvider())
 
-        // Plugin Settings (DashReels VIP / Trial Token via standard AlertDialog)
+        // Plugin Settings (DashReels VIP / Trial Token)
         openSettings = { ctx ->
             val activity = ctx as? Activity
             if (activity != null && !activity.isFinishing) {
@@ -144,7 +152,7 @@ private fun showDashReelsSettingsDialog(activity: Activity) {
     }
 
     val subtitleView = TextView(activity).apply {
-        text = "VIP / Trial account ka Refresh Token (recommended) ya Bearer JWT token paste karein. Khali chhodne par free episodes (1–9) chalenge."
+        text = "DashReels VIP / Trial account ka Refresh Token (recommended) ya Bearer JWT token paste karein. Khali chhodne par free episodes (1–9) chalenge."
         textSize = 13f
         setTextColor(Color.parseColor("#A0A5B1"))
         setPadding(0, 0, 0, dp(14))
@@ -199,14 +207,14 @@ private fun showDashReelsSettingsDialog(activity: Activity) {
     scrollView.addView(layout)
 
     AlertDialog.Builder(activity)
-        .setTitle("DashReels Account Settings")
+        .setTitle("HindiDrama - DashReels Settings")
         .setView(scrollView)
         .setPositiveButton("Save") { dialog, _ ->
             val rToken = refreshInput.text.toString().trim()
             val bToken = bearerInput.text.toString().removePrefix("Bearer ").trim()
             setKey(DashReelsSettingsKeys.KEY_REFRESH_TOKEN, rToken)
             setKey(DashReelsSettingsKeys.KEY_BEARER_TOKEN, bToken)
-            showToast("DashReels settings saved!")
+            showToast("Settings saved!")
             dialog.dismiss()
         }
         .setNeutralButton("Clear") { dialog, _ ->
@@ -220,4 +228,3 @@ private fun showDashReelsSettingsDialog(activity: Activity) {
         }
         .show()
 }
-
