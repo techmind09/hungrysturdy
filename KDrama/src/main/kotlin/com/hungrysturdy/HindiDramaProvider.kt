@@ -1,11 +1,5 @@
 package com.hungrysturdy
 
-import com.reel.ReelFrenClient
-import com.reel.ReelFrenNames
-import com.reel.ReelFrenQuality
-import com.reel.ReelFrenUrl
-import com.reel.HomeItem as ReelFrenHomeItem
-
 import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
