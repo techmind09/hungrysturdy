@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -16,6 +17,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityEvent
+import android.view.WindowManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -140,7 +145,7 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
-        ThemePalette("purple", "Neon Purple", "#7C3AED", "#0B192C", "#1E153D", "#08272E"),
+        ThemePalette("purple", "Twilight", "#7C3AED", "#181425", "#211A35", "#15121F"),
         ThemePalette("blue", "Cyber Blue", "#2563EB", "#09182D", "#0E294B", "#082538"),
         ThemePalette("emerald", "Emerald", "#059669", "#071F1B", "#0C2D24", "#08242B"),
         ThemePalette("crimson", "Crimson", "#E11D48", "#230B14", "#33101F", "#1B0E24"),
@@ -627,9 +632,17 @@ object MovieFoxSettingsDialog {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachPressAnim(view: View) {
+        view.isFocusable = true
+        view.minimumHeight = dp(view.context, 48)
+        if (view is TextView) view.gravity = Gravity.CENTER
+        if (view is Button) view.isAllCaps = false
+        if (android.os.Build.VERSION.SDK_INT >= 23) view.foreground = RippleDrawable(
+            ColorStateList.valueOf(alphaColor("#C4B5FD", 45)), null,
+            GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(view.context, 16f) }
+        )
         view.setOnTouchListener { v, ev ->
             when (ev.action) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(85).start()
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(85).start()
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
             }
             false
@@ -676,25 +689,32 @@ object MovieFoxSettingsDialog {
         private var accentHex: String
     ) : FrameLayout(ctx) {
 
-        private val trackW = dp(ctx, 44)
-        private val trackH = dp(ctx, 24)
-        private val thumbSize = dp(ctx, 18)
+        private val trackW = dp(ctx, 48)
+        private val trackH = dp(ctx, 28)
+        private val thumbSize = dp(ctx, 22)
         private val thumbPad = dp(ctx, 3)
         private val travelX = (trackW - thumbSize - thumbPad * 2).toFloat()
 
+        private val trackView: View
         private val thumbView: View
         var isChecked: Boolean = initialChecked
             private set
         var onCheckedChange: ((Boolean) -> Unit)? = null
 
         init {
-            layoutParams = LinearLayout.LayoutParams(trackW, trackH)
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 52), dp(ctx, 48))
             isClickable = true
             isFocusable = true
+            attachPressAnim(this)
 
+            trackView = View(ctx).apply {
+                layoutParams = LayoutParams(trackW, trackH, Gravity.CENTER)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(trackView)
             thumbView = View(ctx).apply {
                 layoutParams = LayoutParams(thumbSize, thumbSize, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                    marginStart = thumbPad
+                    marginStart = dp(ctx, 2) + thumbPad
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -721,13 +741,21 @@ object MovieFoxSettingsDialog {
             if (isChecked == checked) return
             isChecked = checked
             applyVisualState(animated = animate)
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             onCheckedChange?.invoke(isChecked)
         }
 
         fun toggle() = setChecked(!isChecked, animate = true)
 
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.className = "android.widget.Switch"
+            info.isCheckable = true
+            info.isChecked = isChecked
+        }
+
         private fun applyVisualState(animated: Boolean) {
-            background = GradientDrawable().apply {
+            trackView.background = GradientDrawable().apply {
                 cornerRadius = trackH / 2f
                 if (isChecked) {
                     setColor(safeColor(accentHex, "#7C3AED"))
@@ -737,7 +765,7 @@ object MovieFoxSettingsDialog {
                     setStroke(2, safeColor("#2E3B56"))
                 }
             }
-            val targetX = if (isChecked) travelX else 0f
+            val targetX = if (isChecked) travelX * (if (layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1) else 0f
             thumbView.animate().cancel()
             if (animated) {
                 thumbView.animate().translationX(targetX).setDuration(150).start()
@@ -756,8 +784,8 @@ object MovieFoxSettingsDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(ctx, 8)
-                bottomMargin = dp(ctx, 6)
+                topMargin = dp(ctx, 18)
+                bottomMargin = dp(ctx, 12)
             }
             addView(View(ctx).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(ctx, 3), dp(ctx, 13)).apply { marginEnd = dp(ctx, 7) }
@@ -765,8 +793,8 @@ object MovieFoxSettingsDialog {
             })
             addView(TextView(ctx).apply {
                 text = textStr.uppercase()
-                textSize = 9.5f
-                letterSpacing = 0.08f
+                textSize = 12f
+                letterSpacing = 0.06f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor("#94A3B8"))
             })
@@ -1654,42 +1682,42 @@ object MovieFoxSettingsDialog {
                     }
                 }
                 val nameTv = TextView(ctx).apply {
-                    textSize = 13f
+                    textSize = 15f
                     isSingleLine = true
                     ellipsize = TextUtils.TruncateAt.END
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                 }
                 val badgeLine = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
+                    orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = dp(ctx, 3)
                     }
                 }
                 val platformTv = TextView(ctx).apply {
-                    textSize = 8f; isSingleLine = true; setTypeface(typeface, Typeface.BOLD)
+                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
                     setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
                 }
                 val tagTv = TextView(ctx).apply {
-                    textSize = 8f; isSingleLine = true; setTypeface(typeface, Typeface.BOLD)
+                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
                     setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { marginStart = dp(ctx, 4) }
+                        .apply { topMargin = dp(ctx, 3) }
                 }
                 val statusTv = TextView(ctx).apply {
-                    textSize = 8f; isSingleLine = true; setTypeface(typeface, Typeface.BOLD)
+                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
                     setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { marginStart = dp(ctx, 4) }
+                        .apply { topMargin = dp(ctx, 3) }
                 }
                 badgeLine.addView(platformTv)
                 badgeLine.addView(tagTv)
                 badgeLine.addView(statusTv)
 
                 val urlTv = TextView(ctx).apply {
-                    textSize = 9.2f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(safeColor("#6B7894"))
+                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(safeColor("#A6A8BA"))
                     setPadding(0, dp(ctx, 2), 0, 0)
                 }
                 col.addView(nameTv)
@@ -1705,18 +1733,18 @@ object MovieFoxSettingsDialog {
                 }
                 val upBtn = TextView(ctx).apply {
                     text = "▲"
-                    textSize = 8.5f
+                    textSize = 11f
                     gravity = Gravity.CENTER
                     includeFontPadding = false
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 18)).apply { bottomMargin = dp(ctx, 3) }
+                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { bottomMargin = dp(ctx, 3) }
                     attachPressAnim(this)
                 }
                 val downBtn = TextView(ctx).apply {
                     text = "▼"
-                    textSize = 8.5f
+                    textSize = 11f
                     gravity = Gravity.CENTER
                     includeFontPadding = false
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 18))
+                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
                     attachPressAnim(this)
                 }
                 orderCol.addView(upBtn)
@@ -1791,7 +1819,10 @@ object MovieFoxSettingsDialog {
                 holder.statusTv.visibility = View.GONE
             }
 
-            holder.urlTv.text = srv.probeUrl
+            holder.urlTv.text = runCatching { URL(srv.probeUrl).host }.getOrDefault(srv.name)
+            holder.sw.contentDescription = "Enable ${srv.name}"
+            holder.upBtn.contentDescription = "Move ${srv.name} up"
+            holder.downBtn.contentDescription = "Move ${srv.name} down"
 
             val canUp = position > 0
             val canDown = position < items.lastIndex
@@ -1800,6 +1831,8 @@ object MovieFoxSettingsDialog {
             holder.downBtn.setTextColor(safeColor(if (canDown) "#7DD3FC" else "#334155"))
             holder.downBtn.background = cardBg(if (canDown) "#162238" else "#0E1422", if (canDown) "#263B5E" else "#182033", dpf(ctx, 6f), 1)
 
+            holder.upBtn.isEnabled = canUp
+            holder.downBtn.isEnabled = canDown
             holder.upBtn.setOnClickListener { if (canUp) onMoveUp(srv) }
             holder.downBtn.setOnClickListener { if (canDown) onMoveDown(srv) }
 
@@ -1942,71 +1975,57 @@ object MovieFoxSettingsDialog {
         pillText: String,
         pillAccentHex: String,
         onClick: () -> Unit
-    ): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassCardBg("#131A2B", "#0C111E", safeColor("#222E46"), dpf(ctx, 16f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 8)
-            }
-            attachPressAnim(this)
-            setOnClickListener { onClick() }
-
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardBg("#151722", "#292C3C", dpf(ctx, 20f), dp(ctx, 1))
+        setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(ctx, 10)
+        }
+        attachPressAnim(this)
+        setOnClickListener { onClick() }
+        addView(TextView(ctx).apply {
+            text = iconText
+            textSize = 20f
+            gravity = Gravity.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setTextColor(safeColor(iconAccentHex))
+            background = tintBadgeBg(iconAccentHex, dpf(ctx, 14f), 24, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { marginEnd = dp(ctx, 14) }
+        })
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(TextView(ctx).apply {
-                text = iconText
-                textSize = 15f
-                gravity = Gravity.CENTER
-                setTextColor(safeColor(iconAccentHex))
-                background = tintBadgeBg(iconAccentHex, dpf(ctx, 11f), 32, 85)
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 38), dp(ctx, 38)).apply { marginEnd = dp(ctx, 11) }
-            })
-
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(ctx, 8)
-                }
-            }
-            col.addView(TextView(ctx).apply {
                 text = title
-                textSize = 13.5f
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
+                textSize = 16f
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
+                setTextColor(safeColor("#F4F2FA"))
             })
-            col.addView(TextView(ctx).apply {
+            addView(TextView(ctx).apply {
                 text = subtitle
-                textSize = 9.8f
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(safeColor("#7D8AA6"))
-                setPadding(0, dp(ctx, 2), 0, 0)
+                textSize = 12f
+                setTextColor(safeColor("#A6A8BA"))
+                setPadding(0, dp(ctx, 5), 0, dp(ctx, 8))
             })
-            addView(col)
-
             addView(TextView(ctx).apply {
                 text = pillText
-                textSize = 9.5f
-                isSingleLine = true
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor(pillAccentHex))
-                background = tintBadgeBg(pillAccentHex, dpf(ctx, 9f), 36, 95)
+                background = tintBadgeBg(pillAccentHex, dpf(ctx, 8f), 22, 0)
                 setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(ctx, 6)
-                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-
-            addView(TextView(ctx).apply {
-                text = "›"
-                textSize = 18f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#64748B"))
-            })
-        }
+        })
+        addView(TextView(ctx).apply {
+            text = "›"
+            textSize = 24f
+            setTextColor(safeColor("#A6A8BA"))
+            setPadding(dp(ctx, 12), 0, 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
     }
 
     fun show(rawCtx: Context) {
@@ -2059,7 +2078,8 @@ object MovieFoxSettingsDialog {
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 13), dp(ctx, 13), dp(ctx, 13), dp(ctx, 13))
+            setPadding(dp(ctx, 20), dp(ctx, 16), dp(ctx, 20), dp(ctx, 16))
+            isFocusableInTouchMode = true
         }
 
         // ── Top Navigation Bar (Back + Title + Live Badge + Close) ──────────
@@ -2072,17 +2092,18 @@ object MovieFoxSettingsDialog {
         }
         val backBtn = TextView(ctx).apply {
             text = "←"
+            contentDescription = "Back to settings"
             textSize = 15f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = cardBg("#131B2E", "#263654", dpf(ctx, 11f), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34)).apply { marginEnd = dp(ctx, 8) }
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { marginEnd = dp(ctx, 8) }
             attachPressAnim(this)
         }
         val screenTitleTv = TextView(ctx).apply {
-            text = "MovieFox Ultra"
-            textSize = 16f
+            text = "MovieFox"
+            textSize = 22f
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             setTypeface(typeface, Typeface.BOLD)
@@ -2091,7 +2112,7 @@ object MovieFoxSettingsDialog {
         }
         val livePillTv = TextView(ctx).apply {
             text = "⚡ Live"
-            textSize = 9.5f
+            textSize = 11f
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#6EE7B7"))
@@ -2103,12 +2124,13 @@ object MovieFoxSettingsDialog {
         }
         val closeXBtn = TextView(ctx).apply {
             text = "✕"
+            contentDescription = "Close settings"
             textSize = 13f
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#CBD5E1"))
             background = cardBg("#131B2E", "#263654", dpf(ctx, 11f), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34))
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
             attachPressAnim(this)
         }
         topNavRow.addView(backBtn)
@@ -2124,7 +2146,8 @@ object MovieFoxSettingsDialog {
         }
 
         val showcaseBanner = FrameLayout(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 96))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            minimumHeight = dp(ctx, 132)
             background = cardBg("#0A101D", "#273756", dpf(ctx, 14f), 2)
             clipToOutline = true
         }
@@ -2136,8 +2159,8 @@ object MovieFoxSettingsDialog {
         val bannerOverlay = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPadding(dp(ctx, 11), dp(ctx, 8), dp(ctx, 11), dp(ctx, 8))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16))
         }
         val bannerTopRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2159,16 +2182,16 @@ object MovieFoxSettingsDialog {
         }
         val bannerTitleTv = TextView(ctx).apply {
             text = "ENGINE SNAPSHOT • READY"
-            textSize = 11.5f
-            isSingleLine = true
+            textSize = 18f
+            isSingleLine = false
             ellipsize = TextUtils.TruncateAt.END
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
         val bannerSubTv = TextView(ctx).apply {
             text = "Tap thumbnail pills to toggle servers • Swipe right to go back"
-            textSize = 9.2f
-            isSingleLine = true
+            textSize = 12f
+            isSingleLine = false
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(safeColor("#CBD5E1"))
         }
@@ -2208,32 +2231,32 @@ object MovieFoxSettingsDialog {
             }
             val valTv = TextView(ctx).apply {
                 text = "-"
-                textSize = 13f
-                isSingleLine = true
+                textSize = 20f
+                isSingleLine = false
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor(colorHex))
             }
             val lblTv = TextView(ctx).apply {
                 text = label
-                textSize = 7.8f
-                letterSpacing = 0.08f
-                isSingleLine = true
+                textSize = 11f
+                letterSpacing = 0f
+                isSingleLine = false
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#8A98B5"))
+                setTextColor(safeColor("#A6A8BA"))
                 setPadding(0, dp(ctx, 1), 0, 0)
             }
             box.addView(valTv)
             box.addView(lblTv)
             return box to valTv
         }
-        val (srvChip, srvValTv) = statChip("SERVERS", "#38BDF8", 7)
-        val (extChip, extValTv) = statChip("EXTRACTORS", "#C084FC", 7)
-        val (spdChip, spdValTv) = statChip("SPEED", "#FBBF24", 0)
+        val (srvChip, srvValTv) = statChip("Sources", "#38BDF8", 7)
+        val (extChip, extValTv) = statChip("Extractors", "#C084FC", 7)
+        val (spdChip, spdValTv) = statChip("Speed", "#FBBF24", 0)
         statsRow.addView(srvChip)
         statsRow.addView(extChip)
         statsRow.addView(spdChip)
         header.addView(statsRow)
-        root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 9) })
+        header.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 20) }
 
         lateinit var applyServerFilter: () -> Unit
         lateinit var refreshHealthPane: () -> Unit
@@ -2245,10 +2268,10 @@ object MovieFoxSettingsDialog {
             val featured = activeServers.firstOrNull() ?: SERVERS.firstOrNull()
             if (featured != null) {
                 heroThumbBox.text = monogramOf(featured.name)
-                bannerTitleTv.text = "ACTIVE: ${featured.name.uppercase()} • ${activeServers.size}/${SERVERS.size} ON"
-                bannerSubTv.text = "Lang: $selectedLanguage • Style: $selectedLinkStyle • ${activeTheme.name}"
+                bannerTitleTv.text = "Your movie night, your way"
+                bannerSubTv.text = "${activeServers.size} sources enabled • $selectedLanguage • $selectedLinkStyle"
             }
-            livePillTv.text = "${activeServers.size}/${SERVERS.size} active"
+            livePillTv.text = "${activeServers.size} active"
 
             if (bannerThumbUrl.isNotBlank()) {
                 dialogScope.launch {
@@ -2307,7 +2330,7 @@ object MovieFoxSettingsDialog {
                 })
                 chip.addView(TextView(ctx).apply {
                     text = "${monogramOf(srv.name)} • ${srv.name}"
-                    textSize = 8.5f
+                    textSize = 11f
                     isSingleLine = true
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.WHITE)
@@ -2344,18 +2367,26 @@ object MovieFoxSettingsDialog {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val hubSearchBox = EditText(ctx).apply {
-            hint = "🔍 Search settings (e.g. \"dead\", \"language\", \"4K\", \"CF\")"
-            setHintTextColor(safeColor("#64748B"))
+            hint = "Search settings…"
+            setHintTextColor(safeColor("#9699AF"))
             setTextColor(Color.WHITE)
             textSize = 11.8f
             isSingleLine = true
             background = cardBg("#0E1525", "#24314B", dpf(ctx, 13f), 2)
             setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply {
                 bottomMargin = dp(ctx, 9)
             }
         }
+        hubPane.addView(header)
         hubPane.addView(hubSearchBox)
+
+        val hubScroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(hubPane)
+        }
 
         lateinit var openScreen: (Int) -> Unit
 
@@ -2373,7 +2404,7 @@ object MovieFoxSettingsDialog {
         val hubEntries = listOf(
             HubEntry(
                 1, "⚡", "#38BDF8", "Providers",
-                "Toggle servers, language filters & OFF dead servers",
+                "Choose sources, languages and server order",
                 { "${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size}" to "#38BDF8" },
                 "providers servers hindi south asian language dead off"
             ),
@@ -2384,14 +2415,14 @@ object MovieFoxSettingsDialog {
                 "extractors hubcloud gdflix pixeldrain xcloud voe streamtape"
             ),
             HubEntry(
-                3, "🎛️", "#34D399", "Streaming & Link UI",
-                "Quality rules, link style preview, speed & themes",
+                3, "🎛️", "#34D399", "Playback & appearance",
+                "Quality, player, speed and color theme",
                 { "$selectedLinkStyle • ${currentConcurrency}x" to "#34D399" },
                 "streaming rules quality 4k 1080p link appearance preview speed theme player"
             ),
             HubEntry(
-                4, "🖼️", "#FBBF24", "Home & Poster Preview",
-                "Banner thumbnail, poster provider & live sample card",
+                4, "🖼️", "#FBBF24", "Home & posters",
+                "Customize your artwork and home screen",
                 { selectedPosterProv to "#FBBF24" },
                 "home poster banner thumbnail preview tmdb cinemeta stremio"
             ),
@@ -2402,7 +2433,7 @@ object MovieFoxSettingsDialog {
                 "repos cs3 skystream nuvio manifest json add fetch"
             ),
             HubEntry(
-                6, "🩺", "#F87171", "Health, CF & Logs",
+                6, "🩺", "#F87171", "Diagnostics",
                 "Live server probe, Cloudflare solver & console logs",
                 { (if (useWebViewCf) "CF On" else "CF Off") to "#F87171" },
                 "health cloudflare cf logs probe timeout error dead"
@@ -2418,8 +2449,18 @@ object MovieFoxSettingsDialog {
         fun rebuildHubRows(filterText: String = "") {
             hubRowsHolder.removeAllViews()
             val q = filterText.trim().lowercase()
-            hubEntries.filter { q.isEmpty() || it.keywords.contains(q) || it.title.lowercase().contains(q) }
-                .forEach { entry ->
+            val matches = hubEntries.filter { q.isEmpty() || it.keywords.contains(q) || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q) }
+            var previousGroup = ""
+            matches.forEach { entry ->
+                    val group = when (entry.screenIdx) {
+                        1, 2 -> "Sources"
+                        3, 4 -> "Your experience"
+                        else -> "Tools & preferences"
+                    }
+                    if (group != previousGroup) {
+                        hubRowsHolder.addView(makeSectionLabel(ctx, group, activeTheme.primaryHex))
+                        previousGroup = group
+                    }
                     val (pillTxt, pillHex) = entry.pillProvider()
                     hubRowsHolder.addView(
                         buildHubNavRow(
@@ -2433,6 +2474,15 @@ object MovieFoxSettingsDialog {
                         ) { openScreen(entry.screenIdx) }
                     )
                 }
+            if (matches.isEmpty()) {
+                hubRowsHolder.addView(TextView(ctx).apply {
+                    text = "No settings found\nTry player, quality, subtitles or providers."
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setTextColor(safeColor("#A6A8BA"))
+                    setPadding(dp(ctx, 16), dp(ctx, 32), dp(ctx, 16), dp(ctx, 32))
+                })
+            }
         }
         rebuildHubRows()
 
@@ -2450,46 +2500,47 @@ object MovieFoxSettingsDialog {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
+        val providerFilters = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val actionRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) }
         }
         val searchBox = EditText(ctx).apply {
-            hint = "🔍 Search servers, tags..."
-            setHintTextColor(safeColor("#64748B"))
+            hint = "Search providers…"
+            setHintTextColor(safeColor("#9699AF"))
             setTextColor(Color.WHITE)
             textSize = 12f
             isSingleLine = true
             background = cardBg("#0F1524", "#24314B", dpf(ctx, 12f), 2)
             setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f).apply { marginEnd = dp(ctx, 6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f).apply { marginEnd = dp(ctx, 6) }
         }
         val allOnBtn = Button(ctx).apply {
             text = "ALL ON"
-            textSize = 9.5f
+            textSize = 11f
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply { marginEnd = dp(ctx, 5) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 5) }
             attachPressAnim(this)
         }
         val allOffBtn = Button(ctx).apply {
             text = "OFF"
-            textSize = 9.5f
+            textSize = 11f
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#CBD5E1"))
             background = cardBg("#1A2234", "#2D3A54", dpf(ctx, 12f), 2)
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 38))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
             attachPressAnim(this)
         }
         actionRow.addView(searchBox)
         actionRow.addView(allOnBtn)
         actionRow.addView(allOffBtn)
-        providersPane.addView(actionRow)
+        providerFilters.addView(actionRow)
 
         val langFilterRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2516,7 +2567,7 @@ object MovieFoxSettingsDialog {
         MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
             val tv = TextView(ctx).apply {
                 text = langLabels[code] ?: code
-                textSize = 9.5f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -2538,7 +2589,7 @@ object MovieFoxSettingsDialog {
             langFilterRow.addView(tv)
         }
         refreshLangChips()
-        providersPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(langFilterRow) })
+        providerFilters.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(langFilterRow) })
 
         val deadServersActionRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2546,32 +2597,32 @@ object MovieFoxSettingsDialog {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
         }
         val offDeadBtn = Button(ctx).apply {
-            text = "🛑 OFF NON-WORKING SERVERS"
-            textSize = 9.5f
+            text = "Disable failed"
+            textSize = 11f
             isAllCaps = false
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#FCA5A5"))
             background = tintBadgeBg("#EF4444", dpf(ctx, 10f), 42, 120)
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 34), 1.3f).apply { marginEnd = dp(ctx, 6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.3f).apply { marginEnd = dp(ctx, 6) }
             attachPressAnim(this)
         }
         val testAndOffDeadBtn = Button(ctx).apply {
-            text = "⚡ SCAN & OFF DEAD"
-            textSize = 9.5f
+            text = "Scan & clean"
+            textSize = 11f
             isAllCaps = false
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn("#D97706", dpf(ctx, 10f))
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 34), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f)
             attachPressAnim(this)
         }
         deadServersActionRow.addView(offDeadBtn)
         deadServersActionRow.addView(testAndOffDeadBtn)
-        providersPane.addView(deadServersActionRow)
+        providerFilters.addView(deadServersActionRow)
 
         val chipRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2591,7 +2642,7 @@ object MovieFoxSettingsDialog {
         categories.forEach { cat ->
             val tv = TextView(ctx).apply {
                 text = cat
-                textSize = 10f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -2606,10 +2657,9 @@ object MovieFoxSettingsDialog {
             chipRow.addView(tv)
         }
         refreshCategoryChips()
-        providersPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
+        providerFilters.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
 
-        val screenH = ctx.resources.displayMetrics.heightPixels
-        val listHeight = (screenH * 0.36f).toInt().coerceIn(dp(ctx, 240), dp(ctx, 360))
+
 
         lateinit var serverAdapter: ServerListAdapter
         serverAdapter = ServerListAdapter(
@@ -2642,12 +2692,13 @@ object MovieFoxSettingsDialog {
         )
 
         val serversListView = ListView(ctx).apply {
+            addHeaderView(providerFilters, null, false)
             adapter = serverAdapter
             divider = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
             dividerHeight = dp(ctx, 7)
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         providersPane.addView(serversListView)
 
@@ -2698,7 +2749,7 @@ object MovieFoxSettingsDialog {
                 }
                 val turnedOff = disableDeadServers(ctx)
                 hasUnsavedChanges = true
-                testAndOffDeadBtn.text = "⚡ SCAN & OFF DEAD"
+                testAndOffDeadBtn.text = "Scan & clean"
                 testAndOffDeadBtn.isEnabled = true
                 applyServerFilter()
                 refreshHealthPane()
@@ -2730,11 +2781,11 @@ object MovieFoxSettingsDialog {
         })
 
         // ── Scrollable Sub-Screens Container ───────────────────────────────
-        val scrollPaneHeight = (screenH * 0.54f).toInt().coerceIn(dp(ctx, 320), dp(ctx, 510))
+
         val scrollView = ScrollView(ctx).apply {
             isVerticalScrollBarEnabled = false
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, scrollPaneHeight)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val wrapper = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val extractorPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -2777,7 +2828,7 @@ object MovieFoxSettingsDialog {
             })
             headRow.addView(TextView(ctx).apply {
                 text = ext.tag
-                textSize = 8f
+                textSize = 11f
                 isSingleLine = true
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor(badgeAccent))
@@ -2788,11 +2839,12 @@ object MovieFoxSettingsDialog {
             col.addView(headRow)
             col.addView(TextView(ctx).apply {
                 text = ext.hosts
-                textSize = 9.5f
-                setTextColor(safeColor("#7D8AA6"))
+                textSize = 11f
+                setTextColor(safeColor("#A6A8BA"))
                 setPadding(0, dp(ctx, 3), 0, 0)
             })
             val sw = NeonSwitch(ctx, isExtractorEnabled(ctx, ext.key), activeTheme.primaryHex).apply {
+                contentDescription = "Enable ${ext.name}"
                 onCheckedChange = { checked ->
                     setExtractorEnabled(ctx, ext.key, checked)
                     hasUnsavedChanges = true
@@ -2819,9 +2871,10 @@ object MovieFoxSettingsDialog {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
             }
-            col.addView(TextView(ctx).apply { text = title; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-            col.addView(TextView(ctx).apply { text = desc; textSize = 10f; setTextColor(safeColor("#7D8AA6")); setPadding(0, dp(ctx, 2), 0, 0) })
+            col.addView(TextView(ctx).apply { text = title; textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
+            col.addView(TextView(ctx).apply { text = desc; textSize = 12f; setTextColor(safeColor("#A6A8BA")); setPadding(0, dp(ctx, 2), 0, 0) })
             val sw = NeonSwitch(ctx, initial, activeTheme.primaryHex).apply {
+                contentDescription = title
                 onCheckedChange = { checked ->
                     hasUnsavedChanges = true
                     onChange(checked)
@@ -2847,8 +2900,8 @@ object MovieFoxSettingsDialog {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
             }
-            col.addView(TextView(ctx).apply { text = title; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-            col.addView(TextView(ctx).apply { text = desc; textSize = 10f; setTextColor(safeColor("#7D8AA6")); setPadding(0, dp(ctx, 2), 0, 0) })
+            col.addView(TextView(ctx).apply { text = title; textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
+            col.addView(TextView(ctx).apply { text = desc; textSize = 12f; setTextColor(safeColor("#A6A8BA")); setPadding(0, dp(ctx, 2), 0, 0) })
             val valTv = TextView(ctx).apply {
                 text = "$cur$suffix"
                 textSize = 12.5f
@@ -2864,7 +2917,7 @@ object MovieFoxSettingsDialog {
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 background = cardBg("#1A2338", "#2C3B59", dpf(ctx, 9f), 1)
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 30), dp(ctx, 30))
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
                 attachPressAnim(this)
                 setOnClickListener {
                     if (cur - step >= minVal) {
@@ -2879,7 +2932,7 @@ object MovieFoxSettingsDialog {
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 9f))
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 30), dp(ctx, 30))
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
                 attachPressAnim(this)
                 setOnClickListener {
                     if (cur + step <= maxVal) {
@@ -2904,7 +2957,7 @@ object MovieFoxSettingsDialog {
         }
         val linkPreviewHeader = TextView(ctx).apply {
             text = "LIVE LINK PREVIEW ($selectedLinkStyle)"
-            textSize = 8.5f
+            textSize = 11f
             letterSpacing = 0.07f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#38BDF8"))
@@ -2916,7 +2969,7 @@ object MovieFoxSettingsDialog {
             setPadding(0, dp(ctx, 4), 0, dp(ctx, 2))
         }
         val linkPreviewRow2 = TextView(ctx).apply {
-            textSize = 10f
+            textSize = 11f
             setTextColor(safeColor("#94A3B8"))
         }
         linkPreviewBox.addView(linkPreviewHeader)
@@ -2972,7 +3025,7 @@ object MovieFoxSettingsDialog {
         LINK_STYLE_OPTIONS.forEach { st ->
             val tv = TextView(ctx).apply {
                 text = st
-                textSize = 10f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -3083,7 +3136,7 @@ object MovieFoxSettingsDialog {
                 })
                 addView(TextView(ctx).apply {
                     text = pal.name
-                    textSize = 10.5f
+                    textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                 })
@@ -3125,7 +3178,7 @@ object MovieFoxSettingsDialog {
         PLAYER_OPTIONS.forEach { pl ->
             val tv = TextView(ctx).apply {
                 text = pl
-                textSize = 10.5f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -3204,18 +3257,18 @@ object MovieFoxSettingsDialog {
             setTextColor(Color.WHITE)
         }
         val posterSampleMetaTv = TextView(ctx).apply {
-            textSize = 10f
+            textSize = 11f
             setTextColor(safeColor("#94A3B8"))
             setPadding(0, dp(ctx, 3), 0, dp(ctx, 6))
         }
         val nextSampleBtn = Button(ctx).apply {
             text = "Next Sample"
-            textSize = 9.5f
+            textSize = 11f
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = cardBg("#1A243B", "#2E4066", dpf(ctx, 9f), 1)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
             attachPressAnim(this)
         }
         posterMetaCol.addView(posterSampleTitleTv)
@@ -3255,7 +3308,7 @@ object MovieFoxSettingsDialog {
         POSTER_PROVIDERS.forEach { pName ->
             val tv = TextView(ctx).apply {
                 text = pName
-                textSize = 10f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -3292,7 +3345,7 @@ object MovieFoxSettingsDialog {
         POSTER_QUALITIES.forEach { qName ->
             val tv = TextView(ctx).apply {
                 text = qName
-                textSize = 9.5f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -3327,7 +3380,7 @@ object MovieFoxSettingsDialog {
         val thumbUrlInput = EditText(ctx).apply {
             hint = "https://.../banner-or-thumbnail.jpg (leave empty for dynamic)"
             setText(bannerThumbUrl)
-            setHintTextColor(safeColor("#64748B"))
+            setHintTextColor(safeColor("#9699AF"))
             setTextColor(Color.WHITE)
             textSize = 11f
             isSingleLine = true
@@ -3341,11 +3394,11 @@ object MovieFoxSettingsDialog {
         thumbConfigCard.addView(thumbUrlInput)
         thumbConfigCard.addView(Button(ctx).apply {
             text = "APPLY BANNER THUMBNAIL"
-            textSize = 10f
+            textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 34))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48))
             attachPressAnim(this)
             setOnClickListener {
                 bannerThumbUrl = thumbUrlInput.text?.toString().orEmpty().trim()
@@ -3372,30 +3425,30 @@ object MovieFoxSettingsDialog {
         })
         addRepoCard.addView(TextView(ctx).apply {
             text = "Paste repo.json, plugins.json, .cs3, SkyStream repo, or Nuvio/Stremio manifest.json link"
-            textSize = 9.5f
+            textSize = 11f
             setTextColor(safeColor("#8A9AB8"))
             setPadding(0, dp(ctx, 3), 0, dp(ctx, 8))
         })
 
         val repoNameInput = EditText(ctx).apply {
             hint = "Repo / Addon Name (optional)"
-            setHintTextColor(safeColor("#64748B"))
+            setHintTextColor(safeColor("#9699AF"))
             setTextColor(Color.WHITE)
             textSize = 11.5f
             isSingleLine = true
             background = cardBg("#0B111E", "#263654", dpf(ctx, 11f), 2)
             setPadding(dp(ctx, 11), dp(ctx, 7), dp(ctx, 11), dp(ctx, 7))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 38)).apply { bottomMargin = dp(ctx, 7) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply { bottomMargin = dp(ctx, 7) }
         }
         val repoUrlInput = EditText(ctx).apply {
             hint = "https://.../repo.json or .../manifest.json"
-            setHintTextColor(safeColor("#64748B"))
+            setHintTextColor(safeColor("#9699AF"))
             setTextColor(Color.WHITE)
             textSize = 11.5f
             isSingleLine = true
             background = cardBg("#0B111E", "#263654", dpf(ctx, 11f), 2)
             setPadding(dp(ctx, 11), dp(ctx, 7), dp(ctx, 11), dp(ctx, 7))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 38)).apply { bottomMargin = dp(ctx, 8) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply { bottomMargin = dp(ctx, 8) }
         }
 
         val repoTypes = listOf("AUTO", "CS3", "SKYSTREAM", "NUVIO")
@@ -3415,7 +3468,7 @@ object MovieFoxSettingsDialog {
         repoTypes.forEach { rt ->
             val tv = TextView(ctx).apply {
                 text = rt
-                textSize = 9.5f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -3451,11 +3504,11 @@ object MovieFoxSettingsDialog {
         val addBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         addBtnRow.addView(Button(ctx).apply {
             text = "+ ADD & FETCH"
-            textSize = 10.5f
+            textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn("#059669", dpf(ctx, 11f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1.3f).apply { marginEnd = dp(ctx, 6) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.3f).apply { marginEnd = dp(ctx, 6) }
             attachPressAnim(this)
             setOnClickListener {
                 val rawUrl = repoUrlInput.text?.toString().orEmpty().trim()
@@ -3490,11 +3543,11 @@ object MovieFoxSettingsDialog {
         })
         addBtnRow.addView(Button(ctx).apply {
             text = "FETCH ALL"
-            textSize = 10.5f
+            textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn("#0284C7", dpf(ctx, 11f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f)
             attachPressAnim(this)
             setOnClickListener {
                 dialogScope.launch {
@@ -3537,7 +3590,7 @@ object MovieFoxSettingsDialog {
                 })
                 head.addView(TextView(ctx).apply {
                     text = "${repo.repoType} • ${repo.serverCount}"
-                    textSize = 8.5f
+                    textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(safeColor(typeColor))
                     background = tintBadgeBg(typeColor, dpf(ctx, 8f), 40, 110)
@@ -3546,17 +3599,17 @@ object MovieFoxSettingsDialog {
                 card.addView(head)
                 card.addView(TextView(ctx).apply {
                     text = repo.repoUrl
-                    textSize = 9.5f
+                    textSize = 11f
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(safeColor("#7D8AA6"))
+                    setTextColor(safeColor("#A6A8BA"))
                     setPadding(0, dp(ctx, 4), 0, dp(ctx, 8))
                 })
 
                 val rowBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                 rowBtns.addView(Button(ctx).apply {
                     text = "⟳ FETCH SERVERS"
-                    textSize = 10f
+                    textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                     background = neonGradBtn("#0284C7", dpf(ctx, 10f))
@@ -3578,7 +3631,7 @@ object MovieFoxSettingsDialog {
                 if (repo.id !in permanentIds) {
                     rowBtns.addView(Button(ctx).apply {
                         text = "DELETE"
-                        textSize = 10f
+                        textSize = 11f
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(safeColor("#FCA5A5"))
                         background = tintBadgeBg("#EF4444", dpf(ctx, 10f), 42, 120)
@@ -3622,13 +3675,13 @@ object MovieFoxSettingsDialog {
 
         cfHeader.addView(Button(ctx).apply {
             text = "⚡ Solve All"
-            textSize = 9.5f
+            textSize = 11f
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn("#059669", dpf(ctx, 9f))
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32)).apply { marginEnd = dp(ctx, 5) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 5) }
             attachPressAnim(this)
             setOnClickListener {
                 val cfTargets = SERVERS.filter { isServerEnabled(ctx, it.key) && !isDomainCfVerified(ctx, it.probeUrl) }
@@ -3641,13 +3694,13 @@ object MovieFoxSettingsDialog {
         })
         cfHeader.addView(Button(ctx).apply {
             text = "✓ Sync"
-            textSize = 9.5f
+            textSize = 11f
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = neonGradBtn("#2563EB", dpf(ctx, 9f))
             setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
             attachPressAnim(this)
             setOnClickListener {
                 val synced = syncCookiesFromWebView(ctx)
@@ -3659,7 +3712,7 @@ object MovieFoxSettingsDialog {
 
         cfBox.addView(TextView(ctx).apply {
             text = "Auto-verifies non-CF sites & pauses only when a real Cloudflare challenge appears."
-            textSize = 9.5f
+            textSize = 11f
             setTextColor(safeColor("#8EA3B5"))
             setPadding(0, dp(ctx, 4), 0, dp(ctx, 7))
         })
@@ -3677,6 +3730,7 @@ object MovieFoxSettingsDialog {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val cfSwitch = NeonSwitch(ctx, useWebViewCf, activeTheme.primaryHex).apply {
+            contentDescription = "Use Cloudflare browser verification"
             onCheckedChange = { checked -> useWebViewCf = checked; setUseWebViewCf(ctx, checked); hasUnsavedChanges = true }
         }
         themedSwitches.add(cfSwitch)
@@ -3685,7 +3739,7 @@ object MovieFoxSettingsDialog {
         cfBox.addView(wvRow)
 
         val cfStatusBanner = TextView(ctx).apply {
-            textSize = 10.5f
+            textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
             setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
@@ -3717,7 +3771,7 @@ object MovieFoxSettingsDialog {
 
         cfBox.addView(Button(ctx).apply {
             text = "Clear CF cookies"
-            textSize = 10.5f
+            textSize = 11f
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#FCA5A5"))
@@ -3746,7 +3800,7 @@ object MovieFoxSettingsDialog {
                 }
             }
             val vTv = TextView(ctx).apply { text = "0"; textSize = 12f; setTypeface(typeface, Typeface.BOLD); setTextColor(safeColor(colorHex)) }
-            val lTv = TextView(ctx).apply { text = label; textSize = 7.5f; letterSpacing = 0.06f; setTypeface(typeface, Typeface.BOLD); setTextColor(safeColor("#8A98B5")) }
+            val lTv = TextView(ctx).apply { text = label; textSize = 11f; letterSpacing = 0.06f; setTypeface(typeface, Typeface.BOLD); setTextColor(safeColor("#A6A8BA")) }
             box.addView(vTv)
             box.addView(lTv)
             return box to vTv
@@ -3768,7 +3822,7 @@ object MovieFoxSettingsDialog {
         }
         val healthCardsHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val logTv = TextView(ctx).apply {
-            textSize = 9.2f
+            textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(safeColor("#CBD5E1"))
             background = cardBg("#060911", "#1E2A42", dpf(ctx, 13f), 2)
@@ -3793,7 +3847,7 @@ object MovieFoxSettingsDialog {
         logFilterNames.forEach { cat ->
             val tv = TextView(ctx).apply {
                 text = cat
-                textSize = 9f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 5) }
@@ -3836,7 +3890,7 @@ object MovieFoxSettingsDialog {
 
         val testAllBtn = Button(ctx).apply {
             text = "⚡ TEST ALL (${SERVERS.size})"
-            textSize = 9.5f
+            textSize = 11f
             isSingleLine = true
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -3867,7 +3921,7 @@ object MovieFoxSettingsDialog {
             addView(testAllBtn)
             addView(Button(ctx).apply {
                 text = "COPY LOGS"
-                textSize = 9.5f
+                textSize = 11f
                 isSingleLine = true
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.WHITE)
@@ -3889,7 +3943,7 @@ object MovieFoxSettingsDialog {
             })
             addView(Button(ctx).apply {
                 text = "CLEAR"
-                textSize = 9.5f
+                textSize = 11f
                 isSingleLine = true
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor("#CBD5E1"))
@@ -3935,7 +3989,7 @@ object MovieFoxSettingsDialog {
         MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
             val tv = TextView(ctx).apply {
                 text = langLabels[code] ?: code
-                textSize = 10f
+                textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
@@ -4014,7 +4068,7 @@ object MovieFoxSettingsDialog {
                 setTextColor(Color.WHITE)
             })
             dlgContainer.addView(TextView(ctx).apply {
-                text = "Keep these settings, or restore the values from before."
+                text = "Changes take effect immediately. Save to finish applying your settings."
                 textSize = 11.5f
                 setTextColor(safeColor("#94A3B8"))
                 setPadding(0, dp(ctx, 5), 0, dp(ctx, 14))
@@ -4022,14 +4076,14 @@ object MovieFoxSettingsDialog {
             val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
             val confirmDlg = AlertDialog.Builder(ctx).setView(dlgContainer).create()
             row.addView(Button(ctx).apply {
-                text = "Restore"
+                text = "Close"
                 textSize = 11f
                 isAllCaps = false
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor("#CBD5E1"))
                 background = cardBg("#1A2234", "#2D3A54", dpf(ctx, 11f), 1)
                 setPadding(dp(ctx, 14), 0, dp(ctx, 14), 0)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply { marginEnd = dp(ctx, 8) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 8) }
                 attachPressAnim(this)
                 setOnClickListener {
                     hasUnsavedChanges = false
@@ -4038,14 +4092,14 @@ object MovieFoxSettingsDialog {
                 }
             })
             row.addView(Button(ctx).apply {
-                text = "Keep"
+                text = "Save"
                 textSize = 11f
                 isAllCaps = false
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 11f))
                 setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 38))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
                 attachPressAnim(this)
                 setOnClickListener {
                     commitAllSettings()
@@ -4063,20 +4117,24 @@ object MovieFoxSettingsDialog {
         openScreen = { idx ->
             activeScreenIdx = idx
             val titleMap = mapOf(
-                0 to "MovieFox Ultra",
+                0 to "MovieFox",
                 1 to "Providers",
                 2 to "Extractors",
-                3 to "Streaming & Link UI",
+                3 to "Playback & appearance",
                 4 to "Home & Posters",
                 5 to "Repos & Manifests",
                 6 to "Health & CF Logs",
                 7 to "Subtitles & CC"
             )
-            screenTitleTv.text = titleMap[idx] ?: "MovieFox Ultra"
-            backBtn.alpha = if (idx == 0) 0.45f else 1f
+            screenTitleTv.text = titleMap[idx] ?: "MovieFox"
+            backBtn.visibility = if (idx == 0) View.GONE else View.VISIBLE
+            livePillTv.visibility = if (idx == 0) View.VISIBLE else View.GONE
+            root.requestFocus()
+            (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.hideSoftInputFromWindow(root.windowToken, 0)
 
             if (idx == 0) {
-                hubPane.visibility = View.VISIBLE
+                hubScroll.visibility = View.VISIBLE
                 providersPane.visibility = View.GONE
                 scrollView.visibility = View.GONE
                 rebuildHubRows(hubSearchBox.text?.toString().orEmpty())
@@ -4084,7 +4142,7 @@ object MovieFoxSettingsDialog {
                 hubPane.translationY = dpf(ctx, 6f)
                 hubPane.animate().alpha(1f).translationY(0f).setDuration(140).start()
             } else if (idx == 1) {
-                hubPane.visibility = View.GONE
+                hubScroll.visibility = View.GONE
                 providersPane.visibility = View.VISIBLE
                 scrollView.visibility = View.GONE
                 refreshLangChips()
@@ -4094,7 +4152,7 @@ object MovieFoxSettingsDialog {
                 providersPane.translationY = dpf(ctx, 6f)
                 providersPane.animate().alpha(1f).translationY(0f).setDuration(140).start()
             } else {
-                hubPane.visibility = View.GONE
+                hubScroll.visibility = View.GONE
                 providersPane.visibility = View.GONE
                 scrollView.visibility = View.VISIBLE
                 scrollView.scrollTo(0, 0)
@@ -4135,8 +4193,8 @@ object MovieFoxSettingsDialog {
             if (activeScreenIdx != 0) openScreen(0)
         }
 
-        root.addView(hubPane)
-        root.addView(providersPane)
+        root.addView(hubScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(providersPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(scrollView)
 
         root.addView(View(ctx).apply {
@@ -4152,12 +4210,12 @@ object MovieFoxSettingsDialog {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val resetBtn = Button(ctx).apply {
-            text = "RESET"
+            text = "Reset"
             textSize = 11.5f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(safeColor("#CBD5E1"))
             background = cardBg("#151C2C", "#2A3652", dpf(ctx, 13f), 2)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1f).apply { marginEnd = dp(ctx, 8) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f).apply { marginEnd = dp(ctx, 8) }
             attachPressAnim(this)
             setOnClickListener {
                 prefs(ctx).edit().clear().apply()
@@ -4173,12 +4231,12 @@ object MovieFoxSettingsDialog {
             }
         }
         val saveApplyBtn = Button(ctx).apply {
-            text = "SAVE & APPLY"
-            textSize = 11.8f
+            text = "Save changes"
+            textSize = 14f
             letterSpacing = 0.04f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1.4f).apply { marginStart = dp(ctx, 4) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.4f).apply { marginStart = dp(ctx, 4) }
             attachPressAnim(this)
             setOnClickListener {
                 commitAllSettings()
@@ -4191,13 +4249,13 @@ object MovieFoxSettingsDialog {
         root.addView(footer)
 
         applyThemeEverywhere = {
-            root.background = glassCardBg("#090D18", "#05070E", alphaColor(activeTheme.primaryHex, 95), dpf(ctx, 24f), 3)
+            root.background = cardBg("#0D0E16", "#292C3C", dpf(ctx, 28f), dp(ctx, 1))
             header.background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(safeColor(activeTheme.gradStart), safeColor(activeTheme.gradMid), safeColor(activeTheme.gradEnd))
             ).apply {
                 cornerRadius = dpf(ctx, 18f)
-                setStroke(2, alphaColor(activeTheme.primaryHex, 175))
+                setStroke(dp(ctx, 1), alphaColor(activeTheme.primaryHex, 65))
             }
             allOnBtn.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 12f))
             saveApplyBtn.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 13f))
@@ -4223,9 +4281,17 @@ object MovieFoxSettingsDialog {
         runCatching {
             dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
             dialog.show()
-            val width = (ctx.resources.displayMetrics.widthPixels * 0.95).toInt()
-            dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+            val metrics = ctx.resources.displayMetrics
+            val width = minOf((metrics.widthPixels * 0.96f).toInt(), dp(ctx, 640))
+            dialog.window?.apply {
+                setLayout(width, (metrics.heightPixels * 0.92f).toInt())
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.72f)
+            }
+            root.requestFocus()
         }
     }
 }
+
 
