@@ -5037,139 +5037,12 @@ class MovieFoxProvider : MainAPI() {
         emitLink: (ExtractorLink) -> Unit
     ): Boolean {
         val found = AtomicBoolean(false)
-        val pipedBases = listOf(
-            "https://pipedapi.kavin.rocks",
-            "https://api.piped.private.coffee",
-            "https://pipedapi.adminforge.de",
-            "https://pipedapi.leptons.xyz",
-            "https://pipedapi.moomoo.me"
-        )
-        val ytAudioHeaders = mapOf(
+        val ytHeaders = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Referer" to "https://www.youtube.com/",
             "Origin" to "https://www.youtube.com",
             "Accept" to "*/*"
         )
-        val ytAndroidHeaders = mapOf(
-            "User-Agent" to "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
-            "Referer" to "https://www.youtube.com/",
-            "Accept" to "*/*"
-        )
-
-        suspend fun resolveDirectYouTubeAudioVideo(videoId: String, vName: String): Boolean {
-            var anyDirect = false
-            val innerTubeUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
-            val clients = listOf(
-                Triple(
-                    "ANDROID",
-                    mapOf(
-                        "clientName" to "ANDROID",
-                        "clientVersion" to "20.10.38",
-                        "userAgent" to "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
-                        "osName" to "Android",
-                        "osVersion" to "11",
-                        "hl" to "en"
-                    ),
-                    ytAndroidHeaders
-                ),
-                Triple(
-                    "IOS",
-                    mapOf(
-                        "clientName" to "IOS",
-                        "clientVersion" to "20.10.4",
-                        "deviceMake" to "Apple",
-                        "deviceModel" to "iPhone16,2",
-                        "userAgent" to "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                        "osName" to "iPhone",
-                        "osVersion" to "18.3.2.22D82",
-                        "hl" to "en"
-                    ),
-                    ytAudioHeaders
-                )
-            )
-            for ((_, clientCtx, cHdrs) in clients) {
-                val res = runCatching {
-                    app.post(
-                        innerTubeUrl,
-                        headers = mapOf("Content-Type" to "application/json", "User-Agent" to (cHdrs["User-Agent"] ?: effectiveUa)),
-                        json = mapOf(
-                            "context" to mapOf("client" to clientCtx),
-                            "videoId" to videoId,
-                            "contentCheckOk" to true,
-                            "racyCheckOk" to true
-                        ),
-                        timeout = 10L
-                    ).text
-                }.getOrNull().orEmpty()
-                if (!res.trimStart().startsWith("{")) continue
-                val pJson = runCatching { JSONObject(res) }.getOrNull() ?: continue
-                val sd = pJson.optJSONObject("streamingData") ?: continue
-
-                // Muxed MP4 formats (already contain audio + video together!)
-                sd.optJSONArray("formats")?.let { fArr ->
-                    for (idx in 0 until fArr.length()) {
-                        val fObj = fArr.optJSONObject(idx) ?: continue
-                        val fUrl = fObj.safeStr("url")
-                        val mime = fObj.safeStr("mimeType")
-                        val qLbl = fObj.safeStr("qualityLabel").ifBlank { "720p" }
-                        if (fUrl.startsWith("http") && mime.contains("mp4", true)) {
-                            found.set(true)
-                            anyDirect = true
-                            emitLink(
-                                newExtractorLink("YouTube Trailer", "YouTube • $vName ($qLbl + Audio)", fUrl, ExtractorLinkType.VIDEO) {
-                                    this.referer = "https://www.youtube.com/"
-                                    this.quality = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
-                                    this.headers = cHdrs
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // HLS stream with multiplexed audio/video
-                val hlsUrl = sd.optString("hlsManifestUrl", "").trim()
-                if (hlsUrl.startsWith("http")) {
-                    found.set(true)
-                    anyDirect = true
-                    emitLink(
-                        newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio]", hlsUrl, ExtractorLinkType.M3U8) {
-                            this.referer = "https://www.youtube.com/"
-                            this.quality = Qualities.P1080.value
-                            this.headers = cHdrs
-                        }
-                    )
-                }
-
-                // Adaptive audio-only stream fallback
-                sd.optJSONArray("adaptiveFormats")?.let { aArr ->
-                    var bestAudUrl = ""
-                    var bestBr = -1
-                    for (idx in 0 until aArr.length()) {
-                        val aObj = aArr.optJSONObject(idx) ?: continue
-                        val aMime = aObj.safeStr("mimeType")
-                        val aUrl = aObj.safeStr("url")
-                        val br = aObj.optInt("bitrate", 0)
-                        if (aUrl.startsWith("http") && aMime.startsWith("audio/", true) && br >= bestBr) {
-                            bestBr = br
-                            bestAudUrl = aUrl
-                        }
-                    }
-                    if (bestAudUrl.startsWith("http")) {
-                        found.set(true)
-                        anyDirect = true
-                        emitLink(
-                            newExtractorLink("YouTube Trailer", "YouTube • $vName [Audio Track]", bestAudUrl, ExtractorLinkType.VIDEO) {
-                                this.referer = "https://www.youtube.com/"
-                                this.quality = Qualities.P144.value
-                                this.headers = cHdrs
-                            }
-                        )
-                    }
-                }
-                if (anyDirect) break
-            }
-            return anyDirect
-        }
 
         for (i in 0 until ytVideos.length().coerceAtMost(8)) {
             val vObj = ytVideos.optJSONObject(i) ?: continue
@@ -5179,92 +5052,97 @@ class MovieFoxProvider : MainAPI() {
             val ytUrl = "https://www.youtube.com/watch?v=$key"
             var gotForKey = false
 
-            for (pBase in pipedBases) {
-                val pRaw = safeGetText("$pBase/streams/$key", ytAudioHeaders, timeoutSec = 8L, retries = 1, sourceTag = "YouTube").orEmpty()
-                if (!pRaw.trimStart().startsWith("{")) continue
-                val pJson = runCatching { JSONObject(pRaw) }.getOrNull() ?: continue
+            withTimeoutOrNull(10_000L) {
+                runCatching {
+                    val npService = org.schabi.newpipe.extractor.ServiceList.YouTube
+                    val streamExtractor = npService.getStreamExtractor(ytUrl)
+                    streamExtractor.fetchPage()
+                    val streamInfo = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(streamExtractor)
 
-                var bestAudioUrl = ""
-                var bestBitrate = -1
-                pJson.optJSONArray("audioStreams")?.let { aArr ->
-                    for (aIdx in 0 until aArr.length()) {
-                        val aObj = aArr.optJSONObject(aIdx) ?: continue
-                        val aUrl = aObj.safeStr("url")
-                        val br = aObj.optInt("bitrate", 0)
-                        if (aUrl.startsWith("http") && br >= bestBitrate) {
-                            bestBitrate = br
-                            bestAudioUrl = aUrl
+                    val bestAudioStream = streamInfo.audioStreams
+                        ?.filter { !it.content.isNullOrBlank() }
+                        ?.maxByOrNull { it.averageBitrate }
+                    val bestAudioUrl = bestAudioStream?.content?.trim().orEmpty()
+
+                    val sortedVideoStreams = streamInfo.videoStreams
+                        .orEmpty()
+                        .filter { !it.content.isNullOrBlank() }
+                        .map { vs ->
+                            val qLbl = vs.resolution.orEmpty().ifBlank { "720p" }
+                            val qVal = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
+                            val isVideoOnly = vs.isVideoOnly
+                            val formatExt = vs.format?.suffix.orEmpty()
+                            Triple(vs, qVal, Triple(isVideoOnly, qLbl, formatExt))
+                        }
+                        .sortedWith(
+                            compareBy<Triple<org.schabi.newpipe.extractor.stream.VideoStream, Int, Triple<Boolean, String, String>>> {
+                                if (it.third.first) 1 else 0
+                            }.thenByDescending { it.second }
+                        )
+
+                    var emittedVideoCount = 0
+                    for ((vs, qVal, meta) in sortedVideoStreams) {
+                        val vUrl = vs.content.orEmpty().trim()
+                        if (!vUrl.startsWith("http")) continue
+                        val (isVideoOnly, qLbl, formatExt) = meta
+                        val audioTag = if (!isVideoOnly) "Audio + Video" else "Video Track"
+                        val fmtTag = if (formatExt.isNotBlank()) " • ${formatExt.uppercase(Locale.US)}" else ""
+                        found.set(true)
+                        gotForKey = true
+                        emittedVideoCount++
+                        emitLink(
+                            newExtractorLink(
+                                "YouTube Trailer",
+                                "YouTube • $vName ($qLbl • $audioTag$fmtTag)",
+                                vUrl,
+                                ExtractorLinkType.VIDEO
+                            ) {
+                                this.referer = "https://www.youtube.com/"
+                                this.quality = qVal
+                                this.headers = ytHeaders
+                            }
+                        )
+                        if (emittedVideoCount >= 4) break
+                    }
+
+                    streamInfo.hlsUrl?.trim()?.takeIf { it.startsWith("http") }?.let { hls ->
+                        found.set(true)
+                        gotForKey = true
+                        emitLink(
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio + Video]", hls, ExtractorLinkType.M3U8) {
+                                this.referer = "https://www.youtube.com/"
+                                this.quality = Qualities.P1080.value
+                                this.headers = ytHeaders
+                            }
+                        )
+                    }
+
+                    if (bestAudioUrl.startsWith("http")) {
+                        val br = bestAudioStream?.averageBitrate ?: 0
+                        val audCodec = bestAudioStream?.format?.suffix?.uppercase(Locale.US).orEmpty()
+                        val audDetail = listOfNotNull(
+                            audCodec.takeIf { it.isNotBlank() },
+                            if (br > 0) "${br}kbps" else null
+                        ).joinToString(" • ").ifBlank { "Audio" }
+                        found.set(true)
+                        gotForKey = true
+                        emitLink(
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [$audDetail]", bestAudioUrl, ExtractorLinkType.VIDEO) {
+                                this.referer = "https://www.youtube.com/"
+                                this.quality = Qualities.P144.value
+                                this.headers = ytHeaders
+                            }
+                        )
+                    }
+
+                    streamInfo.subtitles?.forEach { sub ->
+                        val sUrl = sub.content.orEmpty().trim()
+                        val sLang = sub.languageTag.orEmpty().ifBlank { sub.name.orEmpty().ifBlank { "Sub" } }
+                        if (sUrl.startsWith("http")) {
+                            emitSub(newSubtitleFile("YouTube • $sLang", sUrl))
                         }
                     }
                 }
-
-                // 1. Progressive MP4 streams with audio intact (videoOnly == false)
-                pJson.optJSONArray("videoStreams")?.let { vArr ->
-                    var count = 0
-                    for (vIdx in 0 until vArr.length()) {
-                        val vs = vArr.optJSONObject(vIdx) ?: continue
-                        val vUrl = vs.safeStr("url")
-                        val mime = vs.safeStr("mimeType")
-                        val qLbl = vs.safeStr("quality", "720p")
-                        val isVideoOnly = vs.optBoolean("videoOnly", false)
-                        if (vUrl.startsWith("http") && !isVideoOnly && mime.contains("mp4", true) && count < 2) {
-                            found.set(true)
-                            gotForKey = true
-                            count++
-                            emitLink(
-                                newExtractorLink("YouTube Trailer", "YouTube • $vName ($qLbl + Audio)", vUrl, ExtractorLinkType.VIDEO) {
-                                    this.referer = "https://www.youtube.com/"
-                                    this.quality = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
-                                    this.headers = ytAudioHeaders
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // 2. HLS master playlist (carries multiplexed audio & video tracks)
-                val hls = pJson.safeStr("hls")
-                if (hls.startsWith("http")) {
-                    found.set(true)
-                    gotForKey = true
-                    emitLink(
-                        newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio]", hls, ExtractorLinkType.M3U8) {
-                            this.referer = "https://www.youtube.com/"
-                            this.quality = Qualities.P1080.value
-                            this.headers = ytAudioHeaders
-                        }
-                    )
-                }
-
-                // 3. Dedicated audio stream link so audio is always reachable
-                if (bestAudioUrl.startsWith("http")) {
-                    found.set(true)
-                    gotForKey = true
-                    emitLink(
-                        newExtractorLink("YouTube Trailer", "YouTube • $vName [Audio Stream]", bestAudioUrl, ExtractorLinkType.VIDEO) {
-                            this.referer = "https://www.youtube.com/"
-                            this.quality = Qualities.P144.value
-                            this.headers = ytAudioHeaders
-                        }
-                    )
-                }
-
-                pJson.optJSONArray("subtitles")?.let { sArr ->
-                    for (sIdx in 0 until sArr.length()) {
-                        val sub = sArr.optJSONObject(sIdx) ?: continue
-                        val sUrl = sub.safeStr("url")
-                        val sLang = sub.safeStr("name").ifBlank { sub.safeStr("code", "Sub") }
-                        if (sUrl.startsWith("http")) emitSub(newSubtitleFile("YouTube • $sLang", sUrl))
-                    }
-                }
-                if (gotForKey) break
-            }
-
-            // Direct InnerTube Android/iOS stream fallback when Piped instances are busy
-            if (!gotForKey) {
-                gotForKey = withTimeoutOrNull(10_000L) {
-                    resolveDirectYouTubeAudioVideo(key, vName)
-                } ?: false
             }
 
             if (!gotForKey) {
@@ -5273,7 +5151,7 @@ class MovieFoxProvider : MainAPI() {
                         loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
                             found.set(true)
                             gotForKey = true
-                            val hdrs = ex.headers.toMutableMap().apply { putAll(ytAudioHeaders) }
+                            val hdrs = ex.headers.toMutableMap().apply { putAll(ytHeaders) }
                             emitLink(
                                 ExtractorLink(
                                     source = "YouTube Trailer",
