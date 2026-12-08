@@ -78,6 +78,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_PURGED_DEAD_V4 = "mf_purged_dead_domains_v4"
     private const val KEY_PURGED_DEAD_V5 = "mf_purged_dead_domains_v5"
     private const val KEY_HOME_CLEAN_V6 = "mf_home_clean_categories_v6"
+    private const val KEY_HOME_CLEAN_V7 = "mf_home_clean_categories_v7"
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
@@ -327,7 +328,10 @@ object MovieFoxSettingsDialog {
         val key: String,
         val name: String,
         val hosts: String,
-        val tag: String
+        val tag: String,
+        val probeUrl: String = "",
+        val defaultOn: Boolean = true,
+        val note: String = ""
     )
 
     data class ServerHealthInfo(
@@ -395,26 +399,43 @@ object MovieFoxSettingsDialog {
 
     fun currentContext(): Context? = appContext
 
+    // Individual Sub-Servers (File Hosts & Embed Resolvers) — toggle GDFlix or any host independently!
     val EXTRACTORS = listOf(
-        ExtractorItem("xcloud", "XCloud HLS & Direct", "xcloud.tattoo • stream.xcloud1.lol • workers.dev", "HLS"),
-        ExtractorItem("hubcloud", "HubCloud & VCloud & GamerXYT", "hubcloud.pw/dad/club/one • vcloud.* • gamerxyt.com", "10Gbps"),
-        ExtractorItem("gdflix", "GDFlix & GDLink & FastDL", "gdflix.* • gdlink.* • fastdlserver.*", "R2/DL"),
-        ExtractorItem("pixeldrain", "Pixeldrain (.com / .dev)", "pixeldrain.com • pixeldrain.dev", "FAST"),
-        ExtractorItem("gdrive", "Google Drive Direct", "drive.google.com • usercontent.google.com", "GDRIVE"),
-        ExtractorItem("streamtape", "StreamTape Mirrors", "streamtape.com/to/net/xyz • shavetape • strcloud", "MP4"),
-        ExtractorItem("voe", "Voe Mirrors", "voe.sx • voe.to • voe.co", "HLS/MP4"),
-        ExtractorItem("buzz_hb_go", "BuzzServer / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR"),
-        ExtractorItem("basejwp", "BaseJWP / Nitrox / NxStream", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER"),
-        ExtractorItem("jwp_embeds", "Lulu / Vidara / MegaCloud / Wish / Moon", "luluvid • vidara • megacloud • streamwish • filemoon", "EMBED")
+        ExtractorItem("hubcloud", "HubCloud", "hubcloud.pw • hubcloud.dad • hubcloud.one • hubcloud.club", "FAST", "https://hubcloud.one/", true, "Primary 10Gbps Indian host"),
+        ExtractorItem("vcloud", "V-Cloud", "vcloud.lol • vcloud.zip • vcloud.dad", "FAST", "https://vcloud.lol/", true, "VegaMovies & Mirror direct host"),
+        ExtractorItem("pixeldrain", "Pixeldrain", "pixeldrain.com • pixeldrain.dev", "FAST", "https://pixeldrain.com/", true, "Direct fast MP4/MKV host"),
+        ExtractorItem("fastdl", "FastDL / HubCDN", "fastdl.icu • fastdlserver.* • hubcdn.*", "DIRECT", "https://fastdlserver.cfd/", true, "G-Direct / Worker links"),
+        ExtractorItem("gdflix", "GDFlix", "gdflix.cfd • gdflix.dad • gdflix.dev • gdflix.net", "FIX", "https://gdflix.dad/", true, "Built-in direct fallback added • toggle OFF if blocked"),
+        ExtractorItem("gdlink", "GDLink", "gdlink.dev • gdlink.cfd", "HOST", "https://gdlink.dev/", true, "Alternate GDrive mirror"),
+        ExtractorItem("gamerxyt", "GamerXYT", "gamerxyt.com • hubdrive.*", "HOST", "https://gamerxyt.com/", true, "HubCloud redirector"),
+        ExtractorItem("xcloud", "XCloud HLS", "xcloud.tattoo • stream.xcloud1.lol • workers.dev", "HLS", "https://xcloud.tattoo/", true, "DramaVerse HLS worker"),
+        ExtractorItem("gdrive", "Google Drive Direct", "drive.google.com • googleusercontent.com", "GDRIVE", "https://drive.google.com/", true, "Direct Google CDN"),
+        ExtractorItem("filepress", "FilePress / FileBee", "filebee.xyz • filepress.* • fpgo.*", "HOST", "https://filebee.xyz/", true, "Telegram / Direct mirror"),
+        ExtractorItem("vegadrive", "VegaDrive / SkyDrop", "vegadrive.me • skydrop.* • m-drive.*", "HOST", "https://one.vegadrive.me/", true, "TheMoviesFlix & Vega mirror"),
+        ExtractorItem("gofile", "GoFile", "gofile.io", "FAST", "https://gofile.io/", true, "Direct file host"),
+        ExtractorItem("streamtape", "StreamTape", "streamtape.com/to/net • shavetape • strcloud", "MP4", "https://streamtape.com/", true, "Standard MP4 embed"),
+        ExtractorItem("voe", "Voe", "voe.sx • voe.to • voe.co", "HLS", "https://voe.sx/", true, "HLS / MP4 embed"),
+        ExtractorItem("buzz_hb_go", "FuckingFast / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR", "https://fuckingfast.net/", true, "Fast secondary mirrors"),
+        ExtractorItem("basejwp", "Nitrox / NxStream / VidPrime", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER", "https://itsnitrox.tech/", true, "JWP worker embeds"),
+        ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds"),
+        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • pipedapi", "TRAILER", "https://www.youtube.com/", true, "Plays Indian & International trailers only")
     )
+
+    val SUB_SERVERS: List<ExtractorItem> get() = EXTRACTORS
+    private val subServerHealthMap = ConcurrentHashMap<String, ServerHealthInfo>()
+
+    fun getSubServerHealth(key: String): ServerHealthInfo? = subServerHealthMap[key.lowercase()]
+
+    fun isSubServerEnabled(ctx: Context, key: String): Boolean = isExtractorEnabled(ctx, key)
+    fun setSubServerEnabled(ctx: Context, key: String, enabled: Boolean) = setExtractorEnabled(ctx, key, enabled)
 
     // All 30 real, working servers with live moved/clone fallback domains & accurate Cloudflare flags.
     val BASE_SERVERS = listOf(
         // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
-        ServerItem("mf_1", "MovieFox 1", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "⚡ MF", requiresCf = false),
-        ServerItem("mf_2", "MovieFox 2", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "⚡ MF", requiresCf = false),
-        ServerItem("mf_3", "MovieFox 3", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "⚡ MF", requiresCf = false),
-        ServerItem("mf_4", "MovieFox 4", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("mf_1", "CNCVerse", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "CNC", requiresCf = false),
+        ServerItem("mf_2", "PenguStream", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "PNG", requiresCf = false),
+        ServerItem("mf_3", "HDHub Volecitor", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "VOL", requiresCf = false),
+        ServerItem("mf_4", "FlixNest", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "FLX", requiresCf = false),
 
         // Indian & Multi-Audio Movie/Series Sites (Updated Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
@@ -864,6 +885,33 @@ object MovieFoxSettingsDialog {
         finalInfo
     }
 
+    private suspend fun probeSubServerLive(ext: ExtractorItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+        val url = ext.probeUrl.trim()
+        if (!url.startsWith("http")) {
+            return@withContext ServerHealthInfo(ext.key, "READY", true, 200, 0L, ext.hosts, nowTs())
+        }
+        val (code, ms, detailStr) = probeSingleUrl(url, 9000)
+        val ok = code in 200..405
+        val status = when {
+            code in 200..399 || code == 405 -> "LIVE"
+            code == 403 || code == 503 -> "CF $code"
+            code == -2 -> "TIMEOUT"
+            code < 0 -> "DOWN"
+            else -> "HTTP $code"
+        }
+        val info = ServerHealthInfo(
+            key = ext.key,
+            status = status,
+            isHealthy = ok && code !in listOf(403, 503),
+            httpCode = code.coerceAtLeast(0),
+            latencyMs = ms,
+            detail = detailStr ?: url,
+            updatedAt = nowTs()
+        )
+        subServerHealthMap[ext.key.lowercase()] = info
+        info
+    }
+
     private fun resolveDirectImageShareUrl(rawUrl: String): String {
         val u = toRawGithubUrl(rawUrl)
         // Convert Google Drive share link to direct image download URL
@@ -1137,8 +1185,8 @@ object MovieFoxSettingsDialog {
                     if (!p.getBoolean(KEY_PURGED_DEAD_V5, false)) {
                         p.edit().remove(KEY_DOMAIN_OVERRIDES).putBoolean(KEY_PURGED_DEAD_V5, true).apply()
                     }
-                    if (!p.getBoolean(KEY_HOME_CLEAN_V6, false)) {
-                        p.edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).putBoolean(KEY_HOME_CLEAN_V6, true).apply()
+                    if (!p.getBoolean(KEY_HOME_CLEAN_V7, false)) {
+                        p.edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).putBoolean(KEY_HOME_CLEAN_V7, true).apply()
                     }
                     loadDomainOverridesInternal(p)
                     cachedCs3Servers.clear()
@@ -1927,14 +1975,20 @@ object MovieFoxSettingsDialog {
     }
 
     private val HOME_SECTIONS = listOf(
+        "/live/indian" to "📡 Indian Live TV",
         "/cinema/spotlight" to "🔥 Cinema Spotlight",
         "/bollywood/hits" to "🎬 Bollywood Blockbusters",
         "/south/cinema" to "⚡ South Indian Cinema",
         "/hollywood/picks" to "🌟 Hollywood Premieres",
-        "/series/top" to "📺 Top Web Series",
+        "/ott/zee5" to "🟣 ZEE5 Serials & Originals",
+        "/ott/sonyliv" to "🟢 SonyLIV & Sony SAB",
+        "/ott/hotstar" to "✨ JioHotstar & Star Serials",
+        "/ott/indian_other" to "🇮🇳 Other Indian OTT Series",
+        "/trailers/indian" to "🎞️ YouTube Indian Trailers",
+        "/trailers/international" to "🌍 YouTube International Trailers",
+        "/series/top" to "📺 Global Web Series",
         "/ott/netflix" to "🔴 Netflix Originals",
         "/ott/prime" to "🔵 Prime Video Picks",
-        "/ott/hotstar" to "✨ JioHotstar & Disney+",
         "/anime/top" to "⛩️ Top Anime Vault",
         "/drama/korean" to "💫 Original K-Drama",
         "/drama/chinese" to "🏮 Original C-Drama",
@@ -2586,14 +2640,14 @@ object MovieFoxSettingsDialog {
             val (hdrTitle, hdrSub) = when (destination) {
                 "providers" -> "Working Providers" to "${SERVERS.size} real stream sources & live mirrors"
                 "order" -> "Provider Priority" to "Arrange request order for fastest links"
-                "extractors" -> "Link Extractors" to "Toggle direct & embed resolvers"
+                "extractors" -> "Sub-Servers & Hosts" to "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size} hosts active • Toggle GDFlix / HubCloud"
                 "filters" -> "Stream Filters" to "Quality caps, language & download mode"
                 "links" -> "Link Appearance" to "Customize source picker formatting"
                 "player" -> "Preferred Player" to "Default playback engine"
                 "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
                 "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
                 "posters" -> "Unique Poster & Artwork" to "Custom studio card & TMDB/Stremio art"
-                "sections" -> "Home Categories" to "16 clean, zero-duplicate curated rows"
+                "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Trailers"
                 "language" -> "Content Language" to "19 Indian, Asian & Global languages"
                 "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
                 "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
@@ -2641,7 +2695,7 @@ object MovieFoxSettingsDialog {
 
             section(p, "Streaming Engine", "#38BDF8")
             nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
-            nav(p, "Extractors", "HubCloud, GDFlix, Pixeldrain, XCloud & multi-embeds", "↗", "#818CF8") { navigate("extractors") }
+            nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & 18 hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
             nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
             nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
             nav(p, "Player", getPreferredPlayer(ctx), "▷", "#F59E0B") { navigate("player") }
@@ -2651,7 +2705,7 @@ object MovieFoxSettingsDialog {
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
             nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Edit UI poster", "▣", "#F43F5E", "4K") { navigate("posters") }
-            nav(p, "Home Categories", "${getHomeSections(ctx).size} / ${HOME_SECTIONS.size} clean zero-duplicate rows", "⌂", "#FB923C") { navigate("sections") }
+            nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
             nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
 
@@ -2859,12 +2913,79 @@ object MovieFoxSettingsDialog {
 
         private fun extractors() {
             val p = scrollPage()
-            note(p, "Choose which link resolvers MovieFox can use.")
+            val onCount = EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }
+            note(p, "$onCount / ${EXTRACTORS.size} sub-servers enabled. Turn OFF broken hosts (like GDFlix if blocked on your ISP) or tap TEST to check live reachability.")
+
+            val actRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            actRow.addView(action("All ON") {
+                EXTRACTORS.forEach { setExtractorEnabled(ctx, it.key, true) }
+                navigate("extractors")
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
+            actRow.addView(action("OFF GDFlix") {
+                setExtractorEnabled(ctx, "gdflix", false)
+                setExtractorEnabled(ctx, "gdlink", false)
+                safeToast(ctx, "GDFlix & GDLink turned OFF")
+                navigate("extractors")
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
+            })
+            actRow.addView(action("Disable dead hosts") {
+                var off = 0
+                EXTRACTORS.forEach { ext ->
+                    val h = getSubServerHealth(ext.key)
+                    if (h != null && !h.isHealthy && isExtractorEnabled(ctx, ext.key)) {
+                        setExtractorEnabled(ctx, ext.key, false)
+                        off++
+                    }
+                }
+                safeToast(ctx, if (off > 0) "Disabled $off non-working sub-servers" else "Tap Test hosts first")
+                navigate("extractors")
+            }.apply {
+                setTextColor(safeColor("#FBBF24"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
+            })
+            actRow.addView(action("Test hosts", tintHex = accentHex) {
+                scope.launch {
+                    safeToast(ctx, "Testing ${EXTRACTORS.size} sub-servers…")
+                    supervisorScope { EXTRACTORS.map { async { probeSubServerLive(it) } }.awaitAll() }
+                    if (dialog.isShowing && screen == "extractors") navigate("extractors")
+                }
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)) })
+            p.addView(HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(actRow)
+                setPadding(0, 0, 0, dp(ctx, 10))
+            })
+
             EXTRACTORS.forEach { ext ->
-                val row = card()
-                val cb = check(isExtractorEnabled(ctx, ext.key), "Enable ${ext.name}") { setExtractorEnabled(ctx, ext.key, it) }
-                row.addView(cb); copyColumn(row, ext.name, ext.hosts)
-                row.setOnClickListener { cb.isChecked = !cb.isChecked }; p.addView(row)
+                val h = getSubServerHealth(ext.key)
+                val row = card(highlightAccent = isExtractorEnabled(ctx, ext.key) && ext.key == "gdflix")
+                val cb = check(isExtractorEnabled(ctx, ext.key), "Enable ${ext.name}") {
+                    setExtractorEnabled(ctx, ext.key, it)
+                }
+                row.addView(cb)
+                val statusStr = h?.let { " • ${it.status} (${it.latencyMs}ms)" }.orEmpty()
+                val detail = buildString {
+                    append(ext.hosts)
+                    if (ext.note.isNotBlank()) append("\n${ext.note}")
+                    if (statusStr.isNotBlank()) append(statusStr)
+                }
+                copyColumn(row, "${ext.name}  [${ext.tag}]", detail)
+                val testBtn = action("TEST") {
+                    scope.launch {
+                        probeSubServerLive(ext)
+                        if (dialog.isShowing && screen == "extractors") navigate("extractors")
+                    }
+                }.apply {
+                    textSize = 10.5f
+                    setTextColor(safeColor(if (h == null) "#38BDF8" else if (h.isHealthy) "#34D399" else "#F87171"))
+                    background = ColorDrawable(Color.TRANSPARENT)
+                    setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                }
+                row.addView(testBtn)
+                row.setOnClickListener { cb.isChecked = !cb.isChecked }
+                p.addView(row)
             }
         }
 
@@ -3083,7 +3204,7 @@ object MovieFoxSettingsDialog {
 
         private fun homeSections() {
             val p = scrollPage()
-            note(p, "16 clean, zero-duplicate categories. Uncheck to hide or reorder with arrows, then pull-to-refresh home.")
+            note(p, "${HOME_SECTIONS.size} clean, zero-duplicate categories including Indian Live TV, ZEE5, SonyLIV/SAB, Hotstar & YouTube Trailers.")
             val sections = getOrderedHomeSections(ctx)
             sections.forEachIndexed { index, entry ->
                 val row = card().apply { setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4)) }
@@ -3161,7 +3282,7 @@ object MovieFoxSettingsDialog {
             section(p, "Saved manifest addons", "#6C63FF")
             val saved = getCs3Repos(ctx)
             if (saved.isEmpty()) {
-                note(p, "No custom manifest addons added yet. Built-in MovieFox 1-4 manifests and ${BASE_SERVERS.size - 4} direct website servers are already active.")
+                note(p, "No custom manifest addons added yet. Built-in CNCVerse, PenguStream, HDHub Volecitor, FlixNest and ${BASE_SERVERS.size - 4} website servers are already active.")
             }
             saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -3340,3 +3461,4 @@ object MovieFoxSettingsDialog {
         }
     }
 }
+
