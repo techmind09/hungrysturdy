@@ -382,11 +382,127 @@ class MovieFoxProvider : MainAPI() {
     @Volatile
     private var homeSessionResetMs = 0L
 
+    private data class LiveTvChannel(
+        val name: String,
+        val logo: String,
+        val streamUrl: String,
+        val group: String
+    )
+
+    private val cachedLiveChannels = CopyOnWriteArrayList<LiveTvChannel>()
+    @Volatile
+    private var lastLiveTvFetchMs = 0L
+    private val liveTvMutex = Mutex()
+
+    private val fallbackIndianLiveChannels = listOf(
+        LiveTvChannel("DD National", "https://upload.wikimedia.org/wikipedia/en/thumb/5/59/Doordarshan_Logo.svg/320px-Doordarshan_Logo.svg.png", "https://d3eyhgoylams0m.cloudfront.net/v1/master/93ce20f0f52760bf38be911ff4c91ed02aa2fd92/ed7bd2c7-8d10-4051-b397-2f6b90f99acb/0abb9104-68c0-4a8e-a178-845f39f31d21/0/index.m3u8", "Indian Entertainment"),
+        LiveTvChannel("DD News", "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/DD_News_logo.svg/320px-DD_News_logo.svg.png", "https://d3eyhgoylams0m.cloudfront.net/v1/master/93ce20f0f52760bf38be911ff4c91ed02aa2fd92/ed7bd2c7-8d10-4051-b397-2f6b90f99acb/5234822b-1e91-4510-a041-b983861a5b9c/0/index.m3u8", "Indian News"),
+        LiveTvChannel("Aaj Tak Live", "https://upload.wikimedia.org/wikipedia/commons/thumb/2/28/Aaj_tak_logo.png/320px-Aaj_tak_logo.png", "https://aajtaklive-amd.akamaized.net/hls/live/2014416/aajtak/aajtaklive/live_720p/chunks.m3u8", "Indian News"),
+        LiveTvChannel("ABP News Live", "https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/ABP_News_logo.svg/320px-ABP_News_logo.svg.png", "https://abplivetv.akamaized.net/hls/live/2043010/hindi/master.m3u8", "Indian News"),
+        LiveTvChannel("NDTV India", "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/NDTV_logo.svg/320px-NDTV_logo.svg.png", "https://ndtvindiaelemarchana.akamaized.net/hls/live/2003679/ndtvindia/master.m3u8", "Indian News"),
+        LiveTvChannel("India TV", "https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/India_TV_logo.svg/320px-India_TV_logo.svg.png", "https://pl-indiatvnews.akamaized.net/out/v1/db79179b608641ceaa5a4d0dd0dca8da/index.m3u8", "Indian News"),
+        LiveTvChannel("9XM Music", "https://upload.wikimedia.org/wikipedia/en/thumb/0/08/9XM_logo.svg/320px-9XM_logo.svg.png", "https://d2q8p4pe5spbak.cloudfront.net/bpk-tv/9XM/9XM.isml/index.m3u8", "Indian Music"),
+        LiveTvChannel("B4U Movies", "https://upload.wikimedia.org/wikipedia/en/thumb/5/5d/B4U_Movies_logo.png/320px-B4U_Movies_logo.png", "https://cdnb4u.wiseplayout.com/B4U_Movies/master.m3u8", "Indian Movies"),
+        LiveTvChannel("B4U Music", "https://upload.wikimedia.org/wikipedia/en/thumb/6/63/B4U_Music_logo.png/320px-B4U_Music_logo.png", "https://cdnb4u.wiseplayout.com/B4U_Music/master.m3u8", "Indian Music")
+    )
+
+    private suspend fun fetchIndianLiveTvChannels(): List<LiveTvChannel> {
+        val now = System.currentTimeMillis()
+        if (cachedLiveChannels.isNotEmpty() && now - lastLiveTvFetchMs < 30 * 60 * 1000L) {
+            return cachedLiveChannels.toList()
+        }
+        return liveTvMutex.withLock {
+            if (cachedLiveChannels.isNotEmpty() && System.currentTimeMillis() - lastLiveTvFetchMs < 30 * 60 * 1000L) {
+                return@withLock cachedLiveChannels.toList()
+            }
+            val parsed = mutableListOf<LiveTvChannel>()
+            val seenNames = HashSet<String>()
+            val seenLogos = HashSet<String>()
+            val seenUrls = HashSet<String>()
+
+            val rawM3u = safeGetText(
+                "https://iptv-org.github.io/iptv/countries/in.m3u",
+                timeoutSec = currentTimeoutSec(12L),
+                retries = 1,
+                sourceTag = "LiveTV"
+            ).orEmpty()
+
+            if (rawM3u.contains("#EXTINF")) {
+                val lines = rawM3u.lines()
+                var pendingName = ""
+                var pendingLogo = ""
+                var pendingGroup = "Indian Live TV"
+                for (rawLine in lines) {
+                    val line = rawLine.trim()
+                    if (line.isBlank()) continue
+                    if (line.startsWith("#EXTINF")) {
+                        pendingLogo = Regex("""tvg-logo="([^"]+)"""").find(line)?.groupValues?.get(1)?.trim().orEmpty()
+                        pendingGroup = Regex("""group-title="([^"]+)"""").find(line)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "Indian Live TV" }
+                        pendingName = line.substringAfterLast(",").replace(Regex("""\s*\(\d+p\)\s*"""), "").replace(Regex("""\s*\[.*?\]\s*"""), "").trim()
+                    } else if (!line.startsWith("#") && line.startsWith("http")) {
+                        val normName = normalizeTitleKey(pendingName)
+                        val lowLogo = pendingLogo.lowercase(Locale.US)
+                        val okLogo = pendingLogo.startsWith("https://") && !lowLogo.endsWith(".svg")
+                        val okStream = line.contains(".m3u8", true) || line.contains("live", true)
+                        if (pendingName.isNotBlank() && okLogo && okStream &&
+                            seenNames.add(normName) && seenLogos.add(lowLogo) && seenUrls.add(line)
+                        ) {
+                            parsed.add(LiveTvChannel(pendingName, pendingLogo, line, pendingGroup))
+                        }
+                        pendingName = ""
+                        pendingLogo = ""
+                    }
+                }
+            }
+
+            // Priority sort: Entertainment / Movies / Sports / Music / News first
+            val priorityKeywords = listOf(
+                "aaj tak", "abp", "ndtv", "india tv", "zee", "sony", "star", "colors", "dd ",
+                "b4u", "9xm", "mastiii", "sun", "shemaroo", "dangal", "goldmines", "republic", "news18", "sports"
+            )
+            val sorted = parsed.sortedByDescending { ch ->
+                val low = "${ch.name} ${ch.group}".lowercase(Locale.US)
+                var score = 0
+                if (priorityKeywords.any { low.contains(it) }) score += 10
+                if (low.contains("entertainment") || low.contains("movies") || low.contains("music") || low.contains("sports")) score += 5
+                if (low.contains("news")) score += 3
+                score
+            }
+
+            val finalChannels = sorted.ifEmpty { fallbackIndianLiveChannels }
+            cachedLiveChannels.clear()
+            cachedLiveChannels.addAll(finalChannels)
+            lastLiveTvFetchMs = System.currentTimeMillis()
+            finalChannels
+        }
+    }
+
+    private suspend fun fetchIndianLiveTvHomeItems(page: Int): List<SearchResponse> {
+        val all = fetchIndianLiveTvChannels()
+        val pageSize = 24
+        val fromIdx = (page - 1) * pageSize
+        if (fromIdx >= all.size) return emptyList()
+        val slice = all.subList(fromIdx, minOf(fromIdx + pageSize, all.size))
+        return slice.map { ch ->
+            val payload = JSONObject()
+                .put("n", ch.name)
+                .put("l", ch.logo)
+                .put("u", ch.streamUrl)
+                .put("g", ch.group)
+                .toString()
+            val encoded = Base64.encodeToString(payload.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
+            newMovieSearchResponse(ch.name, "$mainUrl/live/ch?d=$encoded", TvType.Live) {
+                this.posterUrl = ch.logo
+            }
+        }
+    }
+
     override val supportedTypes = setOf(
         TvType.Movie,
         TvType.TvSeries,
         TvType.Anime,
-        TvType.AsianDrama
+        TvType.AsianDrama,
+        TvType.Live
     )
 
     override val mainPage
@@ -854,7 +970,10 @@ class MovieFoxProvider : MainAPI() {
         val isAnime = requestUrlLower.contains("/anime") || (16 in genreIds && origLang == "ja")
         val isDrama = requestUrlLower.contains("/drama/") || requestUrlLower.contains("/dramas/") || (itemIsTv && origLang in setOf("ko", "zh") && 16 !in genreIds)
 
+        val isTrailerRow = requestUrlLower.contains("/trailers/")
         val detailUrl = when {
+            isTrailerRow && itemIsTv -> "$mainUrl/trailer/tv-$id"
+            isTrailerRow -> "$mainUrl/trailer/movie-$id"
             isAnime -> "$mainUrl/anime/anime-$id"
             isDrama -> "$mainUrl/dramas/drama-$id"
             itemIsTv -> "$mainUrl/tv/series-$id"
@@ -967,6 +1086,12 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun fetchTmdbFallbackHomeItems(requestUrl: String, page: Int, langFilter: String = "ALL"): List<SearchResponse> {
         val low = requestUrl.lowercase()
+
+        // 0. Indian Live TV Channels Row
+        if (low.contains("/live/indian")) {
+            return fetchIndianLiveTvHomeItems(page)
+        }
+
         val isTv = low.contains("/series/") || low.contains("/tv") || low.contains("/ott/") ||
             low.contains("/anime") || low.contains("/drama/") || low.contains("/dramas/")
         val posterBase = currentTmdbPosterBase()
@@ -975,7 +1100,7 @@ class MovieFoxProvider : MainAPI() {
         val tvRelFilter = "&first_air_date.lte=$today&vote_count.gte=10"
         val dedupeAcrossRows = (page == 1)
 
-        // 1. Dedicated Multi-Language South Indian Row (strictly Telugu/Tamil/Malayalam/Kannada)
+        // 1. Dedicated Multi-Language South Indian Cinema Row
         if (low.contains("/south/cinema") || low.contains("lang=ta,te,ml,kn")) {
             val p1 = fetchTmdbMultiLangCandidates(listOf("te", "ta", "ml", "kn"), page, false, requestUrl, "&without_genres=16")
             var unique = filterAndClaimUniqueHomeCards(p1, dedupeAcrossRows, 20)
@@ -986,7 +1111,93 @@ class MovieFoxProvider : MainAPI() {
             return unique
         }
 
-        // 2. Apply Multi-Language Global Filters (SOUTH / ASIAN / OTHER) on generic rows
+        // 2. YouTube Indian Trailers (Movies & Series — Hindi + South Indian)
+        if (low.contains("/trailers/indian")) {
+            val (mvCands, tvCands) = supervisorScope {
+                val j1 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=5&page=$page",
+                        false, low, posterBase
+                    )
+                }
+                val j2 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=3&page=$page",
+                        true, low, posterBase
+                    )
+                }
+                j1.await() to j2.await()
+            }
+            val merged = (mvCands + tvCands).sortedByDescending { it.popularity }
+            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=primary_release_date.desc&primary_release_date.lte=$today&vote_count.gte=5&page=2",
+                    false, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 3. YouTube International Trailers (Hollywood & Global Movies + Series)
+        if (low.contains("/trailers/international")) {
+            val (mvCands, tvCands) = supervisorScope {
+                val j1 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/movie/upcoming?api_key=$tmdbApiKey&page=$page",
+                        false, low, posterBase
+                    )
+                }
+                val j2 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/trending/tv/week?api_key=$tmdbApiKey&page=$page",
+                        true, low, posterBase
+                    )
+                }
+                j1.await() to j2.await()
+            }
+            val merged = (mvCands + tvCands).sortedByDescending { it.popularity }
+            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/trending/movie/week?api_key=$tmdbApiKey&page=2",
+                    false, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 4. Dedicated Indian OTT & Serials Rows (ZEE5, SonyLIV & Sony SAB, JioHotstar & Star, Other Indian OTT)
+        if (low.contains("/ott/zee5") || low.contains("/ott/sonyliv") || low.contains("/ott/hotstar") || low.contains("/ott/indian_other")) {
+            val netIds = when {
+                low.contains("/ott/zee5") -> "2590|1112"               // ZEE5 + Zee TV
+                low.contains("/ott/sonyliv") -> "2646|165|1019"        // SonyLIV + SET India + Sony SAB
+                low.contains("/ott/hotstar") -> "3919|189|447|2739"    // JioHotstar + StarPlus + Colors + Disney+
+                else -> "3385|2964|2890|4286|1536"                     // MX Player + JioCinema + Hoichoi + Aha + Sun TV
+            }
+            val primaryEndpoint = "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_networks=$netIds&without_genres=16&sort_by=popularity.desc&page=$page"
+            val p1 = fetchTmdbSinglePageCandidates(primaryEndpoint, true, low, posterBase)
+            var unique = filterAndClaimUniqueHomeCards(p1, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_networks=$netIds&without_genres=16&sort_by=popularity.desc&page=2",
+                    true, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            if (unique.size < 8 && page == 1) {
+                val fallbackIn = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&without_genres=16&sort_by=popularity.desc&page=${(netIds.hashCode().and(3)) + 1}",
+                    true, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(fallbackIn, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 5. Apply Multi-Language Global Filters (SOUTH / ASIAN / OTHER) on generic rows
         val isFixedRegionRow = low.contains("/bollywood/") || low.contains("/south/") || low.contains("/hollywood/") ||
             low.contains("/anime") || low.contains("/drama/") || low.contains("/dramas/") ||
             low.contains("lang=") || low.contains("region=in")
@@ -1026,8 +1237,6 @@ class MovieFoxProvider : MainAPI() {
                 "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_networks=213$singleLangParam&without_genres=16$tvRelFilter&sort_by=popularity.desc&page=$targetPage"
             low.contains("/ott/prime") ->
                 "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_networks=1024$singleLangParam&without_genres=16$tvRelFilter&sort_by=popularity.desc&page=$targetPage"
-            low.contains("/ott/hotstar") ->
-                "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_networks=2739|3919$singleLangParam&without_genres=16$tvRelFilter&sort_by=popularity.desc&page=$targetPage"
             low.contains("/anime") ->
                 "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_genres=16&with_original_language=ja$tvRelFilter&sort_by=popularity.desc&page=$targetPage"
             low.contains("/drama/korean") || low.contains("/dramas/korean") ->
@@ -1054,7 +1263,6 @@ class MovieFoxProvider : MainAPI() {
 
         val p1 = fetchTmdbSinglePageCandidates(buildEndpoint(page), isTv, low, posterBase)
         var unique = filterAndClaimUniqueHomeCards(p1, dedupeAcrossRows, 20)
-        // If cross-row deduping filtered out duplicates, top up cleanly from next TMDB page so row stays rich & 100% unique!
         if (unique.size < 14 && page == 1) {
             val p2 = fetchTmdbSinglePageCandidates(buildEndpoint(2), isTv, low, posterBase)
             unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
@@ -1209,11 +1417,36 @@ class MovieFoxProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
+        // 1. Live TV Channel handler
+        if (url.contains("/live/ch?d=")) {
+            val b64 = url.substringAfter("d=").substringBefore("&")
+            val json = runCatching {
+                JSONObject(String(Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+            }.getOrNull() ?: JSONObject()
+            val chName = json.safeStr("n", "Indian Live TV")
+            val chLogo = json.safeStr("l")
+            val chStream = json.safeStr("u")
+            val chGroup = json.safeStr("g", "Indian Live TV")
+            val liveData = JSONObject()
+                .put("isLive", true)
+                .put("title", chName)
+                .put("streamUrl", chStream)
+                .put("url", url)
+                .toString()
+            return newMovieLoadResponse(chName, url, TvType.Live, liveData) {
+                this.posterUrl = chLogo.takeIf { it.startsWith("http") }
+                this.backgroundPosterUrl = chLogo.takeIf { it.startsWith("http") }
+                this.plot = "📡 Live Indian Broadcast • Category: $chGroup"
+                this.tags = listOf(chGroup, "Live TV", "India")
+            }
+        }
+
         val timeoutSec = currentTimeoutSec(25L)
+        val isTrailerPage = url.contains("/trailer/")
         val type = when {
             url.contains("/anime/") -> TvType.Anime
             url.contains("/dramas/") || url.contains("/channel/") -> TvType.AsianDrama
-            url.contains("/tv/") || url.contains("/series/") || url.contains("/universe") -> TvType.TvSeries
+            url.contains("/trailer/tv-") || url.contains("/tv/") || url.contains("/series/") || url.contains("/universe") -> TvType.TvSeries
             else -> TvType.Movie
         }
         val isTv = type != TvType.Movie
@@ -1251,7 +1484,7 @@ class MovieFoxProvider : MainAPI() {
         // Always fetch rich TMDB details whenever we have a TMDB ID (guarantees matched poster, banner, plot, year, genres & episodes!)
         val tmdbObj: JSONObject? = if (!tmdbId.isNullOrBlank()) {
             val tmdbPath = if (isTv) "tv/$tmdbId" else "movie/$tmdbId"
-            val tmdbEndpoint = "$tmdbBaseUrl/$tmdbPath?api_key=$tmdbApiKey&append_to_response=external_ids,recommendations"
+            val tmdbEndpoint = "$tmdbBaseUrl/$tmdbPath?api_key=$tmdbApiKey&append_to_response=external_ids,recommendations,videos"
             val tmdbJsonStr = safeGetText(tmdbEndpoint, timeoutSec = timeoutSec, sourceTag = "TMDB").orEmpty()
             runCatching { JSONObject(tmdbJsonStr) }.onFailure {
                 if (tmdbJsonStr.isNotBlank()) MovieFoxSettingsDialog.logParsing("TMDB", tmdbEndpoint, "LOAD_JSON", it)
@@ -1293,6 +1526,51 @@ class MovieFoxProvider : MainAPI() {
             for (i in 0 until rArr.length().coerceAtMost(12)) {
                 val rObj = rArr.optJSONObject(i) ?: continue
                 parseTmdbSearchItem(rObj, isTv, url.lowercase(), posterBase)?.second?.let { recs.add(it) }
+            }
+        }
+
+        // If opened from YouTube Indian / International Trailers row, load official YouTube trailers directly!
+        if (isTrailerPage) {
+            val ytList = mutableListOf<Triple<Int, String, String>>()
+            tmdbObj?.optJSONObject("videos")?.optJSONArray("results")?.let { vArr ->
+                for (i in 0 until vArr.length()) {
+                    val v = vArr.optJSONObject(i) ?: continue
+                    if (!v.safeStr("site").equals("YouTube", true)) continue
+                    val key = v.safeStr("key")
+                    if (key.isBlank()) continue
+                    val vType = v.safeStr("type")
+                    val vName = v.safeStr("name").ifBlank { "$title Trailer" }
+                    val prio = when {
+                        vType.equals("Trailer", true) && v.optBoolean("official", false) -> 4
+                        vType.equals("Trailer", true) -> 3
+                        vType.equals("Teaser", true) -> 2
+                        else -> 1
+                    }
+                    ytList.add(Triple(prio, key, vName))
+                }
+            }
+            val topYts = ytList.sortedByDescending { it.first }.distinctBy { it.second }.take(5)
+            val ytJsonArr = JSONArray()
+            topYts.forEach { (_, key, label) ->
+                ytJsonArr.put(JSONObject().put("key", key).put("name", label))
+            }
+            val trailerPayload = JSONObject()
+                .put("isTrailer", true)
+                .put("url", url)
+                .put("title", title)
+                .put("tmdbId", tmdbId.orEmpty())
+                .put("imdbId", imdbId)
+                .put("isTv", isTv)
+                .put("ytVideos", ytJsonArr)
+                .toString()
+
+            return newMovieLoadResponse("$title (Trailer)", url, TvType.Movie, trailerPayload) {
+                this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
+                this.plot = plot.ifBlank { "Official YouTube Trailer • $title" }
+                this.year = releaseYear
+                this.tags = (listOf("YouTube Trailer") + genreList).distinct()
+                if (recs.isNotEmpty()) this.recommendations = recs
             }
         }
 
@@ -1482,40 +1760,156 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 
+    private fun subServerKeyForHost(hostLower: String): String? = when {
+        hostLower.contains("gdflix") -> "gdflix"
+        hostLower.contains("gdlink") -> "gdlink"
+        hostLower.contains("fastdl") || hostLower.contains("hubcdn") -> "fastdl"
+        hostLower.contains("vcloud") -> "vcloud"
+        hostLower.contains("hubcloud") -> "hubcloud"
+        hostLower.contains("gamerxyt") || hostLower.contains("hubdrive") -> "gamerxyt"
+        hostLower.contains("pixeldrain") -> "pixeldrain"
+        hostLower.contains("xcloud") -> "xcloud"
+        hostLower.contains("drive.google.com") || hostLower.contains("googleusercontent") -> "gdrive"
+        hostLower.contains("filebee") || hostLower.contains("filepress") || hostLower.contains("fpgo") -> "filepress"
+        hostLower.contains("vegadrive") || hostLower.contains("skydrop") -> "vegadrive"
+        hostLower.contains("gofile") -> "gofile"
+        hostLower.contains("streamtape") || hostLower.contains("stape.") || hostLower.contains("strtape") || hostLower.contains("shavetape") -> "streamtape"
+        hostLower.contains("voe.") -> "voe"
+        hostLower.contains("fuckingfast") || hostLower.contains("hbplay.pages.dev") || hostLower.contains("goflix.sbs") -> "buzz_hb_go"
+        hostLower.contains("nxstreamhub") || hostLower.contains("itsnitrox") || hostLower.contains("vibuxer") || hostLower.contains("vidprime") -> "basejwp"
+        hostLower.contains("luluvid") || hostLower.contains("lulustream") || hostLower.contains("luluvdo") ||
+            hostLower.contains("vidara") || hostLower.contains("rabbitstream") || hostLower.contains("upcloud") ||
+            hostLower.contains("megacloud") || hostLower.contains("streamwish") || hostLower.contains("filemoon") ||
+            hostLower.contains("earnvids") || hostLower.contains("dingtezuni") || hostLower.contains("upbolt") ||
+            hostLower.contains("abyss") || hostLower.contains("short.icu") || hostLower.contains("lplaygo") || hostLower.contains("vidmoly") -> "jwp_embeds"
+        else -> null
+    }
+
+    private fun isUrlAllowedBySubServer(url: String): Boolean {
+        val h = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        val key = subServerKeyForHost(h) ?: return true
+        return isExtOn(key)
+    }
+
     private fun pickCustomExtractor(url: String): ExtractorApi? {
         val h = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
-        if (h.isBlank()) return null
+        if (h.isBlank() || !isUrlAllowedBySubServer(url)) return null
         return when {
-            h.contains("pixeldrain.dev") && isExtOn("pixeldrain") -> PixeldrainDevExtractor()
-            h.contains("pixeldrain") && isExtOn("pixeldrain") -> PixeldrainExtractor()
-            h.contains("vcloud") && isExtOn("hubcloud") -> VCloud()
-            h.contains("hubcloud") && isExtOn("hubcloud") -> KatHubCloudExtractor()
-            h.contains("gamerxyt") && isExtOn("hubcloud") -> GamerXYTExtractor()
-            h.contains("gdflix") && isExtOn("gdflix") -> KatGDFlixExtractor()
-            h.contains("gdlink") && isExtOn("gdflix") -> GDLink()
-            h.contains("fastdlserver") && isExtOn("gdflix") -> KatFastDlServer()
-            h.contains("fuckingfast") && isExtOn("buzz_hb_go") -> KatFuckingFastExtractor()
-            h.contains("hbplay.pages.dev") && isExtOn("buzz_hb_go") -> KatHBPlayExtractor()
-            h.contains("goflix.sbs") && isExtOn("buzz_hb_go") -> KatGoFlixExtractor()
-            h.contains("voe.") && isExtOn("voe") -> VoeExtractor()
-            (h.contains("streamtape") || h.contains("stape.") || h.contains("strtape") || h.contains("shavetape")) && isExtOn("streamtape") -> StreamTapeExtractor()
-            h.contains("nxstreamhub") && isExtOn("basejwp") -> NxStreamHubExtractor()
-            h.contains("itsnitrox") && isExtOn("basejwp") -> NitroxExtractor()
-            h.contains("vibuxer") && isExtOn("basejwp") -> VibuxerExtractor()
-            h.contains("vidprime") && isExtOn("basejwp") -> VidPrimeExtractor()
-            (h.contains("luluvid") || h.contains("lulustream") || h.contains("luluvdo")) && isExtOn("jwp_embeds") -> LuluVidExtractor()
-            h.contains("vidara") && isExtOn("jwp_embeds") -> VidaraExtractor()
-            h.contains("rabbitstream") && isExtOn("jwp_embeds") -> RabbitstreamExtractor()
-            h.contains("upcloud") && isExtOn("jwp_embeds") -> UpCloudExtractor()
-            h.contains("megacloud") && isExtOn("jwp_embeds") -> MegaCloudExtractor()
-            h.contains("streamwish") && isExtOn("jwp_embeds") -> StreamWishExtractor()
-            h.contains("filemoon") && isExtOn("jwp_embeds") -> FilemoonExtractor()
-            (h.contains("earnvids") || h.contains("dingtezuni")) && isExtOn("jwp_embeds") -> EarnVidsExtractor()
-            h.contains("upbolt") && isExtOn("jwp_embeds") -> UpBoltExtractor()
-            (h.contains("abyss") || h.contains("short.icu")) && isExtOn("jwp_embeds") -> AbyssExtractor()
-            h.contains("lplaygo") && isExtOn("jwp_embeds") -> LPlayGoExtractor()
-            h.contains("vidmoly") && isExtOn("jwp_embeds") -> VidMolyExtractor()
+            h.contains("pixeldrain.dev") -> PixeldrainDevExtractor()
+            h.contains("pixeldrain") -> PixeldrainExtractor()
+            h.contains("vcloud") -> VCloud()
+            h.contains("hubcloud") -> KatHubCloudExtractor()
+            h.contains("gamerxyt") -> GamerXYTExtractor()
+            h.contains("gdflix") -> KatGDFlixExtractor()
+            h.contains("gdlink") -> GDLink()
+            h.contains("fastdlserver") -> KatFastDlServer()
+            h.contains("fuckingfast") -> KatFuckingFastExtractor()
+            h.contains("hbplay.pages.dev") -> KatHBPlayExtractor()
+            h.contains("goflix.sbs") -> KatGoFlixExtractor()
+            h.contains("voe.") -> VoeExtractor()
+            (h.contains("streamtape") || h.contains("stape.") || h.contains("strtape") || h.contains("shavetape")) -> StreamTapeExtractor()
+            h.contains("nxstreamhub") -> NxStreamHubExtractor()
+            h.contains("itsnitrox") -> NitroxExtractor()
+            h.contains("vibuxer") -> VibuxerExtractor()
+            h.contains("vidprime") -> VidPrimeExtractor()
+            (h.contains("luluvid") || h.contains("lulustream") || h.contains("luluvdo")) -> LuluVidExtractor()
+            h.contains("vidara") -> VidaraExtractor()
+            h.contains("rabbitstream") -> RabbitstreamExtractor()
+            h.contains("upcloud") -> UpCloudExtractor()
+            h.contains("megacloud") -> MegaCloudExtractor()
+            h.contains("streamwish") -> StreamWishExtractor()
+            h.contains("filemoon") -> FilemoonExtractor()
+            (h.contains("earnvids") || h.contains("dingtezuni")) -> EarnVidsExtractor()
+            h.contains("upbolt") -> UpBoltExtractor()
+            (h.contains("abyss") || h.contains("short.icu")) -> AbyssExtractor()
+            h.contains("lplaygo") -> LPlayGoExtractor()
+            h.contains("vidmoly") -> VidMolyExtractor()
             else -> null
+        }
+    }
+
+    // Built-in GDFlix recovery fallback when KatGDFlixExtractor fails on new GDFlix domains/HTML!
+    private suspend fun resolveGdflixDirectFallback(
+        sourceTag: String,
+        gdUrl: String,
+        referer: String,
+        lc: LinkContext,
+        emitSub: (SubtitleFile) -> Unit,
+        emitLink: (ExtractorLink) -> Unit,
+        qualityHint: Int
+    ) {
+        if (!isExtOn("gdflix")) return
+        val html = safeGetText(
+            gdUrl,
+            mapOf("Referer" to referer),
+            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
+            retries = 1,
+            sourceTag = "gdflix",
+            useCloudflareBypass = true
+        ).orEmpty()
+        if (html.isBlank()) return
+        val origin = runCatching { URI(gdUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(gdUrl)
+
+        // Check JS redirect inside GDFlix
+        Regex("""window\.location\.replace\(\s*["']([^"']+)["']\s*\)""").find(html)?.groupValues?.get(1)?.let { next ->
+            val nextUrl = normalizeUrl(next, origin)
+            if (nextUrl != gdUrl && nextUrl.startsWith("http")) {
+                val subHtml = safeGetText(nextUrl, mapOf("Referer" to gdUrl), timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "gdflix").orEmpty()
+                if (subHtml.isNotBlank()) extractGdflixPageLinks(sourceTag, subHtml, nextUrl, lc, emitSub, emitLink, qualityHint)
+                return
+            }
+        }
+        extractGdflixPageLinks(sourceTag, html, gdUrl, lc, emitSub, emitLink, qualityHint)
+    }
+
+    private suspend fun extractGdflixPageLinks(
+        sourceTag: String,
+        html: String,
+        pageUrl: String,
+        lc: LinkContext,
+        emitSub: (SubtitleFile) -> Unit,
+        emitLink: (ExtractorLink) -> Unit,
+        qualityHint: Int
+    ) {
+        val origin = runCatching { URI(pageUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(pageUrl)
+        val doc = Jsoup.parse(html, pageUrl)
+
+        // Direct Google / R2 / Pixeldrain / Instant links
+        doc.select("a[href]").forEach { a ->
+            val txt = a.text().trim()
+            val href = normalizeUrl(a.attr("href").trim(), origin)
+            if (!href.startsWith("http") || href == pageUrl || txt.contains("Zip", true)) return@forEach
+            when {
+                href.contains("googleusercontent.com", true) || href.contains("r2.dev", true) || href.contains(".mp4", true) || href.contains(".mkv", true) -> {
+                    if (lc.seenUrls.add(href)) {
+                        emitLink(
+                            newExtractorLink(sourceTag, "$sourceTag [GDFlix Direct]", href, ExtractorLinkType.VIDEO) {
+                                this.referer = "$origin/"
+                                this.quality = qualityHint
+                                this.headers = mapOf("User-Agent" to effectiveUa, "Referer" to "$origin/")
+                            }
+                        )
+                    }
+                }
+                href.contains("pixeldrain", true) && isExtOn("pixeldrain") -> {
+                    val pId = href.substringBefore("?").substringAfterLast("/")
+                    if (pId.length >= 6) {
+                        val pDirect = "https://pixeldrain.com/api/file/$pId"
+                        if (lc.seenUrls.add(pDirect)) {
+                            emitLink(
+                                newExtractorLink(sourceTag, "$sourceTag [GDFlix Pixeldrain]", pDirect, ExtractorLinkType.VIDEO) {
+                                    this.referer = "https://pixeldrain.com/"
+                                    this.quality = qualityHint
+                                    this.headers = mapOf("User-Agent" to effectiveUa)
+                                }
+                            )
+                        }
+                    }
+                }
+                (href.contains("/zfile/", true) || href.contains("/wfile/", true) || txt.contains("Instant", true) || txt.contains("Cloud", true)) && !href.contains("gdflix", true) -> {
+                    dispatchEmbedOrDirect(sourceTag, "GDFlix Mirror", href, pageUrl, lc, emitSub, emitLink, qualityHint)
+                }
+            }
         }
     }
 
@@ -1530,7 +1924,7 @@ class MovieFoxProvider : MainAPI() {
         qualityHint: Int = Qualities.P1080.value,
         extraHeaders: Map<String, String> = emptyMap()
     ) {
-        if (!targetUrl.startsWith("http") || isJunkCandidateUrl(targetUrl)) return
+        if (!targetUrl.startsWith("http") || isJunkCandidateUrl(targetUrl) || !isUrlAllowedBySubServer(targetUrl)) return
 
         if (targetUrl.contains("xcloud", true) || targetUrl.contains(".workers.dev/hls/", true) || targetUrl.contains(".workers.dev/m3u8/", true)) {
             if (isExtOn("xcloud")) {
@@ -1595,6 +1989,12 @@ class MovieFoxProvider : MainAPI() {
                     MovieFoxSettingsDialog.logParsing(sourceTag, targetUrl, "EXTRACTOR", it)
                 }
             }
+        }
+        if (!any && targetUrl.contains("gdflix", true) && isExtOn("gdflix")) {
+            withTimeoutOrNull(12_000L) {
+                resolveGdflixDirectFallback(sourceTag, targetUrl, referer, lc, emitSub, emitLink, qualityHint)
+            }
+            return
         }
         if (!any) {
             withTimeoutOrNull(extCapMs) {
@@ -4522,6 +4922,73 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 
+    // =========================================================================
+    // YOUTUBE INDIAN & INTERNATIONAL TRAILERS RESOLVER (Trailers Only)
+    // =========================================================================
+    private suspend fun fetchFromYoutubeTrailers(
+        title: String,
+        ytVideos: JSONArray,
+        emitSub: (SubtitleFile) -> Unit,
+        emitLink: (ExtractorLink) -> Unit
+    ): Boolean {
+        val found = AtomicBoolean(false)
+        val pipedBases = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://api.piped.private.coffee"
+        )
+        for (i in 0 until ytVideos.length().coerceAtMost(4)) {
+            val vObj = ytVideos.optJSONObject(i) ?: continue
+            val key = vObj.safeStr("key")
+            if (key.isBlank()) continue
+            val vName = vObj.safeStr("name").ifBlank { "$title Trailer" }
+            val ytUrl = "https://www.youtube.com/watch?v=$key"
+
+            var gotForKey = false
+            // 1. Try CloudStream's built-in YouTube extractor first
+            withTimeoutOrNull(10_000L) {
+                runCatching {
+                    loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
+                        gotForKey = true
+                        found.set(true)
+                        emitLink(
+                            ExtractorLink(
+                                source = "YouTube Trailer",
+                                name = "YouTube • $vName",
+                                url = ex.url,
+                                referer = ex.referer.ifBlank { "https://www.youtube.com/" },
+                                quality = if (ex.quality > 0) ex.quality else Qualities.P1080.value,
+                                headers = ex.headers,
+                                extractorData = ex.extractorData,
+                                type = ex.type
+                            )
+                        )
+                    }
+                }
+            }
+            if (gotForKey) continue
+
+            // 2. Piped API HLS fallback if built-in YouTube extractor fails
+            for (pBase in pipedBases) {
+                val pRaw = safeGetText("$pBase/streams/$key", timeoutSec = 8L, retries = 1, sourceTag = "YouTube").orEmpty()
+                if (!pRaw.trimStart().startsWith("{")) continue
+                val pJson = runCatching { JSONObject(pRaw) }.getOrNull() ?: continue
+                val hls = pJson.safeStr("hls")
+                if (hls.startsWith("http")) {
+                    found.set(true)
+                    emitLink(
+                        newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS]", hls, ExtractorLinkType.M3U8) {
+                            this.referer = "https://www.youtube.com/"
+                            this.quality = Qualities.P1080.value
+                            this.headers = mapOf("User-Agent" to effectiveUa)
+                        }
+                    )
+                    break
+                }
+            }
+        }
+        return found.get()
+    }
+
     private suspend fun fetchFromCsSubtitles(lc: LinkContext, emitSub: (SubtitleFile) -> Unit) {
         if (lc.imdbId.isBlank()) return
         val subUrl = if (lc.isTv) {
@@ -4568,17 +5035,52 @@ class MovieFoxProvider : MainAPI() {
             var episode = 1
 
             if (data.trimStart().startsWith("{")) {
-                runCatching {
-                    val obj = JSONObject(data)
-                    rawPageUrl = obj.safeStr("url", data)
-                    pageTitle = cleanDisplayTitle(obj.safeStr("title"))
-                    tmdbId = obj.safeStr("tmdbId").takeIf { it.isNotBlank() }
-                    imdbId = obj.safeStr("imdbId")
-                    isTv = obj.optBoolean("isTv", false)
-                    season = obj.optInt("season", 1).coerceAtLeast(1)
-                    episode = obj.optInt("episode", 1).coerceAtLeast(1)
-                }.onFailure {
+                val parsedObj = runCatching { JSONObject(data) }.onFailure {
                     MovieFoxSettingsDialog.logParsing("loadLinks", data.take(80), "DATA_JSON", it)
+                }.getOrNull()
+                if (parsedObj != null) {
+                    // Instant Indian Live TV playback
+                    if (parsedObj.optBoolean("isLive", false)) {
+                        val liveUrl = parsedObj.safeStr("streamUrl")
+                        val liveTitle = parsedObj.safeStr("title", "Indian Live TV")
+                        if (liveUrl.startsWith("http")) {
+                            callback(
+                                newExtractorLink(
+                                    source = "Indian Live TV",
+                                    name = "$liveTitle [LIVE HLS]",
+                                    url = liveUrl,
+                                    type = ExtractorLinkType.M3U8
+                                ) {
+                                    this.referer = ""
+                                    this.quality = Qualities.P720.value
+                                    this.headers = mapOf("User-Agent" to effectiveUa)
+                                }
+                            )
+                            MovieFoxSettingsDialog.logLoadLink("LiveTV", liveTitle, 1, System.currentTimeMillis() - loadStartMs)
+                            return true
+                        }
+                        return false
+                    }
+
+                    // Instant YouTube Indian / International Trailers playback
+                    if (parsedObj.optBoolean("isTrailer", false)) {
+                        val trTitle = cleanDisplayTitle(parsedObj.safeStr("title"))
+                        val ytArr = parsedObj.optJSONArray("ytVideos") ?: JSONArray()
+                        if (isExtOn("youtube_trailer") && ytArr.length() > 0) {
+                            val ok = fetchFromYoutubeTrailers(trTitle, ytArr, subtitleCallback, callback)
+                            MovieFoxSettingsDialog.logLoadLink("YouTubeTrailers", trTitle, if (ok) ytArr.length() else 0, System.currentTimeMillis() - loadStartMs)
+                            if (ok) return true
+                        }
+                        return false
+                    }
+
+                    rawPageUrl = parsedObj.safeStr("url", data)
+                    pageTitle = cleanDisplayTitle(parsedObj.safeStr("title"))
+                    tmdbId = parsedObj.safeStr("tmdbId").takeIf { it.isNotBlank() }
+                    imdbId = parsedObj.safeStr("imdbId")
+                    isTv = parsedObj.optBoolean("isTv", false)
+                    season = parsedObj.optInt("season", 1).coerceAtLeast(1)
+                    episode = parsedObj.optInt("episode", 1).coerceAtLeast(1)
                 }
             }
 
@@ -4774,3 +5276,4 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
+
