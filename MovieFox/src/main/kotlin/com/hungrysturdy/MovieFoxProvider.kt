@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.*
+import recloudstream.YoutubeProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -1656,7 +1657,13 @@ class MovieFoxProvider : MainAPI() {
             val topYts = ytList.sortedByDescending { it.first }.distinctBy { it.second }.take(5)
             val ytJsonArr = JSONArray()
             topYts.forEach { (_, key, label) ->
-                ytJsonArr.put(JSONObject().put("key", key).put("name", label))
+                val cleanKey = key.trim()
+                ytJsonArr.put(
+                    JSONObject()
+                        .put("key", cleanKey)
+                        .put("name", label)
+                        .put("url", "https://www.youtube.com/watch?v=$cleanKey")
+                )
             }
             val mediaKind = if (isTv) "Series" else "Movie"
             val trailerPayload = JSONObject()
@@ -5038,9 +5045,7 @@ class MovieFoxProvider : MainAPI() {
     ): Boolean {
         val found = AtomicBoolean(false)
         val ytHeaders = mapOf(
-            "User-Agent" to "com.google.android.youtube/19.29.37 (Linux; U; Android 13; en_IN) gzip",
-            "X-YouTube-Client-Name" to "3",
-            "X-YouTube-Client-Version" to "19.29.37",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Referer" to "https://www.youtube.com/",
             "Origin" to "https://www.youtube.com",
             "Accept" to "*/*"
@@ -5054,99 +5059,81 @@ class MovieFoxProvider : MainAPI() {
             val ytUrl = "https://www.youtube.com/watch?v=$key"
             var gotForKey = false
 
-            // 1. Primary: YouTube Innertube Android Player API for HLS Master (Video+Audio) & Muxed MP4 Formats
-            withTimeoutOrNull(8_000L) {
-                val playerJsonStr = runCatching {
-                    app.post(
-                        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-                        headers = mapOf(
-                            "User-Agent" to "com.google.android.youtube/19.29.37 (Linux; U; Android 13; en_IN) gzip",
-                            "X-YouTube-Client-Name" to "3",
-                            "X-YouTube-Client-Version" to "19.29.37",
-                            "Content-Type" to "application/json",
-                            "Origin" to "https://www.youtube.com",
-                            "Referer" to "https://www.youtube.com/"
-                        ),
-                        json = mapOf(
-                            "videoId" to key,
-                            "context" to mapOf(
-                                "client" to mapOf(
-                                    "clientName" to "ANDROID",
-                                    "clientVersion" to "19.29.37",
-                                    "androidSdkVersion" to 33,
-                                    "hl" to "en",
-                                    "gl" to "IN"
-                                )
+            // 1. Use NewPipe ServiceList.YouTube stream extractor for muxed video + audio streams and subtitles
+            withTimeoutOrNull(10_000L) {
+                runCatching {
+                    val npService = org.schabi.newpipe.extractor.ServiceList.YouTube
+                    val streamExtractor = npService.getStreamExtractor(ytUrl)
+                    streamExtractor.fetchPage()
+                    val streamInfo = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(streamExtractor)
+
+                    streamInfo.videoStreams?.forEach { vs ->
+                        val vUrl = vs.content.orEmpty().trim()
+                        if (vUrl.startsWith("http")) {
+                            found.set(true)
+                            gotForKey = true
+                            val qLbl = vs.resolution.orEmpty().ifBlank { "720p" }
+                            val qVal = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
+                            emitLink(
+                                newExtractorLink("YouTube Trailer", "YouTube • $vName ($qLbl + Audio)", vUrl, ExtractorLinkType.VIDEO) {
+                                    this.referer = "https://www.youtube.com/"
+                                    this.quality = qVal
+                                    this.headers = ytHeaders
+                                }
                             )
-                        ),
-                        timeout = 8L
-                    ).text
-                }.getOrNull().orEmpty()
+                        }
+                    }
 
-                val root = runCatching { JSONObject(playerJsonStr) }.getOrNull()
-                val streamingData = root?.optJSONObject("streamingData")
-
-                val hlsManifest = streamingData?.optString("hlsManifestUrl", "").orEmpty()
-                if (hlsManifest.startsWith("http")) {
-                    found.set(true)
-                    gotForKey = true
-                    emitLink(
-                        ExtractorLink(
-                            source = "YouTube Trailer",
-                            name = "YouTube • $vName [HLS + Audio]",
-                            url = hlsManifest,
-                            referer = "https://www.youtube.com/",
-                            quality = Qualities.P1080.value,
-                            headers = ytHeaders,
-                            type = ExtractorLinkType.M3U8
-                        )
-                    )
-                }
-
-                val formats = streamingData?.optJSONArray("formats")
-                if (formats != null) {
-                    for (fIdx in 0 until formats.length()) {
-                        val fmt = formats.optJSONObject(fIdx) ?: continue
-                        val fUrl = fmt.optString("url", "").trim()
-                        if (!fUrl.startsWith("http")) continue
-                        val qLabel = fmt.optString("qualityLabel", "").ifBlank { "720p" }
-                        val qVal = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.P720.value
+                    streamInfo.hlsUrl?.takeIf { it.isNotBlank() }?.let { hls ->
                         found.set(true)
                         gotForKey = true
                         emitLink(
-                            ExtractorLink(
-                                source = "YouTube Trailer",
-                                name = "YouTube • $vName ($qLabel + Audio)",
-                                url = fUrl,
-                                referer = "https://www.youtube.com/",
-                                quality = qVal,
-                                headers = ytHeaders,
-                                type = ExtractorLinkType.VIDEO
-                            )
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio]", hls, ExtractorLinkType.M3U8) {
+                                this.referer = "https://www.youtube.com/"
+                                this.quality = Qualities.P1080.value
+                                this.headers = ytHeaders
+                            }
                         )
+                    }
+
+                    streamInfo.audioStreams?.maxByOrNull { it.averageBitrate }?.content?.takeIf { it.isNotBlank() }?.let { audUrl ->
+                        found.set(true)
+                        gotForKey = true
+                        emitLink(
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [Audio Stream]", audUrl, ExtractorLinkType.VIDEO) {
+                                this.referer = "https://www.youtube.com/"
+                                this.quality = Qualities.P144.value
+                                this.headers = ytHeaders
+                            }
+                        )
+                    }
+
+                    streamInfo.subtitles?.forEach { sub ->
+                        val sUrl = sub.content.orEmpty().trim()
+                        val sLang = sub.languageTag.orEmpty().ifBlank { sub.name.orEmpty().ifBlank { "Sub" } }
+                        if (sUrl.startsWith("http")) {
+                            emitSub(newSubtitleFile("YouTube • $sLang", sUrl))
+                        }
                     }
                 }
             }
 
-            // 2. Fallback: CloudStream built-in YouTube extractor with proper headers
+            // 2. Fallback to CloudStream loadExtractor if NewPipe stream extractor had no direct stream
             if (!gotForKey) {
                 withTimeoutOrNull(10_000L) {
-                    loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
-                        if (ex.url.startsWith("http")) {
+                    runCatching {
+                        loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
                             found.set(true)
                             gotForKey = true
-                            val mergedHeaders = ex.headers.toMutableMap().apply {
-                                putAll(ytHeaders)
-                            }
-                            val qVal = if (ex.quality > 0) ex.quality else Qualities.P720.value
+                            val hdrs = ex.headers.toMutableMap().apply { putAll(ytHeaders) }
                             emitLink(
                                 ExtractorLink(
                                     source = "YouTube Trailer",
                                     name = "YouTube • $vName [${ex.name}]",
                                     url = ex.url,
                                     referer = ex.referer.ifBlank { "https://www.youtube.com/" },
-                                    quality = qVal,
-                                    headers = mergedHeaders,
+                                    quality = if (ex.quality > 0) ex.quality else Qualities.P1080.value,
+                                    headers = hdrs,
                                     extractorData = ex.extractorData,
                                     type = ex.type
                                 )
@@ -5157,6 +5144,285 @@ class MovieFoxProvider : MainAPI() {
             }
         }
         return found.get()
+    }
+
+    private suspend fun fetchFromCsSubtitles(lc: LinkContext, emitSub: (SubtitleFile) -> Unit) {
+        if (lc.imdbId.isBlank()) return
+        val subUrl = if (lc.isTv) {
+            "$csWyzieSubsApi/search?id=${lc.imdbId}&season=${lc.season}&episode=${lc.episode}&source=all"
+        } else {
+            "$csWyzieSubsApi/search?id=${lc.imdbId}&source=all"
+        }
+        val raw = safeGetText(subUrl, timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "subtitles").orEmpty()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+        for (i in 0 until arr.length().coerceAtMost(25)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val u = item.optString("url", "")
+            val lang = item.optString("display").ifBlank { item.optString("language", "Sub") }
+            if (u.startsWith("http")) emitSub(newSubtitleFile("WYZIE • $lang", u))
+        }
+    }
+
+    // =========================================================================
+    // LOAD LINKS: All 30 Real Working Servers + Auto-Mirror + Link Formatting
+    // =========================================================================
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (data.isBlank()) return false
+        val timeoutSec = currentTimeoutSec(25L)
+
+        val payload = runCatching { JSONObject(data) }.getOrNull() ?: return false
+
+        // ============================================================
+        // 1) SPECIAL CASE: YouTube Trailers (NewPipe-backed)
+        //    Uses recloudstream.YoutubeProvider which returns muxed
+        //    video+audio streams -> fixes silent-audio bug
+        // ============================================================
+        if (payload.optBoolean("isTrailer", false)) {
+            if (!isExtOn("youtube") && !isExtOn("youtube_trailer")) return false
+
+            val ytArr = payload.optJSONArray("ytVideos")
+            if (ytArr == null || ytArr.length() == 0) return false
+
+            var emitted = 0
+            val seenKeys = HashSet<String>()
+            val ytProvider = YoutubeProvider()
+
+            // Known video-only DASH itags (no audio track) -> skip
+            val videoOnlyItags = setOf(
+                133, 134, 135, 136, 137, 138, 160, 242, 243, 244,
+                245, 246, 247, 248, 264, 271, 272, 278, 298, 299,
+                302, 303, 308, 313, 315, 330, 331, 332, 333, 334,
+                335, 336, 337
+            )
+
+            for (i in 0 until ytArr.length()) {
+                val v = ytArr.optJSONObject(i) ?: continue
+                val key = v.optString("key", "").trim()
+                    .ifBlank { v.optString("url", "").substringAfter("v=").substringBefore("&").trim() }
+                val vName = v.optString("name", "YouTube Trailer")
+                if (key.isBlank() || !seenKeys.add(key)) continue
+
+                val ok = withTimeoutOrNull(25_000L) {
+                    runCatching {
+                        ytProvider.loadLinks(
+                            data = key,
+                            isCasting = isCasting,
+                            subtitleCallback = subtitleCallback,
+                            callback = { link ->
+                                val urlLower = link.url.lowercase(Locale.US)
+
+                                // Skip video-only DASH streams
+                                val itag = Regex("""[?&]itag=(\d+)""")
+                                    .find(urlLower)?.groupValues?.get(1)?.toIntOrNull()
+                                if (itag != null && itag in videoOnlyItags) return@loadLinks
+                                if (urlLower.contains("acodec=none")) return@loadLinks
+
+                                // Skip raw video-mime-only URLs unless they are manifests
+                                if (urlLower.contains("mime=video/") &&
+                                    !urlLower.contains("audio") &&
+                                    !urlLower.contains(".m3u8") &&
+                                    !urlLower.contains(".mpd")
+                                ) return@loadLinks
+
+                                val finalType = when {
+                                    urlLower.contains(".m3u8") -> ExtractorLinkType.M3U8
+                                    urlLower.contains(".mpd") -> ExtractorLinkType.DASH
+                                    else -> ExtractorLinkType.VIDEO
+                                }
+
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = "YouTube",
+                                        name = "YouTube • $vName",
+                                        url = link.url,
+                                        type = finalType
+                                    ) {
+                                        this.referer = "https://www.youtube.com/"
+                                        this.quality = if (link.quality > 0) link.quality
+                                        else Qualities.P1080.value
+                                        this.headers = mapOf(
+                                            "User-Agent" to effectiveUa,
+                                            "Referer" to "https://www.youtube.com/",
+                                            "Origin" to "https://www.youtube.com"
+                                        )
+                                    }
+                                )
+                                emitted++
+                            }
+                        )
+                    }.getOrDefault(false)
+                } ?: false
+
+                if (ok && emitted > 0) break
+            }
+            return emitted > 0
+        }
+
+        // Instant Indian Live TV playback if selected
+        if (payload.optBoolean("isLive", false)) {
+            val liveUrl = payload.safeStr("streamUrl")
+            val liveTitle = payload.safeStr("title", "Indian Live TV")
+            if (liveUrl.startsWith("http")) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = "Indian Live TV",
+                        name = "$liveTitle [LIVE HLS]",
+                        url = liveUrl,
+                        type = ExtractorLinkType.M3U8
+                    ) {
+                        this.referer = ""
+                        this.quality = Qualities.P720.value
+                        this.headers = mapOf("User-Agent" to effectiveUa)
+                    }
+                )
+                return true
+            }
+            return false
+        }
+
+        // ============================================================
+        // 2) NORMAL MOVIE / SERIES PATH
+        // ============================================================
+        val watchUrl = payload.safeStr("url")
+        val pageTitle = payload.safeStr("title", "Title")
+        val isTv = payload.optBoolean("isTv", false)
+        val season = payload.optInt("season", 1)
+        val episode = payload.optInt("episode", 1)
+        val tmdbId = payload.safeStr("tmdbId")
+        val imdbId = payload.safeStr("imdbId")
+
+        val ctx = ctxOrNull()
+        val langFilter = activeLanguageFilter()
+        val linkStyle = ctx?.let { MovieFoxSettingsDialog.getLinkAppearanceStyle(it) } ?: "Standard"
+        val skipSdh = ctx?.let { MovieFoxSettingsDialog.isSkipSdhSubs(it) } ?: false
+        val allow4k = ctx?.let { MovieFoxSettingsDialog.isQuality4kEnabled(it) } ?: true
+        val allow1080 = ctx?.let { MovieFoxSettingsDialog.isQuality1080Enabled(it) } ?: true
+        val allow720 = ctx?.let { MovieFoxSettingsDialog.isQuality720Enabled(it) } ?: true
+        val allow480 = ctx?.let { MovieFoxSettingsDialog.isQuality480Enabled(it) } ?: true
+
+        val lc = LinkContext(
+            pageTitle = pageTitle,
+            searchQueryTitle = cleanSearchTitle(pageTitle),
+            isTv = isTv,
+            season = season,
+            episode = episode,
+            imdbId = imdbId,
+            candidateIds = listOfNotNull(
+                tmdbId.takeIf { it.isNotBlank() },
+                imdbId.takeIf { it.isNotBlank() }
+            ),
+            watchUrl = watchUrl,
+            baseHeaders = directHeaders(watchUrl),
+            reqTimeoutSec = timeoutSec,
+            downloadOnly = ctx?.let { MovieFoxSettingsDialog.isDownloadOnly(it) } ?: false,
+            langFilter = langFilter,
+            linkStyle = linkStyle,
+            skipSdhSubs = skipSdh,
+            allow4k = allow4k,
+            allow1080 = allow1080,
+            allow720 = allow720,
+            allow480 = allow480,
+            seenUrls = ConcurrentHashMap.newKeySet()
+        )
+
+        val emitSub: (SubtitleFile) -> Unit = { sub ->
+            if (!lc.skipSdhSubs || !isSdhSubtitle(sub)) subtitleCallback.invoke(sub)
+        }
+
+        val emitLink: (ExtractorLink) -> Unit = { link ->
+            if (!isJunkCandidateUrl(link.url) && lc.seenUrls.add(link.url)) {
+                if (isQualityAllowed(lc, link.quality, link.name)) {
+                    val finalName = formatLinkLabel(
+                        source = link.source.ifBlank { "MovieFox" },
+                        rawName = link.name,
+                        qualityVal = link.quality,
+                        linkType = link.type,
+                        langFilter = lc.langFilter,
+                        style = lc.linkStyle
+                    )
+                    callback.invoke(
+                        ExtractorLink(
+                            source = link.source.ifBlank { "MovieFox" },
+                            name = finalName,
+                            url = link.url,
+                            referer = link.referer,
+                            quality = link.quality,
+                            headers = link.headers,
+                            extractorData = link.extractorData,
+                            type = link.type
+                        )
+                    )
+                }
+            }
+        }
+
+        val nuvioByKey = MovieFoxSettingsDialog.getNuvioManifestServers(ctx).associateBy { it.key.lowercase() }
+
+        // Fire every enabled server in parallel
+        supervisorScope {
+            val jobs = mutableListOf<Deferred<*>>()
+
+            fun launchServer(key: String, block: suspend () -> Unit) {
+                if (!isExtOn(key)) return
+                jobs.add(async(Dispatchers.IO) {
+                    try { block() }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Throwable) { logError(key, "loadLinks", e) }
+                })
+            }
+
+            if (lc.imdbId.isNotBlank()) {
+                launchServer("subtitles") { fetchFromCsSubtitles(lc, emitSub) }
+            }
+
+            // --- Nuvio Manifest servers (MovieFox 1-4) ---
+            listOf("mf_1", "mf_2", "mf_3", "mf_4").forEach { mfKey ->
+                nuvioByKey[mfKey]?.let { srv ->
+                    launchServer(mfKey) { fetchFromNuvioManifest(srv, lc, emitSub, emitLink) }
+                }
+            }
+
+            // --- Site scrapers ---
+            launchServer("prmovies") { fetchFromPrmovies(lc, emitSub, emitLink) }
+            launchServer("dramaverse") { fetchFromDramaVerse(lc, emitSub, emitLink) }
+            launchServer("hindidrama") { fetchFromHindiDrama(lc, emitSub, emitLink) }
+            launchServer("katdrama") { fetchFromKatDrama(lc, emitSub, emitLink) }
+            launchServer("sflix") { fetchFromSflix(lc, emitSub, emitLink) }
+            launchServer("play4u") { fetchFromPlay4u(lc, emitSub, emitLink) }
+            launchServer("animeworld") { fetchFromAnimeWorld(lc, emitSub, emitLink) }
+            launchServer("tmf") { fetchFromTheMoviesFlix(lc, emitSub, emitLink) }
+            launchServer("themoviesflix") { fetchFromTheMoviesFlix(lc, emitSub, emitLink) }
+            launchServer("vega") { fetchFromVegaMovies(lc, emitSub, emitLink) }
+            launchServer("vegamovies") { fetchFromVegaMovies(lc, emitSub, emitLink) }
+            launchServer("bollyflix") { fetchFromBollyFlix(lc, emitSub, emitLink) }
+            launchServer("hdhub4u") { fetchFromHdhub4u(lc, emitSub, emitLink) }
+            launchServer("4khdhub") { fetchFrom4kHdHub(lc, emitSub, emitLink) }
+            launchServer("movies4u") { fetchFromMovies4u(lc, emitSub, emitLink) }
+            launchServer("uhdmovies") { fetchFromUhdMovies(lc, emitSub, emitLink) }
+            launchServer("moviesmod") { fetchFromMoviesMod(lc, emitSub, emitLink) }
+            launchServer("moviesdrive") { fetchFromMoviesDrive(lc, emitSub, emitLink) }
+            launchServer("kisskh") { fetchFromKisskh(lc, emitSub, emitLink) }
+            launchServer("animesalt") { fetchFromAnimeSalt(lc, emitSub, emitLink) }
+            launchServer("toonstream") { fetchFromToonStream(lc, emitSub, emitLink) }
+            launchServer("showbox") { fetchFromShowbox(lc, emitSub, emitLink) }
+            launchServer("vidsrc") { fetchFromVidsrc(lc, emitSub, emitLink) }
+            launchServer("videasy") { fetchFromCsVideasy(lc, emitSub, emitLink) }
+            launchServer("vidzee") { fetchFromCsVidzee(lc, emitSub, emitLink) }
+            launchServer("hexa") { fetchFromCsHexa(lc, emitSub, emitLink) }
+            launchServer("vidfast") { fetchFromCsVidfastAndVidcore(lc, emitSub, emitLink) }
+            launchServer("cinejoy") { fetchFromCsCinejoy(lc, emitSub, emitLink) }
+            launchServer("moviebox") { fetchFromCsMoviebox(lc, emitSub, emitLink) }
+            launchServer("castle") { fetchFromCastle(lc, emitSub, emitLink) }
+
+            jobs.awaitAll()
+        }
+
+        return true
     }
 
     private suspend fun fetchFromCsSubtitles(lc: LinkContext, emitSub: (SubtitleFile) -> Unit) {
