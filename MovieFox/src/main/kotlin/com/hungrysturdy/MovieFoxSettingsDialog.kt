@@ -11,7 +11,13 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -23,7 +29,6 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Log
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -46,7 +51,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -56,7 +60,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.ZipInputStream
 
 object MovieFoxSettingsDialog {
 
@@ -68,6 +71,8 @@ object MovieFoxSettingsDialog {
     private const val KEY_SRV_ORDER = "mf_srv_order_csv"
     private const val KEY_CS3_REPOS = "mf_cs3_repos_json"
     private const val KEY_CS3_SERVERS = "mf_cs3_servers_json"
+    private const val KEY_DOMAIN_OVERRIDES = "mf_domain_overrides_json"
+    private const val KEY_PURGED_GH_V2 = "mf_purged_github_repos_v2"
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
@@ -87,12 +92,18 @@ object MovieFoxSettingsDialog {
     private const val KEY_DOWNLOAD_ONLY = "mf_download_only_mode"
     private const val KEY_AUTO_OFF_DEAD = "mf_auto_off_dead_servers"
     private const val KEY_BANNER_THUMB_URL = "mf_custom_banner_thumb_url"
+    private const val KEY_UI_POSTER_TITLE = "mf_ui_poster_title"
+    private const val KEY_UI_POSTER_SUBTITLE = "mf_ui_poster_subtitle"
+    private const val KEY_UI_POSTER_BADGE = "mf_ui_poster_badge"
     private const val KEY_CONCURRENCY = "mf_concurrency"
     private const val KEY_TIMEOUT_SEC = "mf_timeout_sec"
     private const val KEY_SHUFFLE_HOME = "mf_shuffle_home_categories"
+    private const val KEY_HOME_ORDER = "mf_home_order"
+    private const val KEY_HOME_DISABLED = "mf_home_disabled"
 
-    const val HUNGRYSTURDY_REPO_URL =
-        "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/builds/repo.json"
+    const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
+    const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
+    const val DEFAULT_POSTER_SUBTITLE = "Live Moved Domains • Smart CF Shield • Instant 4K/HD"
 
     const val CF_BYPASS_UA =
         "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
@@ -140,7 +151,7 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
-        ThemePalette("purple", "Indigo", "#625BFF", "#121212", "#202020", "#121212"),
+        ThemePalette("purple", "Indigo Neon", "#625BFF", "#12102B", "#23194F", "#0D1A2B"),
         ThemePalette("blue", "Cyber Blue", "#2563EB", "#09182D", "#0E294B", "#082538"),
         ThemePalette("emerald", "Emerald", "#059669", "#071F1B", "#0C2D24", "#08242B"),
         ThemePalette("crimson", "Crimson", "#E11D48", "#230B14", "#33101F", "#1B0E24"),
@@ -157,7 +168,9 @@ object MovieFoxSettingsDialog {
         val isHindi: Boolean = true,
         val category: String = "Movies",
         val runtimeBadge: String = "⚡ MF",
-        val thumbnailUrl: String = ""
+        val thumbnailUrl: String = "",
+        val requiresCf: Boolean = false,
+        val mirrorUrls: List<String> = emptyList()
     )
 
     data class ExtractorItem(
@@ -181,14 +194,14 @@ object MovieFoxSettingsDialog {
         val id: String,
         val name: String,
         val repoUrl: String,
-        val repoType: String = "CS3", // CS3, SKYSTREAM, NUVIO
+        val repoType: String = "NUVIO", // NUVIO / STREMIO manifest addons only
         var enabled: Boolean = true,
         var serverCount: Int = 0
     )
 
     data class DiagLogEntry(
         val timestamp: String,
-        val category: String, // SEARCH, LOADLINK, PARSING, TIMEOUT, ERROR, INFO
+        val category: String,
         val source: String,
         val message: String,
         val latencyMs: Long = -1L
@@ -199,14 +212,6 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    private val PERMANENT_REPOS = listOf(
-        Cs3RepoConfig("hungrysturdy_repo", "HungrySturdy Builds Repo", HUNGRYSTURDY_REPO_URL, "CS3", true, 0),
-        Cs3RepoConfig("phisher98_repo", "Phisher98 Extensions", "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json", "CS3", true, 0),
-        Cs3RepoConfig("eclipsia_repo", "Eclipsia Repo", "https://cs.eclipsia.dpdns.org/repo.json", "CS3", true, 0),
-        Cs3RepoConfig("desi_repo", "Desi Repo", "https://raw.githubusercontent.com/Faisal0786/Desi/main/repo.json", "CS3", true, 0),
-        Cs3RepoConfig("plaviohd_repo", "PlavioHD Repo", "https://raw.githubusercontent.com/kotlinsyd/plaviohd/builds/repo.json", "CS3", true, 0)
-    )
-
     @Volatile
     private var appContext: Context? = null
     @Volatile
@@ -216,36 +221,15 @@ object MovieFoxSettingsDialog {
     private val cachedCs3Servers = CopyOnWriteArrayList<ServerItem>()
     private val diagLogs = CopyOnWriteArrayList<DiagLogEntry>()
     private val serverHealthMap = ConcurrentHashMap<String, ServerHealthInfo>()
+    private val domainOverrideCache = ConcurrentHashMap<String, String>()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile
     private var cs3Loaded = false
-    private val autoSyncStarted = AtomicBoolean(false)
 
     fun bindContext(ctx: Context?) {
         if (ctx != null) {
             appContext = ctx.applicationContext
-            if (autoSyncStarted.compareAndSet(false, true)) {
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    runCatching {
-                        val c = ctx.applicationContext
-                        val repos = getCs3Repos(c)
-                        val fetched = mutableListOf<ServerItem>()
-                        supervisorScope {
-                            repos.filter { it.enabled }.map { r ->
-                                async {
-                                    val list = fetchServersFromCs3Repo(r)
-                                    r.serverCount = list.size
-                                    list
-                                }
-                            }.awaitAll().forEach { fetched.addAll(it) }
-                        }
-                        if (fetched.isNotEmpty()) {
-                            saveCs3Servers(c, fetched)
-                            saveCs3Repos(c, repos)
-                        }
-                    }
-                }
-            }
+            prefs(ctx.applicationContext)
         }
     }
 
@@ -264,26 +248,133 @@ object MovieFoxSettingsDialog {
         ExtractorItem("jwp_embeds", "Lulu / Vidara / MegaCloud / Wish / Moon", "luluvid • vidara • megacloud • streamwish • filemoon", "EMBED")
     )
 
+    // All 30 real, working servers with live moved/clone fallback domains & accurate Cloudflare flags.
     val BASE_SERVERS = listOf(
-        ServerItem("mf_1", "MovieFox 1", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "⚡ MF"),
-        ServerItem("mf_2", "MovieFox 2", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "⚡ MF"),
-        ServerItem("mf_3", "MovieFox 3", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "⚡ MF"),
-        ServerItem("mf_4", "MovieFox 4", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "⚡ MF"),
-        ServerItem("sflix", "Sflix", "HLS/MP4", "https://sflix.film/", "#34D399", false, false, "Series", "⚡ MF"),
-        ServerItem("play4u", "Play4u", "HI/M3U8", "https://play4u.org/", "#FB923C", false, true, "Movies", "⚡ MF"),
-        ServerItem("prmovies", "Prmovies", "HI/M3U8", "https://prmovies.coupons/", "#F59E0B", false, true, "Movies", "⚡ MF"),
-        ServerItem("hindidrama", "HindiDrama", "K-DRA", "https://hindidrama.net/", "#EC4899", false, true, "AsianDrama", "⚡ MF"),
-        ServerItem("themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.eat/", "#22D3EE", false, true, "Movies", "⚡ MF"),
-        ServerItem("dramaverse", "DramaVerse", "K-DRAMA", "https://mydverse.com/", "#A855F7", false, true, "AsianDrama", "⚡ MF"),
-        ServerItem("katdrama", "KatDrama", "ASIAN", "https://katdrama.org/", "#38BDF8", false, true, "AsianDrama", "⚡ MF"),
-        ServerItem("animeworld", "AnimeWorld", "ANIME", "https://animesalt.cx/", "#818CF8", false, true, "AsianDrama", "⚡ MF"),
-        ServerItem("vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies11.in/", "#FACC15", false, true, "Movies", "⚡ MF"),
-        ServerItem("bollyflix", "BollyFlix", "GDFlix/HI", "https://new1.bollyflix.tours/", "#F43F5E", false, true, "Movies", "⚡ MF"),
-        ServerItem("cinestream", "CineStream Hub", "ALL/MULTI", "https://new16.hdhub4u.cl/", "#10B981", false, true, "Movies", "⚡ MF"),
-        ServerItem("videasy", "Videasy", "HLS/MP4", "https://player.videasy.to/", "#38BDF8", false, true, "Movies", "⚡ MF"),
-        ServerItem("vidzee", "Vidzee", "MULTI/HLS", "https://player.vidzee.wtf/", "#C084FC", false, true, "Movies", "⚡ MF"),
-        ServerItem("hexa", "Hexa", "HLS/1080p", "https://hexa.su/", "#22D3EE", false, true, "Movies", "⚡ MF"),
-        ServerItem("moviebox", "MovieBox", "MULTI/HD", "https://moviebox01.com/", "#FB7185", false, true, "Series", "⚡ MF")
+        // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
+        ServerItem("mf_1", "MovieFox 1", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("mf_2", "MovieFox 2", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("mf_3", "MovieFox 3", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("mf_4", "MovieFox 4", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "⚡ MF", requiresCf = false),
+
+        // Indian & Multi-Audio Movie/Series Sites (Real Domains + Moved/Clone Mirrors + CF Flag)
+        ServerItem(
+            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new16.hdhub4u.cl/", "#10B981",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://hdhub4u.gs/", "https://hdhub4u.mx/", "https://hdhub4u.re/", "https://hdhub4u.tv/", "https://hdhub4u.fo/")
+        ),
+        ServerItem(
+            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.dad/", "#38BDF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://4khdhub.fans/", "https://4khdhub.com/", "https://4khdhub.store/")
+        ),
+        ServerItem(
+            "castle", "Castle", "HI/MULTI/HD", "https://castleapp.me/", "#A855F7",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://castlemovies.org/", "https://h5-api.aoneroom.com/")
+        ),
+        ServerItem(
+            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies11.in/", "#FACC15",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://vegamoviessi.ink/", "https://vegamovies4u.top/", "https://vegamoviece.biz/", "https://vegamovies.rs/", "https://vegamovies.ms/")
+        ),
+        ServerItem(
+            "bollyflix", "BollyFlix", "GDFlix/HI", "https://new1.bollyflix.tours/", "#F43F5E",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://bollyflix.frl/", "https://bollyflix.yoga/", "https://bollyflix.cam/", "https://bollyflix.diy/")
+        ),
+        ServerItem(
+            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.eat/", "#22D3EE",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://themoviesflix.xin/", "https://themoviesflixhq.com/", "https://themoviesflix.bz/")
+        ),
+        ServerItem(
+            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.coupons/", "#F59E0B",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://prmovies.kids/", "https://prmovies.beer/", "https://prmovies.delivery/", "https://prmovies.llc/")
+        ),
+        ServerItem(
+            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://moviesdrive.club/", "#34D399",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://moviesdrive.cv/", "https://moviesdrive.ma/", "https://moviesdrive.net/")
+        ),
+        ServerItem(
+            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.st/", "#FB923C",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://movies4u.foo/", "https://movies4u.bid/", "https://movies4u.click/")
+        ),
+        ServerItem(
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.zip/", "#818CF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.fans/", "https://uhdmovies.bet/")
+        ),
+        ServerItem(
+            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.build/", "#EC4899",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://moviesmod.bot/", "https://moviesmod.org/", "https://moviesmod.plus/")
+        ),
+
+        // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
+        ServerItem(
+            "play4u", "Play4u", "HI/M3U8", "https://play4u.org/", "#FB923C",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://play4u.live/", "https://play4u.cc/")
+        ),
+        ServerItem(
+            "sflix", "Sflix", "HLS/MP4", "https://sflix.film/", "#34D399",
+            false, false, "Series", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/")
+        ),
+        ServerItem(
+            "moviebox", "MovieBox", "MULTI/HD", "https://moviebox01.com/", "#FB7185",
+            false, true, "Series", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/")
+        ),
+        ServerItem("videasy", "Videasy", "HLS/MP4", "https://player.videasy.to/", "#38BDF8", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("vidzee", "VidZee", "MULTI/HLS", "https://player.vidzee.wtf/", "#C084FC", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("hexa", "Hexa", "HLS/1080p", "https://hexa.su/", "#22D3EE", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem(
+            "vidfast", "VidFast", "4K/HLS", "https://vidfast.vc/", "#38BDF8",
+            false, false, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://vidfast.pro/")
+        ),
+        ServerItem("cinejoy", "CineJoy", "HLS/HD", "https://cinejoy.to/", "#10B981", false, false, "Movies", "⚡ MF", requiresCf = false),
+
+        // Asian Drama & Anime Servers
+        ServerItem(
+            "hindidrama", "HindiDrama", "K-DRA/HI", "https://hindidrama.net/", "#EC4899",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://hindidrama.org/")
+        ),
+        ServerItem(
+            "dramaverse", "DramaVerse", "K-DRAMA", "https://mydverse.com/", "#A855F7",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://dramaverse.net/")
+        ),
+        ServerItem(
+            "katdrama", "KatDrama", "ASIAN", "https://katdrama.org/", "#38BDF8",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://katdrama.net/")
+        ),
+        ServerItem(
+            "kisskh", "KissKH", "K/C-DRAMA", "https://kisskh.nl/", "#F43F5E",
+            false, false, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://kisskh.co/", "https://kisskh.ovh/")
+        ),
+        ServerItem(
+            "animeworld", "AnimeWorld", "ANIME/HI", "https://watchanimeworld.top/", "#818CF8",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://watchanimeworld.in/", "https://watchanimeworld.net/")
+        ),
+        ServerItem(
+            "animesalt", "AnimeSalt", "ANIME/HI", "https://animesalt.cx/", "#22D3EE",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://animesalt.cc/", "https://animesalt.top/")
+        ),
+        ServerItem(
+            "toonstream", "ToonStream", "TOON/HI", "https://toonstream.one/", "#FACC15",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://toonstream.co/", "https://toonstream.love/")
+        )
     )
 
     private val AVATAR_PALETTE = listOf(
@@ -291,20 +382,100 @@ object MovieFoxSettingsDialog {
         "#FB923C", "#818CF8", "#22D3EE", "#EC4899", "#FACC15"
     )
 
+    fun isBlockedRepoUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val low = url.trim().lowercase(Locale.getDefault())
+        return low.contains("github.com/") ||
+            low.contains("raw.githubusercontent.com") ||
+            low.contains("gist.githubusercontent.com") ||
+            low.endsWith(".cs3") ||
+            low.contains(".cs3?") ||
+            low.endsWith("/repo.json") ||
+            low.endsWith("/plugins.json")
+    }
+
     val SERVERS: List<ServerItem>
         get() {
             appContext?.let { ctx ->
                 if (!cs3Loaded) prefs(ctx)
             }
-            return BASE_SERVERS + cachedCs3Servers.toList()
+            return BASE_SERVERS + cachedCs3Servers.filter { !isBlockedRepoUrl(it.probeUrl) }
         }
 
     fun getNuvioManifestServers(ctx: Context?): List<ServerItem> {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val builtInManifests = BASE_SERVERS.filter { it.tag.equals("MANIFEST", true) }
-        val customManifests = cachedCs3Servers.filter { it.tag.equals("NUVIO", true) || it.tag.equals("MANIFEST", true) }
+        val customManifests = cachedCs3Servers.filter {
+            !isBlockedRepoUrl(it.probeUrl) &&
+                (it.tag.equals("NUVIO", true) || it.tag.equals("MANIFEST", true))
+        }
         return builtInManifests + customManifests
+    }
+
+    fun getEffectiveDomain(ctx: Context?, srv: ServerItem): String {
+        val c = ctx ?: appContext
+        if (c != null && !cs3Loaded) prefs(c)
+        val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
+        return override ?: srv.probeUrl
+    }
+
+    fun getEffectiveDomainByKey(ctx: Context?, key: String, fallback: String): String {
+        val c = ctx ?: appContext
+        if (c != null && !cs3Loaded) prefs(c)
+        val override = domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
+        if (!override.isNullOrBlank()) return override.trimEnd('/')
+        val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
+        return (srv?.probeUrl ?: fallback).trimEnd('/')
+    }
+
+    fun getAllCandidateDomains(ctx: Context?, key: String, extraMirrors: List<String> = emptyList()): List<String> {
+        val c = ctx ?: appContext
+        if (c != null && !cs3Loaded) prefs(c)
+        val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
+        val out = linkedSetOf<String>()
+        domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
+            ?.let { out.add(it.trimEnd('/')) }
+        srv?.probeUrl?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
+            ?.let { out.add(it.trimEnd('/')) }
+        srv?.mirrorUrls.orEmpty().forEach { u ->
+            if (u.startsWith("http") && !isBlockedRepoUrl(u)) out.add(u.trimEnd('/'))
+        }
+        extraMirrors.forEach { u ->
+            if (u.startsWith("http") && !isBlockedRepoUrl(u)) out.add(u.trimEnd('/'))
+        }
+        return out.toList()
+    }
+
+    fun updateActiveDomain(ctx: Context?, key: String, newUrl: String) {
+        val clean = newUrl.trim().trimEnd('/')
+        if (!clean.startsWith("http") || isBlockedRepoUrl(clean)) return
+        val k = key.lowercase()
+        val finalUrl = if (clean.endsWith(".json", true)) clean else "$clean/"
+        if (domainOverrideCache[k] == finalUrl) return
+        domainOverrideCache[k] = finalUrl
+        val c = ctx ?: appContext ?: return
+        runCatching {
+            val obj = JSONObject()
+            domainOverrideCache.forEach { (dk, dv) -> obj.put(dk, dv) }
+            prefs(c).edit().putString(KEY_DOMAIN_OVERRIDES, obj.toString()).apply()
+        }
+    }
+
+    fun getCfProtectedServers(ctx: Context?): List<ServerItem> {
+        val c = ctx ?: appContext
+        return SERVERS.filter { srv ->
+            val dom = getEffectiveDomain(c, srv)
+            val isRealWeb = dom.startsWith("http") &&
+                !isBlockedRepoUrl(dom) &&
+                !dom.contains("manifest.json", true) &&
+                !srv.tag.equals("MANIFEST", true) &&
+                !srv.tag.equals("NUVIO", true)
+            if (!isRealWeb) return@filter false
+            val h = getServerHealth(srv.key)
+            val runtimeCf = h?.status?.startsWith("CF", true) == true
+            srv.requiresCf || runtimeCf
+        }
     }
 
     fun copyToClipboard(ctx: Context?, label: String, text: String) {
@@ -430,64 +601,84 @@ object MovieFoxSettingsDialog {
 
     fun clearDiagnosticLogs() = diagLogs.clear()
 
-    private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+    private fun probeSingleUrl(targetUrl: String, tMs: Int): Triple<Int, Long, String?> {
         val start = System.currentTimeMillis()
-        val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(10, 18) * 1000
-        try {
-            val conn = (URL(srv.probeUrl).openConnection() as HttpURLConnection).apply {
+        return try {
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = tMs
                 readTimeout = tMs
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", CF_BYPASS_UA)
-                getCookieForDomain(appContext, srv.probeUrl)?.let { setRequestProperty("Cookie", it) }
+                getCookieForDomain(appContext, targetUrl)?.let { setRequestProperty("Cookie", it) }
             }
             val code = conn.responseCode
             val ms = System.currentTimeMillis() - start
+            val finalUrl = conn.url?.toString()
             runCatching { conn.inputStream?.close() }
             runCatching { conn.errorStream?.close() }
             conn.disconnect()
+            Triple(code, ms, finalUrl)
+        } catch (e: Exception) {
+            val ms = System.currentTimeMillis() - start
+            val isTimeout = e.message?.contains("timeout", true) == true ||
+                e.javaClass.simpleName.contains("Timeout", true) ||
+                e.javaClass.simpleName.contains("InterruptedIO", true)
+            Triple(if (isTimeout) -2 else -1, ms, e.message ?: "Network error")
+        }
+    }
+
+    // Tests primary domain AND automatically falls back to moved/clone mirror domains!
+    private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+        val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(8, 15) * 1000
+        val candidates = getAllCandidateDomains(appContext, srv.key).ifEmpty { listOf(srv.probeUrl) }
+
+        var lastInfo: ServerHealthInfo? = null
+        for ((idx, cand) in candidates.withIndex()) {
+            val testUrl = if (cand.endsWith(".json", true)) cand else "$cand/"
+            val (code, ms, detailStr) = probeSingleUrl(testUrl, tMs)
             val ok = code in 200..399 || code == 405
             val status = when {
-                ok -> "LIVE"
+                ok -> if (idx > 0) "MOVED LIVE" else "LIVE"
                 code == 403 || code == 503 -> "CF $code"
+                code == -2 -> "TIMEOUT"
+                code < 0 -> "DOWN"
                 else -> "HTTP $code"
             }
             val info = ServerHealthInfo(
                 key = srv.key,
                 status = status,
                 isHealthy = ok,
-                httpCode = code,
+                httpCode = code.coerceAtLeast(0),
                 latencyMs = ms,
-                detail = srv.probeUrl,
+                detail = if (ok) testUrl else "${detailStr ?: status} • $testUrl",
                 updatedAt = nowTs()
             )
-            serverHealthMap[srv.key.lowercase()] = info
-            if (!ok) {
-                appendDiagLog("ERROR", srv.key, "Probe $status | ${srv.probeUrl}", ms)
-                appContext?.let { if (isAutoOffDeadServers(it)) setServerEnabled(it, srv.key, false) }
+            lastInfo = info
+            if (ok) {
+                if (idx > 0) {
+                    updateActiveDomain(appContext, srv.key, testUrl)
+                    appendDiagLog("INFO", srv.key, "Switched to live moved domain: $testUrl", ms)
+                }
+                serverHealthMap[srv.key.lowercase()] = info
+                return@withContext info
             }
-            info
-        } catch (e: Exception) {
-            val ms = System.currentTimeMillis() - start
-            val isTimeout = e.message?.contains("timeout", true) == true ||
-                e.javaClass.simpleName.contains("Timeout", true) ||
-                e.javaClass.simpleName.contains("InterruptedIO", true)
-            val status = if (isTimeout) "TIMEOUT" else "DOWN"
-            val info = ServerHealthInfo(
-                key = srv.key,
-                status = status,
-                isHealthy = false,
-                httpCode = 0,
-                latencyMs = ms,
-                detail = "${e.message ?: "Network error"} • ${srv.probeUrl}",
-                updatedAt = nowTs()
-            )
-            serverHealthMap[srv.key.lowercase()] = info
-            appendDiagLog(if (isTimeout) "TIMEOUT" else "ERROR", srv.key, "Probe $status: ${e.message ?: "Network"} | ${srv.probeUrl}", ms)
-            appContext?.let { if (isAutoOffDeadServers(it)) setServerEnabled(it, srv.key, false) }
-            info
+            if (code == 403 || code == 503) {
+                // CF challenge means domain is alive but needs CF cookie; keep checking mirrors in case one isn't CF-blocked
+                lastInfo = info
+            }
         }
+
+        val finalInfo = lastInfo ?: ServerHealthInfo(srv.key, "DOWN", false, 0, -1L, srv.probeUrl, nowTs())
+        serverHealthMap[srv.key.lowercase()] = finalInfo
+        appendDiagLog(
+            if (finalInfo.status == "TIMEOUT") "TIMEOUT" else "ERROR",
+            srv.key,
+            "Probe ${finalInfo.status} | ${finalInfo.detail}",
+            finalInfo.latencyMs
+        )
+        appContext?.let { if (isAutoOffDeadServers(it)) setServerEnabled(it, srv.key, false) }
+        finalInfo
     }
 
     private suspend fun loadBitmapFromUrl(urlStr: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -504,13 +695,83 @@ object MovieFoxSettingsDialog {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.use { inp ->
                     val bmp = BitmapFactory.decodeStream(inp)
-                    if (bmp != null) {
-                        bitmapCache[urlStr] = bmp
-                    }
+                    if (bmp != null) bitmapCache[urlStr] = bmp
                     bmp
                 }
             } else null
         }.getOrNull()
+    }
+
+    // Generates a bespoke cinematic neon poster graphic for the Settings UI (works instantly offline)
+    private fun createUniquePosterBitmap(
+        widthPx: Int,
+        heightPx: Int,
+        theme: ThemePalette,
+        monogram: String = "MF"
+    ): Bitmap {
+        val w = widthPx.coerceIn(220, 1080)
+        val h = heightPx.coerceIn(140, 640)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Deep cinematic diagonal backdrop
+        paint.shader = LinearGradient(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            intArrayOf(safeColor(theme.gradStart), safeColor(theme.gradMid), safeColor("#0A0D16")),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // Glowing neon ambient orb on right
+        paint.shader = RadialGradient(
+            w * 0.84f, h * 0.30f, h * 0.88f,
+            intArrayOf(alphaColor(theme.primaryHex, 155), alphaColor(theme.primaryHex, 40), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(w * 0.84f, h * 0.30f, h * 0.88f, paint)
+
+        // Subtle cyan secondary glow bottom-left
+        paint.shader = RadialGradient(
+            w * 0.14f, h * 0.90f, h * 0.65f,
+            intArrayOf(alphaColor("#38BDF8", 75), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(w * 0.14f, h * 0.90f, h * 0.65f, paint)
+        paint.shader = null
+
+        // Cinema filmstrip accent perforations on far right edge
+        paint.color = alphaColor("#FFFFFF", 24)
+        val notchW = w * 0.022f
+        val notchH = h * 0.095f
+        val gap = h * 0.065f
+        var ny = gap
+        while (ny + notchH < h) {
+            canvas.drawRoundRect(RectF(w - notchW * 1.9f, ny, w - notchW * 0.7f, ny + notchH), 4f, 4f, paint)
+            ny += notchH + gap
+        }
+
+        // Subtle geometric accent lines
+        paint.color = alphaColor(theme.primaryHex, 70)
+        paint.strokeWidth = 2f
+        paint.style = Paint.Style.STROKE
+        canvas.drawCircle(w * 0.84f, h * 0.48f, h * 0.36f, paint)
+        paint.color = alphaColor("#FFFFFF", 22)
+        canvas.drawCircle(w * 0.84f, h * 0.48f, h * 0.25f, paint)
+
+        // Glowing emblem monogram on right
+        paint.style = Paint.Style.FILL
+        paint.color = alphaColor("#FFFFFF", 30)
+        paint.textSize = h * 0.24f
+        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        paint.textAlign = Paint.Align.CENTER
+        val textY = h * 0.48f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(monogram, w * 0.84f, textY, paint)
+
+        return bmp
     }
 
     private fun resolveActivityContext(rawCtx: Context): Context {
@@ -604,11 +865,6 @@ object MovieFoxSettingsDialog {
         setStroke(strokeWidth, strokeColor)
     }
 
-    private fun pillBg(bgHex: String, radius: Float = 14f): GradientDrawable = GradientDrawable().apply {
-        setColor(safeColor(bgHex, "#1C2230"))
-        cornerRadius = radius
-    }
-
     private fun tintBadgeBg(accentHex: String, radius: Float = 10f, bgAlpha: Int = 36, strokeAlpha: Int = 95): GradientDrawable =
         GradientDrawable().apply {
             setColor(alphaColor(accentHex, bgAlpha))
@@ -636,155 +892,71 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachEdgeBackGesture(view: View, onBackSwipe: () -> Unit) {
-        val detector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onFling(
-                e1: MotionEvent?,
-                e2: MotionEvent,
-                velocityX: Float,
-                velocityY: Float
-            ): Boolean {
-                if (e1 == null) return false
-                val dx = e2.x - e1.x
-                val dy = kotlin.math.abs(e2.y - e1.y)
-                if (dx > dp(view.context, 90) && dx > dy * 1.6f && velocityX > 500f) {
-                    onBackSwipe()
-                    return true
-                }
-                return false
-            }
-        })
-        view.setOnTouchListener { _, ev ->
-            detector.onTouchEvent(ev)
-            false
-        }
-    }
-
-    private fun monogramOf(name: String): String {
-        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        return when {
-            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase()
-            name.length >= 2 -> name.take(2).uppercase()
-            else -> "MF"
-        }
-    }
-
-    private class NeonSwitch(
-        ctx: Context,
-        initialChecked: Boolean,
-        private var accentHex: String
-    ) : FrameLayout(ctx) {
-
-        private val trackW = dp(ctx, 44)
-        private val trackH = dp(ctx, 24)
-        private val thumbSize = dp(ctx, 18)
-        private val thumbPad = dp(ctx, 3)
-        private val travelX = (trackW - thumbSize - thumbPad * 2).toFloat()
-
-        private val thumbView: View
-        var isChecked: Boolean = initialChecked
-            private set
-        var onCheckedChange: ((Boolean) -> Unit)? = null
-
-        init {
-            layoutParams = LinearLayout.LayoutParams(trackW, trackH)
-            isClickable = true
-            isFocusable = true
-
-            thumbView = View(ctx).apply {
-                layoutParams = LayoutParams(thumbSize, thumbSize, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                    marginStart = thumbPad
-                }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.WHITE)
-                }
-                elevation = dpf(ctx, 2f)
-            }
-            addView(thumbView)
-            applyVisualState(animated = false)
-            setOnClickListener { toggle() }
-        }
-
-        fun updateAccent(newHex: String) {
-            accentHex = newHex
-            applyVisualState(animated = false)
-        }
-
-        fun setCheckedSilent(checked: Boolean) {
-            isChecked = checked
-            applyVisualState(animated = false)
-        }
-
-        fun setChecked(checked: Boolean, animate: Boolean = true) {
-            if (isChecked == checked) return
-            isChecked = checked
-            applyVisualState(animated = animate)
-            onCheckedChange?.invoke(isChecked)
-        }
-
-        fun toggle() = setChecked(!isChecked, animate = true)
-
-        private fun applyVisualState(animated: Boolean) {
-            background = GradientDrawable().apply {
-                cornerRadius = trackH / 2f
-                if (isChecked) {
-                    setColor(safeColor(accentHex, "#7C3AED"))
-                    setStroke(2, alphaColor("#FFFFFF", 55))
-                } else {
-                    setColor(safeColor("#1B2335"))
-                    setStroke(2, safeColor("#2E3B56"))
-                }
-            }
-            val targetX = if (isChecked) travelX else 0f
-            thumbView.animate().cancel()
-            if (animated) {
-                thumbView.animate().translationX(targetX).setDuration(150).start()
-            } else {
-                thumbView.translationX = targetX
-            }
-            thumbView.alpha = if (isChecked) 1f else 0.78f
-        }
-    }
-
-    private fun makeSectionLabel(ctx: Context, textStr: String, accentHex: String): LinearLayout {
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(ctx, 8)
-                bottomMargin = dp(ctx, 6)
-            }
-            addView(View(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 3), dp(ctx, 13)).apply { marginEnd = dp(ctx, 7) }
-                background = pillBg(accentHex, 4f)
-            })
-            addView(TextView(ctx).apply {
-                text = textStr.uppercase()
-                textSize = 9.5f
-                letterSpacing = 0.08f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#94A3B8"))
-            })
-        }
-    }
-
     private fun prefs(ctx: Context): SharedPreferences {
-        bindContext(ctx)
+        if (appContext == null) appContext = ctx.applicationContext
         return cachedPrefs ?: ctx.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .also {
-                cachedPrefs = it
+            .also { p ->
+                cachedPrefs = p
                 if (!cs3Loaded) {
                     cs3Loaded = true
+                    // Auto-purge old GitHub / .cs3 entries so only real working servers & manifests remain!
+                    if (!p.getBoolean(KEY_PURGED_GH_V2, false)) {
+                        purgeGithubPollutedEntries(p)
+                        p.edit().putBoolean(KEY_PURGED_GH_V2, true).apply()
+                    }
+                    loadDomainOverridesInternal(p)
                     cachedCs3Servers.clear()
-                    cachedCs3Servers.addAll(loadCs3ServersInternal(it))
+                    cachedCs3Servers.addAll(loadCs3ServersInternal(p))
                 }
             }
+    }
+
+    private fun purgeGithubPollutedEntries(p: SharedPreferences) {
+        runCatching {
+            val cleanServers = loadCs3ServersInternal(p).filter { !isBlockedRepoUrl(it.probeUrl) }
+            val sArr = JSONArray()
+            cleanServers.forEach { srv ->
+                sArr.put(
+                    JSONObject()
+                        .put("key", srv.key)
+                        .put("name", srv.name)
+                        .put("tag", srv.tag)
+                        .put("probeUrl", srv.probeUrl)
+                        .put("accentHex", srv.accentHex)
+                        .put("runtimeBadge", "⚡ MF")
+                        .put("thumbnailUrl", srv.thumbnailUrl)
+                )
+            }
+            val rawRepos = p.getString(KEY_CS3_REPOS, "[]") ?: "[]"
+            val cleanRepos = JSONArray()
+            val oldRepos = JSONArray(rawRepos)
+            for (i in 0 until oldRepos.length()) {
+                val obj = oldRepos.optJSONObject(i) ?: continue
+                val rUrl = obj.optString("repoUrl").trim()
+                if (rUrl.isNotBlank() && !isBlockedRepoUrl(rUrl)) {
+                    cleanRepos.put(obj)
+                }
+            }
+            p.edit()
+                .putString(KEY_CS3_SERVERS, sArr.toString())
+                .putString(KEY_CS3_REPOS, cleanRepos.toString())
+                .apply()
+        }
+    }
+
+    private fun loadDomainOverridesInternal(p: SharedPreferences) {
+        domainOverrideCache.clear()
+        val raw = p.getString(KEY_DOMAIN_OVERRIDES, "{}") ?: "{}"
+        runCatching {
+            val obj = JSONObject(raw)
+            obj.keys().forEach { k ->
+                val v = obj.optString(k).trim()
+                if (v.startsWith("http") && !isBlockedRepoUrl(v)) {
+                    domainOverrideCache[k.lowercase()] = v
+                }
+            }
+        }
     }
 
     fun getSelectedTheme(ctx: Context): ThemePalette {
@@ -808,6 +980,21 @@ object MovieFoxSettingsDialog {
     fun setPosterQuality(ctx: Context, qual: String) =
         prefs(ctx).edit().putString(KEY_POSTER_QUALITY, qual).apply()
 
+    fun getUiPosterBadge(ctx: Context): String =
+        prefs(ctx).getString(KEY_UI_POSTER_BADGE, DEFAULT_POSTER_BADGE).orEmpty().ifBlank { DEFAULT_POSTER_BADGE }
+    fun setUiPosterBadge(ctx: Context, value: String) =
+        prefs(ctx).edit().putString(KEY_UI_POSTER_BADGE, value.trim()).apply()
+
+    fun getUiPosterTitle(ctx: Context): String =
+        prefs(ctx).getString(KEY_UI_POSTER_TITLE, DEFAULT_POSTER_TITLE).orEmpty().ifBlank { DEFAULT_POSTER_TITLE }
+    fun setUiPosterTitle(ctx: Context, value: String) =
+        prefs(ctx).edit().putString(KEY_UI_POSTER_TITLE, value.trim()).apply()
+
+    fun getUiPosterSubtitle(ctx: Context): String =
+        prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, DEFAULT_POSTER_SUBTITLE).orEmpty().ifBlank { DEFAULT_POSTER_SUBTITLE }
+    fun setUiPosterSubtitle(ctx: Context, value: String) =
+        prefs(ctx).edit().putString(KEY_UI_POSTER_SUBTITLE, value.trim()).apply()
+
     fun isSkipSdhSubs(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SKIP_SDH, false)
     fun setSkipSdhSubs(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SKIP_SDH, enabled).apply()
 
@@ -829,6 +1016,7 @@ object MovieFoxSettingsDialog {
     }.getOrDefault(domainOrUrl.lowercase())
 
     fun saveCookieForDomain(ctx: Context, domainOrUrl: String, cookie: String) {
+        if (isBlockedRepoUrl(domainOrUrl)) return
         val host = extractHostKey(domainOrUrl)
         val map = getSavedCookiesMap(ctx).toMutableMap()
         if (cookie.isBlank()) map.remove(host) else map[host] = cookie
@@ -843,13 +1031,14 @@ object MovieFoxSettingsDialog {
             val obj = JSONObject(raw)
             obj.keys().forEach { k ->
                 val v = obj.optString(k)
-                if (v.isNotBlank()) out[k] = v
+                if (v.isNotBlank() && !k.contains("github", true)) out[k] = v
             }
         }
         return out
     }
 
     fun isDomainCfVerified(ctx: Context?, urlOrDomain: String): Boolean {
+        if (isBlockedRepoUrl(urlOrDomain)) return false
         val map = getSavedCookiesMap(ctx)
         if (map.isEmpty()) return false
         val host = extractHostKey(urlOrDomain)
@@ -861,10 +1050,11 @@ object MovieFoxSettingsDialog {
         runCatching {
             val cm = CookieManager.getInstance()
             cm.flush()
-            SERVERS.forEach { srv ->
-                val cookie = cm.getCookie(srv.probeUrl)
+            getCfProtectedServers(ctx).forEach { srv ->
+                val dom = getEffectiveDomain(ctx, srv)
+                val cookie = cm.getCookie(dom)
                 if (!cookie.isNullOrBlank()) {
-                    saveCookieForDomain(ctx, srv.probeUrl, cookie)
+                    saveCookieForDomain(ctx, dom, cookie)
                     count++
                 }
             }
@@ -881,6 +1071,7 @@ object MovieFoxSettingsDialog {
     }
 
     fun getCookieForDomain(ctx: Context?, urlOrDomain: String): String? {
+        if (isBlockedRepoUrl(urlOrDomain)) return null
         val map = getSavedCookiesMap(ctx)
         if (map.isEmpty()) return null
         val host = extractHostKey(urlOrDomain)
@@ -894,12 +1085,17 @@ object MovieFoxSettingsDialog {
         targetUrl: String,
         onCompleted: (() -> Unit)? = null
     ) {
+        if (isBlockedRepoUrl(targetUrl)) {
+            safeToast(rawCtx, "Cannot run Cloudflare check on a GitHub repo link")
+            return
+        }
         val single = ServerItem(
             key = targetName.lowercase(),
             name = targetName,
             tag = "CF",
             probeUrl = targetUrl,
-            accentHex = "#38BDF8"
+            accentHex = "#38BDF8",
+            requiresCf = true
         )
         openCfBypassQueue(rawCtx, listOf(single), onCompleted)
     }
@@ -907,12 +1103,20 @@ object MovieFoxSettingsDialog {
     @SuppressLint("SetJavaScriptEnabled")
     fun openCfBypassQueue(
         rawCtx: Context,
-        targets: List<ServerItem>,
+        rawTargets: List<ServerItem>,
         onCompleted: (() -> Unit)? = null
     ) {
         val ctx = resolveActivityContext(rawCtx)
-        if (!isContextAlive(ctx) || targets.isEmpty()) return
+        if (!isContextAlive(ctx)) return
         bindContext(ctx)
+
+        val targets = rawTargets
+            .map { srv -> srv.copy(probeUrl = getEffectiveDomain(ctx, srv)) }
+            .filter { it.probeUrl.startsWith("http") && !isBlockedRepoUrl(it.probeUrl) }
+        if (targets.isEmpty()) {
+            safeToast(ctx, "No Cloudflare-protected website domains to verify")
+            return
+        }
 
         val handler = Handler(Looper.getMainLooper())
         val closed = AtomicBoolean(false)
@@ -957,8 +1161,11 @@ object MovieFoxSettingsDialog {
                 when {
                     hasClearance -> {
                         saveCookieForDomain(ctx, srv.probeUrl, cookie)
-                        if (url.startsWith("http") && extractHostKey(url) != extractHostKey(srv.probeUrl)) {
+                        if (url.startsWith("http") && !isBlockedRepoUrl(url) && extractHostKey(url) != extractHostKey(srv.probeUrl)) {
                             saveCookieForDomain(ctx, url, cookie)
+                            // If site redirected to a moved domain, remember it!
+                            val redirectOrigin = runCatching { URL(url).let { "${it.protocol}://${it.host}/" } }.getOrNull()
+                            if (!redirectOrigin.isNullOrBlank()) updateActiveDomain(ctx, srv.key, redirectOrigin)
                         }
                         appendDiagLog("INFO", srv.key, "CF clearance saved (${cookie.length} chars)")
                         true
@@ -1326,16 +1533,6 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    private fun detectRepoType(url: String, explicit: String): String {
-        if (!explicit.equals("AUTO", true)) return explicit.uppercase()
-        val low = url.lowercase()
-        return when {
-            low.contains("manifest.json") || low.contains("nuvio") || low.contains("stremio") -> "NUVIO"
-            low.contains("skystream") || low.contains("sky") -> "SKYSTREAM"
-            else -> "CS3"
-        }
-    }
-
     private fun loadCs3ServersInternal(p: SharedPreferences): List<ServerItem> {
         val out = mutableListOf<ServerItem>()
         val raw = p.getString(KEY_CS3_SERVERS, "[]") ?: "[]"
@@ -1346,20 +1543,21 @@ object MovieFoxSettingsDialog {
                 val key = obj.optString("key").trim()
                 val name = obj.optString("name").trim()
                 val probeUrl = obj.optString("probeUrl").trim()
-                if (key.isNotBlank() && name.isNotBlank() && probeUrl.isNotBlank()) {
-                    val tag = obj.optString("tag", "CS3").ifBlank { "CS3" }
+                if (key.isNotBlank() && name.isNotBlank() && probeUrl.startsWith("http") && !isBlockedRepoUrl(probeUrl)) {
+                    val tag = obj.optString("tag", "NUVIO").ifBlank { "NUVIO" }
                     out.add(
                         ServerItem(
                             key = key,
                             name = name,
                             tag = tag,
                             probeUrl = probeUrl,
-                            accentHex = obj.optString("accentHex", "#38BDF8"),
+                            accentHex = obj.optString("accentHex", "#10B981"),
                             isCustom = true,
                             isHindi = true,
                             category = "Movies",
                             runtimeBadge = "⚡ MF",
-                            thumbnailUrl = obj.optString("thumbnailUrl", "")
+                            thumbnailUrl = obj.optString("thumbnailUrl", ""),
+                            requiresCf = false
                         )
                     )
                 }
@@ -1369,7 +1567,9 @@ object MovieFoxSettingsDialog {
     }
 
     private fun saveCs3Servers(ctx: Context, list: List<ServerItem>) {
-        val deduped = list.distinctBy { "${it.name.lowercase()}|${it.probeUrl.lowercase()}" }
+        val deduped = list
+            .filter { it.probeUrl.startsWith("http") && !isBlockedRepoUrl(it.probeUrl) }
+            .distinctBy { "${it.name.lowercase()}|${it.probeUrl.lowercase()}" }
         cachedCs3Servers.clear()
         cachedCs3Servers.addAll(deduped)
         val arr = JSONArray()
@@ -1401,13 +1601,13 @@ object MovieFoxSettingsDialog {
                     val id = obj.optString("id").trim()
                     val name = obj.optString("name").trim()
                     val url = obj.optString("repoUrl").trim()
-                    if (id.isNotBlank() && url.isNotBlank()) {
+                    if (id.isNotBlank() && url.startsWith("http") && !isBlockedRepoUrl(url)) {
                         loaded.add(
                             Cs3RepoConfig(
                                 id = id,
                                 name = name.ifBlank { url.substringAfter("://").substringBefore("/") },
                                 repoUrl = url,
-                                repoType = obj.optString("repoType", "CS3").ifBlank { "CS3" },
+                                repoType = "NUVIO",
                                 enabled = obj.optBoolean("enabled", true),
                                 serverCount = obj.optInt("serverCount", 0)
                             )
@@ -1416,19 +1616,15 @@ object MovieFoxSettingsDialog {
                 }
             }
         }
-        PERMANENT_REPOS.asReversed().forEach { perm ->
-            if (loaded.none { it.id == perm.id }) {
-                loaded.add(0, perm.copy())
-            }
-        }
         cachedCs3Repos = loaded
         return loaded
     }
 
     fun saveCs3Repos(ctx: Context, list: List<Cs3RepoConfig>) {
-        cachedCs3Repos = list.toMutableList()
+        val clean = list.filter { it.repoUrl.startsWith("http") && !isBlockedRepoUrl(it.repoUrl) }
+        cachedCs3Repos = clean.toMutableList()
         val arr = JSONArray()
-        list.forEach { r ->
+        clean.forEach { r ->
             arr.put(
                 JSONObject()
                     .put("id", r.id)
@@ -1443,7 +1639,7 @@ object MovieFoxSettingsDialog {
     }
 
     private fun readHttpBytes(urlStr: String, timeoutMs: Int = 15000): ByteArray? = try {
-        val conn = (URL(toRawGithubUrl(urlStr)).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
@@ -1455,140 +1651,46 @@ object MovieFoxSettingsDialog {
         conn.disconnect()
         bytes
     } catch (e: Exception) {
-        logParsing("RepoFetch", urlStr, "HTTP", e)
+        logParsing("AddonFetch", urlStr, "HTTP", e)
         null
     }
 
-    private fun parseJsonServerEntries(
-        body: String,
-        idTag: String,
-        defaultUrl: String,
-        repoType: String,
-        out: MutableList<ServerItem>
-    ): List<String> {
-        val nestedPluginLists = mutableListOf<String>()
-        val tagLabel = when (repoType.uppercase()) {
-            "NUVIO" -> "NUVIO"
-            "SKYSTREAM" -> "SKY"
-            else -> "CS3"
-        }
-
+    // Only accepts real working Stremio / Nuvio manifest.json addons (never GitHub .cs3 repo links!)
+    private suspend fun fetchManifestAddon(repo: Cs3RepoConfig): List<ServerItem> = withContext(Dispatchers.IO) {
+        if (isBlockedRepoUrl(repo.repoUrl)) return@withContext emptyList()
+        val bytes = readHttpBytes(repo.repoUrl) ?: return@withContext emptyList()
+        val body = runCatching { String(bytes, Charsets.UTF_8).trim() }.getOrDefault("")
+        if (!body.startsWith("{")) return@withContext emptyList()
+        val out = mutableListOf<ServerItem>()
         runCatching {
-            val entries = mutableListOf<JSONObject>()
-            if (body.startsWith("[")) {
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { entries.add(it) }
-            } else if (body.startsWith("{")) {
-                val root = JSONObject(body)
-
-                if (root.has("resources") || root.has("catalogs") || (root.has("id") && root.has("version") && root.has("name") && !root.has("pluginLists"))) {
-                    val mName = root.optString("name").trim().ifBlank { "Nuvio Addon" }
-                    val baseAddonUrl = defaultUrl.substringBefore("/manifest.json").trimEnd('/')
-                    val slug = mName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-                    val thumb = root.optString("logo").ifBlank { root.optString("background") }.trim()
+            val root = JSONObject(body)
+            if (root.has("resources") || root.has("catalogs") || (root.has("id") && root.has("version") && root.has("name"))) {
+                val mName = root.optString("name").trim().ifBlank { repo.name }
+                val baseAddonUrl = repo.repoUrl.substringBefore("/manifest.json").trimEnd('/')
+                val slug = mName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                val thumb = root.optString("logo").ifBlank { root.optString("background") }.trim()
+                if (!isBlockedRepoUrl(baseAddonUrl)) {
                     out.add(
                         ServerItem(
-                            key = "nuv_${idTag}_${slug.ifBlank { "addon" }}",
+                            key = "nuv_${repo.id.takeLast(6)}_${slug.ifBlank { "addon" }}",
                             name = mName,
                             tag = "NUVIO",
-                            probeUrl = baseAddonUrl.ifBlank { defaultUrl },
+                            probeUrl = "$baseAddonUrl/manifest.json",
                             accentHex = "#10B981",
                             isCustom = true,
                             isHindi = true,
                             category = "Movies",
                             runtimeBadge = "⚡ MF",
-                            thumbnailUrl = thumb
+                            thumbnailUrl = thumb,
+                            requiresCf = false
                         )
                     )
-                    return nestedPluginLists
-                }
-
-                root.optJSONArray("pluginLists")?.let { pLists ->
-                    for (i in 0 until pLists.length()) {
-                        val u = pLists.optString(i).trim()
-                        if (u.startsWith("http")) nestedPluginLists.add(u)
-                    }
-                }
-
-                listOf("plugins", "items", "providers", "servers", "sources", "addons").forEach { key ->
-                    root.optJSONArray(key)?.let { arr ->
-                        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { entries.add(it) }
-                    }
                 }
             }
-
-            entries.forEachIndexed { idx, pObj ->
-                val finalName = pObj.optString("name").trim().ifBlank { pObj.optString("internalName").trim() }
-                if (finalName.isBlank()) return@forEachIndexed
-                val url = pObj.optString("url")
-                    .ifBlank { pObj.optString("mainUrl") }
-                    .ifBlank { pObj.optString("pluginUrl") }
-                    .ifBlank { pObj.optString("manifestUrl") }
-                    .ifBlank { defaultUrl }.trim()
-                val thumb = pObj.optString("iconUrl")
-                    .ifBlank { pObj.optString("image") }
-                    .ifBlank { pObj.optString("poster") }
-                    .ifBlank { pObj.optString("logo") }.trim()
-                val slug = finalName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-                out.add(
-                    ServerItem(
-                        key = "ext_${idTag}_${slug.ifBlank { "srv$idx" }}",
-                        name = finalName,
-                        tag = tagLabel,
-                        probeUrl = toRawGithubUrl(url),
-                        accentHex = AVATAR_PALETTE[idx % AVATAR_PALETTE.size],
-                        isCustom = true,
-                        isHindi = true,
-                        category = "Movies",
-                        runtimeBadge = "⚡ MF",
-                        thumbnailUrl = thumb
-                    )
-                )
-            }
-        }.onFailure {
-            logParsing("RepoParser", defaultUrl, "JSON", it)
-        }
-        return nestedPluginLists
+        }.onFailure { logParsing("ManifestParser", repo.repoUrl, "JSON", it) }
+        out
     }
 
-    private suspend fun fetchServersFromCs3Repo(repo: Cs3RepoConfig): List<ServerItem> = withContext(Dispatchers.IO) {
-        val out = mutableListOf<ServerItem>()
-        val rawUrl = toRawGithubUrl(repo.repoUrl)
-        val bytes = readHttpBytes(rawUrl) ?: return@withContext emptyList()
-        if (bytes.isEmpty()) return@withContext emptyList()
-        val idTag = repo.id.takeLast(6)
-
-        if (rawUrl.substringBefore("?").endsWith(".cs3", true)) {
-            runCatching {
-                ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory && entry.name.endsWith(".json", true)) {
-                            parseJsonServerEntries(zis.bufferedReader().readText().trim(), idTag, rawUrl, repo.repoType, out)
-                        }
-                        entry = zis.nextEntry
-                    }
-                }
-            }.onFailure { logParsing("CS3Zip", rawUrl, "ZIP", it) }
-            return@withContext out.distinctBy { "${it.name.lowercase()}|${it.probeUrl.lowercase()}" }
-        }
-
-        val body = runCatching { String(bytes, Charsets.UTF_8).trim() }.getOrDefault("")
-        if (body.isNotBlank()) {
-            val nestedLists = parseJsonServerEntries(body, idTag, rawUrl, repo.repoType, out)
-            nestedLists.take(3).forEach { listUrl ->
-                val listBytes = readHttpBytes(listUrl) ?: return@forEach
-                val listBody = runCatching { String(listBytes, Charsets.UTF_8).trim() }.getOrDefault("")
-                if (listBody.isNotBlank()) {
-                    parseJsonServerEntries(listBody, idTag, listUrl, repo.repoType, out)
-                }
-            }
-        }
-        out.distinctBy { "${it.name.lowercase()}|${it.probeUrl.lowercase()}" }
-    }
-
-    private const val KEY_HOME_ORDER = "mf_home_order"
-    private const val KEY_HOME_DISABLED = "mf_home_disabled"
     private val HOME_SECTIONS = listOf(
         "/trending" to "Trending Now",
         "/movies?list=popular" to "Popular Movies",
@@ -1639,8 +1741,6 @@ object MovieFoxSettingsDialog {
             .ifEmpty { HOME_SECTIONS.take(1) }
     }
 
-    // Native settings surfaces modelled after the supplied screen recording.
-    // The host plugin still calls MovieFoxSettingsDialog.show(context).
     fun show(rawCtx: Context) {
         val ctx = resolveActivityContext(rawCtx)
         if (!isContextAlive(ctx)) return
@@ -1680,7 +1780,6 @@ object MovieFoxSettingsDialog {
             layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 48))
         }
         private val save = action("✓  Save", "Save settings and close") {
-            // Every control persists immediately, as in the reference.
             safeToast(ctx, "Settings saved")
             dialog.dismiss()
         }
@@ -1714,7 +1813,7 @@ object MovieFoxSettingsDialog {
             label(text, 12f, safeColor("#B6B2FF"), true).apply {
                 gravity = Gravity.CENTER
                 contentDescription = description
-                minHeight = dp(ctx, 48)
+                minHeight = dp(ctx, 44)
                 setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
                 background = bg("#252336", 24)
                 interactive(this)
@@ -1751,14 +1850,143 @@ object MovieFoxSettingsDialog {
 
         private fun section(parent: LinearLayout, text: String) {
             parent.addView(label(text, 12f, muted).apply {
-                setPadding(dp(ctx, 2), dp(ctx, 18), 0, dp(ctx, 8))
+                setPadding(dp(ctx, 2), dp(ctx, 16), 0, dp(ctx, 8))
             })
         }
 
         private fun note(parent: LinearLayout, text: String) {
             parent.addView(label(text, 11.5f, muted).apply {
-                setPadding(dp(ctx, 2), dp(ctx, 8), dp(ctx, 2), dp(ctx, 12))
+                setPadding(dp(ctx, 2), dp(ctx, 8), dp(ctx, 2), dp(ctx, 10))
             })
+        }
+
+        // Unique Branded Poster Card with Unique Custom Text & Live Engine Pills
+        private fun buildUniquePosterHeroCard(): FrameLayout {
+            val theme = getSelectedTheme(ctx)
+            val badgeTxt = getUiPosterBadge(ctx)
+            val titleTxt = getUiPosterTitle(ctx)
+            val subTxt = getUiPosterSubtitle(ctx)
+            val customUrl = getCustomBannerThumbnailUrl(ctx)
+            val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
+            val cfServers = getCfProtectedServers(ctx)
+            val cfVerified = cfServers.count { isDomainCfVerified(ctx, getEffectiveDomain(ctx, it)) }
+            val langCode = MovieFoxProvider.getPreferredLanguage(ctx)
+
+            val heroCard = FrameLayout(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 146)).apply {
+                    topMargin = dp(ctx, 10)
+                    bottomMargin = dp(ctx, 6)
+                }
+                background = GradientDrawable().apply {
+                    setColor(safeColor("#141322"))
+                    cornerRadius = dpf(ctx, 18f)
+                    setStroke(dp(ctx, 1), alphaColor(theme.primaryHex, 150))
+                }
+                clipToOutline = true
+            }
+
+            val backdropIv = ImageView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(createUniquePosterBitmap(720, 320, theme, "MF"))
+            }
+            heroCard.addView(backdropIv)
+
+            // Dark readability scrim
+            heroCard.addView(View(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(alphaColor("#0B0C14", 220), alphaColor("#0B0C14", 155), alphaColor("#0B0C14", 85))
+                )
+            })
+
+            val overlay = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+            }
+
+            // Left vertical mini poster thumbnail frame
+            val posterFrame = FrameLayout(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 76), dp(ctx, 114)).apply { marginEnd = dp(ctx, 13) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dpf(ctx, 12f)
+                    setStroke(dp(ctx, 1), alphaColor(theme.primaryHex, 190))
+                    setColor(safeColor("#171929"))
+                }
+                clipToOutline = true
+            }
+            val miniPosterIv = ImageView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(createUniquePosterBitmap(240, 360, theme, "MF"))
+            }
+            val posterTag = label("4K • HD", 8.5f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(alphaColor(theme.primaryHex, 210))
+                    cornerRadius = dpf(ctx, 6f)
+                }
+                setPadding(dp(ctx, 5), dp(ctx, 2), dp(ctx, 5), dp(ctx, 2))
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = dp(ctx, 6)
+                }
+            }
+            posterFrame.addView(miniPosterIv)
+            posterFrame.addView(posterTag)
+
+            if (customUrl.startsWith("http")) {
+                scope.launch {
+                    val bmp = loadBitmapFromUrl(customUrl)
+                    if (bmp != null && dialog.isShowing) {
+                        backdropIv.setImageBitmap(bmp)
+                        miniPosterIv.setImageBitmap(bmp)
+                    }
+                }
+            }
+
+            val textCol = column().apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(label(badgeTxt, 8.8f, safeColor("#C7C4FF"), true).apply {
+                letterSpacing = 0.08f
+                background = tintBadgeBg(theme.primaryHex, dpf(ctx, 7f), 55, 130)
+                setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 5)
+                }
+            })
+            textCol.addView(label(titleTxt, 16f, Color.WHITE, true).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            textCol.addView(label(subTxt, 10.5f, safeColor("#CBD5E1")).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(ctx, 3), 0, dp(ctx, 8))
+            })
+
+            val pillRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            fun miniPill(txt: String, hex: String) = label(txt, 8.8f, safeColor(hex), true).apply {
+                background = tintBadgeBg(hex, dpf(ctx, 7f), 42, 105)
+                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(ctx, 5)
+                }
+            }
+            pillRow.addView(miniPill("$enabledSrvs/${SERVERS.size} ON", "#38BDF8"))
+            pillRow.addView(miniPill("CF $cfVerified/${cfServers.size}", "#34D399"))
+            pillRow.addView(miniPill(langCode, "#FBBF24"))
+            textCol.addView(pillRow)
+
+            overlay.addView(posterFrame)
+            overlay.addView(textCol)
+            heroCard.addView(overlay)
+            interactive(heroCard)
+            heroCard.setOnClickListener { navigate("posters") }
+            return heroCard
         }
 
         private fun nav(parent: LinearLayout, text: String, detail: String, symbol: String = "", onClick: () -> Unit) {
@@ -1886,6 +2114,44 @@ object MovieFoxSettingsDialog {
             popup = presentPopup(box)
         }
 
+        private fun editMovedDomainDialog(srv: ServerItem) {
+            val box = popupBox("${srv.name} Domain")
+            note(box, "Edit domain if site moved to a new mirror. Available clones: ${srv.mirrorUrls.size}")
+            val domInput = input("https://new-domain.com/", getEffectiveDomain(ctx, srv))
+            domInput.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            box.addView(domInput)
+            if (srv.mirrorUrls.isNotEmpty()) {
+                val mirrorRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                srv.mirrorUrls.forEach { mUrl ->
+                    val host = runCatching { URL(mUrl).host }.getOrDefault(mUrl)
+                    mirrorRow.addView(action(host) { domInput.setText(mUrl) }.apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply { marginEnd = dp(ctx, 6) }
+                    })
+                }
+                box.addView(HorizontalScrollView(ctx).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(mirrorRow)
+                    setPadding(0, 0, 0, dp(ctx, 10))
+                })
+            }
+            lateinit var popup: AlertDialog
+            box.addView(action("Save domain") {
+                val raw = domInput.text.toString().trim()
+                val fixed = if (raw.startsWith("http")) raw else "https://$raw"
+                if (isBlockedRepoUrl(fixed) || runCatching { URL(fixed).host }.getOrNull().isNullOrBlank()) {
+                    domInput.error = "Enter a valid website domain (not GitHub)"
+                } else {
+                    updateActiveDomain(ctx, srv.key, fixed)
+                    safeToast(ctx, "${srv.name} domain updated")
+                    popup.dismiss()
+                    navigate(screen)
+                }
+            })
+            box.addView(action("Cancel") { popup.dismiss() })
+            popup = presentPopup(box)
+            popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
         fun show() {
             val toolbar = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1912,7 +2178,7 @@ object MovieFoxSettingsDialog {
             dialog.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 val metrics = ctx.resources.displayMetrics
-                setLayout(minOf((metrics.widthPixels * 0.93f).toInt(), dp(ctx, 560)), (metrics.heightPixels * 0.84f).toInt())
+                setLayout(minOf((metrics.widthPixels * 0.93f).toInt(), dp(ctx, 560)), (metrics.heightPixels * 0.85f).toInt())
                 setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 setDimAmount(0.64f)
@@ -1929,19 +2195,19 @@ object MovieFoxSettingsDialog {
             testAllButton = null
             providerEmpty = null
             title.text = when (destination) {
-                "providers" -> "Providers"
+                "providers" -> "Working Providers"
                 "order" -> "Provider Order"
                 "extractors" -> "Extractors"
                 "filters" -> "Link Filters"
                 "links" -> "Link Appearance"
                 "player" -> "Player"
-                "repos" -> "Catalogs & Repos"
+                "repos" -> "Nuvio / Stremio Addons"
                 "cloudflare" -> "Cloudflare Checks"
-                "posters" -> "Posters"
+                "posters" -> "Unique Poster & Artwork"
                 "sections" -> "Home Sections"
                 "language" -> "Content Language"
                 "subtitles" -> "Subtitles"
-                "speed" -> "Speed"
+                "speed" -> "Speed & Mirrors"
                 "health" -> "Provider Health"
                 "logs" -> "Recent Activity"
                 "theme" -> "Color Theme"
@@ -1978,26 +2244,32 @@ object MovieFoxSettingsDialog {
 
         private fun home() {
             val p = scrollPage()
-            note(p, "Changes apply immediately.")
+            p.addView(buildUniquePosterHeroCard())
+            val cfList = getCfProtectedServers(ctx)
+            val cfDone = cfList.count { isDomainCfVerified(ctx, getEffectiveDomain(ctx, it)) }
+
             section(p, "Streaming")
-            nav(p, "Providers", "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled · test and arrange sources", "▦") { navigate("providers") }
-            nav(p, "Extractors", "Choose how streaming links are resolved", "↗") { navigate("extractors") }
-            nav(p, "Link Filters", "Quality, language and download preferences", "≡") { navigate("filters") }
-            nav(p, "Link Appearance", "${getLinkAppearanceStyle(ctx)} · names and formatting", "Aa") { navigate("links") }
+            nav(p, "Providers", "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} working servers • clone mirrors & moved domains", "▦") { navigate("providers") }
+            nav(p, "Extractors", "HubCloud, GDFlix, Pixeldrain, XCloud & embeds", "↗") { navigate("extractors") }
+            nav(p, "Link Filters", "Quality, language & auto-off dead servers", "≡") { navigate("filters") }
+            nav(p, "Link Appearance", "${getLinkAppearanceStyle(ctx)} • stream label style", "Aa") { navigate("links") }
             nav(p, "Player", getPreferredPlayer(ctx), "▷") { navigate("player") }
-            section(p, "Catalogs")
-            nav(p, "Catalogs & Repositories", "CS3, SkyStream and Nuvio manifests", "⊞") { navigate("repos") }
-            section(p, "Cloudflare")
-            nav(p, "Cloudflare Checks", "Verify provider sites in the browser", "◇") { navigate("cloudflare") }
-            section(p, "Content")
-            nav(p, "Posters", "${getPosterProvider(ctx)} · ${getPosterQuality(ctx)}", "▣") { navigate("posters") }
-            nav(p, "Home Sections", "Choose and reorder your home page rows", "⌂") { navigate("sections") }
+
+            section(p, "Cloudflare Shield (CF Sites Only)")
+            nav(p, "Cloudflare Checks", "$cfDone / ${cfList.size} CF-protected websites verified", "◇") { navigate("cloudflare") }
+
+            section(p, "Content & Unique UI Poster")
+            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Custom UI Poster", "▣") { navigate("posters") }
+            nav(p, "Home Sections", "Choose and reorder category & genre rows", "⌂") { navigate("sections") }
             nav(p, "Content Language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎") { navigate("language") }
             nav(p, "Subtitles", "Language, SDH filtering and session cache", "CC") { navigate("subtitles") }
-            section(p, "Smart loading")
-            nav(p, "Speed", "Parallel requests, time limits and source priority", "ϟ") { navigate("speed") }
-            nav(p, "Provider Health", "Reachability, response times and recent results", "▥") { navigate("health") }
+
+            section(p, "Addons & Smart Loading")
+            nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons (no GitHub clutter)", "⊞") { navigate("repos") }
+            nav(p, "Speed & Mirrors", "Parallel requests, timeout & auto-mirror failover", "ϟ") { navigate("speed") }
+            nav(p, "Provider Health", "Live probe, auto-switch moved domains & disable dead", "▥") { navigate("health") }
             nav(p, "Recent Activity", "Search, link and error logs for this session", "◷") { navigate("logs") }
+
             section(p, "Appearance")
             nav(p, "Color Theme", getSelectedTheme(ctx).name, "◐") { navigate("theme") }
         }
@@ -2005,14 +2277,15 @@ object MovieFoxSettingsDialog {
         private fun refreshProviderRows() {
             providerItems = visibleProviders()
             providerAdapter?.notifyDataSetChanged()
-            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled"
+            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled • tap Domain to change moved URL"
             providerEmpty?.visibility = if (providerItems.isEmpty()) View.VISIBLE else View.GONE
         }
 
         private fun visibleProviders(): List<ServerItem> {
             val order = getServerOrder(ctx).withIndex().associate { it.value to it.index }
             return SERVERS.sortedBy { order[it.key] ?: Int.MAX_VALUE }.filter {
-                providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category}".contains(providerQuery, true)
+                val dom = getEffectiveDomain(ctx, it)
+                providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category} $dom".contains(providerQuery, true)
             }
         }
 
@@ -2023,20 +2296,32 @@ object MovieFoxSettingsDialog {
                 setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 14)); clipToPadding = false
             }
             val header = column()
-            enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 12), 0, dp(ctx, 12)) }
+            enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
-            val search = input("Search providers", providerQuery)
+            val search = input("Search providers or domains (e.g. hdhub4u, castle)", providerQuery)
             header.addView(search)
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(action("Select all") {
+            actions.addView(action("All ON") {
                 visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }; refreshProviderRows()
-            })
-            actions.addView(action("Deselect all") {
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
+            actions.addView(action("All OFF") {
                 visibleProviders().forEach { setServerEnabled(ctx, it.key, false) }; refreshProviderRows()
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
+            actions.addView(action("Disable dead") {
+                val count = disableDeadServers(ctx)
+                refreshProviderRows()
+                safeToast(ctx, if (count > 0) "Disabled $count dead servers" else "Tap Test all first to scan dead servers")
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
             })
-            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }
+            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
+            }
             actions.addView(testAllButton)
-            actions.addView(action("Order") { navigate("order") })
+            actions.addView(action("Order") { navigate("order") }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40))
+            })
             header.addView(HorizontalScrollView(ctx).apply {
                 isHorizontalScrollBarEnabled = false; addView(actions)
                 setPadding(0, 0, 0, dp(ctx, 8))
@@ -2052,21 +2337,30 @@ object MovieFoxSettingsDialog {
                     val srv = getItem(position)
                     val holder = (convertView?.tag as? ProviderRow) ?: run {
                         val row = card().apply {
-                            setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                            setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6))
                             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         }
                         val cb = check(false, "") {}
-                        val name = label("")
+                        val name = label("", 13.5f, fg, true)
+                        val hostTv = label("", 10.2f, muted)
                         val status = label("", 10f)
                         val col = column().apply {
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                            addView(name); addView(status)
+                            addView(name); addView(hostTv); addView(status)
+                        }
+                        val domainBtn = action("URL") {}.apply {
+                            textSize = 10f
+                            setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                            background = bg("#1A1F30", 10)
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 34)).apply { marginEnd = dp(ctx, 4) }
                         }
                         val test = action("TEST") {}.apply {
+                            textSize = 10.5f
                             setTextColor(safeColor("#65C6BE")); background = ColorDrawable(Color.TRANSPARENT)
+                            setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
                         }
-                        row.addView(cb); row.addView(col); row.addView(test)
-                        ProviderRow(row, cb, name, status, test).also { row.tag = it }
+                        row.addView(cb); row.addView(col); row.addView(domainBtn); row.addView(test)
+                        ProviderRow(row, cb, name, hostTv, status, domainBtn, test).also { row.tag = it }
                     }
                     holder.checked.setOnCheckedChangeListener(null)
                     holder.checked.isChecked = isServerEnabled(ctx, srv.key)
@@ -2074,12 +2368,22 @@ object MovieFoxSettingsDialog {
                     holder.checked.setOnCheckedChangeListener { _, it ->
                         setServerEnabled(ctx, srv.key, it); refreshProviderRows()
                     }
-                    holder.name.text = srv.name
+                    val activeDom = getEffectiveDomain(ctx, srv)
+                    val hostName = runCatching { URL(activeDom).host }.getOrDefault(activeDom)
+                    val cfTag = if (srv.requiresCf) " • CF" else ""
+                    val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
+                    holder.name.text = "${srv.name}  [${srv.tag}]$cfTag"
+                    holder.host.text = "$hostName$mirrorTag"
+
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
                     holder.status.visibility = if (busy || h != null) View.VISIBLE else View.GONE
-                    holder.status.text = if (busy) "TESTING…" else h?.let { "${it.status} · ${it.latencyMs} ms" }.orEmpty()
-                    holder.status.setTextColor(safeColor(if (busy) "#F2B76B" else if (h?.isHealthy == true) "#8AD6AB" else "#E6B27A"))
+                    holder.status.text = if (busy) "PROBING MIRRORS…" else h?.let { "${it.status} · ${it.latencyMs} ms" }.orEmpty()
+                    holder.status.setTextColor(safeColor(if (busy) "#F2B76B" else if (h?.isHealthy == true) "#8AD6AB" else "#F87171"))
+
+                    holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
+                    holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
+
                     holder.test.contentDescription = "Test ${srv.name}"
                     holder.test.isEnabled = !busy
                     holder.test.setOnClickListener { testOne(srv) }
@@ -2097,7 +2401,9 @@ object MovieFoxSettingsDialog {
             val root: LinearLayout,
             val checked: CheckBox,
             val name: TextView,
+            val host: TextView,
             val status: TextView,
+            val domainBtn: TextView,
             val test: TextView
         )
 
@@ -2142,7 +2448,7 @@ object MovieFoxSettingsDialog {
             keys.forEachIndexed { index, key ->
                 val srv = byKey[key] ?: return@forEachIndexed
                 val row = card()
-                copyColumn(row, srv.name)
+                copyColumn(row, srv.name, runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault(""))
                 listOf(-1 to "↑", 1 to "↓").forEach { (delta, glyph) ->
                     row.addView(action(glyph, "Move ${srv.name} ${if (delta < 0) "up" else "down"}") {
                         val order = getServerOrder(ctx).toMutableList()
@@ -2181,7 +2487,7 @@ object MovieFoxSettingsDialog {
             section(p, "Link type")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
             section(p, "Provider health")
-            toggle(p, "Disable failing providers", "Turn off providers when a request or test fails", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
+            toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
 
         private fun radioCard(parent: LinearLayout, title: String, description: String, selected: Boolean, select: () -> Unit) {
@@ -2204,11 +2510,11 @@ object MovieFoxSettingsDialog {
             note(p, "Choose how MovieFox names links in the source picker.")
             section(p, "Format")
             val descriptions = mapOf(
-                "Standard" to "Keep the original link name.\nMovieFox [1080p HLS]",
-                "Enhanced" to "Add clear quality and language tags.\nMovieFox • HLS ⚡ 1080p • HI",
-                "Multi-Line" to "Separate the source and technical details.\nMovieFox >> HLS\n1080p • HLS • HI",
-                "Boxed" to "Put each detail in its own brackets.\n[MovieFox] [HLS] [1080p] [HLS] [HI]",
-                "Sleek" to "A compact line separated by dots.\nMovieFox • HLS • 1080p • HI"
+                "Standard" to "Keep the original link name.\nHDHub4u [1080p HLS]",
+                "Enhanced" to "Add clear quality and language tags.\nHDHub4u • HLS ⚡ 1080p • HI",
+                "Multi-Line" to "Separate the source and technical details.\nHDHub4u >> HLS\n1080p • HLS • HI",
+                "Boxed" to "Put each detail in its own brackets.\n[HDHub4u] [HLS] [1080p] [HI]",
+                "Sleek" to "A compact line separated by dots.\nHDHub4u • HLS • 1080p • HI"
             )
             LINK_STYLE_OPTIONS.forEach { style ->
                 radioCard(p, style, descriptions[style].orEmpty(), getLinkAppearanceStyle(ctx) == style) {
@@ -2232,7 +2538,7 @@ object MovieFoxSettingsDialog {
 
         private fun languages() {
             val p = scrollPage()
-            note(p, "Applies to content requests and link filtering.")
+            note(p, "Applies to home rows, search priority and link filtering.")
             MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
                 radioCard(p, languageName(code), "", MovieFoxProvider.getPreferredLanguage(ctx) == code) {
                     MovieFoxProvider.setPreferredLanguage(ctx, code)
@@ -2253,17 +2559,46 @@ object MovieFoxSettingsDialog {
 
         private fun posters() {
             val p = scrollPage()
-            section(p, "Artwork source")
+            p.addView(buildUniquePosterHeroCard())
+
+            section(p, "Unique UI Poster & Custom Text")
+            val badgeIn = input("Top badge text", getUiPosterBadge(ctx))
+            val titleIn = input("Unique poster headline", getUiPosterTitle(ctx))
+            val subIn = input("Unique poster tagline", getUiPosterSubtitle(ctx))
+            val urlIn = input("Custom poster image URL (optional, leave blank for neon artwork)", getCustomBannerThumbnailUrl(ctx))
+            p.addView(badgeIn)
+            p.addView(titleIn)
+            p.addView(subIn)
+            p.addView(urlIn)
+            val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            btnRow.addView(action("Apply Unique Poster") {
+                setUiPosterBadge(ctx, badgeIn.text.toString())
+                setUiPosterTitle(ctx, titleIn.text.toString())
+                setUiPosterSubtitle(ctx, subIn.text.toString())
+                setCustomBannerThumbnailUrl(ctx, urlIn.text.toString())
+                safeToast(ctx, "Unique poster updated")
+                navigate("posters")
+            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1.3f).apply { marginEnd = dp(ctx, 8) } })
+            btnRow.addView(action("Reset") {
+                setUiPosterBadge(ctx, DEFAULT_POSTER_BADGE)
+                setUiPosterTitle(ctx, DEFAULT_POSTER_TITLE)
+                setUiPosterSubtitle(ctx, DEFAULT_POSTER_SUBTITLE)
+                setCustomBannerThumbnailUrl(ctx, "")
+                navigate("posters")
+            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 0.7f) })
+            p.addView(btnRow)
+
+            section(p, "Catalog Artwork Source")
             nav(p, "Poster provider", getPosterProvider(ctx)) {
                 choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) { setPosterProvider(ctx, it) }
             }
-            section(p, "Image quality")
+            section(p, "Poster Image Quality")
             POSTER_QUALITIES.forEach { quality ->
                 val detail = when (quality) {
-                    "Low (w342)" -> "Smaller images for slower connections."
+                    "Low (w342)" -> "Smaller posters for slower connections."
                     "Medium (w500)" -> "Balanced detail and loading time."
-                    "High (w780)" -> "Sharper images for larger screens."
-                    else -> "The largest image available from the source."
+                    "High (w780)" -> "Crisp posters for phones & tablets."
+                    else -> "Highest resolution poster available."
                 }
                 radioCard(p, quality, detail, getPosterQuality(ctx) == quality) { setPosterQuality(ctx, quality); navigate("posters") }
             }
@@ -2318,9 +2653,9 @@ object MovieFoxSettingsDialog {
                     setTimeoutSeconds(ctx, it.substringBefore(' ').toInt())
                 }
             }
-            toggle(p, "Prioritize fast sources", "Try providers configured for faster streams first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
+            toggle(p, "Prioritize fast sources", "Try fast direct/HLS servers before mirror sites", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
             toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
-            section(p, "Sflix")
+            section(p, "Sflix Mirror")
             nav(p, "Sflix host", getSflixHost(ctx)) { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
         }
 
@@ -2334,21 +2669,31 @@ object MovieFoxSettingsDialog {
 
         private fun repositories() {
             val p = scrollPage()
-            note(p, "Import providers from a CS3, SkyStream or Nuvio repository.")
-            p.addView(action(if (syncing) "Syncing…" else "Sync repositories") { syncRepos() }.apply { isEnabled = !syncing })
-            p.addView(action("Add repository or manifest") { addRepository() }.apply { isEnabled = !syncing })
-            section(p, "Saved repositories")
-            getCs3Repos(ctx).forEach { repo ->
+            note(p, "Add working Nuvio or Stremio manifest.json stream addons. GitHub .cs3 repo links are blocked so only playable stream sources load.")
+            p.addView(action(if (syncing) "Syncing…" else "Sync manifest addons") { syncRepos() }.apply {
+                isEnabled = !syncing
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
+            })
+            p.addView(action("+ Add manifest.json addon") { addRepository() }.apply {
+                isEnabled = !syncing
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44))
+            })
+            section(p, "Saved manifest addons")
+            val saved = getCs3Repos(ctx)
+            if (saved.isEmpty()) {
+                note(p, "No custom manifest addons added yet. Built-in MovieFox 1-4 manifests and 26 direct website servers are already active.")
+            }
+            saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
                 val line = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
                 line.addView(check(repo.enabled, "Enable ${repo.name}") {
                     repo.enabled = it; saveCs3Repos(ctx, getCs3Repos(ctx)); syncRepos()
                 }.apply { isEnabled = !syncing })
-                copyColumn(line, repo.name, "${repo.repoType} · ${repo.serverCount} providers")
+                copyColumn(line, repo.name, "MANIFEST • ${repo.serverCount} active")
                 row.addView(line)
-                row.addView(label(runCatching { URL(repo.repoUrl).host }.getOrDefault(repo.repoType), 11f, muted))
-                if (PERMANENT_REPOS.none { it.id == repo.id }) row.addView(action("Remove") {
-                    confirm("Remove repository?", "Remove ${repo.name} from the saved repositories?", "Remove") {
+                row.addView(label(runCatching { URL(repo.repoUrl).host }.getOrDefault(repo.repoUrl), 11f, muted))
+                row.addView(action("Remove") {
+                    confirm("Remove addon?", "Remove ${repo.name}?", "Remove") {
                         val repos = getCs3Repos(ctx).filterNot { it.id == repo.id }
                         saveCs3Repos(ctx, repos); syncRepos()
                     }
@@ -2358,29 +2703,24 @@ object MovieFoxSettingsDialog {
         }
 
         private fun addRepository() {
-            val box = popupBox("Add repository")
-            val name = input("Name (optional)")
-            val url = input("https://…/repo.json or manifest.json")
+            val box = popupBox("Add Nuvio / Stremio Manifest")
+            val name = input("Addon Name (optional)")
+            val url = input("https://…/manifest.json")
             url.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             box.addView(name); box.addView(url)
-            var type = "AUTO"
-            val typeRow = LinearLayout(ctx)
-            listOf("AUTO", "CS3", "SKYSTREAM", "NUVIO").forEach { value ->
-                typeRow.addView(action(value) { type = value; safeToast(ctx, "Repository type: $value") })
-            }
-            box.addView(HorizontalScrollView(ctx).apply { addView(typeRow); isHorizontalScrollBarEnabled = false })
             lateinit var popup: AlertDialog
             box.addView(action("Add & fetch") {
                 val raw = url.text.toString().trim()
                 val parsed = runCatching { URL(raw) }.getOrNull()
                 if (parsed == null || parsed.protocol !in listOf("http", "https") || parsed.host.isBlank()) {
-                    url.error = "Enter a valid http or https URL"
+                    url.error = "Enter a valid http or https manifest.json URL"
+                } else if (isBlockedRepoUrl(raw)) {
+                    url.error = "GitHub .cs3 repo URLs are not stream domains — paste a manifest.json URL"
                 } else {
                     val repos = getCs3Repos(ctx).toMutableList()
-                    val finalUrl = toRawGithubUrl(raw)
-                    if (repos.any { it.repoUrl == finalUrl }) url.error = "This repository is already saved"
+                    if (repos.any { it.repoUrl == raw }) url.error = "This addon is already saved"
                     else {
-                        repos.add(Cs3RepoConfig("repo_${System.currentTimeMillis()}", name.text.toString().trim().ifBlank { parsed.host }, finalUrl, detectRepoType(finalUrl, type)))
+                        repos.add(Cs3RepoConfig("addon_${System.currentTimeMillis()}", name.text.toString().trim().ifBlank { parsed.host }, raw, "NUVIO"))
                         saveCs3Repos(ctx, repos); popup.dismiss(); syncRepos()
                     }
                 }
@@ -2398,20 +2738,21 @@ object MovieFoxSettingsDialog {
                 try {
                     val repos = getCs3Repos(ctx).toMutableList()
                     val fetched = supervisorScope {
-                        repos.filter { it.enabled }.map { repo -> async {
-                            val list = fetchServersFromCs3Repo(repo)
-                            repo.serverCount = list.size
-                            list
-                        } }.awaitAll().flatten()
+                        repos.filter { it.enabled }.map { repo ->
+                            async {
+                                val list = fetchManifestAddon(repo)
+                                repo.serverCount = list.size
+                                list
+                            }
+                        }.awaitAll().flatten()
                     }
-                    if (fetched.isNotEmpty() || repos.none { it.enabled }) {
-                        saveCs3Servers(ctx, fetched); saveCs3Repos(ctx, repos)
-                        safeToast(ctx, "Loaded ${fetched.size} providers")
-                    } else safeToast(ctx, "No providers returned. Existing providers were kept; check the repository URLs.")
+                    saveCs3Servers(ctx, fetched)
+                    saveCs3Repos(ctx, repos)
+                    safeToast(ctx, "Synced ${fetched.size} manifest addons")
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    safeToast(ctx, "Could not sync repositories: ${error.message.orEmpty().take(90)}")
+                    safeToast(ctx, "Could not sync addons: ${error.message.orEmpty().take(90)}")
                 } finally {
                     syncing = false
                     if (dialog.isShowing && screen == "repos") navigate("repos")
@@ -2419,35 +2760,49 @@ object MovieFoxSettingsDialog {
             }
         }
 
+        // ONLY shows real Cloudflare-protected websites (HDHub4u, VegaMovies, BollyFlix, etc.) — ZERO GitHub links!
         private fun cloudflare() {
             val p = scrollPage()
+            val cfServers = getCfProtectedServers(ctx)
+            note(p, "Only websites protected by Cloudflare are listed here (${cfServers.size} sites). Non-CF APIs and GitHub repos are excluded.")
             section(p, "Browser verification")
-            toggle(p, "Use Cloudflare cookies", "Reuse browser verification when requesting provider sites", isUseWebViewCf(ctx)) { setUseWebViewCf(ctx, it) }
-            p.addView(action("Verify enabled providers") {
-                openCfBypassQueue(ctx, SERVERS.filter { isServerEnabled(ctx, it.key) }) {
+            toggle(p, "Use Cloudflare cookies", "Reuse browser verification when requesting CF-protected sites", isUseWebViewCf(ctx)) { setUseWebViewCf(ctx, it) }
+            p.addView(action("Verify enabled CF sites (${cfServers.count { isServerEnabled(ctx, it.key) }})") {
+                val targets = cfServers.filter { isServerEnabled(ctx, it.key) }.ifEmpty { cfServers }
+                openCfBypassQueue(ctx, targets) {
                     if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
                 }
-            })
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
             p.addView(action("Sync browser cookies") {
-                safeToast(ctx, "Synced ${syncCookiesFromWebView(ctx)} cookies"); navigate("cloudflare")
-            })
-            section(p, "Provider sites")
-            SERVERS.forEach { srv ->
-                nav(p, srv.name, if (isDomainCfVerified(ctx, srv.probeUrl)) "Verified" else "Open verification browser") {
-                    openCfBypassWindow(ctx, srv.name, srv.probeUrl) {
+                safeToast(ctx, "Synced ${syncCookiesFromWebView(ctx)} CF cookies"); navigate("cloudflare")
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)) })
+
+            section(p, "Cloudflare-Protected Websites")
+            cfServers.forEach { srv ->
+                val dom = getEffectiveDomain(ctx, srv)
+                val host = runCatching { URL(dom).host }.getOrDefault(dom)
+                val verified = isDomainCfVerified(ctx, dom)
+                val statusText = if (verified) "$host • ✓ Verified" else "$host • Tap to solve Cloudflare"
+                nav(p, srv.name, statusText, if (verified) "✓" else "🛡") {
+                    openCfBypassWindow(ctx, srv.name, dom) {
                         if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
                     }
                 }
             }
-            p.addView(action("Clear saved cookies") {
-                confirm("Clear cookies?", "Providers may ask you to verify again.", "Clear cookies") { clearAllCfCookies(ctx); navigate("cloudflare") }
+            p.addView(action("Clear saved CF cookies") {
+                confirm("Clear cookies?", "CF-protected sites may ask you to verify again.", "Clear cookies") { clearAllCfCookies(ctx); navigate("cloudflare") }
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { topMargin = dp(ctx, 8) }
             })
         }
 
         private fun health() {
             val p = scrollPage()
-            note(p, "Results from provider requests and reachability tests. A reachable website does not guarantee playable links.")
-            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }
+            note(p, "Probing automatically tests clone/moved mirror domains and switches to the working domain if a site moved.")
+            testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains") { testAll() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
+            }
             p.addView(testAllButton)
             nav(p, "Sort by", healthSort) { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
             val sorted = when (healthSort) {
@@ -2457,8 +2812,13 @@ object MovieFoxSettingsDialog {
             }
             sorted.forEachIndexed { index, srv ->
                 val h = getServerHealth(srv.key)
+                val domHost = runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault("")
                 val row = card()
-                copyColumn(row, "${index + 1}  ${srv.name}", if (h == null) "Not tested yet" else "${h.status} · ${h.latencyMs} ms · ${h.updatedAt}")
+                copyColumn(
+                    row,
+                    "${index + 1}  ${srv.name}",
+                    if (h == null) "$domHost • Not tested yet" else "${h.status} • ${h.latencyMs} ms • $domHost"
+                )
                 row.addView(action("TEST", "Test ${srv.name}") {
                     scope.launch { runProbe(srv); if (dialog.isShowing && screen == "health") navigate("health") }
                 }.apply { isEnabled = srv.key !in busyProviders })
@@ -2466,6 +2826,9 @@ object MovieFoxSettingsDialog {
             }
             p.addView(action("Disable failed providers") {
                 val count = disableDeadServers(ctx); safeToast(ctx, "Disabled $count providers"); navigate("health")
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { topMargin = dp(ctx, 8) }
             })
         }
 
@@ -2479,10 +2842,15 @@ object MovieFoxSettingsDialog {
             else p.addView(label(entries.takeLast(100).reversed().joinToString("\n\n"), 11.5f, muted).apply {
                 typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
             })
-            p.addView(action("Refresh") { navigate("logs") })
-            p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) })
-            p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") })
+            p.addView(action("Refresh") { navigate("logs") }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 8); bottomMargin = dp(ctx, 6) }
+            })
+            p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
+            })
+            p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
         }
     }
 }
-
