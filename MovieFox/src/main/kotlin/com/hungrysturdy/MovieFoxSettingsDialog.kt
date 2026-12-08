@@ -73,6 +73,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_CS3_SERVERS = "mf_cs3_servers_json"
     private const val KEY_DOMAIN_OVERRIDES = "mf_domain_overrides_json"
     private const val KEY_PURGED_GH_V2 = "mf_purged_github_repos_v2"
+    private const val KEY_PURGED_DEAD_V3 = "mf_purged_dead_domains_v3"
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
@@ -256,61 +257,61 @@ object MovieFoxSettingsDialog {
         ServerItem("mf_3", "MovieFox 3", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem("mf_4", "MovieFox 4", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "⚡ MF", requiresCf = false),
 
-        // Indian & Multi-Audio Movie/Series Sites (Real Domains + Moved/Clone Mirrors + CF Flag)
+        // Indian & Multi-Audio Movie/Series Sites (Verified Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
-            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new16.hdhub4u.cl/", "#10B981",
+            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new17.hdhub4u.cl/", "#10B981",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://hdhub4u.gs/", "https://hdhub4u.mx/", "https://hdhub4u.re/", "https://hdhub4u.tv/", "https://hdhub4u.fo/")
+            mirrorUrls = listOf("https://new16.hdhub4u.cl/", "https://hdhub4u.gs/", "https://hdhub4u.mx/", "https://hdhub4u.re/")
         ),
         ServerItem(
             "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.dad/", "#38BDF8",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://4khdhub.fans/", "https://4khdhub.com/", "https://4khdhub.store/")
+            mirrorUrls = listOf("https://4khdhub.fans/", "https://4khdhub.store/")
         ),
         ServerItem(
-            "castle", "Castle", "HI/MULTI/HD", "https://castleapp.me/", "#A855F7",
+            "castle", "Castle", "HI/MULTI/HD", "https://h5-api.aoneroom.com/", "#A855F7",
             false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://castlemovies.org/", "https://h5-api.aoneroom.com/")
+            mirrorUrls = listOf("https://castleapp.me/", "https://castlemovies.org/")
         ),
         ServerItem(
             "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies11.in/", "#FACC15",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://vegamoviessi.ink/", "https://vegamovies4u.top/", "https://vegamoviece.biz/", "https://vegamovies.rs/", "https://vegamovies.ms/")
+            mirrorUrls = listOf("https://vegamoviessi.ink/", "https://vegamovies.rs/", "https://vegamovies.ms/", "https://vegamoviece.biz/")
         ),
         ServerItem(
             "bollyflix", "BollyFlix", "GDFlix/HI", "https://new1.bollyflix.tours/", "#F43F5E",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://bollyflix.frl/", "https://bollyflix.yoga/", "https://bollyflix.cam/", "https://bollyflix.diy/")
+            mirrorUrls = listOf("https://bollyflix.frl/", "https://bollyflix.yoga/", "https://bollyflix.cam/")
         ),
         ServerItem(
             "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.eat/", "#22D3EE",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://themoviesflix.xin/", "https://themoviesflixhq.com/", "https://themoviesflix.bz/")
+            mirrorUrls = listOf("https://themoviesflix.xin/", "https://themoviesflixhq.com/")
         ),
         ServerItem(
             "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.coupons/", "#F59E0B",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://prmovies.kids/", "https://prmovies.beer/", "https://prmovies.delivery/", "https://prmovies.llc/")
+            mirrorUrls = listOf("https://prmovies.kids/", "https://prmovies.beer/", "https://prmovies.skin/")
         ),
         ServerItem(
-            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://moviesdrive.club/", "#34D399",
+            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new5.moviesdrive.cyou/", "#34D399",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesdrive.cv/", "https://moviesdrive.ma/", "https://moviesdrive.net/")
+            mirrorUrls = listOf("https://moviesdrive.club/", "https://moviesdrive.cv/", "https://moviesdrive.ma/")
         ),
         ServerItem(
-            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.st/", "#FB923C",
+            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.foo/", "#FB923C",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://movies4u.foo/", "https://movies4u.bid/", "https://movies4u.click/")
+            mirrorUrls = listOf("https://movies4u.bid/", "https://movies4u.rip/")
         ),
         ServerItem(
-            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.zip/", "#818CF8",
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.email/", "#818CF8",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.fans/", "https://uhdmovies.bet/")
+            mirrorUrls = listOf("https://uhdmovies.zip/", "https://uhdmovies.fyi/")
         ),
         ServerItem(
-            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.build/", "#EC4899",
+            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.free/", "#EC4899",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesmod.bot/", "https://moviesmod.org/", "https://moviesmod.plus/")
+            mirrorUrls = listOf("https://moviesmod.build/", "https://moviesmod.org/", "https://moviesmod.bot/")
         ),
 
         // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
@@ -329,7 +330,11 @@ object MovieFoxSettingsDialog {
             false, true, "Series", "⚡ MF", requiresCf = false,
             mirrorUrls = listOf("https://h5-api.aoneroom.com/")
         ),
-        ServerItem("videasy", "Videasy", "HLS/MP4", "https://player.videasy.to/", "#38BDF8", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem(
+            "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://videasy.net/")
+        ),
         ServerItem("vidzee", "VidZee", "MULTI/HLS", "https://player.vidzee.wtf/", "#C084FC", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem("hexa", "Hexa", "HLS/1080p", "https://hexa.su/", "#22D3EE", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem(
@@ -358,22 +363,22 @@ object MovieFoxSettingsDialog {
         ServerItem(
             "kisskh", "KissKH", "K/C-DRAMA", "https://kisskh.nl/", "#F43F5E",
             false, false, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://kisskh.co/", "https://kisskh.ovh/")
+            mirrorUrls = listOf("https://kisskh.co/")
         ),
         ServerItem(
             "animeworld", "AnimeWorld", "ANIME/HI", "https://watchanimeworld.top/", "#818CF8",
             false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://watchanimeworld.in/", "https://watchanimeworld.net/")
+            mirrorUrls = listOf("https://watchanimeworld.in/")
         ),
         ServerItem(
             "animesalt", "AnimeSalt", "ANIME/HI", "https://animesalt.cx/", "#22D3EE",
             false, true, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://animesalt.cc/", "https://animesalt.top/")
+            mirrorUrls = listOf("https://animesalt.cc/")
         ),
         ServerItem(
             "toonstream", "ToonStream", "TOON/HI", "https://toonstream.one/", "#FACC15",
             false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://toonstream.co/", "https://toonstream.love/")
+            mirrorUrls = listOf("https://toonstream.co/")
         )
     )
 
@@ -904,6 +909,9 @@ object MovieFoxSettingsDialog {
                     if (!p.getBoolean(KEY_PURGED_GH_V2, false)) {
                         purgeGithubPollutedEntries(p)
                         p.edit().putBoolean(KEY_PURGED_GH_V2, true).apply()
+                    }
+                    if (!p.getBoolean(KEY_PURGED_DEAD_V3, false)) {
+                        p.edit().remove(KEY_DOMAIN_OVERRIDES).putBoolean(KEY_PURGED_DEAD_V3, true).apply()
                     }
                     loadDomainOverridesInternal(p)
                     cachedCs3Servers.clear()
