@@ -5052,6 +5052,7 @@ class MovieFoxProvider : MainAPI() {
             val ytUrl = "https://www.youtube.com/watch?v=$key"
             var gotForKey = false
 
+            // 1. Use NewPipe ServiceList.YouTube stream extractor for muxed video + audio streams and subtitles
             withTimeoutOrNull(10_000L) {
                 runCatching {
                     val npService = org.schabi.newpipe.extractor.ServiceList.YouTube
@@ -5059,57 +5060,28 @@ class MovieFoxProvider : MainAPI() {
                     streamExtractor.fetchPage()
                     val streamInfo = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(streamExtractor)
 
-                    val bestAudioStream = streamInfo.audioStreams
-                        ?.filter { !it.content.isNullOrBlank() }
-                        ?.maxByOrNull { it.averageBitrate }
-                    val bestAudioUrl = bestAudioStream?.content?.trim().orEmpty()
-
-                    val sortedVideoStreams = streamInfo.videoStreams
-                        .orEmpty()
-                        .filter { !it.content.isNullOrBlank() }
-                        .map { vs ->
+                    streamInfo.videoStreams?.forEach { vs ->
+                        val vUrl = vs.content.orEmpty().trim()
+                        if (vUrl.startsWith("http")) {
+                            found.set(true)
+                            gotForKey = true
                             val qLbl = vs.resolution.orEmpty().ifBlank { "720p" }
                             val qVal = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
-                            val isVideoOnly = vs.isVideoOnly
-                            val formatExt = vs.format?.suffix.orEmpty()
-                            Triple(vs, qVal, Triple(isVideoOnly, qLbl, formatExt))
+                            emitLink(
+                                newExtractorLink("YouTube Trailer", "YouTube • $vName ($qLbl + Audio)", vUrl, ExtractorLinkType.VIDEO) {
+                                    this.referer = "https://www.youtube.com/"
+                                    this.quality = qVal
+                                    this.headers = ytHeaders
+                                }
+                            )
                         }
-                        .sortedWith(
-                            compareBy<Triple<org.schabi.newpipe.extractor.stream.VideoStream, Int, Triple<Boolean, String, String>>> {
-                                if (it.third.first) 1 else 0
-                            }.thenByDescending { it.second }
-                        )
-
-                    var emittedVideoCount = 0
-                    for ((vs, qVal, meta) in sortedVideoStreams) {
-                        val vUrl = vs.content.orEmpty().trim()
-                        if (!vUrl.startsWith("http")) continue
-                        val (isVideoOnly, qLbl, formatExt) = meta
-                        val audioTag = if (!isVideoOnly) "Audio + Video" else "Video Track"
-                        val fmtTag = if (formatExt.isNotBlank()) " • ${formatExt.uppercase(Locale.US)}" else ""
-                        found.set(true)
-                        gotForKey = true
-                        emittedVideoCount++
-                        emitLink(
-                            newExtractorLink(
-                                "YouTube Trailer",
-                                "YouTube • $vName ($qLbl • $audioTag$fmtTag)",
-                                vUrl,
-                                ExtractorLinkType.VIDEO
-                            ) {
-                                this.referer = "https://www.youtube.com/"
-                                this.quality = qVal
-                                this.headers = ytHeaders
-                            }
-                        )
-                        if (emittedVideoCount >= 4) break
                     }
 
-                    streamInfo.hlsUrl?.trim()?.takeIf { it.startsWith("http") }?.let { hls ->
+                    streamInfo.hlsUrl?.takeIf { it.isNotBlank() }?.let { hls ->
                         found.set(true)
                         gotForKey = true
                         emitLink(
-                            newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio + Video]", hls, ExtractorLinkType.M3U8) {
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio]", hls, ExtractorLinkType.M3U8) {
                                 this.referer = "https://www.youtube.com/"
                                 this.quality = Qualities.P1080.value
                                 this.headers = ytHeaders
@@ -5117,17 +5089,11 @@ class MovieFoxProvider : MainAPI() {
                         )
                     }
 
-                    if (bestAudioUrl.startsWith("http")) {
-                        val br = bestAudioStream?.averageBitrate ?: 0
-                        val audCodec = bestAudioStream?.format?.suffix?.uppercase(Locale.US).orEmpty()
-                        val audDetail = listOfNotNull(
-                            audCodec.takeIf { it.isNotBlank() },
-                            if (br > 0) "${br}kbps" else null
-                        ).joinToString(" • ").ifBlank { "Audio" }
+                    streamInfo.audioStreams?.maxByOrNull { it.averageBitrate }?.content?.takeIf { it.isNotBlank() }?.let { audUrl ->
                         found.set(true)
                         gotForKey = true
                         emitLink(
-                            newExtractorLink("YouTube Trailer", "YouTube • $vName [$audDetail]", bestAudioUrl, ExtractorLinkType.VIDEO) {
+                            newExtractorLink("YouTube Trailer", "YouTube • $vName [Audio Stream]", audUrl, ExtractorLinkType.VIDEO) {
                                 this.referer = "https://www.youtube.com/"
                                 this.quality = Qualities.P144.value
                                 this.headers = ytHeaders
@@ -5145,6 +5111,7 @@ class MovieFoxProvider : MainAPI() {
                 }
             }
 
+            // 2. Fallback to CloudStream loadExtractor if NewPipe stream extractor had no direct stream
             if (!gotForKey) {
                 withTimeoutOrNull(10_000L) {
                     runCatching {
