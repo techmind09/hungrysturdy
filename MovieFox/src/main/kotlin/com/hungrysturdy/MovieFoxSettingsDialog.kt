@@ -418,7 +418,7 @@ object MovieFoxSettingsDialog {
         ExtractorItem("buzz_hb_go", "FuckingFast / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR", "https://fuckingfast.net/", true, "Fast secondary mirrors"),
         ExtractorItem("basejwp", "Nitrox / NxStream / VidPrime", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER", "https://itsnitrox.tech/", true, "JWP worker embeds"),
         ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds"),
-        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • pipedapi", "TRAILER", "https://www.youtube.com/", true, "Plays Indian & International trailers only")
+        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • newpipe", "TRAILER", "https://www.youtube.com/", true, "NewPipe YouTube stream + audio resolver for trailers")
     )
 
     val SUB_SERVERS: List<ExtractorItem> get() = EXTRACTORS
