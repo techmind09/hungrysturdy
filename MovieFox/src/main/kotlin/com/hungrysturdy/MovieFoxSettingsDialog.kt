@@ -1685,7 +1685,7 @@ object MovieFoxSettingsDialog {
             dialog.dismiss()
         }
         private val content = FrameLayout(ctx)
-        private val dialog = AlertDialog.Builder(ctx).setView(root, 0, 0, 0, 0).create()
+        private val dialog: AlertDialog = AlertDialog.Builder(ctx).create().apply { setView(root, 0, 0, 0, 0) }
 
         private fun bg(hex: String = "#202020", radius: Int = 12) = GradientDrawable().apply {
             setColor(safeColor(hex))
@@ -1842,7 +1842,7 @@ object MovieFoxSettingsDialog {
         }
 
         private fun presentPopup(box: LinearLayout): AlertDialog {
-            val popup = AlertDialog.Builder(ctx).setView(box, 0, 0, 0, 0).create()
+            val popup: AlertDialog = AlertDialog.Builder(ctx).create().apply { setView(box, 0, 0, 0, 0) }
             popups.add(popup)
             popup.setOnDismissListener { popups.remove(popup) }
             popup.show()
