@@ -360,26 +360,10 @@ class MovieFoxProvider : MainAPI() {
         TvType.AsianDrama
     )
 
-    override val mainPage = mainPageOf(
-        "$mainUrl/trending" to "Trending Now",
-        "$mainUrl/movies?list=popular" to "Popular Movies",
-        "$mainUrl/movies?list=top_rated" to "Top Rated Movies",
-        "$mainUrl/movies?list=now_playing" to "Now Playing",
-        "$mainUrl/movies?list=upcoming" to "Upcoming Movies",
-        "$mainUrl/tv?list=popular" to "Popular TV Shows",
-        "$mainUrl/tv?list=top_rated" to "Top Rated TV Shows",
-        "$mainUrl/tv?list=airing_today" to "Airing Today TV",
-        "$mainUrl/movies?lang=hi" to "Indian Movies (Hindi)",
-        "$mainUrl/movies?region=IN" to "Bollywood",
-        "$mainUrl/movies?lang=ta,te,ml,kn" to "South Indian",
-        "$mainUrl/movies?lang=en" to "Hollywood",
-        "$mainUrl/anime" to "Anime",
-        "$mainUrl/dramas/korean" to "K-Drama",
-        "$mainUrl/dramas/chinese" to "C-Drama",
-        "$mainUrl/movies?genre=action" to "Action & Thriller",
-        "$mainUrl/movies?genre=horror" to "Horror & Mystery",
-        "$mainUrl/movies?genre=romance" to "Romance"
-    )
+    override val mainPage
+        get() = mainPageOf(*MovieFoxSettingsDialog.getHomeSections(ctxOrNull())
+            .map { (path, title) -> "$mainUrl$path" to title }
+            .toTypedArray())
 
     private val ignoredLinkTexts = setOf(
         "where to watch", "more info", "watch now", "view all",
@@ -3838,4 +3822,5 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
+
 
