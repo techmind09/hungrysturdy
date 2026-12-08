@@ -1111,7 +1111,41 @@ class MovieFoxProvider : MainAPI() {
             return unique
         }
 
-        // 2. YouTube Indian Trailers (Movies & Series — Hindi + South Indian)
+        // 2a. YouTube Indian Movies Trailers
+        if (low.contains("/trailers/indian/movies")) {
+            val cands = fetchTmdbSinglePageCandidates(
+                "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=3&page=$page",
+                false, low, posterBase
+            )
+            var unique = filterAndClaimUniqueHomeCards(cands, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=primary_release_date.desc&primary_release_date.lte=$today&vote_count.gte=2&page=2",
+                    false, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 2b. YouTube Indian Series Trailers
+        if (low.contains("/trailers/indian/series")) {
+            val cands = fetchTmdbSinglePageCandidates(
+                "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=2&page=$page",
+                true, low, posterBase
+            )
+            var unique = filterAndClaimUniqueHomeCards(cands, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=first_air_date.desc&first_air_date.lte=$today&vote_count.gte=1&page=2",
+                    true, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 2c. Combined YouTube Indian Trailers (Movies + Series)
         if (low.contains("/trailers/indian")) {
             val (mvCands, tvCands) = supervisorScope {
                 val j1 = async(Dispatchers.IO) {
@@ -1140,7 +1174,65 @@ class MovieFoxProvider : MainAPI() {
             return unique
         }
 
-        // 3. YouTube International Trailers (Hollywood & Global Movies + Series)
+        // 3a. YouTube International Movies Trailers
+        if (low.contains("/trailers/international/movies")) {
+            val (c1, c2) = supervisorScope {
+                val j1 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/movie/upcoming?api_key=$tmdbApiKey&page=$page",
+                        false, low, posterBase
+                    )
+                }
+                val j2 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/trending/movie/week?api_key=$tmdbApiKey&page=$page",
+                        false, low, posterBase
+                    )
+                }
+                j1.await() to j2.await()
+            }
+            val merged = (c1 + c2).sortedByDescending { it.popularity }
+            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/movie/popular?api_key=$tmdbApiKey&page=2",
+                    false, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 3b. YouTube International Series Trailers
+        if (low.contains("/trailers/international/series")) {
+            val (c1, c2) = supervisorScope {
+                val j1 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/trending/tv/week?api_key=$tmdbApiKey&page=$page",
+                        true, low, posterBase
+                    )
+                }
+                val j2 = async(Dispatchers.IO) {
+                    fetchTmdbSinglePageCandidates(
+                        "$tmdbBaseUrl/tv/on_the_air?api_key=$tmdbApiKey&page=$page",
+                        true, low, posterBase
+                    )
+                }
+                j1.await() to j2.await()
+            }
+            val merged = (c1 + c2).sortedByDescending { it.popularity }
+            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
+            if (unique.size < 12 && page == 1) {
+                val p2 = fetchTmdbSinglePageCandidates(
+                    "$tmdbBaseUrl/tv/popular?api_key=$tmdbApiKey&page=2",
+                    true, low, posterBase
+                )
+                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
+            }
+            return unique
+        }
+
+        // 3c. Combined YouTube International Trailers (Hollywood & Global Movies + Series)
         if (low.contains("/trailers/international")) {
             val (mvCands, tvCands) = supervisorScope {
                 val j1 = async(Dispatchers.IO) {
@@ -1554,6 +1646,7 @@ class MovieFoxProvider : MainAPI() {
             topYts.forEach { (_, key, label) ->
                 ytJsonArr.put(JSONObject().put("key", key).put("name", label))
             }
+            val mediaKind = if (isTv) "Series" else "Movie"
             val trailerPayload = JSONObject()
                 .put("isTrailer", true)
                 .put("url", url)
@@ -1564,12 +1657,12 @@ class MovieFoxProvider : MainAPI() {
                 .put("ytVideos", ytJsonArr)
                 .toString()
 
-            return newMovieLoadResponse("$title (Trailer)", url, TvType.Movie, trailerPayload) {
+            return newMovieLoadResponse("$title ($mediaKind Trailer)", url, TvType.Movie, trailerPayload) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = banner ?: poster
-                this.plot = plot.ifBlank { "Official YouTube Trailer • $title" }
+                this.plot = plot.ifBlank { "Official YouTube $mediaKind Trailer • $title" }
                 this.year = releaseYear
-                this.tags = (listOf("YouTube Trailer") + genreList).distinct()
+                this.tags = (listOf("YouTube Trailer", mediaKind) + genreList).distinct()
                 if (recs.isNotEmpty()) this.recommendations = recs
             }
         }
@@ -4923,7 +5016,7 @@ class MovieFoxProvider : MainAPI() {
     }
 
     // =========================================================================
-    // YOUTUBE INDIAN & INTERNATIONAL TRAILERS RESOLVER (Trailers Only)
+    // YOUTUBE INDIAN & INTERNATIONAL TRAILERS RESOLVER (Audio-Enabled Streams)
     // =========================================================================
     private suspend fun fetchFromYoutubeTrailers(
         title: String,
@@ -4942,47 +5035,83 @@ class MovieFoxProvider : MainAPI() {
             if (key.isBlank()) continue
             val vName = vObj.safeStr("name").ifBlank { "$title Trailer" }
             val ytUrl = "https://www.youtube.com/watch?v=$key"
-
             var gotForKey = false
-            // 1. Try CloudStream's built-in YouTube extractor first
+
+            // 1. Piped API muxed/audio streams + HLS (ensures video + audio play together cleanly)
+            for (pBase in pipedBases) {
+                val pRaw = safeGetText("$pBase/streams/$key", timeoutSec = 8L, retries = 1, sourceTag = "YouTube").orEmpty()
+                if (!pRaw.trimStart().startsWith("{")) continue
+                val pJson = runCatching { JSONObject(pRaw) }.getOrNull() ?: continue
+
+                // Prefer progressive MP4 streams (contain both audio + video!)
+                pJson.optJSONArray("videoStreams")?.let { vArr ->
+                    for (vIdx in 0 until vArr.length()) {
+                        val vs = vArr.optJSONObject(vIdx) ?: continue
+                        val vUrl = vs.safeStr("url")
+                        val mime = vs.safeStr("mimeType")
+                        val qLbl = vs.safeStr("quality", "720p")
+                        if (vUrl.startsWith("http") && mime.contains("mp4", true)) {
+                            found.set(true)
+                            gotForKey = true
+                            emitLink(
+                                newExtractorLink("YouTube Trailer", "YouTube • $vName ($qLbl)", vUrl, ExtractorLinkType.VIDEO) {
+                                    this.referer = "https://www.youtube.com/"
+                                    this.quality = getQualityFromName(qLbl).takeIf { it > 0 } ?: Qualities.P720.value
+                                    this.headers = mapOf("User-Agent" to effectiveUa, "Referer" to "https://www.youtube.com/")
+                                }
+                            )
+                            break
+                        }
+                    }
+                }
+
+                val hls = pJson.safeStr("hls")
+                if (hls.startsWith("http")) {
+                    found.set(true)
+                    gotForKey = true
+                    emitLink(
+                        newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS Audio]", hls, ExtractorLinkType.M3U8) {
+                            this.referer = "https://www.youtube.com/"
+                            this.quality = Qualities.P1080.value
+                            this.headers = mapOf("User-Agent" to effectiveUa, "Referer" to "https://www.youtube.com/")
+                        }
+                    )
+                }
+
+                pJson.optJSONArray("subtitles")?.let { sArr ->
+                    for (sIdx in 0 until sArr.length()) {
+                        val sub = sArr.optJSONObject(sIdx) ?: continue
+                        val sUrl = sub.safeStr("url")
+                        val sLang = sub.safeStr("name").ifBlank { sub.safeStr("code", "Sub") }
+                        if (sUrl.startsWith("http")) emitSub(newSubtitleFile("YouTube • $sLang", sUrl))
+                    }
+                }
+                if (gotForKey) break
+            }
+
+            // 2. Also run CloudStream's built-in YouTube extractor for additional streams
             withTimeoutOrNull(10_000L) {
                 runCatching {
                     loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
-                        gotForKey = true
                         found.set(true)
+                        gotForKey = true
+                        val hdrs = ex.headers.toMutableMap().apply {
+                            putIfAbsent("User-Agent", effectiveUa)
+                            putIfAbsent("Referer", "https://www.youtube.com/")
+                        }
                         emitLink(
                             ExtractorLink(
                                 source = "YouTube Trailer",
-                                name = "YouTube • $vName",
+                                name = "YouTube • $vName [${ex.name}]",
                                 url = ex.url,
                                 referer = ex.referer.ifBlank { "https://www.youtube.com/" },
                                 quality = if (ex.quality > 0) ex.quality else Qualities.P1080.value,
-                                headers = ex.headers,
+                                headers = hdrs,
                                 extractorData = ex.extractorData,
                                 type = ex.type
                             )
                         )
                     }
-                }
-            }
-            if (gotForKey) continue
-
-            // 2. Piped API HLS fallback if built-in YouTube extractor fails
-            for (pBase in pipedBases) {
-                val pRaw = safeGetText("$pBase/streams/$key", timeoutSec = 8L, retries = 1, sourceTag = "YouTube").orEmpty()
-                if (!pRaw.trimStart().startsWith("{")) continue
-                val pJson = runCatching { JSONObject(pRaw) }.getOrNull() ?: continue
-                val hls = pJson.safeStr("hls")
-                if (hls.startsWith("http")) {
-                    found.set(true)
-                    emitLink(
-                        newExtractorLink("YouTube Trailer", "YouTube • $vName [HLS]", hls, ExtractorLinkType.M3U8) {
-                            this.referer = "https://www.youtube.com/"
-                            this.quality = Qualities.P1080.value
-                            this.headers = mapOf("User-Agent" to effectiveUa)
-                        }
-                    )
-                    break
                 }
             }
         }
@@ -5276,4 +5405,3 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
-
