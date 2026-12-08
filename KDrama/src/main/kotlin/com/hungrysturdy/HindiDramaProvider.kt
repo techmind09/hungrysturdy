@@ -428,7 +428,8 @@ class HindiDramaProvider : MainAPI() {
                 val item = arr.optJSONObject(i) ?: continue
                 val id = item.optString("id")
                 val title = item.optString("name").ifBlank { item.optString("title") }
-                if (id.isBlank() || !title.contains(query, ignoreCase = true) || !seenIds.add(id)) continue
+                if (id.isBlank() || !seenIds.add(id)) continue
+                if (!title.contains(query, ignoreCase = true) && matchTitleScore(query, title) < 35.0) continue
                 item.toDashSearchResponse()?.let { results.add(it) }
             }
         }
@@ -444,7 +445,8 @@ class HindiDramaProvider : MainAPI() {
                     val showObj = showsArr.optJSONObject(i) ?: continue
                     val id = showObj.optString("id")
                     val title = showObj.optString("name").ifBlank { showObj.optString("title") }
-                    if (id.isBlank() || !title.contains(query, ignoreCase = true) || !seenIds.add(id)) continue
+                    if (id.isBlank() || !seenIds.add(id)) continue
+                    if (!title.contains(query, ignoreCase = true) && matchTitleScore(query, title) < 35.0) continue
                     showObj.toDashSearchResponse()?.let { results.add(it) }
                 }
             }
@@ -531,15 +533,25 @@ class HindiDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val showId = payload.optString("dashShowId")
-        val sequence = payload.optInt("sequence", 1)
+        val sequence = payload.optInt("sequence", 1).coerceAtLeast(1)
         if (showId.isBlank()) return false
 
-        val res = app.get(
-            url = "$dashApiBase/v2/reels/show/$showId?sequence=$sequence",
-            headers = getDashApiHeaders()
-        ).text
+        val res = runCatching {
+            app.get(
+                url = "$dashApiBase/v2/reels/show/$showId?sequence=$sequence",
+                headers = getDashApiHeaders()
+            ).text
+        }.getOrNull() ?: return false
 
-        val reelsArray = JSONArray(res)
+        val reelsArray = runCatching {
+            val trimmed = res.trim()
+            if (trimmed.startsWith("[")) {
+                JSONArray(trimmed)
+            } else {
+                val obj = JSONObject(trimmed)
+                obj.optJSONArray("reels") ?: obj.optJSONArray("data") ?: JSONArray()
+            }
+        }.getOrNull() ?: return false
         var targetReel: JSONObject? = null
         for (i in 0 until reelsArray.length()) {
             val item = reelsArray.optJSONObject(i) ?: continue
@@ -608,6 +620,97 @@ class HindiDramaProvider : MainAPI() {
         }
 
         return hasLinks
+    }
+
+    private suspend fun loadDashReelsServersByTitle(
+        title: String,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val cleaned = cleanPlayDramaTitle(title)
+            if (cleaned.isBlank()) return false
+
+            val headers = getDashApiHeaders()
+            val alphaQuery = tokenize(cleaned).joinToString(" ")
+            val shortQuery = tokenize(cleaned).take(3).joinToString(" ")
+            val searchQueries = listOf(cleaned, alphaQuery, shortQuery)
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+                .distinct()
+
+            val candidates = LinkedHashMap<String, String>() // showId -> showTitle
+
+            fun collectShows(rawText: String) {
+                runCatching {
+                    val trimmedText = rawText.trim()
+                    val arr = if (trimmedText.startsWith("[")) {
+                        JSONArray(trimmedText)
+                    } else {
+                        val obj = JSONObject(trimmedText)
+                        obj.optJSONArray("shows") ?: obj.optJSONArray("data") ?: JSONArray()
+                    }
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id").ifBlank { item.optString("showId") }.trim()
+                        val showTitle = item.optString("name").ifBlank { item.optString("title") }.trim()
+                        if (id.isNotBlank() && showTitle.isNotBlank()) {
+                            candidates.putIfAbsent(id, showTitle)
+                        }
+                    }
+                }
+            }
+
+            for (q in searchQueries) {
+                runCatching {
+                    val res = app.get(
+                        url = "$dashApiBase/v1/shows?search=${urlEncode(q)}&limit=30",
+                        headers = headers
+                    ).text
+                    collectShows(res)
+                }
+                val hasStrongMatch = candidates.values.any { matchTitleScore(cleaned, cleanPlayDramaTitle(it)) >= 65.0 }
+                if (hasStrongMatch) break
+            }
+
+            // Fallback: scan DashReels home shows catalog if search API missed it
+            val bestSoFar = candidates.values.maxOfOrNull { matchTitleScore(cleaned, cleanPlayDramaTitle(it)) } ?: 0.0
+            if (bestSoFar < 55.0) {
+                runCatching {
+                    val homeRes = app.get(
+                        url = "$dashApiBase/v2/home?loadAllTabs=true&invalidateCache=false",
+                        headers = headers
+                    ).text
+                    collectShows(homeRes)
+                }
+            }
+
+            if (candidates.isEmpty()) return false
+
+            var bestShowId: String? = null
+            var bestScore = 0.0
+            for ((showId, showTitle) in candidates) {
+                val score = maxOf(
+                    matchTitleScore(cleaned, showTitle),
+                    matchTitleScore(cleaned, cleanPlayDramaTitle(showTitle))
+                )
+                if (score > bestScore) {
+                    bestScore = score
+                    bestShowId = showId
+                }
+            }
+
+            val matchedShowId = bestShowId?.takeIf { bestScore >= 40.0 } ?: return false
+            val payload = JSONObject().apply {
+                put("dashShowId", matchedShowId)
+                put("sequence", episode.coerceAtLeast(1))
+                put("title", cleaned)
+            }
+            loadDashReelsLinks(payload, subtitleCallback, callback)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun getDashUnescapedFlightData(doc: Document): String {
@@ -732,11 +835,15 @@ class HindiDramaProvider : MainAPI() {
             .ifBlank { raw.trim() }
     }
 
-    private fun Element.toPlayDramaSearchResponse(isMovieHint: Boolean = false): SearchResponse? {
+    private fun Element.toPlayDramaSearchResponse(
+        isMovieHint: Boolean = false,
+        isShortReelHint: Boolean = false
+    ): SearchResponse? {
         val rawHref = attr("href").trim()
         if (rawHref.isBlank() || rawHref == "#" || rawHref.startsWith("javascript:")) return null
 
-        val href = fixPlayDramaUrl(rawHref)
+        val baseHref = fixPlayDramaUrl(rawHref)
+        val href = if (isShortReelHint && !baseHref.contains("#shortreel")) "$baseHref#shortreel" else baseHref
         val rawTitle = selectFirst("div.card-title-bottom")?.text()?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: attr("title").trim().takeIf { it.isNotBlank() }
@@ -783,10 +890,11 @@ class HindiDramaProvider : MainAPI() {
             else -> "$baseUrl?page=$page"
         }
 
+        val isShortReelHint = baseUrl.contains("/shorts-drama", ignoreCase = true)
         val doc = app.get(url, headers = playDramaHeaders).document
         val items = doc.select("a.movie-card-item")
-            .mapNotNull { it.toPlayDramaSearchResponse(isMovieHint) }
-            .distinctBy { it.url }
+            .mapNotNull { it.toPlayDramaSearchResponse(isMovieHint, isShortReelHint) }
+            .distinctBy { it.url.substringBefore("#") }
 
         val hasNext = doc.selectFirst("a.page-link[rel=next], a[href*='page=${page + 1}']") != null
             || items.size >= 12
@@ -896,8 +1004,10 @@ class HindiDramaProvider : MainAPI() {
     }
 
     private suspend fun loadPlayDramaPost(url: String): LoadResponse? {
-        val doc = app.get(url, headers = playDramaHeaders).document
-        val cleanBaseUrl = url.substringBefore("?")
+        val hintedShortReel = url.contains("#shortreel", ignoreCase = true)
+        val cleanFetchUrl = url.substringBefore("#")
+        val doc = app.get(cleanFetchUrl, headers = playDramaHeaders).document
+        val cleanBaseUrl = cleanFetchUrl.substringBefore("?")
 
         val rawTitle = doc.selectFirst("h1#activeEpMainTitle")?.attr("title")
             ?.takeIf { it.isNotBlank() }
@@ -929,10 +1039,17 @@ class HindiDramaProvider : MainAPI() {
             ?.trim()
 
         val year = Regex("""\b(19|20)\d{2}\b""").find(doc.text())?.value?.toIntOrNull()
-        val tags = doc.select("span.tag-pill, .genre-badge, a[href*='/category/']")
+
+        val contentClone = doc.clone()
+        contentClone.select(".style1-header-bar, .winter-filter-drawer, .style1-bottom-nav, footer, .live-search-modal-overlay").remove()
+        val tags = contentClone.select("span.tag-pill, .genre-badge, a[href*='/category/'], a[href*='/shorts-drama']")
             .map { it.text().trim() }
             .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
             .distinct()
+
+        val isShortReel = hintedShortReel ||
+            tags.any { it.contains("short", ignoreCase = true) } ||
+            contentClone.selectFirst("a[href*='/shorts-drama']") != null
 
         // Detail page (dt-ep-card-title, dt-ep-duration-badge) + Watch page (ep-card-info, ep-card-title)
         val epCards = doc.select("a[href*='?ep=']:not(.btn-dt-watch-online)")
@@ -976,6 +1093,7 @@ class HindiDramaProvider : MainAPI() {
                 put("title", pureName)
                 put("year", year ?: 0)
                 put("isSeries", true)
+                put("isShortReel", isShortReel)
                 put("season", seasonNum)
                 put("episode", epNum)
             }.toString()
@@ -1000,6 +1118,7 @@ class HindiDramaProvider : MainAPI() {
                     put("title", pureName)
                     put("year", year ?: 0)
                     put("isSeries", true)
+                    put("isShortReel", isShortReel)
                     put("season", seasonNum)
                     put("episode", btnEpNum)
                 }.toString()
@@ -1019,7 +1138,7 @@ class HindiDramaProvider : MainAPI() {
             .sortedBy { it.episode }
 
         return if (episodes.isNotEmpty()) {
-            newTvSeriesLoadResponse(displayTitle, url, TvType.AsianDrama, episodes) {
+            newTvSeriesLoadResponse(displayTitle, cleanFetchUrl, TvType.AsianDrama, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -1029,18 +1148,19 @@ class HindiDramaProvider : MainAPI() {
             val watchUrl = doc.selectFirst("a.btn-dt-watch-online")?.attr("href")
                 ?.takeIf { it.isNotBlank() }
                 ?.let { fixPlayDramaUrl(it) }
-                ?: url
+                ?: cleanFetchUrl
 
             val moviePayload = JSONObject().apply {
                 put("playDramaUrl", watchUrl)
                 put("title", pureName)
                 put("year", year ?: 0)
                 put("isSeries", false)
+                put("isShortReel", isShortReel)
                 put("season", 0)
                 put("episode", 0)
             }.toString()
 
-            newMovieLoadResponse(displayTitle, url, TvType.Movie, moviePayload) {
+            newMovieLoadResponse(displayTitle, cleanFetchUrl, TvType.Movie, moviePayload) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.year = year
@@ -1052,22 +1172,24 @@ class HindiDramaProvider : MainAPI() {
     private suspend fun loadPlayDramaPageLinks(
         pageUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        langHint: String? = null
     ): Boolean {
+        val cleanPageUrl = pageUrl.substringBefore("#")
         var found = false
         val embedUrls = linkedSetOf<String>()
 
-        if (pageUrl.contains("player.playdramaflix.com/embed/", ignoreCase = true)) {
-            embedUrls.add(pageUrl)
+        if (cleanPageUrl.contains("player.playdramaflix.com/embed/", ignoreCase = true)) {
+            embedUrls.add(cleanPageUrl)
         } else {
-            val res = runCatching { app.get(pageUrl, headers = playDramaHeaders) }.getOrNull() ?: return false
+            val res = runCatching { app.get(cleanPageUrl, headers = playDramaHeaders) }.getOrNull() ?: return false
             val html = res.text
             val doc = res.document
 
             doc.select("iframe[src], iframe[data-src]").forEach { iframe ->
                 val src = iframe.attr("src").ifBlank { iframe.attr("data-src") }.trim()
                 if (src.isNotBlank() && !src.contains("ads", ignoreCase = true)) {
-                    embedUrls.add(resolveRelativeUrl(pageUrl, src))
+                    embedUrls.add(resolveRelativeUrl(cleanPageUrl, src))
                 }
             }
 
@@ -1082,7 +1204,7 @@ class HindiDramaProvider : MainAPI() {
                 val watchHref = doc.selectFirst("a.btn-dt-watch-online[href]")?.attr("href")?.trim()
                 if (!watchHref.isNullOrBlank()) {
                     val watchUrl = fixPlayDramaUrl(watchHref)
-                    if (watchUrl != pageUrl) {
+                    if (watchUrl != cleanPageUrl) {
                         val watchRes = runCatching { app.get(watchUrl, headers = playDramaHeaders) }.getOrNull()
                         if (watchRes != null) {
                             watchRes.document.select("iframe[src], iframe[data-src]").forEach { iframe ->
@@ -1102,13 +1224,14 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
+        val serverTag = if (!langHint.isNullOrBlank()) "PlayDramaFlix [$langHint]" else "PlayDramaFlix"
         for (embedUrl in embedUrls) {
             if (embedUrl.contains("player.playdramaflix.com", ignoreCase = true)) {
-                if (extractPlayDramaEmbed(embedUrl, pageUrl, subtitleCallback, callback)) {
+                if (extractPlayDramaEmbed(embedUrl, cleanPageUrl, subtitleCallback, callback, langHint)) {
                     found = true
                 }
             } else {
-                if (processSingleServerLink(embedUrl, "$name - PlayDrama", pageUrl, subtitleCallback, callback)) {
+                if (processSingleServerLink(embedUrl, "$name - $serverTag", cleanPageUrl, subtitleCallback, callback)) {
                     found = true
                 }
             }
@@ -1121,7 +1244,8 @@ class HindiDramaProvider : MainAPI() {
         embedUrl: String,
         pageReferer: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        langHint: String? = null
     ): Boolean {
         val embedHeaders = mapOf(
             "User-Agent" to playDramaUserAgent,
@@ -1141,6 +1265,40 @@ class HindiDramaProvider : MainAPI() {
 
         val foundStreams = linkedSetOf<String>()
         val foundSubs = linkedSetOf<Pair<String, String>>()
+
+        fun scanTextForMedia(text: String) {
+            val normalized = text
+                .replace("\\/", "/")
+                .replace("&amp;", "&")
+                .replace("\\u0026", "&")
+
+            Regex(
+                """https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            ).findAll(normalized).forEach { match ->
+                val u = match.value.trim().trimEnd(',', ';', ')', ']', '}')
+                if (!u.contains("Discover_Serenity_small.mp4", ignoreCase = true)) {
+                    foundStreams.add(u)
+                }
+            }
+
+            Regex(
+                """(?:file|src|source|hlsUrl|videoUrl|streamUrl|playlist)\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""",
+                RegexOption.IGNORE_CASE
+            ).findAll(normalized).forEach { match ->
+                val raw = match.groupValues[1].trim()
+                if (raw.isNotBlank() && !raw.contains("Discover_Serenity_small.mp4", ignoreCase = true)) {
+                    foundStreams.add(resolveRelativeUrl(embedUrl, raw))
+                }
+            }
+
+            Regex(
+                """https?://[^"'\s<>\\]+\.(?:vtt|srt)(?:\?[^"'\s<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            ).findAll(normalized).forEach { match ->
+                foundSubs.add("Subtitle" to match.value.trim())
+            }
+        }
 
         // 1) Direct <video>/<source> and <track> tags
         doc.select("video source[src], video[src]").forEach { el ->
@@ -1173,44 +1331,36 @@ class HindiDramaProvider : MainAPI() {
         }
 
         val combinedText = combinedBuilder.toString()
-            .replace("\\/", "/")
-            .replace("&amp;", "&")
-            .replace("\\u0026", "&")
+        scanTextForMedia(combinedText)
 
-        val mediaRegex = Regex(
-            """https?://[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""",
-            RegexOption.IGNORE_CASE
-        )
-        mediaRegex.findAll(combinedText).forEach { match ->
-            val u = match.value.trim().trimEnd(',', ';', ')', ']', '}')
-            if (!u.contains("Discover_Serenity_small.mp4", ignoreCase = true)) {
-                foundStreams.add(u)
+        // 2b) If no direct media yet, probe any JSON/API fetch URLs inside the embed script
+        if (foundStreams.isEmpty()) {
+            val apiMatches = Regex(
+                """(?:fetch|axios\.get|url\s*[:=])\s*\(?\s*["']((?:https?://[^"']+|/(?:api|ajax|stream|video|source|embed)[^"']+))["']""",
+                RegexOption.IGNORE_CASE
+            ).findAll(combinedText)
+                .map { resolveRelativeUrl(embedUrl, it.groupValues[1]) }
+                .filter { !it.contains("tracker", ignoreCase = true) && !it.contains("analytics", ignoreCase = true) }
+                .distinct()
+                .take(3)
+                .toList()
+
+            for (apiEndpoint in apiMatches) {
+                runCatching {
+                    val apiBody = app.get(
+                        apiEndpoint,
+                        headers = streamHeaders + mapOf("Accept" to "application/json, text/plain, */*")
+                    ).text
+                    scanTextForMedia(apiBody)
+                }
             }
-        }
-
-        val keyRegex = Regex(
-            """(?:file|src|source|hlsUrl|videoUrl|streamUrl|playlist)\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""",
-            RegexOption.IGNORE_CASE
-        )
-        keyRegex.findAll(combinedText).forEach { match ->
-            val raw = match.groupValues[1].trim()
-            if (raw.isNotBlank() && !raw.contains("Discover_Serenity_small.mp4", ignoreCase = true)) {
-                foundStreams.add(resolveRelativeUrl(embedUrl, raw))
-            }
-        }
-
-        val subRegex = Regex(
-            """https?://[^"'\s<>\\]+\.(?:vtt|srt)(?:\?[^"'\s<>\\]*)?""",
-            RegexOption.IGNORE_CASE
-        )
-        subRegex.findAll(combinedText).forEach { match ->
-            foundSubs.add("Subtitle" to match.value.trim())
         }
 
         foundSubs.distinctBy { it.second }.forEach { (label, subUrl) ->
             subtitleCallback.invoke(newSubtitleFile(label, subUrl))
         }
 
+        val langSuffix = if (!langHint.isNullOrBlank()) " [$langHint]" else ""
         var emitted = false
         foundStreams.forEach { streamUrl ->
             val isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true)
@@ -1223,7 +1373,7 @@ class HindiDramaProvider : MainAPI() {
             }
             if (emitLink(
                     callback = callback,
-                    streamName = if (isM3u8) "PlayDrama HLS" else "PlayDrama MP4",
+                    streamName = if (isM3u8) "PlayDramaFlix$langSuffix HLS" else "PlayDramaFlix$langSuffix MP4",
                     url = streamUrl,
                     isM3u8 = isM3u8,
                     headers = streamHeaders,
@@ -1240,7 +1390,7 @@ class HindiDramaProvider : MainAPI() {
                 val nested = iframe.attr("src").ifBlank { iframe.attr("data-src") }.trim()
                 if (nested.isNotBlank() && !nested.contains("ads", ignoreCase = true)) {
                     val resolvedNested = resolveRelativeUrl(embedUrl, nested)
-                    if (processSingleServerLink(resolvedNested, "$name - PlayDrama", embedUrl, subtitleCallback, callback)) {
+                    if (processSingleServerLink(resolvedNested, "$name - PlayDramaFlix$langSuffix", embedUrl, subtitleCallback, callback)) {
                         emitted = true
                     }
                 }
@@ -1262,7 +1412,13 @@ class HindiDramaProvider : MainAPI() {
         return try {
             val trimmed = cleanPlayDramaTitle(title)
             if (trimmed.isBlank()) return false
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+
+            val alphaQuery = tokenize(trimmed).joinToString(" ")
+            val shortQuery = tokenize(trimmed).take(3).joinToString(" ")
+            val searchQueries = listOf(trimmed, alphaQuery, shortQuery)
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+                .distinct()
 
             data class PdCandidate(
                 val url: String,
@@ -1272,67 +1428,79 @@ class HindiDramaProvider : MainAPI() {
                 val year: Int?
             )
 
-            val candidates = mutableListOf<PdCandidate>()
+            val candidates = LinkedHashMap<String, PdCandidate>()
 
-            // 1) Fast JSON Live Search
-            runCatching {
-                val jsonText = app.get(
-                    "$playDramaMainUrl/ajax/live_search.php?q=$encoded",
-                    headers = playDramaHeaders + mapOf("X-Requested-With" to "XMLHttpRequest")
-                ).text
-                val root = JSONObject(jsonText)
-                if (root.optString("status") == "success") {
-                    val arr = root.optJSONArray("results") ?: JSONArray()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val slug = obj.optString("slug").trim().trimStart('/')
-                        val t = obj.optString("title").trim()
-                        if (slug.isBlank() || t.isBlank()) continue
-                        candidates.add(
-                            PdCandidate(
-                                url = "$playDramaMainUrl/$slug",
-                                rawTitle = t,
-                                lang = obj.optString("language").trim(),
-                                type = obj.optString("type").trim(),
-                                year = obj.optString("year").toIntOrNull()
-                            )
-                        )
-                    }
-                }
-            }
+            for (q in searchQueries) {
+                val encoded = URLEncoder.encode(q, "UTF-8")
 
-            // 2) Fallback HTML Search
-            if (candidates.isEmpty()) {
+                // 1) Fast JSON Live Search
                 runCatching {
-                    val doc = app.get("$playDramaMainUrl/search?q=$encoded", headers = playDramaHeaders).document
-                    doc.select("a.movie-card-item").forEach { el ->
-                        val href = el.attr("href").trim()
-                        val t = el.selectFirst("div.card-title-bottom")?.text()?.trim()
-                            ?.ifBlank { el.attr("title").trim() }.orEmpty()
-                        if (href.isBlank() || t.isBlank()) return@forEach
-                        val langBadge = el.selectFirst("span.badge-dub-orange")?.text()?.trim().orEmpty()
-                        val epText = el.selectFirst("div.overlay-episodes-text")?.text()?.trim().orEmpty()
-                        candidates.add(
-                            PdCandidate(
-                                url = fixPlayDramaUrl(href),
-                                rawTitle = t,
-                                lang = langBadge,
-                                type = if (epText.equals("Movie", ignoreCase = true)) "movie" else "series",
-                                year = null
+                    val jsonText = app.get(
+                        "$playDramaMainUrl/ajax/live_search.php?q=$encoded",
+                        headers = playDramaHeaders + mapOf("X-Requested-With" to "XMLHttpRequest")
+                    ).text
+                    val root = JSONObject(jsonText)
+                    if (root.optString("status") == "success") {
+                        val arr = root.optJSONArray("results") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val slug = obj.optString("slug").trim().trimStart('/')
+                            val t = obj.optString("title").trim()
+                            if (slug.isBlank() || t.isBlank()) continue
+                            val itemUrl = "$playDramaMainUrl/$slug"
+                            candidates.putIfAbsent(
+                                itemUrl,
+                                PdCandidate(
+                                    url = itemUrl,
+                                    rawTitle = t,
+                                    lang = obj.optString("language").trim(),
+                                    type = obj.optString("type").trim(),
+                                    year = obj.optString("year").toIntOrNull()
+                                )
                             )
-                        )
+                        }
                     }
                 }
+
+                // 2) Fallback HTML Search
+                if (candidates.isEmpty()) {
+                    runCatching {
+                        val doc = app.get("$playDramaMainUrl/search?q=$encoded", headers = playDramaHeaders).document
+                        doc.select("a.movie-card-item").forEach { el ->
+                            val href = el.attr("href").trim()
+                            val t = el.selectFirst("div.card-title-bottom")?.text()?.trim()
+                                ?.ifBlank { el.attr("title").trim() }.orEmpty()
+                            if (href.isBlank() || t.isBlank()) return@forEach
+                            val langBadge = el.selectFirst("span.badge-dub-orange")?.text()?.trim().orEmpty()
+                            val epText = el.selectFirst("div.overlay-episodes-text")?.text()?.trim().orEmpty()
+                            val itemUrl = fixPlayDramaUrl(href)
+                            candidates.putIfAbsent(
+                                itemUrl,
+                                PdCandidate(
+                                    url = itemUrl,
+                                    rawTitle = t,
+                                    lang = langBadge,
+                                    type = if (epText.equals("Movie", ignoreCase = true)) "movie" else "series",
+                                    year = null
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val hasExact = candidates.values.any { matchTitleScore(trimmed, cleanPlayDramaTitle(it.rawTitle)) >= 80.0 }
+                if (hasExact) break
             }
 
             if (candidates.isEmpty()) return false
 
-            var bestCand: PdCandidate? = null
-            var bestScore = 0.0
-            for (cand in candidates) {
+            val scored = candidates.values.mapNotNull { cand ->
                 val candClean = cleanPlayDramaTitle(cand.rawTitle)
-                var score = matchTitleScore(trimmed, candClean)
-                if (score <= 0.0) continue
+                var score = maxOf(
+                    matchTitleScore(trimmed, candClean),
+                    matchTitleScore(trimmed, cand.rawTitle)
+                )
+                if (score <= 0.0) return@mapNotNull null
 
                 val candIsMovie = cand.type.equals("movie", ignoreCase = true)
                 if (candIsMovie == !isSeries) score += 10.0
@@ -1346,21 +1514,24 @@ class HindiDramaProvider : MainAPI() {
                     score += 15.0
                 }
 
-                if (score > bestScore) {
-                    bestScore = score
-                    bestCand = cand
-                }
-            }
+                if (score >= 40.0) cand to score else null
+            }.sortedByDescending { it.second }.take(2)
 
-            val matched = bestCand?.takeIf { bestScore >= 45.0 } ?: return false
-            val targetUrl = if (isSeries) {
+            if (scored.isEmpty()) return false
+
+            var emittedAny = false
+            for ((matched, _) in scored) {
+                val baseItemUrl = matched.url.substringBefore("?")
                 val epNum = episode.coerceAtLeast(1)
-                "${matched.url.substringBefore("?")}?ep=$epNum"
-            } else {
-                matched.url
+                val targetUrl = if (isSeries) "$baseItemUrl?ep=$epNum" else baseItemUrl
+                val langHint = matched.lang.takeIf { it.isNotBlank() }
+
+                val ok = loadPlayDramaPageLinks(targetUrl, subtitleCallback, callback, langHint) ||
+                    (isSeries && epNum == 1 && loadPlayDramaPageLinks(baseItemUrl, subtitleCallback, callback, langHint))
+                if (ok) emittedAny = true
             }
 
-            loadPlayDramaPageLinks(targetUrl, subtitleCallback, callback)
+            emittedAny
         } catch (_: Exception) {
             false
         }
@@ -2294,20 +2465,21 @@ class HindiDramaProvider : MainAPI() {
         val brandedCallback = wrapCallbackWithHindiDrama(callback)
         val jsonPayload = runCatching { JSONObject(data) }.getOrNull()
 
-        // 0. DashReels Episode Links (+ PlayDramaFlix Shorts Drama match)
+        // 0. DashReels Short Reels -> BOTH DashReels + PlayDramaFlix servers
         if (jsonPayload != null && jsonPayload.has("dashShowId")) {
             val dashFound = AtomicBoolean(false)
             val dashTitle = jsonPayload.optString("title", "").trim()
-            val dashSeq = jsonPayload.optInt("sequence", 1)
+            val dashSeq = jsonPayload.optInt("sequence", 1).coerceAtLeast(1)
             coroutineScope {
                 launch {
-                    if (runCatching { loadDashReelsLinks(jsonPayload, subtitleCallback, brandedCallback) }.getOrDefault(false)) {
-                        dashFound.set(true)
-                    }
+                    val ok = withTimeoutOrNull(15_000L) {
+                        runCatching { loadDashReelsLinks(jsonPayload, subtitleCallback, brandedCallback) }.getOrDefault(false)
+                    } == true
+                    if (ok) dashFound.set(true)
                 }
                 if (dashTitle.isNotBlank()) {
                     launch {
-                        val ok = withTimeoutOrNull(10_000L) {
+                        val ok = withTimeoutOrNull(15_000L) {
                             loadPlayDramaServersByTitle(dashTitle, null, true, 1, dashSeq, subtitleCallback, brandedCallback)
                         } == true
                         if (ok) dashFound.set(true)
@@ -2328,13 +2500,37 @@ class HindiDramaProvider : MainAPI() {
 
         if ((jsonPayload != null && jsonPayload.has("playDramaUrl")) || isPlayDramaHost(data)) {
             fromPlayDrama = true
-            val pdTargetUrl = jsonPayload?.optString("playDramaUrl", "")?.takeIf { it.isNotBlank() } ?: data
+            val pdTargetUrl = (jsonPayload?.optString("playDramaUrl", "")?.takeIf { it.isNotBlank() } ?: data)
+                .substringBefore("#")
             cleanTitle = jsonPayload?.optString("title", "")?.trim().orEmpty()
             year = jsonPayload?.optInt("year", 0)?.takeIf { it > 0 }
             isSeries = jsonPayload?.optBoolean("isSeries", pdTargetUrl.contains("?ep=", ignoreCase = true)) ?: pdTargetUrl.contains("?ep=", ignoreCase = true)
+            val isShortReel = (jsonPayload?.optBoolean("isShortReel", false) == true) ||
+                data.contains("#shortreel", ignoreCase = true)
             seasonNum = jsonPayload?.optInt("season", 1) ?: 1
             episodeNum = jsonPayload?.optInt("episode", 1)?.takeIf { it > 0 }
                 ?: Regex("""[?&]ep=(\d+)""").find(pdTargetUrl)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+            // PlayDramaFlix Short Reels -> BOTH PlayDramaFlix + DashReels servers in parallel
+            if (isShortReel) {
+                coroutineScope {
+                    launch {
+                        val ok = withTimeoutOrNull(15_000L) {
+                            loadPlayDramaPageLinks(pdTargetUrl, subtitleCallback, brandedCallback)
+                        } == true
+                        if (ok) foundAny.set(true)
+                    }
+                    if (cleanTitle.isNotBlank()) {
+                        launch {
+                            val ok = withTimeoutOrNull(15_000L) {
+                                loadDashReelsServersByTitle(cleanTitle, episodeNum ?: 1, subtitleCallback, brandedCallback)
+                            } == true
+                            if (ok) foundAny.set(true)
+                        }
+                    }
+                }
+                return foundAny.get()
+            }
 
             if (loadPlayDramaPageLinks(pdTargetUrl, subtitleCallback, brandedCallback)) {
                 foundAny.set(true)
@@ -2508,6 +2704,14 @@ class HindiDramaProvider : MainAPI() {
                     launch {
                         val ok = withTimeoutOrNull(15_000L) {
                             loadPlayDramaServersByTitle(cleanTitle, year, isSeries, seasonNum, episodeNum ?: 1, subtitleCallback, brandedCallback)
+                        } == true
+                        if (ok) foundAny.set(true)
+                    }
+                }
+                if (isSeries) {
+                    launch {
+                        val ok = withTimeoutOrNull(12_000L) {
+                            loadDashReelsServersByTitle(cleanTitle, episodeNum ?: 1, subtitleCallback, brandedCallback)
                         } == true
                         if (ok) foundAny.set(true)
                     }
@@ -5827,4 +6031,5 @@ class HindiDramaProvider : MainAPI() {
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
+
 
