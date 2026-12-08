@@ -28,6 +28,7 @@ import android.os.SystemClock
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.Base64
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -74,6 +75,8 @@ object MovieFoxSettingsDialog {
     private const val KEY_DOMAIN_OVERRIDES = "mf_domain_overrides_json"
     private const val KEY_PURGED_GH_V2 = "mf_purged_github_repos_v2"
     private const val KEY_PURGED_DEAD_V3 = "mf_purged_dead_domains_v3"
+    private const val KEY_PURGED_DEAD_V4 = "mf_purged_dead_domains_v4"
+    private const val KEY_PURGED_DEAD_V5 = "mf_purged_dead_domains_v5"
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
@@ -105,6 +108,150 @@ object MovieFoxSettingsDialog {
     const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
     const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
     const val DEFAULT_POSTER_SUBTITLE = "Live Moved Domains • Smart CF Shield • Instant 4K/HD"
+
+    private val DEFAULT_POSTER_ICON_B64: String = buildString {
+        append("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d")
+        append("Hx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4e")
+        append("Hh4eHh4eHh7/wAARCADwAPADASIAAhEBAxEB/8QAHAABAAEFAQEAAAAAAAAAAAAAAAcDBAUGCAIB/8QARhAAAgEDAgMFBAcFBgQG")
+        append("AwAAAQIDAAQRBSEGEjEHE0FRYSIycYEIFCNCkaGxFVJiwdEWM0NygvBTssLhFyQlNGSiRNLx/8QAGQEBAAMBAQAAAAAAAAAAAAAA")
+        append("AAECAwQF/8QAJhEAAgICAgICAgIDAAAAAAAAAAECEQMhEjEEQSJREzIUQiMzof/aAAwDAQACEQMRAD8A7LpSlAKUpQClKUApSlAK")
+        append("UpQClKUApSlAKVT76LvRF3id4wLBc7kDqceW4qpQClKUApSlAKUpQClKUApSlAKUpQClKUApSlAKUpQClKUApSlAKUpQClKUArFc")
+        append("Xa9p3DHDl9r2rTdzZWURllYDJwOgA8SSQAPMiq2u6xpWhadJqOsaha6fZxkB5riUIgJOAMnxJ6CoF+lRxzo2tdm0GmcOa9p16l1q")
+        append("MaXwt7lWZI1R3AYZyAWVfDfFAbX9GrWL/jHTNf431kA3t/qRtolxtBbRKDHEvoC7ZPi2Sal6uQuxLtr0Ls97P7zR7nTNRv7830lx")
+        append("BHEFSMqyJ7zk7e0p6AnFZLTPpN8T3Oos0/DujRWbNhEEkvMo9X8fjy0B1XSoe07t20trZZNS0DUoW+8bRkuB8QPZY/hWQ1Pt47PL")
+        append("OFWjvb+8kYZMUNjIGX/NzhQvzNS4tdkJ2SdNKkMTSyMFRAWZj0AHWvSkMoI6Gor4T4j4h7TNSM8FgNH4OhI7xpXVrrUGGCE2JCRd")
+        append("M43PTO5qVF2GM1BJ9pSlAKUpQClKUApSlAKUpQClKUApSlAKUpQClKUApVO5kaKCSRY2lKIWCL1bA6D1NY/h3iDSOINLi1PSL+C7")
+        append("tZRs6PuD0KsOqsDkFTgggg0BlK1PjjtC4U4OZIdb1IR3UkZkS1hjaWZkBxzci7hcg7nAqnxr2i8McMJLDc6jDcaisZdLGBw8reWc")
+        append("e4CdstgfGuNeIdev+I+IOKeJtRdu/upTFGvOWEYGVRFz91QQB86tGLZDkkZnt87Uz2ja3aR2EdzbaBYtm3jlPK07k+1KyjYbeyo3")
+        append("wM+dR9xVD3WsyMVzzqrIflj+VWs6KkSKoIUDA+VXt1OdSsIM/wDubYFX82TwNWS+NFb2YojbG/yqtHNLy8ok2HSqlvbd7zDJGK9S")
+        append("2UigMBzL4MKrRbszfDfE89iy295mW3/eAyyf1FbzbPpWs26yKYrhPAjcj+YqJ1Ursd/Wq9vJPbv3kErxtjcqcZrRTpUyrh9EoWWn")
+        append("3ejX/wBf0DUrrT7jGDLbSmN8fEbMPRhU0dmvbBNiHS+M2jBLLFFqkSYRmOwEyj3CTj2wOXffl61zTpnFGpRjlkm770kAJ+TdfxrL")
+        append("W/FEzuOZRGcbnl/XeqT49ovC+md1o6suQcg716zXI/DPahrmgWqR22qSW1tCM93JGJoAOpHId1H+Uipe4a49484it0bSuFbWQPjl")
+        append("uphNDBv972sZHj7JNZKVmjxtEtZFKxehWWoW6NNqmpNe3cgHPyR93DH6Im5AzndiT6+FZSrGYpSlAKUpQClKUApSlAKUpQClKUAp")
+        append("SlACMjFRB2x9n/AsVrqPFV3dTaFfzkPJNa4Y3UoGAO5bZ3IGNsE9SdialHXdUs9F0m51TUJlhtbaMySOxAwB4fE9APEkVyhx/wAV")
+        append("alxfxBJqN+jwQqOW0tS2VgjIB282bYlvHw2Aq+OLk9FMkkkaNq08WmW73BwO+mUZxg8uQN/Xr0rH68otraRIxhZJUcgfeJyT/v1r")
+        append("zx8QIooyc/aLkegB/ma9a4Dc2dsyb5bkPyXb8q2yPdGcVqzA6hGEhXGehI+FfFhZBGE2cjc+tZae1EuipcZP2Y5W28Cevy2/Orez")
+        append("ia5naNTggHJ8qypmiKUCmMENjJPUVWhkWNiH3jfY48D51WRWs57a4YEoCGO2enWmoxxnUXCOO6lbnU+QNKFlC9hURsxC8y75HiK8")
+        append("RWMskBnjQtGqczMB7vxq5QRnvIJHLLGSOZRuVPjjzq+4Pu4Vl5JCGikLRSDH3WGxxSibMPDbOyFwMhfLqKyWj/V2kjWV+7k5sozd")
+        append("D4/CvSoLSBkj5meCVlfAyWQHY+vjVMR8/wBvFySxE8xVRuP6fCqS6LRZtEWlBNPml35gSylT7KjHTFShwRxXrXZ21ity8mr8LajH")
+        append("3trJEeYZO7iLOSJFIYNETvjI86ifTdSl0+aETP3lpPspP3CR0z5fGs7Lq+p2Wg6jYWDxXem3i8z2lypdYJR0mhwco48cdfKs060d")
+        append("Eo8laOwtG1Kx1bTYNR066iurWdOeKWM5Vh/XwI6g7GryoX+ixqKXmi61Eh5THcxu8YPshmQ5YD15c1NFXRg1ToUpShApSlAKUpQC")
+        append("lKUApSlAKUpQClKE4GTQEUdtGt2y8TaJoOpiL9jRwz6tqKyHaYQI7RRN/AXUk+ZVR0Jrnm7urmaU3F9O015cyGWaRurOx5mPwycA")
+        append("eAAHhUhfSOvLPUu0RYbW4guEtLJILsK3NySB3buyPPDKx8thUSRXn12/adP7lPZjOfe8Cf13rqxKlZhldujFcVYudTMLH2TGFz67")
+        append("mq1oGuLSAIdmwM/uuOn6EfOrJGNxfzTvsME5Phnb9P1qpw9dpbQ3UUzAFjzQ5PiR0HxqH2SujPadFFDpJhmIAfzHT0rH2VtHaaqU")
+        append("LNiRMJzeOP8Af6V4+tSTOhdtiB4bfGshJDHdobWTZwOZG8au0Vi2WNyY+5ktpNmRiUOKxlzEygNjIxWQkjaOQrIDzDY5qrHAJrdg")
+        append("AOYHasmrLJ0YRGZZUZTv0+NfdKj+r3s6Akodx6DNVxBiYIw67dKqRRsLx2YYJTeqUaIvY8Ad6pXBO5Pn978cZ+IrHzPJperCSI+w")
+        append("55ivgc7EVe2JzM8TYKlifyFU9ZtTJaROp9qNuTP5D9KrVk9GxywxS6LzxgGJhzqCOm/T9auNBdJ4TbFyjjPK3U/A56jyrF6NdsNF")
+        append("mgl9yMn2v3c5/LI+VeU76ArLGSrKc5qsofZrHI07RNf0XJJbLjPX9OdCi3FlFMw8OeNyCR8RID/3BrogVx/wTxVcadqsWpWEkdtq")
+        append("cSGMlkDCWMkFkOeqkgdMEdQQamjQe2nSXZLbiHT7rTZWYJHNbo1zDIxOAPZHOrE+BU/GqrWickb+UeiWKVjdFu76+EtxcWTWcBbE")
+        append("Ecu0pUfecdFz4L1AxnBOBkqsZClKUApSlAKUpQClKUApSlAfG3FaN2g6F2ganaSW3CvF9hpkc2Vk+saeWlVSNwkqt7PoeUkedb1S")
+        append("gOR+17sv1bhDg621S91eG6Mt8tvJbW0bBAjI5BLseZiWUZ6DfxqOkxDImd9+mcZ22rqX6Tk0LcFWVg+GkuNQVlXO+I0dmPw6D5iu")
+        append("XlUTzrKMkN7voP61vCTfZlNV0Y22i5HdN8AhvLm/7VjbmEsXQEqQTg56HNZp8Ga4I+7IE/LNY28TFy2/Xek1qyUVbF3eFBJgSKcN")
+        append("5H1FZuQ4khmHVOv41gLU8snITs/T41nZAyDvWGY1VVYD1DE/lirqVxKNUz1dgXOUwFnQ4A/eqnp2Cp8yAarXyHvIJk6Oo36e0P8A")
+        append("tivtlylAw6+63xBINKDLDVY+7uIpQPZJwa9XwAVMdTv8qu9Ri72E48N6x4y0srMMxp7Of1rOaovDY08H6w2QfH+Qq7mTNnMpB3PO")
+        append("PTG9WkUghR5PADJ8+u9Xsx+yUE55l39apHsmXRX1CJ7dbh4V5TLGki+RB6/zr1YPFc25j9oYQbE74PqPLcfhVHVbvu1sFY7NBjm+")
+        append("B2rxAZYeSa3HNHzcsir90N4nyGQN6TNYdkp9knAXB/GnPBeajq1lqtoOeSCGVOSaPOBIpKEjBwGG+CQehqeuEOAuHOF5TcadaPJd")
+        append("kcv1m5kMsoX91SdkHooGa5q7PtTvuHO0bSJR3sDpfpaXcLjlPJIwjdWU9COZWwf3RXXw6Vn2Q1R9AA6ClKVJApSlAKUpQChpSgFK")
+        append("s7mf6jGzyZaLOx/d9Kr2lxFdQJPA4eNxkEVAKtKUqQKx2u6lJpdqLldOvr9ebDraRiR0GCeblyCw8MLk79KyNMDyoCCeOtN4v7Rb")
+        append("oS2Oh3FhAiGCBr5WhEcbMCztzAEsQq7KD0Az41BfDuj393oF/qsZRotLkhW6BHKQJWZVIHkGABHrXdJA+dc19s2iScBT8QSWVvE2")
+        append("i8XPCiCNgGtbpJRM2VJyVYd4cjoTg42qylsq0QlF7S3rf/KH/LVjqoVZ1335iuAMnFXllZXENrf3Zh5bWSfkjbnzzOhPNt8CN/Qj")
+        append("wq21SSG1mJmflQQ8wz5k7n5AD8a2bXFlUnyqi151E8ZKSqi+PIfDw/StmtJ7a609oVuI2mkl71YmBRgAnLjcb7rnbPvVhJdQ0a1h")
+        append("slluHnnjzI4t+RkViQcFub2jjbbpit1h4u4dueCbHRnubNINPwEFxYBJpASSwLLI3NuSdx4VzKe0dTxVF0WNxaSLaLAzc7Qqkkb/")
+        append("AL6FQQSPA4yD6rVnHypMwAOJfbG22dgf5GpL0XhGPiXgSy1TQYp49V00GGa1lKsbmPcr3ZBJGRylc9SCMDrWhXemzyXGIEbJJZRj")
+        append("lZSMgjB8txj410Y5prfo5suNp/H2erW27y3ZzjDbCsW8EdtpwaRo0VjzBpGC8+Tsd/PrWxzqbey5bmKayTkLPLIhjVIxkFgzDfOM")
+        append("DGTv6VbyWfD1hI15q2qJYXkq5gt+5a7uGU+JCcxDHb2SwIGBgb0zSilaJ8fHLk09GpJParq6JatJPCShJSJzkkjONuhOfxq7vZoF")
+        append("5I4llRY1KcrxsuME7b+mK+za/pJumktmnuHdVCO0CqxxzYHL3hx1z1J9KxN9qcF403cykmRgwCqRtgZGfiOv4VzYpPlbOnPBKDov")
+        append("TLFdxiOZsJ3YAY/dPMwBr7bXM+mXJguVDKQVOfdkQ7FT6GrDTPtfrUbdCigfPNb12QcJW3aDf3vD13ey2N9HaG4gkZOdSyMFIZdi")
+        append("NmG4IOw67iuidVs5Yt2btbmHjfUOC9b0+MR6kt/b6ZqkRAzIYSkiT56nMStk/wAOPu11CDgZNc08I9jvahwTxNBqegapw9c93lO8")
+        append("mZwChI5lZSmcED7pBHganOK04rv0gTUr+x02MDNwunh3kkPkskgHIPPCk+RFY0XZsgNKo2dtFaW0dvAvJFGoVRknAHqdzVagFKUo")
+        append("BSlKAUpSgKdzDHcW7wTIHjdSrKfEGo6guNQ4C1s2993k/D13J9lcHfuGJ2DHwP69RvtUk1RvLaC7tpLa5hjmhkXleORQysPIigPc")
+        append("E0c8KTQyLJG45lZTkEeYr3Wnrp+qcKMz6NG+o6QW5nsi32sAP/CJ6geR3+NbJpmp2eoQrJbyg5GSp2ZfQjwNAXlKUoChewyTw8kV")
+        append("zLbtnIeMKT+BBGKjbirsesOJ9SOpa9xPxBf3CD7BXkjWOH0VEQADOMgYJ8TUoUNAczdrGg2/1VoLqODS1tEENxDGo5bcgExzJj/D")
+        append("Yc2CQNwQdwa1Lsp7Pbji2x/bc12tvBA4NsXjyZZVKlWKHbusY2z7XToCT012jcHW/FektGHSG9jGYZGXKP493KBu0ZOCR5gEbio5")
+        append("4N4Z17gzXja6rP3ttqMcrJicSKkiMGCrgDChGYDIBwo8qym3FNL2duNwy1y7X/TVO0vhHU70JeaTd6hpV3JaCy1azhV+7vYwSV7t")
+        append("lUqVBZtjjII+dp2V9mGmWjtqmu8Pa3LcQP8A+XjaMPE6MhUho2AB6539MdKmaPV0cSfVfbjjKq1w+RECT4H7+M78uw8SN6pzcRWF")
+        append("hp9/eardRxw2UoR51jPLJzAFOQDJZjnGBk5B8KzTlxotJQ5WWfAPDFvwjdXljp5k/Zd0xmgiccxgY+8isdwniFOcHODWF494K7vV")
+        append("14k0a2jllSUTT2rKOWUjOfmRkHzz571aL258IrLIkWna/MEYqWSzXlyP9debnt54ShUGTTNeXP71sg/66LmnZXnBmbj4c03iG2t9")
+        append("XaaWArbmKzhiQJ9TBOSSrZzKMkZYez1A6Go27VuziK2h0yfgZ49MvNOdzKVZ4ZZOfH2olx7T9cktk5OPKtg/8duBVLPFpurozdcW")
+        append("6DP/AN6pnt44R2xZazjy7pP/AN6lKRPPHVWaj2YcB6Dpt3HrOtzXUl/aSpLZwW84eSVxnP2UYJ3OMZP9ajPi6X9ocXa5cW1uR3t1")
+        append("LMsSFSI0B3AI2wAAM9CRXQmncY6R2jRXmhaDruoaPdSQkvDJbKrSRj3irDO245gDnHhjNRvxxwrbcHaVPZ2SG4kZBYQyRRhue4lA")
+        append("LGVzjlxGRjAwuTjFWU2pWxHFHJGr0RnpWSbjyYKufDJzjfw610n2F6fFddqcfEdko+p3PCVpKSo2WZiIXVv4ua3c177BOyBbPTot")
+        append("W4it43SdO8+qSxZE5ZSoMiuuyKD7KdcnmbBwBJ3C/Bv9kWmt+GZreLTZ5+9a1uYi7RAndY5AQ3LuSFbmwScEDauhys4XFR6NxFKL")
+        append("0pVQKUpQClKUApSlAKUpQClKUAqwvNLt55DOgMFx1EsezZ9fP51f0oDVrnW7vRNQEetmIWsp5YbgNgE+o8DWdGo2/MmXBV1DK43U")
+        append("j41jOLOFtO4ktWgvmmXPusje6cdcVpMHBPEfC8D/ALK1E6panJ7hl5WX1Az+lXiotdlW2iVEdXUMrBlO4INfaj7sr1TVr26v7W6t")
+        append("ZIYLcjm71SDznoBn0GT8qkGqyVOiU7FQ19JXXG0W84JaBXlln1d4mhRC7SRNEUkUKPeOHG3jUy1o/GurdnmgcR2eucU6jY22q2sD")
+        append("rZm4kZ3hjc+0yRjPLkjBbGTjGaqyU6do1tbG/wBXtbaCGWA6fNEJBJGC1uqk8yhVOO9zno2FUYBUmtR+kVH+zeHdICySviWZ/bfJ")
+        append("LCMKDjoPeOwAAya2TRe1fs9ueJn0rSeKLe6tbotKh7p40tXyMoWZRlWLEg/dOQTgita+lk3JomgqCAXuZlPyVT/KskmpHVJ3CznR")
+        append("7eCG2S4mednlldRHGwUAKFySTnqW6Y8Ote4LOO85xbLcLMqNIqSMG5lUEkg4Hka+6kOWxtWx1ll/RKzel6y+p6vw3aLbLCun2y2H")
+        append("MHLGVWd+ZiT0z3hwOgAraJys1ldxX3FeYvcUHqAM1Uq6KSNl7JrpbLtK4fuZJe5iS7+1fyjMbhvyzXYnB/Cmjm2t9dvtFt21e6UT")
+        append("yS3EYkljLbhct7pA5RtjpXG3Zo0UfaNw280DTxrqkDNGqcxfDdAPE+ld16HqMOp2C3MUc0JyUeKZQskbg4KsASAR8TVJRXIvGT40")
+        append("X4GKUpQClKUApSlAKUpQClKUApSlAKUpQClKUApSlAfAADkAV9pWK4g1qHSo0XkM1zMD3MCnBbHUk9FUbZY+Y6k4o3QSvRlSdq4M")
+        append("7buN7yTtB1ePTbkvyX1ws7SrzZZZCiqM/dCqAK6J7ZO0zjXgrhyLWLKw0CcvcKkkDLNIY4yCS+crzYwM7DY1x7xNd2ut3D6zb5S8")
+        append("ly99CR7zk7yr5g5yR1FV5JlnFx7L/h7WdQ1XW44ZUjZyjlTFFh/d3GRvgjORW7cV8Ua3q/D+k6Jq7m4j06SR4JpM97gqBysT72PA")
+        append("9dsHNaX2RB/7e2TKNljlLegKEfqRUhdpkcapYMqAO7yFiPHCr/Wqyfyo64w5eO2/Rpk6R3NtHB9ZgikjdmxK3KGVgOhx1yKueGha")
+        append("6XrcOoX13btBbK0oWF+8aRwPYQAeJbl3OwAJ8KxN7/fjH7oqiM83WtEtHDZ6iyMAnJAAJqqPGqSdTVUCtYopI3XsLe3i7WeHpLkA")
+        append("r37hM/8AEMT8v5111o062PEstn3PJFqMX1iNx0MyAK4PqU5D68reVcU8ETPbcaaJcopYw38MmB1IVsn8ga7LvZJJNMh1DT5FaW1d")
+        append("bmHf2ZVA3XPkyMw+JFYZdTR0Yo8sbN0pXiCRJYUljPMrqGU+YO4r3VjMUpSgFKUoBSlMigFKUoBSlKAUpXzmHnQH2lWM+saVb3At")
+        append("59SsopieURvcIrE+WCc1iuIOMdJ0mQQAS31wW5TFa8rFPViSFX5nPpQGx0JrUJOMbpnJt+H7pocAo8kqjn28AvNt8TWC4g4h4nvL")
+        append("OWOO1XT7ZgVkMaky8pG+HJHL8QM+WKlKyWn9G96nrFlYOsUsvNO4PJBH7UjY67eA9TgVD3a7xZrGlaNq+rxQD62ltGIFUh0tEJ3d")
+        append("unNyk8xx5DwBNZTTdchtLWO3SyVAqhByHYgDA67n55rG31y15dPNIB7W2MZGPKrwwyk6ktEPLGCuL2c28McW6roc09jrbXGpaVe8")
+        append("31m3nk7zmLn2nUnxO+RnBz4VrfEvD8VjfLc6XdLNptyTJaS4IwufcbyZehqUO0TgiPR+e+sYefRZD9pEMk2Z8Wyf8MnofunbpjEd")
+        append("3dvcaerxktJYysCw8AfA+jDz8enpUvCo7RKyclsw2jzato2pJf6fLHHOmQG2ZSD1BB8DUhXWs3vGVtbR2eiXjXdkryXK26mZQrBR")
+        append("kYHN1B2xWkTQyRKGYEofdfGzVsnZZxRdcJ8XQ6lBCtxCUZZ4GOO8X0ODykZyDis5w9+zXHkdcG9MxWoexc8j+ywXcNsR18DVHOB0")
+        append("rrLhnjngri+COJ5rSO7mbuzYagiCUsdsAHIcHwKk58qx/FHYpwbq0cp0+3l0O7Zi/PakmMHyMTbY9By+lZLJ9l5eM6uLs5eQ+NVl")
+        append("6VIvFPYrxZosfe2D2uuKPejtcpOPURt73+kk1H15a3VheSWd9bTW1zEcSQzIUdfip3FbwkmcmSEo9me7NJ4LbtF4anupEjgTVrcy")
+        append("M5woBkA39N66w4CMltZ3ekO/ONNuGt4+Yf4YYhQfhiuJtQwbSQHoQM/iK6e+jprF1qmlQXN5I8k13bt3jucl2jYLzE+OcE/OsvI+")
+        append("zfxPaJk4ICQ6Q+nJ3nJYzvbJznJ5AeZBn0VlHyrO1rfC8jx67rVo+QpaC5Tyw8fIcfOM/jWyVMXopJVJilKVJUUpWB4315NC0gzL")
+        append("vczN3UC/xYzzH0A3Py86AwvaLxl+x4jZ2B5rpsBpBj7LP6nGTVHsp1jWdS+stqt006P7UKnGYxk7Z/30qPbwPd3oeV2lzk8xO5JO")
+        append("7fzqS+znT/qyl1QogTAB6k+daOPGJFm60pSsyRSlYvi3Wbbh7hrUdcvD9hY27zuACS3KMgADcknAx60BpHab2m2vC9+dPjnt4pIw")
+        append("O+klRpDkjIVFXqdwSWwBkAZPSHuKO1y+uYHGnahf387j/HkMMC5PiiAZ+H5171js04h1jRYNbv5AeIZlNxdwyS84EjHPJzdAwzjI")
+        append("28PAVG+t6JqekXHcajZSWsv3WYey3oCNiKnjYcpR9GA1221LWdQe/wBRuYbiZ2J93AT0UdAKz/APGes8KX7WF9Dc6hpLEEqpLtDt")
+        append("70WT0818cbb9bNN1BIwSNx1x6V9ZQRg1olTtGblemdJaXrtxHYwNZzRTWzDnQ45gwO43FZiLWLe9gMdwxtpSMK2Mrn/fnUN9kGru")
+        append("yzaBMVIjUzW372M+2vqMnI+JqV10gFF5pCCRlhgHFavHCe62TDPOHvRi7yNo7ghkVSTnKe6fUeleK2Wz02zjQBlaYeT9PwrxdaHb")
+        append("SsWgkaAn7vvL/Wp/Mk6ZX8LltGvHunQxzKpRgVIO+x9PEelRhxrwSbOSe40uMSWzZd7TGeUE7935r/D1Hh5CV7zSbyMMTFzIPvRn")
+        append("NYi8sp2XlVs48DsRWqaZmrjpnPPcDTZGyC9lI2HRv8I58vEeHpVrLZ21rfiaCeMxujYTnBKnbb4Yqb5tNjh1m21IwIl9aTrMHZAw")
+        append("Yj94ePxG46g1t1jccG6lHDHq9vp1tcydY72CLlLeIWRhyt59QceFc3kuUFSja+zr8fHHL/amct3pPeIQdwMjHnW78C9rXFvC6/V3")
+        append("uf2xYkg/V792Zox4hJM8y7eByPSujouBeA7+AsvDGhXKHq8VqmD80rXNf7D+Ar0NLa2Oo6dIx/8AwLo8oz/BJzDHwrj5xfZv+GcX")
+        append("8WZTs+7SuD+Np0t4nlsdTjbKWl4VV3/yEHD/AAG/pWxcccGcPcaaa1rrFmrSYxDdxgCeE+av5fwnIPlUKcYfR7v7K1F5wlq8l/cR")
+        append("PzfVroLFI2+xSRcKGHXcD45q/wCx7jzj2y15uEOJ9E1C9a3DNNcTgrcW6Z25y20i52Ug5OepqtJfKJaLlJqE0aTxV2Ya7wlxfp0U")
+        append("to2q6VPeKIbmKPmVhzbJIp91sY6+yfA+FS/2P2c9pqyQzBe8RJ3kCZ5U5m2UbDoMDoOhqS1ay1azK4WRGGSrDcfI1bafo0NlfSXU")
+        append("RPM4wf4h4Z9R51WWWUqRrjxQxp/Zq3anqGqaPq+j6jpN3PbTsksR7vdX5SrcrL0YYLdem+MVf8Kdo2qTW8ra9o4VEx3ctuQhk9O7")
+        append("c9fUHFVu0i3D2On3XMA0F0QB5h42B/QVqVtBLcSCOGMu5O/p6k13YIRljtnn5m45GkSbo3G+lahcmF4buzx0kuEXkJ8uZSQD6HFZ")
+        append("6z1CyvS4s7uC47s4fu5A3KfI46VHum2KWsKqpLMDzFsfex/Krl4QLhbuJmgu0A5Z4zh8A55SfvL6HI3rKVXSNI47VskCaRIYmkkZ")
+        append("URRksxwAKhLirWG4g4qe5Z2jsbaPu4lfoozlmPqcfgAKzXFXF7XinTu9CKpy7ocIx8M77Y9TjON61/RbX6/dc6jmgDAx5BHMf3j/")
+        append("AA7befXyrbHCtsxk30jJcPac17qMbuAincKwxyr4Z9aljSraO3tEWNSMjJJGCfjWD4X0vljWR48J1zjHMf6VtHQVnOVslKhSlKqS")
+        append("K0ztDka/vLDh8QCS2kb63esTsI42BjT4vJj5I1bk5CqWJAAGST4VoVtLHqF/davGZCLth3ZkO3dJkJgeAIy3rz5qs3SNMUeUiqyE")
+        append("jOeYnrWrcdWFrewx2l5Cs0EqMHRviOh8D5EVuHKAtatxXytMn2i8yHATO+CMk/oKeNJudM28n/Wc7cXaC/D+sSWoYvbyfaQOerKd")
+        append("t/UEYP41gZrmKGeOKVghlB7sk+8R1Hx8akvt2DW/D0OoR7SLJ3IOPNlYfo341CHFMwvIFYDaNVZdvPrXRN8XRwxXJWb/AMH3bWXF")
+        append("WlXiScnJdIC3ox5SPwNdO83MoOK4W0S+uUmMXfvlkPJk9GG4rt3RLhrzRLG8brPaxSH4sgP86tjlaKTjSLsEg7VVjfI3O9UqYq7i")
+        append("mVhkcSuzbGrSeGKY4ljV/j1qpzHxNfPWkY0XnLkjCa1oMV3BmFikq+7ncfD4VEXalBKmipHJGVKTtzKw6ERt1qeRitT7QeGYtb0q")
+        append("ZVHJIR7RCBjt0IHiRv8AEEirSbcWjOMqezmW21LUdIuUu9J1G80+fP8AeWs7RMfjykZ+dbjpHbT2iafLC0utJqEcZBZLy3Ru8XxB")
+        append("YAN885q0k7OdfupzaWUlndTovOYoi7Py+B5QpIz6/jW7cIfR41e9iS54m1mPSkZQRbWsYmm/1M2FX4DmriklHUjsjye4m/dnfbhw")
+        append("xxG6WWsY0HUXcIiTPzQSk9OWTAwfR8ehNSjJBa3TRSvHFMUB7tmUNgEYOD6iontPo8cCRx8tzc63dkjBLXSoD8lT+dSdpGkQ6YgS")
+        append("3nuCgGArvzVzSr0dmNP+xVg0+GC4E0JZPNR0q9pSqmjbfZqXaOzN+xrVSQJrtyf9MTY/5qWaxQR93EgQA/jVn2pTFJtGKxmXladu")
+        append("RWAY+ygGMkZO/SrbSdUWcLFICHO2SpBz5EHoa9DBHlio87O6ymfDEdDWncX8UGxvXg75I4UPL19qVwM4A67fyrZpWkZCiSGLIOHU")
+        append("AkfAHb8awFtwlo8N5LeyC6u7qVizzXExZiT1xgAD5CrxxpO2VlkbRqOlWN/rLJJPF3NuSD3Oebmwc+0fHw2G3xqRtAt10uNXjiNz")
+        append("Em72wOWIzuUPnjPsnY9BivCRx2yssQYAjoWJx8M15WcxyB1YAjxPnTInLonHSWyUNPmt7mzhuLVg0EiBo2AwCpG1XFajwLqKcrWJ")
+        append("MnLIzyxFt1U9XQfPLAeRPlW3VzktUKUpQgwHG9zNFoxtbfHe3jiDJ6Ih/vG+Sc2PUisLa8nshAFUDAA6AeAr7rl2l/xDOyOzx2K/")
+        append("VgPu94cNIR5kDkX8R51a2MoEjRMQCKynvo6sKpGRY4BrR+JiV4jljPR7eN1Pngsrf9P41ucjkLg5rVOMY1W8srkg780JPkTuPlkV")
+        append("fxdTI8pf4yL+3hS/Z6z7nkvID+bD+dQT3YkhMbH3l5a6D7Y4frHZzqKjfDRMPlItc/j2WIPhW+ZfI5MP6mG06NxqcUeCCr4P867R")
+        append("7L70ah2b8P3Ix/7FIm/zR5jP/LXJUNuo17vMD2oi3zxium/o/wAxl7MbOM79zc3MY+HeE/8AVTF3RXKvjZvdKUroOY+Yr5XqvjD2")
+        append("TihZSPoORQnG/kc1SVipINVRQi9mutqeocNQPHp+lWMlrI5bMitC/OerOUBEh9Tg+deIuNtdliZDJaQyHp3cGyj/AFE5rYriJLiF")
+        append("4pVDI4wQa0rWNLa0kkEWTy+0PVaqsGNu6Nv5GRqrPv8Aazii3uhcnVGuRCS31eSNFjl290lVBHoQdjipX0TUoNW0q21CDZJkDYz7")
+        append("p8RUK4duXkRWdiAoY4GT5nyrOcFcRf2cYaZdM11A74RIhzOviCqDJ6EAj061zeThSpxR1+LlcrUmSyXFY7UtXgtH7lQZ7j/hRkZA")
+        append("xnLHoo+PXwBrFXeq3l6pS2R7CEkAyNgzMPHAGQnx3PXYVbwxRxKwjQLzMXY9SzHqSepPqd6pj8dvcicvlKOolBrea7vY9Q1SWOe5")
+        append("jUrEqL9nBnqEzvk7ZY7nHgNqwN2GttZukUcgDJNGP4SoBI/1K1bRWH4nhIihvVRW7puSXzCMRuPg2NvImu6NR0jznJydsylvIJoU")
+        append("kBzzDNeztWN0GT7J4GDBlORny/8A7Vzqt0tnYyTt4DYE+NKFllfXY+sC3jOZW/BR5mijbA6VjdKifvGln5TKTzSEeJPQZ9Bt8qyh")
+        append("OBuaNG6lZcadMsHO7MymArcoQehQ5P5ZB9CalaJldFZSCpGQR4iohtJlW8i50zGx5JFP3lOxH4GpK4Rdm4ftI3cO8KmBmHjyEr+g")
+        append("FcuWPGRrdxMtSlKoQR9BEY4URuUucs5XoWJLMfmSatbpu4vY5uitsf0/pV7IcN8Ks9WjEliSOq1EY7s6pSrovVYFeasXxREZtIJQ")
+        append("DmRw+/l0/pX3SbsSwoWOMnlbPgaq6yf/AEyfO4K4/Or44OMymafKBGHaN9r2dauzLgi2D48iHWud7kctxIvrXRXHof8AsFxEhGy2")
+        append("rsufI4b8jmud78YvZfjWmftHNg6Ktuc6kjfw4/8ArXRX0dXJ4GuYif7vUpsemVRv51zjZtm9iPrj8q6K+jm2eFNRX/55P4xp/Sq4")
+        append("v2LZv0JKpQ9aV0nEhSlKA8Omdx1rzGxBwxqrVORd8igKlWuo2yzxZwCy9KrxnIwa9midA0XULNrW6IijyMq6LnGwO4FbFoMFlLbL")
+        append("cW4GW35lOK8cQWpKrMvVKsdEvxaagIW/ubk4zjZJP6H9fjV+0Ws2hVI2LZx419pkUqhUVTuI0mgkhkUMkilWB6EHY1UrxKwVCT0o")
+        append("iUaFplvHZTyw2zTwmM8gZJ3IdT0bDEgHbHxFZS8lmuFhhu5EkKkN5Bsb9PPocV90Gw+tanLfkMIgBGuRgMAxOR8ScD0HrWZ1ixim")
+        append("s3bdJE9pHXYqfD/fqauS9lnY8qxHGM53r0zeNY+wmZpGV+VZFPK6g7A4yD8COmavD1qaNE6R8bJreuze4dhexMwKyck4/wAxHI/5")
+        append("oD/qrRicDJ2r1w3xQmi62lwUaSyYGO45RllU4w4HjykZI64zjfass0LWi2OXZNNK8RSJJGrxurqwBDKcgg9CK91xmp//2Q==")
+    }
 
     const val CF_BYPASS_UA =
         "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
@@ -225,6 +372,16 @@ object MovieFoxSettingsDialog {
     private val domainOverrideCache = ConcurrentHashMap<String, String>()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile
+    private var defaultIconBitmap: Bitmap? = null
+
+    private fun getDefaultPosterIconBitmap(): Bitmap? {
+        defaultIconBitmap?.let { return it }
+        return runCatching {
+            val bytes = Base64.decode(DEFAULT_POSTER_ICON_B64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { defaultIconBitmap = it }
+        }.getOrNull()
+    }
+    @Volatile
     private var cs3Loaded = false
 
     fun bindContext(ctx: Context?) {
@@ -257,16 +414,16 @@ object MovieFoxSettingsDialog {
         ServerItem("mf_3", "MovieFox 3", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem("mf_4", "MovieFox 4", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "⚡ MF", requiresCf = false),
 
-        // Indian & Multi-Audio Movie/Series Sites (Verified Live Domains + Clone Mirrors + CF Flag)
+        // Indian & Multi-Audio Movie/Series Sites (Updated Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
             "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new17.hdhub4u.cl/", "#10B981",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://new16.hdhub4u.cl/", "https://hdhub4u.gs/", "https://hdhub4u.mx/", "https://hdhub4u.re/")
+            mirrorUrls = listOf("https://hdhub4u.qpon/", "https://hdvideos.biz/", "https://new16.hdhub4u.cl/", "https://hdhub4u.gs/")
         ),
         ServerItem(
-            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.dad/", "#38BDF8",
+            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://4khdhub.fans/", "https://4khdhub.store/")
+            mirrorUrls = listOf("https://4khdhub.dad/", "https://4khdhub.fans/", "https://4khdhub.store/")
         ),
         ServerItem(
             "castle", "Castle", "HI/MULTI/HD", "https://h5-api.aoneroom.com/", "#A855F7",
@@ -274,44 +431,53 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://castleapp.me/", "https://castlemovies.org/")
         ),
         ServerItem(
-            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies11.in/", "#FACC15",
+            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies26.co.in/", "#FACC15",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://vegamoviessi.ink/", "https://vegamovies.rs/", "https://vegamovies.ms/", "https://vegamoviece.biz/")
+            mirrorUrls = listOf(
+                "https://vegamoviespro.me/",
+                "https://1vegamovie.com.in/",
+                "https://vegamoviez.cv/",
+                "https://vegamovis.co/",
+                "https://vegamoviea.in/",
+                "https://vegamovies13.shop/",
+                "https://vegamoviies.trade/",
+                "https://vegamovies11.in/"
+            )
         ),
         ServerItem(
-            "bollyflix", "BollyFlix", "GDFlix/HI", "https://new1.bollyflix.tours/", "#F43F5E",
+            "bollyflix", "BollyFlix", "GDFlix/HI", "https://bollyflix3.asia/", "#F43F5E",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://bollyflix.frl/", "https://bollyflix.yoga/", "https://bollyflix.cam/")
+            mirrorUrls = listOf("https://bollymasala.biz/", "https://new1.bollyflix.tours/", "https://bollyflix.frl/", "https://bollyflix.yoga/")
         ),
         ServerItem(
-            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.eat/", "#22D3EE",
+            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.talk/", "#22D3EE",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://themoviesflix.xin/", "https://themoviesflixhq.com/")
+            mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/")
         ),
         ServerItem(
-            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.coupons/", "#F59E0B",
+            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.style/", "#F59E0B",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://prmovies.kids/", "https://prmovies.beer/", "https://prmovies.skin/")
+            mirrorUrls = listOf("https://prmovies.skin/", "https://prmovies.coupons/", "https://prmovies.agency/", "https://prmovies.wiki/")
         ),
         ServerItem(
             "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new5.moviesdrive.cyou/", "#34D399",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesdrive.club/", "https://moviesdrive.cv/", "https://moviesdrive.ma/")
+            mirrorUrls = listOf("https://moviesdrive-offcial.cyou/", "https://moviesdrive.club/", "https://moviesdrive.cv/")
         ),
         ServerItem(
-            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.foo/", "#FB923C",
+            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.fly/", "#FB923C",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://movies4u.bid/", "https://movies4u.rip/")
+            mirrorUrls = listOf("https://movis4u.shop/", "https://new10.movies4u.garden/", "https://movies4u.courses/", "https://movies4u.foo/")
         ),
         ServerItem(
-            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.email/", "#818CF8",
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.fyi/", "#818CF8",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://uhdmovies.zip/", "https://uhdmovies.fyi/")
+            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.tube/", "https://uhdmovies.rip/")
         ),
         ServerItem(
-            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.free/", "#EC4899",
+            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.courses/", "#EC4899",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesmod.build/", "https://moviesmod.org/", "https://moviesmod.bot/")
+            mirrorUrls = listOf("https://moviesmods.cyou/", "https://moviesmod.free/", "https://moviesmod.build/", "https://moviesmod.org/")
         ),
 
         // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
@@ -326,9 +492,9 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://h5-api.aoneroom.com/")
         ),
         ServerItem(
-            "moviebox", "MovieBox", "MULTI/HD", "https://moviebox01.com/", "#FB7185",
+            "moviebox", "MovieBox", "MULTI/HD", "https://moviebox.ng/", "#FB7185",
             false, true, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/")
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://moviebox.ph/")
         ),
         ServerItem(
             "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
@@ -376,9 +542,9 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://animesalt.cc/")
         ),
         ServerItem(
-            "toonstream", "ToonStream", "TOON/HI", "https://toonstream.one/", "#FACC15",
+            "toonstream", "ToonStream", "TOON/HI", "https://toonstream.us/", "#FACC15",
             false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://toonstream.co/")
+            mirrorUrls = listOf("https://toonstream.one/", "https://toonstream.co/")
         )
     )
 
@@ -686,24 +852,70 @@ object MovieFoxSettingsDialog {
         finalInfo
     }
 
-    private suspend fun loadBitmapFromUrl(urlStr: String): Bitmap? = withContext(Dispatchers.IO) {
-        if (urlStr.isBlank()) return@withContext null
-        bitmapCache[urlStr]?.let { return@withContext it }
-        runCatching {
-            val conn = (URL(toRawGithubUrl(urlStr)).openConnection() as HttpURLConnection).apply {
+    private fun resolveDirectImageShareUrl(rawUrl: String): String {
+        val u = toRawGithubUrl(rawUrl)
+        // Convert Google Drive share link to direct image download URL
+        Regex("""drive\.google\.com/file/d/([a-zA-Z0-9_-]+)""").find(u)?.groupValues?.get(1)?.let { id ->
+            return "https://drive.google.com/uc?export=view&id=$id"
+        }
+        return u
+    }
+
+    private fun fetchBitmapBytes(targetUrl: String): Pair<String, ByteArray>? {
+        return runCatching {
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 10_000
+                readTimeout = 10_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", CF_BYPASS_UA)
+                setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
             }
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { inp ->
-                    val bmp = BitmapFactory.decodeStream(inp)
-                    if (bmp != null) bitmapCache[urlStr] = bmp
-                    bmp
+            val code = conn.responseCode
+            val cType = conn.contentType.orEmpty().lowercase(Locale.US)
+            val bytes = if (code in 200..299) conn.inputStream.use { it.readBytes() } else null
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+            if (bytes != null && bytes.isNotEmpty()) cType to bytes else null
+        }.getOrNull()
+    }
+
+    private suspend fun loadBitmapFromUrl(urlStr: String): Bitmap? = withContext(Dispatchers.IO) {
+        val clean = urlStr.trim()
+        if (clean.isBlank()) return@withContext null
+        bitmapCache[clean]?.let { return@withContext it }
+        runCatching {
+            val firstUrl = resolveDirectImageShareUrl(clean)
+            val firstRes = fetchBitmapBytes(firstUrl) ?: return@withContext null
+            val (cType, bytes) = firstRes
+
+            // Direct image bytes
+            if (cType.startsWith("image/") || (!cType.contains("html") && !cType.contains("text"))) {
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    bitmapCache[clean] = bmp
+                    return@withContext bmp
                 }
-            } else null
+            }
+
+            // HTML share page (Google Photos photos.app.goo.gl, imgbb, imgur, etc.) -> extract og:image / twitter:image!
+            val html = String(bytes, Charsets.UTF_8)
+            val ogUrl = Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?: Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?: Regex("""<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                ?: Regex("""https://lh3\.googleusercontent\.com/pw/[A-Za-z0-9_-]+""").find(html)?.value
+            if (!ogUrl.isNullOrBlank()) {
+                val directImgUrl = ogUrl.replace("&amp;", "&").trim()
+                val imgRes = fetchBitmapBytes(directImgUrl)
+                if (imgRes != null) {
+                    val bmp = BitmapFactory.decodeByteArray(imgRes.second, 0, imgRes.second.size)
+                    if (bmp != null) {
+                        bitmapCache[clean] = bmp
+                        return@withContext bmp
+                    }
+                }
+            }
+            null
         }.getOrNull()
     }
 
@@ -910,8 +1122,8 @@ object MovieFoxSettingsDialog {
                         purgeGithubPollutedEntries(p)
                         p.edit().putBoolean(KEY_PURGED_GH_V2, true).apply()
                     }
-                    if (!p.getBoolean(KEY_PURGED_DEAD_V3, false)) {
-                        p.edit().remove(KEY_DOMAIN_OVERRIDES).putBoolean(KEY_PURGED_DEAD_V3, true).apply()
+                    if (!p.getBoolean(KEY_PURGED_DEAD_V5, false)) {
+                        p.edit().remove(KEY_DOMAIN_OVERRIDES).putBoolean(KEY_PURGED_DEAD_V5, true).apply()
                     }
                     loadDomainOverridesInternal(p)
                     cachedCs3Servers.clear()
@@ -1926,23 +2138,34 @@ object MovieFoxSettingsDialog {
                 }
                 clipToOutline = true
             }
+            val defaultIconBmp = getDefaultPosterIconBitmap()
             val miniPosterIv = ImageView(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(createUniquePosterBitmap(240, 360, theme, "MF"))
+                setImageBitmap(defaultIconBmp ?: createUniquePosterBitmap(240, 360, theme, "MF"))
+            }
+            // Subtle bottom gradient inside the 4K HD poster box so badge always pops cleanly
+            val posterScrim = View(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 34), Gravity.BOTTOM)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.TRANSPARENT, alphaColor("#090B14", 215))
+                )
             }
             val posterTag = label("4K • HD", 8.5f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    setColor(alphaColor(theme.primaryHex, 210))
+                    setColor(alphaColor(theme.primaryHex, 230))
                     cornerRadius = dpf(ctx, 6f)
+                    setStroke(1, alphaColor("#FFFFFF", 90))
                 }
-                setPadding(dp(ctx, 5), dp(ctx, 2), dp(ctx, 5), dp(ctx, 2))
+                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                    bottomMargin = dp(ctx, 6)
+                    bottomMargin = dp(ctx, 5)
                 }
             }
             posterFrame.addView(miniPosterIv)
+            posterFrame.addView(posterScrim)
             posterFrame.addView(posterTag)
 
             if (customUrl.startsWith("http")) {
