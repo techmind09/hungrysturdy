@@ -77,6 +77,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_PURGED_DEAD_V3 = "mf_purged_dead_domains_v3"
     private const val KEY_PURGED_DEAD_V4 = "mf_purged_dead_domains_v4"
     private const val KEY_PURGED_DEAD_V5 = "mf_purged_dead_domains_v5"
+    private const val KEY_HOME_CLEAN_V6 = "mf_home_clean_categories_v6"
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
@@ -107,7 +108,7 @@ object MovieFoxSettingsDialog {
 
     const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
     const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
-    const val DEFAULT_POSTER_SUBTITLE = "Live Moved Domains • Smart CF Shield • Instant 4K/HD"
+    const val DEFAULT_POSTER_SUBTITLE = "32 Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
 
     private val DEFAULT_POSTER_ICON_B64: String = buildString {
         append("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d")
@@ -299,11 +300,12 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
-        ThemePalette("purple", "Indigo Neon", "#625BFF", "#12102B", "#23194F", "#0D1A2B"),
-        ThemePalette("blue", "Cyber Blue", "#2563EB", "#09182D", "#0E294B", "#082538"),
-        ThemePalette("emerald", "Emerald", "#059669", "#071F1B", "#0C2D24", "#08242B"),
-        ThemePalette("crimson", "Crimson", "#E11D48", "#230B14", "#33101F", "#1B0E24"),
-        ThemePalette("amber", "Gold Amber", "#D97706", "#211608", "#2E1C0A", "#1A1423")
+        ThemePalette("purple", "Indigo Neon", "#6C63FF", "#12102B", "#241A52", "#0C1526"),
+        ThemePalette("blue", "Cyber Sapphire", "#3B82F6", "#081529", "#10284A", "#071A2E"),
+        ThemePalette("emerald", "Emerald Matrix", "#10B981", "#071F1B", "#0D3329", "#081E24"),
+        ThemePalette("crimson", "Crimson Velvet", "#F43F5E", "#240A14", "#381122", "#170C21"),
+        ThemePalette("amber", "Royal Gold", "#F59E0B", "#211607", "#33200B", "#181322"),
+        ThemePalette("violet", "Amethyst Noir", "#A855F7", "#190B2B", "#2D124B", "#0E0D1F")
     )
 
     data class ServerItem(
@@ -509,6 +511,16 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://vidfast.pro/")
         ),
         ServerItem("cinejoy", "CineJoy", "HLS/HD", "https://cinejoy.to/", "#10B981", false, false, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem(
+            "showbox", "ShowBox Ultra", "4K/MULTI", "https://www.showbox.media/", "#F59E0B",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://febbox.com/", "https://shegu.net/")
+        ),
+        ServerItem(
+            "vidsrc", "VidSrc Pro", "MULTI/HLS", "https://vidsrc.cc/", "#6C63FF",
+            false, false, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://vidsrc.xyz/", "https://vidsrc.me/", "https://vidsrc.to/")
+        ),
 
         // Asian Drama & Anime Servers
         ServerItem(
@@ -1124,6 +1136,9 @@ object MovieFoxSettingsDialog {
                     }
                     if (!p.getBoolean(KEY_PURGED_DEAD_V5, false)) {
                         p.edit().remove(KEY_DOMAIN_OVERRIDES).putBoolean(KEY_PURGED_DEAD_V5, true).apply()
+                    }
+                    if (!p.getBoolean(KEY_HOME_CLEAN_V6, false)) {
+                        p.edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).putBoolean(KEY_HOME_CLEAN_V6, true).apply()
                     }
                     loadDomainOverridesInternal(p)
                     cachedCs3Servers.clear()
@@ -1912,24 +1927,22 @@ object MovieFoxSettingsDialog {
     }
 
     private val HOME_SECTIONS = listOf(
-        "/trending" to "Trending Now",
-        "/movies?list=popular" to "Popular Movies",
-        "/movies?list=top_rated" to "Top Rated Movies",
-        "/movies?list=now_playing" to "Now Playing",
-        "/movies?list=upcoming" to "Upcoming Movies",
-        "/tv?list=popular" to "Popular TV Shows",
-        "/tv?list=top_rated" to "Top Rated TV Shows",
-        "/tv?list=airing_today" to "Airing Today TV",
-        "/movies?lang=hi" to "Indian Movies (Hindi)",
-        "/movies?region=IN" to "Bollywood",
-        "/movies?lang=ta,te,ml,kn" to "South Indian",
-        "/movies?lang=en" to "Hollywood",
-        "/anime" to "Anime",
-        "/dramas/korean" to "K-Drama",
-        "/dramas/chinese" to "C-Drama",
-        "/movies?genre=action" to "Action & Thriller",
-        "/movies?genre=horror" to "Horror & Mystery",
-        "/movies?genre=romance" to "Romance"
+        "/cinema/spotlight" to "🔥 Cinema Spotlight",
+        "/bollywood/hits" to "🎬 Bollywood Blockbusters",
+        "/south/cinema" to "⚡ South Indian Cinema",
+        "/hollywood/picks" to "🌟 Hollywood Premieres",
+        "/series/top" to "📺 Top Web Series",
+        "/ott/netflix" to "🔴 Netflix Originals",
+        "/ott/prime" to "🔵 Prime Video Picks",
+        "/ott/hotstar" to "✨ JioHotstar & Disney+",
+        "/anime/top" to "⛩️ Top Anime Vault",
+        "/drama/korean" to "💫 Original K-Drama",
+        "/drama/chinese" to "🏮 Original C-Drama",
+        "/genre/action" to "💥 Action & Crime Thrillers",
+        "/genre/scifi" to "🚀 Sci-Fi & Fantasy Worlds",
+        "/genre/horror" to "👁️ Horror & Dark Mystery",
+        "/genre/romance" to "❤️ Romance & Feel-Good",
+        "/upcoming/soon" to "⏳ Coming Soon"
     )
 
     fun getOrderedHomeSections(ctx: Context): List<Pair<String, String>> {
@@ -1985,30 +1998,73 @@ object MovieFoxSettingsDialog {
         private var enabledCount: TextView? = null
         private var testAllButton: TextView? = null
         private var providerEmpty: TextView? = null
-        private val accent: Int get() = safeColor(getSelectedTheme(ctx).primaryHex)
-        private val fg = safeColor("#F3F3F5")
-        private val muted = safeColor("#A3A3AA")
+
+        private val theme: ThemePalette get() = getSelectedTheme(ctx)
+        private val accent: Int get() = safeColor(theme.primaryHex)
+        private val accentHex: String get() = theme.primaryHex
+        private val fg = safeColor("#F8FAFC")
+        private val muted = safeColor("#94A3B8")
+
         private val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = bg("#121212", 20)
             clipToOutline = true
             isFocusableInTouchMode = true
         }
-        private val title = label("MovieFox Settings", 20f, bold = true)
-        private val back = action("‹", "Back to settings") { navigate("home") }.apply {
-            textSize = 32f
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 48))
+        private val title = label("MovieFox Studio", 19f, fg, bold = true)
+        private val subtitle = label("", 10.5f, muted)
+        private val back = label("‹", 28f, fg, true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Back to settings"
+            background = GradientDrawable().apply {
+                setColor(safeColor("#1B2033"))
+                cornerRadius = dpf(ctx, 14f)
+                setStroke(1, safeColor("#2E3754"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 40)).apply { marginEnd = dp(ctx, 10) }
+            interactive(this)
+            attachPressAnim(this)
+            setOnClickListener { navigate("home") }
         }
-        private val save = action("✓  Save", "Save settings and close") {
-            safeToast(ctx, "Settings saved")
-            dialog.dismiss()
+        private val save = label("✓  Save", 12f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Save settings and close"
+            setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40))
+            interactive(this)
+            attachPressAnim(this)
+            setOnClickListener {
+                safeToast(ctx, "MovieFox settings saved")
+                dialog.dismiss()
+            }
         }
         private val content = FrameLayout(ctx)
         private val dialog: AlertDialog = AlertDialog.Builder(ctx).create().apply { setView(root, 0, 0, 0, 0) }
 
-        private fun bg(hex: String = "#202020", radius: Int = 12) = GradientDrawable().apply {
+        private fun refreshChromeTheme() {
+            root.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(safeColor("#0A0C14"), safeColor("#111524"), safeColor("#090B11"))
+            ).apply {
+                cornerRadius = dpf(ctx, 24f)
+                setStroke(dp(ctx, 1), alphaColor(accentHex, 120))
+            }
+            save.background = neonGradBtn(accentHex, dpf(ctx, 20f))
+        }
+
+        private fun bg(hex: String = "#171B2A", radius: Int = 14) = GradientDrawable().apply {
             setColor(safeColor(hex))
             cornerRadius = dpf(ctx, radius.toFloat())
+        }
+
+        private fun glassRowBg(highlightAccent: Boolean = false) = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(safeColor("#181D2E"), safeColor("#121624"))
+        ).apply {
+            cornerRadius = dpf(ctx, 16f)
+            setStroke(
+                dp(ctx, 1),
+                if (highlightAccent) alphaColor(accentHex, 175) else safeColor("#242C44")
+            )
         }
 
         private fun label(value: String, size: Float = 14f, color: Int = fg, bold: Boolean = false) = TextView(ctx).apply {
@@ -2016,27 +2072,36 @@ object MovieFoxSettingsDialog {
             textSize = size
             setTextColor(color)
             if (bold) setTypeface(typeface, Typeface.BOLD)
-            setLineSpacing(dpf(ctx, 1f), 1f)
+            setLineSpacing(dpf(ctx, 1.5f), 1f)
         }
 
         private fun interactive(view: View) {
             view.isFocusable = true
             if (android.os.Build.VERSION.SDK_INT >= 23) {
                 view.foreground = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x22625BFF), null,
-                    GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(ctx, 12f) }
+                    android.content.res.ColorStateList.valueOf(alphaColor(accentHex, 55)), null,
+                    GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(ctx, 16f) }
                 )
             }
         }
 
-        private fun action(text: String, description: String = text, onClick: () -> Unit): TextView =
-            label(text, 12f, safeColor("#B6B2FF"), true).apply {
+        private fun action(text: String, description: String = text, tintHex: String? = null, onClick: () -> Unit): TextView =
+            label(text, 11.8f, if (tintHex != null) Color.WHITE else safeColor("#D6D3FF"), true).apply {
                 gravity = Gravity.CENTER
                 contentDescription = description
-                minHeight = dp(ctx, 44)
-                setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
-                background = bg("#252336", 24)
+                minHeight = dp(ctx, 42)
+                setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 6))
+                background = if (tintHex != null) {
+                    neonGradBtn(tintHex, dpf(ctx, 14f))
+                } else {
+                    GradientDrawable().apply {
+                        setColor(safeColor("#1E2338"))
+                        cornerRadius = dpf(ctx, 14f)
+                        setStroke(1, alphaColor(accentHex, 95))
+                    }
+                }
                 interactive(this)
+                attachPressAnim(this)
                 setOnClickListener { onClick() }
             }
 
@@ -2045,14 +2110,14 @@ object MovieFoxSettingsDialog {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        private fun card(): LinearLayout = LinearLayout(ctx).apply {
+        private fun card(highlightAccent: Boolean = false): LinearLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(ctx, 58)
-            background = bg()
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+            minimumHeight = dp(ctx, 62)
+            background = glassRowBg(highlightAccent)
+            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 6)
+                bottomMargin = dp(ctx, 8)
             }
         }
 
@@ -2061,28 +2126,42 @@ object MovieFoxSettingsDialog {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(ctx, 8)
                 }
-                addView(label(heading))
-                if (detail.isNotBlank()) addView(label(detail, 11.5f, muted).apply { setPadding(0, dp(ctx, 3), 0, 0) })
+                addView(label(heading, 14f, fg, true))
+                if (detail.isNotBlank()) addView(label(detail, 11.2f, muted).apply { setPadding(0, dp(ctx, 3), 0, 0) })
             }
             row.addView(col)
             return col
         }
 
-        private fun section(parent: LinearLayout, text: String) {
-            parent.addView(label(text, 12f, muted).apply {
+        private fun section(parent: LinearLayout, text: String, barHex: String = accentHex) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(ctx, 2), dp(ctx, 16), 0, dp(ctx, 8))
+            }
+            row.addView(View(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 3), dp(ctx, 13)).apply { marginEnd = dp(ctx, 8) }
+                background = GradientDrawable().apply {
+                    setColor(safeColor(barHex))
+                    cornerRadius = dpf(ctx, 3f)
+                }
             })
+            row.addView(label(text.uppercase(Locale.US), 10.5f, safeColor("#94A3B8"), true).apply {
+                letterSpacing = 0.09f
+            })
+            parent.addView(row)
         }
 
         private fun note(parent: LinearLayout, text: String) {
             parent.addView(label(text, 11.5f, muted).apply {
-                setPadding(dp(ctx, 2), dp(ctx, 8), dp(ctx, 2), dp(ctx, 10))
+                setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 10))
             })
         }
 
-        // Unique Branded Poster Card with Unique Custom Text & Live Engine Pills
-        private fun buildUniquePosterHeroCard(): FrameLayout {
-            val theme = getSelectedTheme(ctx)
+        // High-Level Luxury Branded Poster Showcase + Live Telemetry Dock + Quick Actions
+        private fun buildUniquePosterHeroCard(showQuickBar: Boolean = true): LinearLayout {
+            val wrap = column()
+            val t = theme
             val badgeTxt = getUiPosterBadge(ctx)
             val titleTxt = getUiPosterTitle(ctx)
             val subTxt = getUiPosterSubtitle(ctx)
@@ -2093,14 +2172,14 @@ object MovieFoxSettingsDialog {
             val langCode = MovieFoxProvider.getPreferredLanguage(ctx)
 
             val heroCard = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 146)).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 158)).apply {
                     topMargin = dp(ctx, 10)
-                    bottomMargin = dp(ctx, 6)
+                    bottomMargin = dp(ctx, 8)
                 }
                 background = GradientDrawable().apply {
-                    setColor(safeColor("#141322"))
-                    cornerRadius = dpf(ctx, 18f)
-                    setStroke(dp(ctx, 1), alphaColor(theme.primaryHex, 150))
+                    setColor(safeColor("#101322"))
+                    cornerRadius = dpf(ctx, 20f)
+                    setStroke(dp(ctx, 1), alphaColor(t.primaryHex, 185))
                 }
                 clipToOutline = true
             }
@@ -2108,16 +2187,15 @@ object MovieFoxSettingsDialog {
             val backdropIv = ImageView(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(createUniquePosterBitmap(720, 320, theme, "MF"))
+                setImageBitmap(createUniquePosterBitmap(760, 340, t, "MF"))
             }
             heroCard.addView(backdropIv)
 
-            // Dark readability scrim
             heroCard.addView(View(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 background = GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(alphaColor("#0B0C14", 220), alphaColor("#0B0C14", 155), alphaColor("#0B0C14", 85))
+                    intArrayOf(alphaColor("#080A12", 232), alphaColor("#0B0E1A", 165), alphaColor("#080A12", 95))
                 )
             })
 
@@ -2125,16 +2203,16 @@ object MovieFoxSettingsDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+                setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
             }
 
-            // Left vertical mini poster thumbnail frame
+            // Left vertical 4K HD portrait poster card
             val posterFrame = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 76), dp(ctx, 114)).apply { marginEnd = dp(ctx, 13) }
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 84), dp(ctx, 124)).apply { marginEnd = dp(ctx, 14) }
                 background = GradientDrawable().apply {
-                    cornerRadius = dpf(ctx, 12f)
-                    setStroke(dp(ctx, 1), alphaColor(theme.primaryHex, 190))
-                    setColor(safeColor("#171929"))
+                    cornerRadius = dpf(ctx, 14f)
+                    setStroke(dp(ctx, 2), alphaColor(t.primaryHex, 215))
+                    setColor(safeColor("#15192B"))
                 }
                 clipToOutline = true
             }
@@ -2142,27 +2220,24 @@ object MovieFoxSettingsDialog {
             val miniPosterIv = ImageView(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(defaultIconBmp ?: createUniquePosterBitmap(240, 360, theme, "MF"))
+                setImageBitmap(defaultIconBmp ?: createUniquePosterBitmap(240, 360, t, "MF"))
             }
-            // Subtle bottom gradient inside the 4K HD poster box so badge always pops cleanly
             val posterScrim = View(ctx).apply {
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 34), Gravity.BOTTOM)
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 36), Gravity.BOTTOM)
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.TRANSPARENT, alphaColor("#090B14", 215))
+                    intArrayOf(Color.TRANSPARENT, alphaColor("#070912", 225))
                 )
             }
-            val posterTag = label("4K • HD", 8.5f, Color.WHITE, true).apply {
+            val posterTag = label("4K • UHD", 8.5f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    setColor(alphaColor(theme.primaryHex, 230))
-                    cornerRadius = dpf(ctx, 6f)
-                    setStroke(1, alphaColor("#FFFFFF", 90))
-                }
-                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                    bottomMargin = dp(ctx, 5)
-                }
+                background = neonGradBtn(t.primaryHex, dpf(ctx, 7f))
+                setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply { bottomMargin = dp(ctx, 6) }
             }
             posterFrame.addView(miniPosterIv)
             posterFrame.addView(posterScrim)
@@ -2181,55 +2256,103 @@ object MovieFoxSettingsDialog {
             val textCol = column().apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            textCol.addView(label(badgeTxt, 8.8f, safeColor("#C7C4FF"), true).apply {
-                letterSpacing = 0.08f
-                background = tintBadgeBg(theme.primaryHex, dpf(ctx, 7f), 55, 130)
-                setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+            textCol.addView(label(badgeTxt, 8.6f, safeColor("#DDD6FE"), true).apply {
+                letterSpacing = 0.09f
+                background = tintBadgeBg(t.primaryHex, dpf(ctx, 8f), 70, 165)
+                setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(ctx, 5)
+                    bottomMargin = dp(ctx, 6)
                 }
             })
-            textCol.addView(label(titleTxt, 16f, Color.WHITE, true).apply {
+            textCol.addView(label(titleTxt, 16.5f, Color.WHITE, true).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
             })
-            textCol.addView(label(subTxt, 10.5f, safeColor("#CBD5E1")).apply {
+            textCol.addView(label(subTxt, 10.6f, safeColor("#CBD5E1")).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(ctx, 3), 0, dp(ctx, 8))
+                setPadding(0, dp(ctx, 3), 0, dp(ctx, 9))
             })
 
             val pillRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             fun miniPill(txt: String, hex: String) = label(txt, 8.8f, safeColor(hex), true).apply {
-                background = tintBadgeBg(hex, dpf(ctx, 7f), 42, 105)
-                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                background = tintBadgeBg(hex, dpf(ctx, 8f), 46, 125)
+                setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(ctx, 5)
                 }
             }
-            pillRow.addView(miniPill("$enabledSrvs/${SERVERS.size} ON", "#38BDF8"))
-            pillRow.addView(miniPill("CF $cfVerified/${cfServers.size}", "#34D399"))
-            pillRow.addView(miniPill(langCode, "#FBBF24"))
+            pillRow.addView(miniPill("⚡ $enabledSrvs/${SERVERS.size}", "#38BDF8"))
+            pillRow.addView(miniPill("🛡 $cfVerified/${cfServers.size}", "#34D399"))
+            pillRow.addView(miniPill("🌐 $langCode", "#FBBF24"))
             textCol.addView(pillRow)
 
             overlay.addView(posterFrame)
             overlay.addView(textCol)
             heroCard.addView(overlay)
             interactive(heroCard)
+            attachPressAnim(heroCard)
             heroCard.setOnClickListener { navigate("posters") }
-            return heroCard
+            wrap.addView(heroCard)
+
+            if (showQuickBar) {
+                val quickRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(ctx, 4)
+                    }
+                }
+                fun quickChip(txt: String, hex: String, onTap: () -> Unit) = label(txt, 10.5f, safeColor(hex), true).apply {
+                    gravity = Gravity.CENTER
+                    background = tintBadgeBg(hex, dpf(ctx, 12f), 34, 105)
+                    setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(ctx, 6)
+                    }
+                    interactive(this)
+                    attachPressAnim(this)
+                    setOnClickListener { onTap() }
+                }
+                quickRow.addView(quickChip("⚡ Servers", "#38BDF8") { navigate("providers") })
+                quickRow.addView(quickChip("🛡 CF Shield", "#34D399") { navigate("cloudflare") })
+                quickRow.addView(quickChip("🌐 Lang", "#FBBF24") { navigate("language") })
+                quickRow.addView(quickChip("🎨 Theme", "#C084FC") { navigate("theme") }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+                })
+                wrap.addView(quickRow)
+            }
+            return wrap
         }
 
-        private fun nav(parent: LinearLayout, text: String, detail: String, symbol: String = "", onClick: () -> Unit) {
+        private fun nav(
+            parent: LinearLayout,
+            text: String,
+            detail: String,
+            symbol: String = "",
+            iconHex: String = accentHex,
+            badge: String = "",
+            onClick: () -> Unit
+        ) {
             val row = card()
-            if (symbol.isNotEmpty()) row.addView(label(symbol, 18f, safeColor("#B6B2FF")).apply {
+            if (symbol.isNotEmpty()) row.addView(label(symbol, 16f, safeColor(iconHex), true).apply {
                 gravity = Gravity.CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34)).apply { marginEnd = dp(ctx, 8) }
+                background = tintBadgeBg(iconHex, dpf(ctx, 12f), 42, 115)
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 38), dp(ctx, 38)).apply { marginEnd = dp(ctx, 11) }
             })
             copyColumn(row, text, detail)
-            row.addView(label("›", 22f, muted).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+            if (badge.isNotBlank()) {
+                row.addView(label(badge, 9.5f, safeColor(iconHex), true).apply {
+                    background = tintBadgeBg(iconHex, dpf(ctx, 8f), 38, 95)
+                    setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(ctx, 8)
+                    }
+                })
+            }
+            row.addView(label("›", 20f, muted).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
             interactive(row)
+            attachPressAnim(row)
             row.setOnClickListener { onClick() }
             parent.addView(row)
         }
@@ -2243,10 +2366,10 @@ object MovieFoxSettingsDialog {
                 minWidth = dp(ctx, 48)
                 minHeight = dp(ctx, 48)
                 thumbTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, safeColor("#B7B7C0"))
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, safeColor("#94A3B8"))
                 )
                 trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(safeColor("#504B85"), safeColor("#424249"))
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(alphaColor(accentHex, 120), safeColor("#2A3248"))
                 )
                 setOnCheckedChangeListener { _, value -> change(value) }
             }
@@ -2268,15 +2391,17 @@ object MovieFoxSettingsDialog {
         private fun input(hintText: String, value: String = ""): EditText = EditText(ctx).apply {
             hint = hintText
             setText(value)
-            textSize = 14f
+            textSize = 13.5f
             setTextColor(fg)
             setHintTextColor(muted)
             isSingleLine = true
-            minHeight = dp(ctx, 48)
+            minHeight = dp(ctx, 46)
             background = GradientDrawable().apply {
-                setColor(safeColor("#171717")); cornerRadius = dpf(ctx, 8f); setStroke(dp(ctx, 1), safeColor("#333333"))
+                setColor(safeColor("#0F1320"))
+                cornerRadius = dpf(ctx, 12f)
+                setStroke(dp(ctx, 1), safeColor("#29324D"))
             }
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+            setPadding(dp(ctx, 13), dp(ctx, 10), dp(ctx, 13), dp(ctx, 10))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(ctx, 10)
             }
@@ -2291,7 +2416,7 @@ object MovieFoxSettingsDialog {
         }
 
         private fun scrollPage(): LinearLayout {
-            val body = column().apply { setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 16)) }
+            val body = column().apply { setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 18)) }
             content.addView(ScrollView(ctx).apply {
                 isFillViewport = true
                 isVerticalScrollBarEnabled = false
@@ -2306,14 +2431,20 @@ object MovieFoxSettingsDialog {
             popup.setOnDismissListener { popups.remove(popup) }
             popup.show()
             popup.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            popup.window?.setLayout(minOf((ctx.resources.displayMetrics.widthPixels * 0.88f).toInt(), dp(ctx, 440)), ViewGroup.LayoutParams.WRAP_CONTENT)
+            popup.window?.setLayout(minOf((ctx.resources.displayMetrics.widthPixels * 0.89f).toInt(), dp(ctx, 440)), ViewGroup.LayoutParams.WRAP_CONTENT)
             return popup
         }
 
         private fun popupBox(text: String): LinearLayout = column().apply {
-            background = bg("#242424", 22)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(safeColor("#151A2B"), safeColor("#0E121E"))
+            ).apply {
+                cornerRadius = dpf(ctx, 22f)
+                setStroke(dp(ctx, 1), alphaColor(accentHex, 140))
+            }
             setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 16))
-            addView(label(text, 20f, bold = true).apply { setPadding(0, 0, 0, dp(ctx, 16)) })
+            addView(label(text, 18f, fg, bold = true).apply { setPadding(0, 0, 0, dp(ctx, 14)) })
         }
 
         private fun choose(title: String, values: List<String>, selected: String, change: (String) -> Unit) {
@@ -2322,7 +2453,7 @@ object MovieFoxSettingsDialog {
             lateinit var popup: AlertDialog
             values.forEach { value ->
                 options.addView(RadioButton(ctx).apply {
-                    text = value; textSize = 14f; setTextColor(fg); minHeight = dp(ctx, 48)
+                    text = value; textSize = 14f; setTextColor(fg); minHeight = dp(ctx, 46)
                     isChecked = value == selected
                     buttonTintList = android.content.res.ColorStateList.valueOf(accent)
                     setOnClickListener { change(value); popup.dismiss(); navigate(screen) }
@@ -2330,9 +2461,11 @@ object MovieFoxSettingsDialog {
             }
             box.addView(ScrollView(ctx).apply { addView(options) }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                minOf(dp(ctx, values.size * 48), (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
+                minOf(dp(ctx, values.size * 46), (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
             ))
-            box.addView(action("Cancel") { popup.dismiss() })
+            box.addView(action("Cancel") { popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 10) }
+            })
             popup = presentPopup(box)
         }
 
@@ -2340,8 +2473,12 @@ object MovieFoxSettingsDialog {
             val box = popupBox(title)
             note(box, message)
             lateinit var popup: AlertDialog
-            box.addView(this.action(button) { action(); popup.dismiss() })
-            box.addView(this.action("Cancel") { popup.dismiss() })
+            box.addView(this.action(button, tintHex = "#E11D48") { action(); popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+            })
+            box.addView(this.action("Cancel") { popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
             popup = presentPopup(box)
         }
 
@@ -2366,7 +2503,7 @@ object MovieFoxSettingsDialog {
                 })
             }
             lateinit var popup: AlertDialog
-            box.addView(action("Save domain") {
+            box.addView(action("Save domain", tintHex = accentHex) {
                 val raw = domInput.text.toString().trim()
                 val fixed = if (raw.startsWith("http")) raw else "https://$raw"
                 if (isBlockedRepoUrl(fixed) || runCatching { URL(fixed).host }.getOrNull().isNullOrBlank()) {
@@ -2377,22 +2514,41 @@ object MovieFoxSettingsDialog {
                     popup.dismiss()
                     navigate(screen)
                 }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
             })
-            box.addView(action("Cancel") { popup.dismiss() })
+            box.addView(action("Cancel") { popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
             popup = presentPopup(box)
             popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
 
         fun show() {
+            refreshChromeTheme()
+            val titleStack = column().apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(title)
+                addView(subtitle)
+            }
             val toolbar = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 10))
                 addView(back)
-                addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(save, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)))
+                addView(titleStack)
+                addView(save)
             }
             root.addView(toolbar)
-            root.addView(View(ctx).apply { setBackgroundColor(safeColor("#2A2A2A")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 1)))
+            root.addView(
+                View(ctx).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.TRANSPARENT, alphaColor(accentHex, 130), Color.TRANSPARENT)
+                    )
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 1))
+            )
             root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             dialog.setOnDismissListener {
                 scope.cancel()
@@ -2409,10 +2565,10 @@ object MovieFoxSettingsDialog {
             dialog.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 val metrics = ctx.resources.displayMetrics
-                setLayout(minOf((metrics.widthPixels * 0.93f).toInt(), dp(ctx, 560)), (metrics.heightPixels * 0.85f).toInt())
+                setLayout(minOf((metrics.widthPixels * 0.94f).toInt(), dp(ctx, 560)), (metrics.heightPixels * 0.86f).toInt())
                 setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.64f)
+                setDimAmount(0.72f)
             }
             navigate("home")
         }
@@ -2420,32 +2576,35 @@ object MovieFoxSettingsDialog {
         private fun navigate(destination: String) {
             val previousScroll = if (screen == destination) (content.getChildAt(0) as? ScrollView)?.scrollY ?: 0 else 0
             screen = destination
+            refreshChromeTheme()
             content.removeAllViews()
             providerAdapter = null
             enabledCount = null
             testAllButton = null
             providerEmpty = null
-            title.text = when (destination) {
-                "providers" -> "Working Providers"
-                "order" -> "Provider Order"
-                "extractors" -> "Extractors"
-                "filters" -> "Link Filters"
-                "links" -> "Link Appearance"
-                "player" -> "Player"
-                "repos" -> "Nuvio / Stremio Addons"
-                "cloudflare" -> "Cloudflare Checks"
-                "posters" -> "Unique Poster & Artwork"
-                "sections" -> "Home Sections"
-                "language" -> "Content Language"
-                "subtitles" -> "Subtitles"
-                "speed" -> "Speed & Mirrors"
-                "health" -> "Provider Health"
-                "logs" -> "Recent Activity"
-                "theme" -> "Color Theme"
-                else -> "MovieFox Settings"
+
+            val (hdrTitle, hdrSub) = when (destination) {
+                "providers" -> "Working Providers" to "${SERVERS.size} real stream sources & live mirrors"
+                "order" -> "Provider Priority" to "Arrange request order for fastest links"
+                "extractors" -> "Link Extractors" to "Toggle direct & embed resolvers"
+                "filters" -> "Stream Filters" to "Quality caps, language & download mode"
+                "links" -> "Link Appearance" to "Customize source picker formatting"
+                "player" -> "Preferred Player" to "Default playback engine"
+                "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
+                "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
+                "posters" -> "Unique Poster & Artwork" to "Custom studio card & TMDB/Stremio art"
+                "sections" -> "Home Categories" to "16 clean, zero-duplicate curated rows"
+                "language" -> "Content Language" to "19 Indian, Asian & Global languages"
+                "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
+                "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
+                "health" -> "Server Health" to "Auto-probe & switch moved domains"
+                "logs" -> "Live Diagnostics" to "Real-time search, link & error logs"
+                "theme" -> "Studio Theme" to "Choose your luxury neon accent"
+                else -> "MovieFox Studio" to "Ultra Core • ${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size} active servers"
             }
+            title.text = hdrTitle
+            subtitle.text = hdrSub
             back.visibility = if (destination == "home") View.GONE else View.VISIBLE
-            save.setTextColor(safeColor("#C7C4FF"))
             root.requestFocus()
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
                 ?.hideSoftInputFromWindow(root.windowToken, 0)
@@ -2475,40 +2634,41 @@ object MovieFoxSettingsDialog {
 
         private fun home() {
             val p = scrollPage()
-            p.addView(buildUniquePosterHeroCard())
+            p.addView(buildUniquePosterHeroCard(showQuickBar = true))
             val cfList = getCfProtectedServers(ctx)
             val cfDone = cfList.count { isDomainCfVerified(ctx, getEffectiveDomain(ctx, it)) }
+            val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
 
-            section(p, "Streaming")
-            nav(p, "Providers", "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} working servers • clone mirrors & moved domains", "▦") { navigate("providers") }
-            nav(p, "Extractors", "HubCloud, GDFlix, Pixeldrain, XCloud & embeds", "↗") { navigate("extractors") }
-            nav(p, "Link Filters", "Quality, language & auto-off dead servers", "≡") { navigate("filters") }
-            nav(p, "Link Appearance", "${getLinkAppearanceStyle(ctx)} • stream label style", "Aa") { navigate("links") }
-            nav(p, "Player", getPreferredPlayer(ctx), "▷") { navigate("player") }
+            section(p, "Streaming Engine", "#38BDF8")
+            nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
+            nav(p, "Extractors", "HubCloud, GDFlix, Pixeldrain, XCloud & multi-embeds", "↗", "#818CF8") { navigate("extractors") }
+            nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
+            nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
+            nav(p, "Player", getPreferredPlayer(ctx), "▷", "#F59E0B") { navigate("player") }
 
-            section(p, "Cloudflare Shield (CF Sites Only)")
-            nav(p, "Cloudflare Checks", "$cfDone / ${cfList.size} CF-protected websites verified", "◇") { navigate("cloudflare") }
+            section(p, "Cloudflare Shield", "#10B981")
+            nav(p, "Cloudflare Checks", "Verify only CF-protected websites (zero GitHub links)", "🛡", "#10B981", "$cfDone/${cfList.size}") { navigate("cloudflare") }
 
-            section(p, "Content & Unique UI Poster")
-            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Custom UI Poster", "▣") { navigate("posters") }
-            nav(p, "Home Sections", "Choose and reorder category & genre rows", "⌂") { navigate("sections") }
-            nav(p, "Content Language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎") { navigate("language") }
-            nav(p, "Subtitles", "Language, SDH filtering and session cache", "CC") { navigate("subtitles") }
+            section(p, "Catalog, Posters & Languages", "#F43F5E")
+            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Edit UI poster", "▣", "#F43F5E", "4K") { navigate("posters") }
+            nav(p, "Home Categories", "${getHomeSections(ctx).size} / ${HOME_SECTIONS.size} clean zero-duplicate rows", "⌂", "#FB923C") { navigate("sections") }
+            nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
+            nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
 
-            section(p, "Addons & Smart Loading")
-            nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons (no GitHub clutter)", "⊞") { navigate("repos") }
-            nav(p, "Speed & Mirrors", "Parallel requests, timeout & auto-mirror failover", "ϟ") { navigate("speed") }
-            nav(p, "Provider Health", "Live probe, auto-switch moved domains & disable dead", "▥") { navigate("health") }
-            nav(p, "Recent Activity", "Search, link and error logs for this session", "◷") { navigate("logs") }
+            section(p, "Addons & Diagnostics", "#6C63FF")
+            nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons", "⊞", "#6C63FF") { navigate("repos") }
+            nav(p, "Speed & Failover", "${getConcurrency(ctx)} parallel • ${getTimeoutSeconds(ctx)}s timeout", "ϟ", "#38BDF8") { navigate("speed") }
+            nav(p, "Server Health", "Auto-detect & switch moved mirror domains", "▥", "#34D399") { navigate("health") }
+            nav(p, "Live Activity Logs", "Inspect search, link & error telemetry", "◷", "#94A3B8") { navigate("logs") }
 
-            section(p, "Appearance")
-            nav(p, "Color Theme", getSelectedTheme(ctx).name, "◐") { navigate("theme") }
+            section(p, "Personalization", "#C084FC")
+            nav(p, "Studio Color Theme", "6 luxury neon palettes", "◐", "#C084FC", theme.name) { navigate("theme") }
         }
 
         private fun refreshProviderRows() {
             providerItems = visibleProviders()
             providerAdapter?.notifyDataSetChanged()
-            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled • tap Domain to change moved URL"
+            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled • tap URL to switch moved domain"
             providerEmpty?.visibility = if (providerItems.isEmpty()) View.VISIBLE else View.GONE
         }
 
@@ -2529,7 +2689,7 @@ object MovieFoxSettingsDialog {
             val header = column()
             enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
-            val search = input("Search providers or domains (e.g. hdhub4u, castle)", providerQuery)
+            val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
             header.addView(search)
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(action("All ON") {
@@ -2546,7 +2706,7 @@ object MovieFoxSettingsDialog {
                 setTextColor(safeColor("#FCA5A5"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
             })
-            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }.apply {
+            testAllButton = action(if (testingAll) "Testing…" else "Test all", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
             }
             actions.addView(testAllButton)
@@ -2568,13 +2728,13 @@ object MovieFoxSettingsDialog {
                     val srv = getItem(position)
                     val holder = (convertView?.tag as? ProviderRow) ?: run {
                         val row = card().apply {
-                            setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6))
+                            setPadding(dp(ctx, 8), dp(ctx, 7), dp(ctx, 8), dp(ctx, 7))
                             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         }
                         val cb = check(false, "") {}
                         val name = label("", 13.5f, fg, true)
                         val hostTv = label("", 10.2f, muted)
-                        val status = label("", 10f)
+                        val status = label("", 10f, fg, true)
                         val col = column().apply {
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                             addView(name); addView(hostTv); addView(status)
@@ -2582,12 +2742,12 @@ object MovieFoxSettingsDialog {
                         val domainBtn = action("URL") {}.apply {
                             textSize = 10f
                             setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
-                            background = bg("#1A1F30", 10)
+                            background = bg("#1A1F33", 10)
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 34)).apply { marginEnd = dp(ctx, 4) }
                         }
                         val test = action("TEST") {}.apply {
                             textSize = 10.5f
-                            setTextColor(safeColor("#65C6BE")); background = ColorDrawable(Color.TRANSPARENT)
+                            setTextColor(safeColor("#34D399")); background = ColorDrawable(Color.TRANSPARENT)
                             setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
                         }
                         row.addView(cb); row.addView(col); row.addView(domainBtn); row.addView(test)
@@ -2610,7 +2770,7 @@ object MovieFoxSettingsDialog {
                     val busy = srv.key in busyProviders
                     holder.status.visibility = if (busy || h != null) View.VISIBLE else View.GONE
                     holder.status.text = if (busy) "PROBING MIRRORS…" else h?.let { "${it.status} · ${it.latencyMs} ms" }.orEmpty()
-                    holder.status.setTextColor(safeColor(if (busy) "#F2B76B" else if (h?.isHealthy == true) "#8AD6AB" else "#F87171"))
+                    holder.status.setTextColor(safeColor(if (busy) "#FBBF24" else if (h?.isHealthy == true) "#34D399" else "#F87171"))
 
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
@@ -2687,7 +2847,11 @@ object MovieFoxSettingsDialog {
                         if (from >= 0 && to in order.indices) {
                             java.util.Collections.swap(order, from, to); saveServerOrder(ctx, order); navigate("order")
                         }
-                    }.apply { isEnabled = index + delta in keys.indices; alpha = if (isEnabled) 1f else 0.25f })
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 38)).apply { marginStart = dp(ctx, 4) }
+                        isEnabled = index + delta in keys.indices
+                        alpha = if (isEnabled) 1f else 0.25f
+                    })
                 }
                 p.addView(row)
             }
@@ -2706,23 +2870,30 @@ object MovieFoxSettingsDialog {
 
         private fun filters() {
             val p = scrollPage()
-            section(p, "Resolution")
+            section(p, "Resolution", "#38BDF8")
             toggle(p, "4K & 1440p", "Ultra HD and QHD links", isQuality4kEnabled(ctx)) { setQuality4kEnabled(ctx, it) }
             toggle(p, "1080p", "Full HD links", isQuality1080Enabled(ctx)) { setQuality1080Enabled(ctx, it) }
             toggle(p, "720p", "HD links", isQuality720Enabled(ctx)) { setQuality720Enabled(ctx, it) }
             toggle(p, "480p & below", "Lower resolution links", isQuality480Enabled(ctx)) { setQuality480Enabled(ctx, it) }
             note(p, "Adaptive streams and links with unknown quality may still appear.")
-            section(p, "Language")
-            nav(p, "Preferred language", languageName(MovieFoxProvider.getPreferredLanguage(ctx))) { navigate("language") }
+            section(p, "Language", "#FBBF24")
+            nav(p, "Preferred language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎", "#FBBF24") { navigate("language") }
             toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
-            section(p, "Link type")
+            section(p, "Link type", "#A855F7")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
-            section(p, "Provider health")
+            section(p, "Provider health", "#10B981")
             toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
 
-        private fun radioCard(parent: LinearLayout, title: String, description: String, selected: Boolean, select: () -> Unit) {
-            val row = card()
+        private fun radioCard(parent: LinearLayout, title: String, description: String, selected: Boolean, badge: String = "", select: () -> Unit) {
+            val row = card(highlightAccent = selected)
+            if (badge.isNotBlank()) {
+                row.addView(label(badge, 11f, if (selected) Color.WHITE else safeColor("#C7C4FF"), true).apply {
+                    gravity = Gravity.CENTER
+                    background = if (selected) neonGradBtn(accentHex, dpf(ctx, 10f)) else tintBadgeBg(accentHex, dpf(ctx, 10f), 38, 100)
+                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 34)).apply { marginEnd = dp(ctx, 10) }
+                })
+            }
             copyColumn(row, title, description)
             row.addView(RadioButton(ctx).apply {
                 isChecked = selected
@@ -2730,22 +2901,25 @@ object MovieFoxSettingsDialog {
                 buttonTintList = android.content.res.ColorStateList(
                     arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, muted)
                 )
-                minHeight = dp(ctx, 48); minWidth = dp(ctx, 40)
+                minHeight = dp(ctx, 46); minWidth = dp(ctx, 40)
                 setOnClickListener { select() }
             })
-            interactive(row); row.setOnClickListener { select() }; parent.addView(row)
+            interactive(row)
+            attachPressAnim(row)
+            row.setOnClickListener { select() }
+            parent.addView(row)
         }
 
         private fun linkAppearance() {
             val p = scrollPage()
-            note(p, "Choose how MovieFox names links in the source picker.")
-            section(p, "Format")
+            note(p, "Choose how MovieFox formats stream names in the source picker.")
+            section(p, "Label Style", "#EC4899")
             val descriptions = mapOf(
                 "Standard" to "Keep the original link name.\nHDHub4u [1080p HLS]",
                 "Enhanced" to "Add clear quality and language tags.\nHDHub4u • HLS ⚡ 1080p • HI",
-                "Multi-Line" to "Separate the source and technical details.\nHDHub4u >> HLS\n1080p • HLS • HI",
-                "Boxed" to "Put each detail in its own brackets.\n[HDHub4u] [HLS] [1080p] [HI]",
-                "Sleek" to "A compact line separated by dots.\nHDHub4u • HLS • 1080p • HI"
+                "Multi-Line" to "Separate source and technical details.\nHDHub4u >> HLS\n1080p • HLS • HI",
+                "Boxed" to "Put each detail in crisp brackets.\n[HDHub4u] [HLS] [1080p] [HI]",
+                "Sleek" to "A minimal line separated by dots.\nHDHub4u • HLS • 1080p • HI"
             )
             LINK_STYLE_OPTIONS.forEach { style ->
                 radioCard(p, style, descriptions[style].orEmpty(), getLinkAppearanceStyle(ctx) == style) {
@@ -2756,24 +2930,95 @@ object MovieFoxSettingsDialog {
 
         private fun player() {
             val p = scrollPage()
-            section(p, "Preferred player")
+            section(p, "Preferred player", "#F59E0B")
             PLAYER_OPTIONS.forEach { option ->
                 radioCard(p, option, "", getPreferredPlayer(ctx) == option) { setPreferredPlayer(ctx, option); navigate("player") }
             }
             note(p, "Player launch behavior is managed by the host app.")
         }
 
-        private fun languageName(code: String): String = when (code) {
-            "HI" -> "Hindi"; "EN" -> "English"; "SOUTH" -> "South Indian"; "ASIAN" -> "Asian"; else -> "All languages"
+        private fun languageName(code: String): String = when (code.uppercase(Locale.US)) {
+            "HI" -> "Hindi"
+            "EN" -> "English"
+            "TA" -> "Tamil"
+            "TE" -> "Telugu"
+            "ML" -> "Malayalam"
+            "KN" -> "Kannada"
+            "PA" -> "Punjabi"
+            "BN" -> "Bengali"
+            "MR" -> "Marathi"
+            "SOUTH" -> "South Indian (All 4)"
+            "KO" -> "Korean"
+            "JA" -> "Japanese"
+            "ZH" -> "Chinese"
+            "ASIAN" -> "Asian (K / J / C)"
+            "ES" -> "Spanish"
+            "FR" -> "French"
+            "TR" -> "Turkish"
+            "OTHER" -> "Others / World Cinema"
+            else -> "All Languages"
+        }
+
+        private fun languageDetail(code: String): String = when (code.uppercase(Locale.US)) {
+            "ALL" -> "Global + Indian + Anime + K/C-Drama"
+            "HI" -> "Bollywood, Hindi Web Series & Hindi Dubbed"
+            "EN" -> "Hollywood Movies & English Series"
+            "TA" -> "Kollywood Tamil Cinema & Shows"
+            "TE" -> "Tollywood Telugu Cinema & Shows"
+            "ML" -> "Mollywood Malayalam Cinema & Shows"
+            "KN" -> "Sandalwood Kannada Cinema & Shows"
+            "PA" -> "Pollywood Punjabi Movies & Music"
+            "BN" -> "Bengali Cinema & Hoichoi-style Series"
+            "MR" -> "Marathi Regional Cinema & Shows"
+            "SOUTH" -> "Combined Tamil, Telugu, Malayalam & Kannada"
+            "KO" -> "K-Drama, Korean Thrillers & Movies"
+            "JA" -> "Anime, J-Drama & Japanese Cinema"
+            "ZH" -> "C-Drama, Wuxia & Chinese Cinema"
+            "ASIAN" -> "Combined Korean, Japanese & Chinese"
+            "ES" -> "Spanish & Latin Cinema / Series"
+            "FR" -> "French Movies & European Series"
+            "TR" -> "Turkish Dramas (Dizi) & Movies"
+            "OTHER" -> "Arabic, German, Italian, Russian, Thai, Indonesian & more"
+            else -> ""
         }
 
         private fun languages() {
             val p = scrollPage()
-            note(p, "Applies to home rows, search priority and link filtering.")
-            MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
-                radioCard(p, languageName(code), "", MovieFoxProvider.getPreferredLanguage(ctx) == code) {
+            note(p, "Applies to home catalog discovery, search priority, and stream language filtering.")
+            val selected = MovieFoxProvider.getPreferredLanguage(ctx)
+
+            section(p, "Primary & Global", "#38BDF8")
+            listOf("ALL", "HI", "EN").forEach { code ->
+                radioCard(p, languageName(code), languageDetail(code), selected == code, code) {
                     MovieFoxProvider.setPreferredLanguage(ctx, code)
                     setHindiOnly(ctx, code == "HI")
+                    navigate("language")
+                }
+            }
+
+            section(p, "Indian Regional Languages", "#F59E0B")
+            listOf("SOUTH", "TA", "TE", "ML", "KN", "PA", "BN", "MR").forEach { code ->
+                radioCard(p, languageName(code), languageDetail(code), selected == code, code) {
+                    MovieFoxProvider.setPreferredLanguage(ctx, code)
+                    setHindiOnly(ctx, false)
+                    navigate("language")
+                }
+            }
+
+            section(p, "Asian & Anime", "#EC4899")
+            listOf("ASIAN", "KO", "JA", "ZH").forEach { code ->
+                radioCard(p, languageName(code), languageDetail(code), selected == code, code) {
+                    MovieFoxProvider.setPreferredLanguage(ctx, code)
+                    setHindiOnly(ctx, false)
+                    navigate("language")
+                }
+            }
+
+            section(p, "International & Others", "#10B981")
+            listOf("ES", "FR", "TR", "OTHER").forEach { code ->
+                radioCard(p, languageName(code), languageDetail(code), selected == code, if (code == "OTHER") "OTH" else code) {
+                    MovieFoxProvider.setPreferredLanguage(ctx, code)
+                    setHindiOnly(ctx, false)
                     navigate("language")
                 }
             }
@@ -2781,28 +3026,28 @@ object MovieFoxSettingsDialog {
 
         private fun subtitles() {
             val p = scrollPage()
-            section(p, "Language")
-            nav(p, "Content language", languageName(MovieFoxProvider.getPreferredLanguage(ctx))) { navigate("language") }
-            section(p, "Subtitle preferences")
+            section(p, "Language", "#22D3EE")
+            nav(p, "Content language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎", "#22D3EE") { navigate("language") }
+            section(p, "Subtitle preferences", "#38BDF8")
             toggle(p, "Skip SDH subtitles", "Filter tracks tagged for hearing-impaired viewers", isSkipSdhSubs(ctx)) { setSkipSdhSubs(ctx, it) }
             toggle(p, "Session subtitle cache", "Reuse fetched subtitles while switching sources", isSubSessionCache(ctx)) { setSubSessionCache(ctx, it) }
         }
 
         private fun posters() {
             val p = scrollPage()
-            p.addView(buildUniquePosterHeroCard())
+            p.addView(buildUniquePosterHeroCard(showQuickBar = false))
 
-            section(p, "Unique UI Poster & Custom Text")
+            section(p, "Unique Studio Poster & Custom Text", "#F43F5E")
             val badgeIn = input("Top badge text", getUiPosterBadge(ctx))
             val titleIn = input("Unique poster headline", getUiPosterTitle(ctx))
             val subIn = input("Unique poster tagline", getUiPosterSubtitle(ctx))
-            val urlIn = input("Custom poster image URL (optional, leave blank for neon artwork)", getCustomBannerThumbnailUrl(ctx))
+            val urlIn = input("Custom poster URL (Direct image / Google Photos / Drive)", getCustomBannerThumbnailUrl(ctx))
             p.addView(badgeIn)
             p.addView(titleIn)
             p.addView(subIn)
             p.addView(urlIn)
             val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            btnRow.addView(action("Apply Unique Poster") {
+            btnRow.addView(action("Apply Unique Poster", tintHex = accentHex) {
                 setUiPosterBadge(ctx, badgeIn.text.toString())
                 setUiPosterTitle(ctx, titleIn.text.toString())
                 setUiPosterSubtitle(ctx, subIn.text.toString())
@@ -2819,32 +3064,32 @@ object MovieFoxSettingsDialog {
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 0.7f) })
             p.addView(btnRow)
 
-            section(p, "Catalog Artwork Source")
-            nav(p, "Poster provider", getPosterProvider(ctx)) {
+            section(p, "Catalog Thumbnail Source", "#38BDF8")
+            nav(p, "Poster provider", getPosterProvider(ctx), "▣", "#38BDF8") {
                 choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) { setPosterProvider(ctx, it) }
             }
-            section(p, "Poster Image Quality")
+            section(p, "Premium Thumbnail Resolution", "#10B981")
             POSTER_QUALITIES.forEach { quality ->
                 val detail = when (quality) {
-                    "Low (w342)" -> "Smaller posters for slower connections."
-                    "Medium (w500)" -> "Balanced detail and loading time."
-                    "High (w780)" -> "Crisp posters for phones & tablets."
-                    else -> "Highest resolution poster available."
+                    "Low (w342)" -> "Faster loading on low-bandwidth networks."
+                    "Medium (w500)" -> "Balanced crispness and loading speed."
+                    "High (w780)" -> "Recommended • Premium HD posters & crisp backdrops."
+                    else -> "Ultra-sharp uncompressed original theatrical artwork."
                 }
                 radioCard(p, quality, detail, getPosterQuality(ctx) == quality) { setPosterQuality(ctx, quality); navigate("posters") }
             }
-            note(p, "Refresh the home page to load updated artwork.")
+            note(p, "Refresh the home page to load updated premium thumbnails.")
         }
 
         private fun homeSections() {
             val p = scrollPage()
-            note(p, "Uncheck to hide. Use the arrows to reorder. Refresh the home page after making changes.")
+            note(p, "16 clean, zero-duplicate categories. Uncheck to hide or reorder with arrows, then pull-to-refresh home.")
             val sections = getOrderedHomeSections(ctx)
             sections.forEachIndexed { index, entry ->
-                val row = card().apply { setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2)) }
+                val row = card().apply { setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4)) }
                 val cb = check(isHomeSectionEnabled(ctx, entry.first), "Show ${entry.second}") { checked ->
                     if (!checked && getHomeSections(ctx).size <= 1) {
-                        safeToast(ctx, "Keep at least one home section enabled"); navigate("sections")
+                        safeToast(ctx, "Keep at least one home category enabled"); navigate("sections")
                     } else setHomeSectionEnabled(ctx, entry.first, checked)
                 }
                 row.addView(cb); copyColumn(row, entry.second)
@@ -2859,49 +3104,53 @@ object MovieFoxSettingsDialog {
                     }.apply {
                         background = ColorDrawable(Color.TRANSPARENT)
                         setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
-                        minWidth = dp(ctx, 40)
+                        minWidth = dp(ctx, 38)
                         isEnabled = index + delta in sections.indices
                         alpha = if (isEnabled) 1f else 0.25f
                     })
                 }
                 row.setOnClickListener { cb.isChecked = !cb.isChecked }; p.addView(row)
             }
-            section(p, "Order within rows")
-            toggle(p, "Shuffle titles", "Randomize the titles returned inside each home row", isShuffleHomeCategories(ctx)) { setShuffleHomeCategories(ctx, it) }
-            p.addView(action("Reset to Default") {
+            section(p, "Order within rows", "#FB923C")
+            toggle(p, "Shuffle titles", "Randomize title order inside each category row", isShuffleHomeCategories(ctx)) { setShuffleHomeCategories(ctx, it) }
+            p.addView(action("Reset to Default Categories") {
                 prefs(ctx).edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).apply(); navigate("sections")
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 6) }
             })
         }
 
         private fun speed() {
             val p = scrollPage()
-            section(p, "Requests")
-            nav(p, "Parallel requests", "${getConcurrency(ctx)} providers at once") {
+            section(p, "Concurrency & Timeout", "#38BDF8")
+            nav(p, "Parallel requests", "${getConcurrency(ctx)} providers at once", "ϟ", "#38BDF8") {
                 choose("Parallel requests", (6..50 step 2).map { it.toString() }, getConcurrency(ctx).toString()) { setConcurrency(ctx, it.toInt()) }
             }
-            nav(p, "Request timeout", "${getTimeoutSeconds(ctx)} seconds") {
+            nav(p, "Request timeout", "${getTimeoutSeconds(ctx)} seconds", "◷", "#FBBF24") {
                 choose("Request timeout", (10..60 step 5).map { "$it seconds" }, "${getTimeoutSeconds(ctx)} seconds") {
                     setTimeoutSeconds(ctx, it.substringBefore(' ').toInt())
                 }
             }
-            toggle(p, "Prioritize fast sources", "Try fast direct/HLS servers before mirror sites", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
+            toggle(p, "Prioritize fast sources", "Try fast direct/HLS & manifest servers first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
             toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
-            section(p, "Sflix Mirror")
-            nav(p, "Sflix host", getSflixHost(ctx)) { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
+            section(p, "Sflix Mirror", "#34D399")
+            nav(p, "Sflix host", getSflixHost(ctx), "⊞", "#34D399") { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
         }
 
         private fun themes() {
             val p = scrollPage()
-            section(p, "Accent color")
-            UI_THEMES.forEach { theme ->
-                radioCard(p, theme.name, "", getSelectedTheme(ctx).id == theme.id) { setSelectedTheme(ctx, theme.id); navigate("theme") }
+            section(p, "Luxury Neon Accent", "#C084FC")
+            UI_THEMES.forEach { pal ->
+                radioCard(p, pal.name, pal.primaryHex, getSelectedTheme(ctx).id == pal.id, "●") {
+                    setSelectedTheme(ctx, pal.id); navigate("theme")
+                }
             }
         }
 
         private fun repositories() {
             val p = scrollPage()
             note(p, "Add working Nuvio or Stremio manifest.json stream addons. GitHub .cs3 repo links are blocked so only playable stream sources load.")
-            p.addView(action(if (syncing) "Syncing…" else "Sync manifest addons") { syncRepos() }.apply {
+            p.addView(action(if (syncing) "Syncing…" else "Sync manifest addons", tintHex = accentHex) { syncRepos() }.apply {
                 isEnabled = !syncing
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
             })
@@ -2909,10 +3158,10 @@ object MovieFoxSettingsDialog {
                 isEnabled = !syncing
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44))
             })
-            section(p, "Saved manifest addons")
+            section(p, "Saved manifest addons", "#6C63FF")
             val saved = getCs3Repos(ctx)
             if (saved.isEmpty()) {
-                note(p, "No custom manifest addons added yet. Built-in MovieFox 1-4 manifests and 26 direct website servers are already active.")
+                note(p, "No custom manifest addons added yet. Built-in MovieFox 1-4 manifests and ${BASE_SERVERS.size - 4} direct website servers are already active.")
             }
             saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -2940,7 +3189,7 @@ object MovieFoxSettingsDialog {
             url.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             box.addView(name); box.addView(url)
             lateinit var popup: AlertDialog
-            box.addView(action("Add & fetch") {
+            box.addView(action("Add & fetch", tintHex = accentHex) {
                 val raw = url.text.toString().trim()
                 val parsed = runCatching { URL(raw) }.getOrNull()
                 if (parsed == null || parsed.protocol !in listOf("http", "https") || parsed.host.isBlank()) {
@@ -2955,8 +3204,12 @@ object MovieFoxSettingsDialog {
                         saveCs3Repos(ctx, repos); popup.dismiss(); syncRepos()
                     }
                 }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
             })
-            box.addView(action("Cancel") { popup.dismiss() })
+            box.addView(action("Cancel") { popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
             popup = presentPopup(box)
             popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
@@ -2991,14 +3244,13 @@ object MovieFoxSettingsDialog {
             }
         }
 
-        // ONLY shows real Cloudflare-protected websites (HDHub4u, VegaMovies, BollyFlix, etc.) — ZERO GitHub links!
         private fun cloudflare() {
             val p = scrollPage()
             val cfServers = getCfProtectedServers(ctx)
             note(p, "Only websites protected by Cloudflare are listed here (${cfServers.size} sites). Non-CF APIs and GitHub repos are excluded.")
-            section(p, "Browser verification")
+            section(p, "Browser verification", "#10B981")
             toggle(p, "Use Cloudflare cookies", "Reuse browser verification when requesting CF-protected sites", isUseWebViewCf(ctx)) { setUseWebViewCf(ctx, it) }
-            p.addView(action("Verify enabled CF sites (${cfServers.count { isServerEnabled(ctx, it.key) }})") {
+            p.addView(action("Verify enabled CF sites (${cfServers.count { isServerEnabled(ctx, it.key) }})", tintHex = "#059669") {
                 val targets = cfServers.filter { isServerEnabled(ctx, it.key) }.ifEmpty { cfServers }
                 openCfBypassQueue(ctx, targets) {
                     if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
@@ -3008,13 +3260,13 @@ object MovieFoxSettingsDialog {
                 safeToast(ctx, "Synced ${syncCookiesFromWebView(ctx)} CF cookies"); navigate("cloudflare")
             }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)) })
 
-            section(p, "Cloudflare-Protected Websites")
+            section(p, "Cloudflare-Protected Websites", "#38BDF8")
             cfServers.forEach { srv ->
                 val dom = getEffectiveDomain(ctx, srv)
                 val host = runCatching { URL(dom).host }.getOrDefault(dom)
                 val verified = isDomainCfVerified(ctx, dom)
                 val statusText = if (verified) "$host • ✓ Verified" else "$host • Tap to solve Cloudflare"
-                nav(p, srv.name, statusText, if (verified) "✓" else "🛡") {
+                nav(p, srv.name, statusText, if (verified) "✓" else "🛡", if (verified) "#10B981" else "#F59E0B") {
                     openCfBypassWindow(ctx, srv.name, dom) {
                         if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
                     }
@@ -3031,11 +3283,11 @@ object MovieFoxSettingsDialog {
         private fun health() {
             val p = scrollPage()
             note(p, "Probing automatically tests clone/moved mirror domains and switches to the working domain if a site moved.")
-            testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains") { testAll() }.apply {
+            testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
             }
             p.addView(testAllButton)
-            nav(p, "Sort by", healthSort) { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
+            nav(p, "Sort by", healthSort, "≡", "#38BDF8") { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
             val sorted = when (healthSort) {
                 "Fastest" -> SERVERS.sortedBy { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }
                 "Healthy first" -> SERVERS.sortedBy { if (getServerHealth(it.key)?.isHealthy == true) 0 else 1 }
@@ -3065,21 +3317,24 @@ object MovieFoxSettingsDialog {
 
         private fun logs() {
             val p = scrollPage()
-            nav(p, "Show", logFilter) {
+            nav(p, "Filter", logFilter, "≡", "#38BDF8") {
                 choose("Activity filter", listOf("ALL", "SEARCH", "LOADLINK", "PARSING", "TIMEOUT", "ERROR", "INFO"), logFilter) { logFilter = it }
             }
             val entries = getDiagnosticLogs(logFilter)
             if (entries.isEmpty()) note(p, "No activity yet. Search for a title or test a provider to see results here.")
-            else p.addView(label(entries.takeLast(100).reversed().joinToString("\n\n"), 11.5f, muted).apply {
+            else p.addView(label(entries.takeLast(100).reversed().joinToString("\n\n"), 11f, safeColor("#CBD5E1")).apply {
                 typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+                background = bg("#0D101B", 12)
+                setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
             })
-            p.addView(action("Refresh") { navigate("logs") }.apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 8); bottomMargin = dp(ctx, 6) }
+            p.addView(action("Refresh", tintHex = accentHex) { navigate("logs") }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 10); bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") }.apply {
+                setTextColor(safeColor("#FCA5A5"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
             })
         }
