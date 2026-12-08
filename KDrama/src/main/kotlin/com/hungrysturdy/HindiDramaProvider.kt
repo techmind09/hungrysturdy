@@ -152,8 +152,6 @@ class HindiDramaProvider : MainAPI() {
         "$katMainUrl/category/colombian-drama" to "Colombian Drama",
         "$katMainUrl/category/philippines-drama" to "Philippines Drama",
         "$playDramaMainUrl/shorts-drama" to "Shorts Drama",
-        "$playDramaMainUrl/series" to "PlayDrama - Series",
-        "$playDramaMainUrl/anime" to "Anime Series",
         "$playDramaMainUrl/search?lang=Hindi" to "PlayDrama - Hindi Dubbed",
         "$playDramaMainUrl/search?lang=Bangla" to "PlayDrama - Bangla Dubbed",
         "dashreels://popular" to "DashReels - Popular",
