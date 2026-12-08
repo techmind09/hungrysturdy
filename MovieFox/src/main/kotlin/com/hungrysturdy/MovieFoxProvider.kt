@@ -5038,7 +5038,9 @@ class MovieFoxProvider : MainAPI() {
     ): Boolean {
         val found = AtomicBoolean(false)
         val ytHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "User-Agent" to "com.google.android.youtube/19.29.37 (Linux; U; Android 13; en_IN) gzip",
+            "X-YouTube-Client-Name" to "3",
+            "X-YouTube-Client-Version" to "19.29.37",
             "Referer" to "https://www.youtube.com/",
             "Origin" to "https://www.youtube.com",
             "Accept" to "*/*"
@@ -5052,37 +5054,90 @@ class MovieFoxProvider : MainAPI() {
             val ytUrl = "https://www.youtube.com/watch?v=$key"
             var gotForKey = false
 
-            withTimeoutOrNull(10_000L) {
-                loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
-                    if (ex.url.startsWith("http")) {
+            // 1. Primary: YouTube Innertube Android Player API for HLS Master (Video+Audio) & Muxed MP4 Formats
+            withTimeoutOrNull(8_000L) {
+                val playerJsonStr = runCatching {
+                    app.post(
+                        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                        headers = mapOf(
+                            "User-Agent" to "com.google.android.youtube/19.29.37 (Linux; U; Android 13; en_IN) gzip",
+                            "X-YouTube-Client-Name" to "3",
+                            "X-YouTube-Client-Version" to "19.29.37",
+                            "Content-Type" to "application/json",
+                            "Origin" to "https://www.youtube.com",
+                            "Referer" to "https://www.youtube.com/"
+                        ),
+                        json = mapOf(
+                            "videoId" to key,
+                            "context" to mapOf(
+                                "client" to mapOf(
+                                    "clientName" to "ANDROID",
+                                    "clientVersion" to "19.29.37",
+                                    "androidSdkVersion" to 33,
+                                    "hl" to "en",
+                                    "gl" to "IN"
+                                )
+                            )
+                        ),
+                        timeout = 8L
+                    ).text
+                }.getOrNull().orEmpty()
+
+                val root = runCatching { JSONObject(playerJsonStr) }.getOrNull()
+                val streamingData = root?.optJSONObject("streamingData")
+
+                val hlsManifest = streamingData?.optString("hlsManifestUrl", "").orEmpty()
+                if (hlsManifest.startsWith("http")) {
+                    found.set(true)
+                    gotForKey = true
+                    emitLink(
+                        ExtractorLink(
+                            source = "YouTube Trailer",
+                            name = "YouTube • $vName [HLS + Audio]",
+                            url = hlsManifest,
+                            referer = "https://www.youtube.com/",
+                            quality = Qualities.P1080.value,
+                            headers = ytHeaders,
+                            type = ExtractorLinkType.M3U8
+                        )
+                    )
+                }
+
+                val formats = streamingData?.optJSONArray("formats")
+                if (formats != null) {
+                    for (fIdx in 0 until formats.length()) {
+                        val fmt = formats.optJSONObject(fIdx) ?: continue
+                        val fUrl = fmt.optString("url", "").trim()
+                        if (!fUrl.startsWith("http")) continue
+                        val qLabel = fmt.optString("qualityLabel", "").ifBlank { "720p" }
+                        val qVal = getQualityFromName(qLabel).takeIf { it > 0 } ?: Qualities.P720.value
                         found.set(true)
                         gotForKey = true
-                        val hdrs = ex.headers.toMutableMap().apply { putAll(ytHeaders) }
-                        val qVal = if (ex.quality > 0) ex.quality else Qualities.P1080.value
                         emitLink(
                             ExtractorLink(
                                 source = "YouTube Trailer",
-                                name = "YouTube • $vName [${ex.name}]",
-                                url = ex.url,
-                                referer = ex.referer.ifBlank { "https://www.youtube.com/" },
+                                name = "YouTube • $vName ($qLabel + Audio)",
+                                url = fUrl,
+                                referer = "https://www.youtube.com/",
                                 quality = qVal,
-                                headers = hdrs,
-                                extractorData = ex.extractorData,
-                                type = ex.type
+                                headers = ytHeaders,
+                                type = ExtractorLinkType.VIDEO
                             )
                         )
                     }
                 }
             }
 
+            // 2. Fallback: CloudStream built-in YouTube extractor with proper headers
             if (!gotForKey) {
-                val embedUrl = "https://www.youtube.com/embed/$key"
-                withTimeoutOrNull(8_000L) {
-                    loadExtractor(embedUrl, "https://www.youtube.com/", emitSub) { ex ->
+                withTimeoutOrNull(10_000L) {
+                    loadExtractor(ytUrl, "https://www.youtube.com/", emitSub) { ex ->
                         if (ex.url.startsWith("http")) {
                             found.set(true)
                             gotForKey = true
-                            val hdrs = ex.headers.toMutableMap().apply { putAll(ytHeaders) }
+                            val mergedHeaders = ex.headers.toMutableMap().apply {
+                                putAll(ytHeaders)
+                            }
                             val qVal = if (ex.quality > 0) ex.quality else Qualities.P720.value
                             emitLink(
                                 ExtractorLink(
@@ -5091,7 +5146,7 @@ class MovieFoxProvider : MainAPI() {
                                     url = ex.url,
                                     referer = ex.referer.ifBlank { "https://www.youtube.com/" },
                                     quality = qVal,
-                                    headers = hdrs,
+                                    headers = mergedHeaders,
                                     extractorData = ex.extractorData,
                                     type = ex.type
                                 )
