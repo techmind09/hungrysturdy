@@ -9,7 +9,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -17,10 +16,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityEvent
-import android.view.WindowManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -145,7 +140,7 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
-        ThemePalette("purple", "Twilight", "#7C3AED", "#181425", "#211A35", "#15121F"),
+        ThemePalette("purple", "Indigo", "#625BFF", "#121212", "#202020", "#121212"),
         ThemePalette("blue", "Cyber Blue", "#2563EB", "#09182D", "#0E294B", "#082538"),
         ThemePalette("emerald", "Emerald", "#059669", "#071F1B", "#0C2D24", "#08242B"),
         ThemePalette("crimson", "Crimson", "#E11D48", "#230B14", "#33101F", "#1B0E24"),
@@ -632,17 +627,9 @@ object MovieFoxSettingsDialog {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachPressAnim(view: View) {
-        view.isFocusable = true
-        view.minimumHeight = dp(view.context, 48)
-        if (view is TextView) view.gravity = Gravity.CENTER
-        if (view is Button) view.isAllCaps = false
-        if (android.os.Build.VERSION.SDK_INT >= 23) view.foreground = RippleDrawable(
-            ColorStateList.valueOf(alphaColor("#C4B5FD", 45)), null,
-            GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(view.context, 16f) }
-        )
         view.setOnTouchListener { v, ev ->
             when (ev.action) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(85).start()
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(85).start()
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
             }
             false
@@ -689,32 +676,25 @@ object MovieFoxSettingsDialog {
         private var accentHex: String
     ) : FrameLayout(ctx) {
 
-        private val trackW = dp(ctx, 48)
-        private val trackH = dp(ctx, 28)
-        private val thumbSize = dp(ctx, 22)
+        private val trackW = dp(ctx, 44)
+        private val trackH = dp(ctx, 24)
+        private val thumbSize = dp(ctx, 18)
         private val thumbPad = dp(ctx, 3)
         private val travelX = (trackW - thumbSize - thumbPad * 2).toFloat()
 
-        private val trackView: View
         private val thumbView: View
         var isChecked: Boolean = initialChecked
             private set
         var onCheckedChange: ((Boolean) -> Unit)? = null
 
         init {
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 52), dp(ctx, 48))
+            layoutParams = LinearLayout.LayoutParams(trackW, trackH)
             isClickable = true
             isFocusable = true
-            attachPressAnim(this)
 
-            trackView = View(ctx).apply {
-                layoutParams = LayoutParams(trackW, trackH, Gravity.CENTER)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            addView(trackView)
             thumbView = View(ctx).apply {
                 layoutParams = LayoutParams(thumbSize, thumbSize, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                    marginStart = dp(ctx, 2) + thumbPad
+                    marginStart = thumbPad
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -741,21 +721,13 @@ object MovieFoxSettingsDialog {
             if (isChecked == checked) return
             isChecked = checked
             applyVisualState(animated = animate)
-            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             onCheckedChange?.invoke(isChecked)
         }
 
         fun toggle() = setChecked(!isChecked, animate = true)
 
-        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(info)
-            info.className = "android.widget.Switch"
-            info.isCheckable = true
-            info.isChecked = isChecked
-        }
-
         private fun applyVisualState(animated: Boolean) {
-            trackView.background = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 cornerRadius = trackH / 2f
                 if (isChecked) {
                     setColor(safeColor(accentHex, "#7C3AED"))
@@ -765,7 +737,7 @@ object MovieFoxSettingsDialog {
                     setStroke(2, safeColor("#2E3B56"))
                 }
             }
-            val targetX = if (isChecked) travelX * (if (layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1) else 0f
+            val targetX = if (isChecked) travelX else 0f
             thumbView.animate().cancel()
             if (animated) {
                 thumbView.animate().translationX(targetX).setDuration(150).start()
@@ -784,8 +756,8 @@ object MovieFoxSettingsDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(ctx, 18)
-                bottomMargin = dp(ctx, 12)
+                topMargin = dp(ctx, 8)
+                bottomMargin = dp(ctx, 6)
             }
             addView(View(ctx).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(ctx, 3), dp(ctx, 13)).apply { marginEnd = dp(ctx, 7) }
@@ -793,8 +765,8 @@ object MovieFoxSettingsDialog {
             })
             addView(TextView(ctx).apply {
                 text = textStr.uppercase()
-                textSize = 12f
-                letterSpacing = 0.06f
+                textSize = 9.5f
+                letterSpacing = 0.08f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(safeColor("#94A3B8"))
             })
@@ -1615,2683 +1587,902 @@ object MovieFoxSettingsDialog {
         out.distinctBy { "${it.name.lowercase()}|${it.probeUrl.lowercase()}" }
     }
 
-    private class ServerListAdapter(
-        private val ctx: Context,
-        private val getAccentHex: () -> String,
-        private val onToggleChanged: () -> Unit,
-        private val onMoveUp: (ServerItem) -> Unit,
-        private val onMoveDown: (ServerItem) -> Unit
-    ) : BaseAdapter() {
+    private const val KEY_HOME_ORDER = "mf_home_order"
+    private const val KEY_HOME_DISABLED = "mf_home_disabled"
+    private val HOME_SECTIONS = listOf(
+        "/trending" to "Trending Now",
+        "/movies?list=popular" to "Popular Movies",
+        "/movies?list=top_rated" to "Top Rated Movies",
+        "/movies?list=now_playing" to "Now Playing",
+        "/movies?list=upcoming" to "Upcoming Movies",
+        "/tv?list=popular" to "Popular TV Shows",
+        "/tv?list=top_rated" to "Top Rated TV Shows",
+        "/tv?list=airing_today" to "Airing Today TV",
+        "/movies?lang=hi" to "Indian Movies (Hindi)",
+        "/movies?region=IN" to "Bollywood",
+        "/movies?lang=ta,te,ml,kn" to "South Indian",
+        "/movies?lang=en" to "Hollywood",
+        "/anime" to "Anime",
+        "/dramas/korean" to "K-Drama",
+        "/dramas/chinese" to "C-Drama",
+        "/movies?genre=action" to "Action & Thriller",
+        "/movies?genre=horror" to "Horror & Mystery",
+        "/movies?genre=romance" to "Romance"
+    )
 
-        private var items: List<ServerItem> = emptyList()
-
-        fun submitList(newList: List<ServerItem>) {
-            items = newList
-            notifyDataSetChanged()
-        }
-
-        private class VH(
-            val root: LinearLayout,
-            val avatarTv: TextView,
-            val statusDot: View,
-            val nameTv: TextView,
-            val platformTv: TextView,
-            val tagTv: TextView,
-            val statusTv: TextView,
-            val urlTv: TextView,
-            val upBtn: TextView,
-            val downBtn: TextView,
-            val sw: NeonSwitch
-        )
-
-        override fun getCount(): Int = items.size
-        override fun getItem(position: Int): ServerItem = items[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val holder: VH
-            val rowView: View
-
-            if (convertView == null) {
-                val card = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-                    setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
-                }
-
-                val avatarWrap = FrameLayout(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 36), dp(ctx, 36)).apply { marginEnd = dp(ctx, 10) }
-                }
-                val avatarTv = TextView(ctx).apply {
-                    textSize = 11.5f
-                    gravity = Gravity.CENTER
-                    setTypeface(typeface, Typeface.BOLD)
-                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                }
-                val statusDot = View(ctx).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(ctx, 9), dp(ctx, 9), Gravity.END or Gravity.BOTTOM)
-                }
-                avatarWrap.addView(avatarTv)
-                avatarWrap.addView(statusDot)
-
-                val col = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(ctx, 6)
-                    }
-                }
-                val nameTv = TextView(ctx).apply {
-                    textSize = 15f
-                    isSingleLine = true
-                    ellipsize = TextUtils.TruncateAt.END
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                }
-                val badgeLine = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(ctx, 3)
-                    }
-                }
-                val platformTv = TextView(ctx).apply {
-                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
-                    setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
-                }
-                val tagTv = TextView(ctx).apply {
-                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
-                    setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(ctx, 3) }
-                }
-                val statusTv = TextView(ctx).apply {
-                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setTypeface(typeface, Typeface.BOLD)
-                    setPadding(dp(ctx, 5), dp(ctx, 1), dp(ctx, 5), dp(ctx, 1))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(ctx, 3) }
-                }
-                badgeLine.addView(platformTv)
-                badgeLine.addView(tagTv)
-                badgeLine.addView(statusTv)
-
-                val urlTv = TextView(ctx).apply {
-                    textSize = 11f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(safeColor("#A6A8BA"))
-                    setPadding(0, dp(ctx, 2), 0, 0)
-                }
-                col.addView(nameTv)
-                col.addView(badgeLine)
-                col.addView(urlTv)
-
-                val orderCol = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(ctx, 8)
-                    }
-                }
-                val upBtn = TextView(ctx).apply {
-                    text = "▲"
-                    textSize = 11f
-                    gravity = Gravity.CENTER
-                    includeFontPadding = false
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { bottomMargin = dp(ctx, 3) }
-                    attachPressAnim(this)
-                }
-                val downBtn = TextView(ctx).apply {
-                    text = "▼"
-                    textSize = 11f
-                    gravity = Gravity.CENTER
-                    includeFontPadding = false
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
-                    attachPressAnim(this)
-                }
-                orderCol.addView(upBtn)
-                orderCol.addView(downBtn)
-
-                val sw = NeonSwitch(ctx, true, getAccentHex())
-
-                card.addView(avatarWrap)
-                card.addView(col)
-                card.addView(orderCol)
-                card.addView(sw)
-
-                holder = VH(card, avatarTv, statusDot, nameTv, platformTv, tagTv, statusTv, urlTv, upBtn, downBtn, sw)
-                card.tag = holder
-                rowView = card
-            } else {
-                rowView = convertView
-                holder = convertView.tag as VH
-            }
-
-            val srv = items[position]
-            val isOn = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${srv.key.lowercase()}", true)
-            val accent = getAccentHex()
-
-            holder.root.background = glassCardBg(
-                topHex = if (isOn) "#141C2F" else "#0E131F",
-                bottomHex = if (isOn) "#0D1322" else "#0A0E17",
-                strokeColor = if (isOn) alphaColor(srv.accentHex, 78) else safeColor("#1C2438"),
-                radius = dpf(ctx, 15f),
-                strokeWidth = 2
-            )
-
-            holder.avatarTv.text = monogramOf(srv.name)
-            holder.avatarTv.setTextColor(safeColor(srv.accentHex, "#38BDF8"))
-            holder.avatarTv.background = tintBadgeBg(srv.accentHex, dpf(ctx, 10f), 42, 110)
-
-            val health = getServerHealth(srv.key)
-            val dotHex = when {
-                health == null -> if (isOn) "#38BDF8" else "#475569"
-                health.isHealthy -> "#22C55E"
-                health.status.contains("TIMEOUT", true) -> "#F59E0B"
-                else -> "#EF4444"
-            }
-            holder.statusDot.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(safeColor(dotHex))
-                setStroke(dp(ctx, 2), safeColor("#0E1320"))
-            }
-
-            holder.nameTv.text = srv.name
-            holder.nameTv.alpha = if (isOn) 1f else 0.58f
-
-            holder.platformTv.text = srv.runtimeBadge
-            holder.platformTv.setTextColor(safeColor("#38BDF8"))
-            holder.platformTv.background = tintBadgeBg("#38BDF8", dpf(ctx, 6f), 32, 70)
-
-            holder.tagTv.text = srv.tag
-            holder.tagTv.setTextColor(safeColor(srv.accentHex, "#38BDF8"))
-            holder.tagTv.background = tintBadgeBg(srv.accentHex, dpf(ctx, 6f), 32, 70)
-
-            if (health != null) {
-                holder.statusTv.visibility = View.VISIBLE
-                holder.statusTv.text = if (health.latencyMs > 0) "${health.status} ${health.latencyMs}ms" else health.status
-                val hHex = when {
-                    health.isHealthy -> "#34D399"
-                    health.status.contains("TIMEOUT", true) -> "#FBBF24"
-                    else -> "#F87171"
-                }
-                holder.statusTv.setTextColor(safeColor(hHex))
-                holder.statusTv.background = tintBadgeBg(hHex, dpf(ctx, 6f), 38, 95)
-            } else {
-                holder.statusTv.visibility = View.GONE
-            }
-
-            holder.urlTv.text = runCatching { URL(srv.probeUrl).host }.getOrDefault(srv.name)
-            holder.sw.contentDescription = "Enable ${srv.name}"
-            holder.upBtn.contentDescription = "Move ${srv.name} up"
-            holder.downBtn.contentDescription = "Move ${srv.name} down"
-
-            val canUp = position > 0
-            val canDown = position < items.lastIndex
-            holder.upBtn.setTextColor(safeColor(if (canUp) "#7DD3FC" else "#334155"))
-            holder.upBtn.background = cardBg(if (canUp) "#162238" else "#0E1422", if (canUp) "#263B5E" else "#182033", dpf(ctx, 6f), 1)
-            holder.downBtn.setTextColor(safeColor(if (canDown) "#7DD3FC" else "#334155"))
-            holder.downBtn.background = cardBg(if (canDown) "#162238" else "#0E1422", if (canDown) "#263B5E" else "#182033", dpf(ctx, 6f), 1)
-
-            holder.upBtn.isEnabled = canUp
-            holder.downBtn.isEnabled = canDown
-            holder.upBtn.setOnClickListener { if (canUp) onMoveUp(srv) }
-            holder.downBtn.setOnClickListener { if (canDown) onMoveDown(srv) }
-
-            holder.sw.onCheckedChange = null
-            holder.sw.updateAccent(accent)
-            holder.sw.setCheckedSilent(isOn)
-            holder.sw.onCheckedChange = { checked ->
-                setServerEnabled(ctx, srv.key, checked)
-                onToggleChanged()
-                notifyDataSetChanged()
-            }
-            holder.root.setOnClickListener { holder.sw.toggle() }
-            return rowView
-        }
+    fun getOrderedHomeSections(ctx: Context): List<Pair<String, String>> {
+        val saved = prefs(ctx).getString(KEY_HOME_ORDER, "").orEmpty().split('|')
+        val rank = saved.withIndex().associate { it.value to it.index }
+        return HOME_SECTIONS.sortedBy { rank[it.first] ?: Int.MAX_VALUE }
     }
 
-    private fun buildServerHealthCard(
-        ctx: Context,
-        srv: ServerItem,
-        h: ServerHealthInfo?,
-        onCfSolved: () -> Unit
-    ): LinearLayout {
-        val isHealthy = h?.isHealthy == true
-        val statusText = h?.status ?: "READY"
-        val accentHex = when {
-            h == null -> "#475569"
-            isHealthy -> "#22C55E"
-            statusText.contains("TIMEOUT", true) -> "#F59E0B"
-            else -> "#EF4444"
-        }
-        val badgeFg = when {
-            h == null -> "#94A3B8"
-            isHealthy -> "#34D399"
-            statusText.contains("TIMEOUT", true) -> "#FBBF24"
-            else -> "#F87171"
-        }
-        val isVerified = isDomainCfVerified(ctx, srv.probeUrl)
+    fun isHomeSectionEnabled(ctx: Context, key: String): Boolean =
+        key !in prefs(ctx).getStringSet(KEY_HOME_DISABLED, emptySet()).orEmpty()
 
-        return LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassCardBg(
-                topHex = "#131A2B",
-                bottomHex = "#0C111E",
-                strokeColor = alphaColor(accentHex, if (h == null) 80 else 135),
-                radius = dpf(ctx, 14f),
-                strokeWidth = 2
-            )
-            setPadding(dp(ctx, 8), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 7) }
-
-            addView(View(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 4), dp(ctx, 36)).apply { marginEnd = dp(ctx, 9) }
-                background = pillBg(accentHex, dpf(ctx, 4f))
-            })
-
-            val infoCol = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(ctx, 6)
-                }
-            }
-            infoCol.addView(TextView(ctx).apply {
-                text = "${srv.name}  ⚡ MF"
-                textSize = 12.5f
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            })
-            val statusRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(ctx, 3)
-                }
-            }
-            statusRow.addView(TextView(ctx).apply {
-                text = if (h != null && h.latencyMs > 0) "● $statusText • ${h.latencyMs}ms" else "● $statusText"
-                textSize = 8.5f
-                isSingleLine = true
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor(badgeFg))
-                background = tintBadgeBg(accentHex, dpf(ctx, 7f), 38, 100)
-                setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
-            })
-            infoCol.addView(statusRow)
-
-            infoCol.addView(TextView(ctx).apply {
-                text = h?.detail ?: srv.probeUrl
-                textSize = 9.2f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(safeColor("#7D8AA6"))
-                setPadding(0, dp(ctx, 3), 0, 0)
-            })
-            addView(infoCol)
-
-            addView(TextView(ctx).apply {
-                text = if (isVerified) "CF ✓" else "CF"
-                textSize = 9.2f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor(if (isVerified) "#34D399" else "#38BDF8"))
-                background = tintBadgeBg(if (isVerified) "#10B981" else "#38BDF8", dpf(ctx, 9f), 38, 105)
-                setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(ctx, 5) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    openCfBypassWindow(ctx, srv.name, srv.probeUrl, onCfSolved)
-                }
-            })
-
-            addView(TextView(ctx).apply {
-                text = "COPY"
-                textSize = 9.2f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#93C5FD"))
-                background = tintBadgeBg("#2563EB", dpf(ctx, 9f), 34, 95)
-                setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7))
-                attachPressAnim(this)
-                setOnClickListener {
-                    copyToClipboard(ctx, srv.name, "${srv.name}: $statusText -> ${h?.detail ?: srv.probeUrl}")
-                }
-            })
-        }
+    fun setHomeSectionEnabled(ctx: Context, key: String, enabled: Boolean) {
+        if (HOME_SECTIONS.none { it.first == key }) return
+        val disabled = prefs(ctx).getStringSet(KEY_HOME_DISABLED, emptySet()).orEmpty().toMutableSet()
+        if (enabled) disabled.remove(key) else disabled.add(key)
+        if (HOME_SECTIONS.all { it.first in disabled }) return
+        prefs(ctx).edit().putStringSet(KEY_HOME_DISABLED, disabled).apply()
     }
 
-    private fun buildHubNavRow(
-        ctx: Context,
-        iconText: String,
-        iconAccentHex: String,
-        title: String,
-        subtitle: String,
-        pillText: String,
-        pillAccentHex: String,
-        onClick: () -> Unit
-    ): LinearLayout = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = cardBg("#151722", "#292C3C", dpf(ctx, 20f), dp(ctx, 1))
-        setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(ctx, 10)
-        }
-        attachPressAnim(this)
-        setOnClickListener { onClick() }
-        addView(TextView(ctx).apply {
-            text = iconText
-            textSize = 20f
-            gravity = Gravity.CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setTextColor(safeColor(iconAccentHex))
-            background = tintBadgeBg(iconAccentHex, dpf(ctx, 14f), 24, 0)
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { marginEnd = dp(ctx, 14) }
-        })
-        addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(TextView(ctx).apply {
-                text = title
-                textSize = 16f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#F4F2FA"))
-            })
-            addView(TextView(ctx).apply {
-                text = subtitle
-                textSize = 12f
-                setTextColor(safeColor("#A6A8BA"))
-                setPadding(0, dp(ctx, 5), 0, dp(ctx, 8))
-            })
-            addView(TextView(ctx).apply {
-                text = pillText
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor(pillAccentHex))
-                background = tintBadgeBg(pillAccentHex, dpf(ctx, 8f), 22, 0)
-                setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-        })
-        addView(TextView(ctx).apply {
-            text = "›"
-            textSize = 24f
-            setTextColor(safeColor("#A6A8BA"))
-            setPadding(dp(ctx, 12), 0, 0, 0)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
+    fun saveHomeSectionOrder(ctx: Context, keys: List<String>) {
+        val known = HOME_SECTIONS.map { it.first }
+        val complete = (keys.filter { it in known } + known).distinct()
+        prefs(ctx).edit().putString(KEY_HOME_ORDER, complete.joinToString("|")).apply()
     }
 
+    fun getHomeSections(ctx: Context?): List<Pair<String, String>> {
+        if (ctx == null) return HOME_SECTIONS
+        return getOrderedHomeSections(ctx).filter { isHomeSectionEnabled(ctx, it.first) }
+            .ifEmpty { HOME_SECTIONS.take(1) }
+    }
+
+    // Native settings surfaces modelled after the supplied screen recording.
+    // The host plugin still calls MovieFoxSettingsDialog.show(context).
     fun show(rawCtx: Context) {
         val ctx = resolveActivityContext(rawCtx)
         if (!isContextAlive(ctx)) return
         bindContext(ctx)
         prefs(ctx)
+        SettingsUi(ctx).show()
+    }
 
-        val dialogScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val cs3RepoList = getCs3Repos(ctx).toMutableList()
-        var activeTheme = getSelectedTheme(ctx)
-        var selectedLanguage = MovieFoxProvider.getPreferredLanguage(ctx)
-        var selectedPlayer = getPreferredPlayer(ctx)
-        var selectedLinkStyle = getLinkAppearanceStyle(ctx)
-        var selectedPosterProv = getPosterProvider(ctx)
-        var selectedPosterQual = getPosterQuality(ctx)
-        var skipSdhSubs = isSkipSdhSubs(ctx)
-        var subSessionCache = isSubSessionCache(ctx)
-        var selectedSflixHost = getSflixHost(ctx)
-        var useWebViewCf = isUseWebViewCf(ctx)
-        var autoOffDead = isAutoOffDeadServers(ctx)
-        var bannerThumbUrl = getCustomBannerThumbnailUrl(ctx)
-        var currentQuery = ""
-        var selectedCategory = "All"
-        var selectedRepoType = "AUTO"
-        var selectedLogFilter = "ALL"
-        var currentConcurrency = getConcurrency(ctx)
-        var currentTimeout = getTimeoutSeconds(ctx)
-        var hindiOnly = isHindiOnly(ctx) || selectedLanguage == "HI"
-        var downloadOnly = isDownloadOnly(ctx)
-        var shuffleHome = isShuffleHomeCategories(ctx)
-        var q4k = isQuality4kEnabled(ctx)
-        var q1080 = isQuality1080Enabled(ctx)
-        var q720 = isQuality720Enabled(ctx)
-        var q480 = isQuality480Enabled(ctx)
-        var lowBuffer = isLowBufferMode(ctx)
-        var hasUnsavedChanges = false
-
-        // Screen modes:
-        // 0 = Hub Home, 1 = Providers, 2 = Extractors, 3 = Streaming & Appearance,
-        // 4 = Home & Poster Preview, 5 = Repos & Manifest, 6 = Health, CF & Logs, 7 = Subtitles & CC
-        var activeScreenIdx = 0
-
-        val sampleTitles = listOf("Interstellar • 4K HDR", "Dune: Part Two • IMAX", "Kalki 2898 AD • Hindi", "Solo Leveling • Multi")
-        var sampleIdx = 0
-
-        val themedSwitches = mutableListOf<NeonSwitch>()
-        val themedPlusBtns = mutableListOf<TextView>()
-        val themedSectionBars = mutableListOf<View>()
-
-        val root = LinearLayout(ctx).apply {
+    private class SettingsUi(private val ctx: Context) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        private val popups = mutableListOf<Dialog>()
+        private val busyProviders = mutableSetOf<String>()
+        private val probeSlots = kotlinx.coroutines.sync.Semaphore(6)
+        private var screen = "home"
+        private var providerQuery = ""
+        private var logFilter = "ALL"
+        private var healthSort = "Name"
+        private var syncing = false
+        private var testingAll = false
+        private var providerAdapter: BaseAdapter? = null
+        private var providerItems: List<ServerItem> = emptyList()
+        private var enabledCount: TextView? = null
+        private var testAllButton: TextView? = null
+        private var providerEmpty: TextView? = null
+        private val accent: Int get() = safeColor(getSelectedTheme(ctx).primaryHex)
+        private val fg = safeColor("#F3F3F5")
+        private val muted = safeColor("#A3A3AA")
+        private val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 20), dp(ctx, 16), dp(ctx, 20), dp(ctx, 16))
+            background = bg("#121212", 20)
+            clipToOutline = true
             isFocusableInTouchMode = true
         }
+        private val title = label("MovieFox Settings", 20f, bold = true)
+        private val back = action("‹", "Back to settings") { navigate("home") }.apply {
+            textSize = 32f
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 40), dp(ctx, 48))
+        }
+        private val save = action("✓  Save", "Save settings and close") {
+            // Every control persists immediately, as in the reference.
+            safeToast(ctx, "Settings saved")
+            dialog.dismiss()
+        }
+        private val content = FrameLayout(ctx)
+        private val dialog = AlertDialog.Builder(ctx).setView(root, 0, 0, 0, 0).create()
 
-        // ── Top Navigation Bar (Back + Title + Live Badge + Close) ──────────
-        val topNavRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 9)
-            }
-        }
-        val backBtn = TextView(ctx).apply {
-            text = "←"
-            contentDescription = "Back to settings"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = cardBg("#131B2E", "#263654", dpf(ctx, 11f), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48)).apply { marginEnd = dp(ctx, 8) }
-            attachPressAnim(this)
-        }
-        val screenTitleTv = TextView(ctx).apply {
-            text = "MovieFox"
-            textSize = 22f
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val livePillTv = TextView(ctx).apply {
-            text = "⚡ Live"
-            textSize = 11f
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#6EE7B7"))
-            background = tintBadgeBg("#10B981", dpf(ctx, 10f), 40, 110)
-            setPadding(dp(ctx, 9), dp(ctx, 5), dp(ctx, 9), dp(ctx, 5))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(ctx, 6)
-            }
-        }
-        val closeXBtn = TextView(ctx).apply {
-            text = "✕"
-            contentDescription = "Close settings"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#CBD5E1"))
-            background = cardBg("#131B2E", "#263654", dpf(ctx, 11f), 1)
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
-            attachPressAnim(this)
-        }
-        topNavRow.addView(backBtn)
-        topNavRow.addView(screenTitleTv)
-        topNavRow.addView(livePillTv)
-        topNavRow.addView(closeXBtn)
-        root.addView(topNavRow)
-
-        // ── Hero Banner + Thumbnail Preview Card ─────────────────────────────
-        val header = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
+        private fun bg(hex: String = "#202020", radius: Int = 12) = GradientDrawable().apply {
+            setColor(safeColor(hex))
+            cornerRadius = dpf(ctx, radius.toFloat())
         }
 
-        val showcaseBanner = FrameLayout(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            minimumHeight = dp(ctx, 132)
-            background = cardBg("#0A101D", "#273756", dpf(ctx, 14f), 2)
-            clipToOutline = true
+        private fun label(value: String, size: Float = 14f, color: Int = fg, bold: Boolean = false) = TextView(ctx).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            setLineSpacing(dpf(ctx, 1f), 1f)
         }
-        val bannerImageView = ImageView(ctx).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.45f
-        }
-        val bannerOverlay = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16))
-        }
-        val bannerTopRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val heroThumbBox = TextView(ctx).apply {
-            text = "MF"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44)).apply { marginEnd = dp(ctx, 10) }
-        }
-        val bannerTextCol = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val bannerTitleTv = TextView(ctx).apply {
-            text = "ENGINE SNAPSHOT • READY"
-            textSize = 18f
-            isSingleLine = false
-            ellipsize = TextUtils.TruncateAt.END
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        val bannerSubTv = TextView(ctx).apply {
-            text = "Tap thumbnail pills to toggle servers • Swipe right to go back"
-            textSize = 12f
-            isSingleLine = false
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(safeColor("#CBD5E1"))
-        }
-        bannerTextCol.addView(bannerTitleTv)
-        bannerTextCol.addView(bannerSubTv)
-        bannerTopRow.addView(heroThumbBox)
-        bannerTopRow.addView(bannerTextCol)
 
-        val thumbStripScroll = HorizontalScrollView(ctx).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(ctx, 6)
-            }
-        }
-        val thumbStripRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        thumbStripScroll.addView(thumbStripRow)
-
-        bannerOverlay.addView(bannerTopRow)
-        bannerOverlay.addView(thumbStripScroll)
-        showcaseBanner.addView(bannerImageView)
-        showcaseBanner.addView(bannerOverlay)
-        header.addView(showcaseBanner)
-
-        val statsRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(ctx, 10) }
-        }
-        fun statChip(label: String, colorHex: String, marginEndDp: Int): Pair<LinearLayout, TextView> {
-            val box = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                background = glassCardBg("#0E1525", "#090D18", alphaColor(colorHex, 75), dpf(ctx, 12f), 2)
-                setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (marginEndDp > 0) marginEnd = dp(ctx, marginEndDp)
-                }
-            }
-            val valTv = TextView(ctx).apply {
-                text = "-"
-                textSize = 20f
-                isSingleLine = false
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor(colorHex))
-            }
-            val lblTv = TextView(ctx).apply {
-                text = label
-                textSize = 11f
-                letterSpacing = 0f
-                isSingleLine = false
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#A6A8BA"))
-                setPadding(0, dp(ctx, 1), 0, 0)
-            }
-            box.addView(valTv)
-            box.addView(lblTv)
-            return box to valTv
-        }
-        val (srvChip, srvValTv) = statChip("Sources", "#38BDF8", 7)
-        val (extChip, extValTv) = statChip("Extractors", "#C084FC", 7)
-        val (spdChip, spdValTv) = statChip("Speed", "#FBBF24", 0)
-        statsRow.addView(srvChip)
-        statsRow.addView(extChip)
-        statsRow.addView(spdChip)
-        header.addView(statsRow)
-        header.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 20) }
-
-        lateinit var applyServerFilter: () -> Unit
-        lateinit var refreshHealthPane: () -> Unit
-        lateinit var refreshLinkPreview: () -> Unit
-        lateinit var refreshPosterPreview: () -> Unit
-
-        fun refreshBannerAndThumbnails() {
-            val activeServers = SERVERS.filter { isServerEnabled(ctx, it.key) }
-            val featured = activeServers.firstOrNull() ?: SERVERS.firstOrNull()
-            if (featured != null) {
-                heroThumbBox.text = monogramOf(featured.name)
-                bannerTitleTv.text = "Your movie night, your way"
-                bannerSubTv.text = "${activeServers.size} sources enabled • $selectedLanguage • $selectedLinkStyle"
-            }
-            livePillTv.text = "${activeServers.size} active"
-
-            if (bannerThumbUrl.isNotBlank()) {
-                dialogScope.launch {
-                    val bmp = loadBitmapFromUrl(bannerThumbUrl)
-                    if (bmp != null && isContextAlive(ctx)) {
-                        bannerImageView.setImageBitmap(bmp)
-                        heroThumbBox.background = BitmapDrawable(ctx.resources, bmp)
-                        heroThumbBox.text = ""
-                    }
-                }
-            } else {
-                bannerImageView.setImageDrawable(null)
-                heroThumbBox.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-            }
-
-            thumbStripRow.removeAllViews()
-            SERVERS.take(16).forEach { srv ->
-                val isOn = isServerEnabled(ctx, srv.key)
-                val h = getServerHealth(srv.key)
-                val dotHex = when {
-                    h == null -> if (isOn) srv.accentHex else "#475569"
-                    h.isHealthy -> "#22C55E"
-                    isServerDead(h) -> "#EF4444"
-                    else -> "#F59E0B"
-                }
-                val chip = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = cardBg(
-                        bgHex = if (isOn) "#141D31" else "#0C101A",
-                        strokeHex = if (isOn) srv.accentHex else "#243049",
-                        radius = dpf(ctx, 9f),
-                        strokeWidth = 1
-                    )
-                    setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(ctx, 5)
-                    }
-                    alpha = if (isOn) 1f else 0.55f
-                    attachPressAnim(this)
-                    setOnClickListener {
-                        val nextState = !isServerEnabled(ctx, srv.key)
-                        setServerEnabled(ctx, srv.key, nextState)
-                        hasUnsavedChanges = true
-                        applyServerFilter()
-                        refreshBannerAndThumbnails()
-                        safeToast(ctx, "${srv.name}: ${if (nextState) "ON" else "OFF"}")
-                    }
-                }
-                chip.addView(View(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 7), dp(ctx, 7)).apply { marginEnd = dp(ctx, 5) }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(safeColor(dotHex))
-                    }
-                })
-                chip.addView(TextView(ctx).apply {
-                    text = "${monogramOf(srv.name)} • ${srv.name}"
-                    textSize = 11f
-                    isSingleLine = true
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                })
-                if (srv.thumbnailUrl.isNotBlank()) {
-                    val miniIv = ImageView(ctx).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 16), dp(ctx, 16)).apply { marginStart = dp(ctx, 5) }
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                    }
-                    chip.addView(miniIv)
-                    dialogScope.launch {
-                        val bmp = loadBitmapFromUrl(srv.thumbnailUrl)
-                        if (bmp != null && isContextAlive(ctx)) {
-                            miniIv.setImageBitmap(bmp)
-                        }
-                    }
-                }
-                thumbStripRow.addView(chip)
+        private fun interactive(view: View) {
+            view.isFocusable = true
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                view.foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x22625BFF), null,
+                    GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dpf(ctx, 12f) }
+                )
             }
         }
 
-        fun refreshStats() {
-            val srvOn = SERVERS.count { isServerEnabled(ctx, it.key) }
-            srvValTv.text = "$srvOn/${SERVERS.size}"
-            extValTv.text = "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}"
-            spdValTv.text = "${currentConcurrency}x • $selectedLanguage"
-            refreshBannerAndThumbnails()
-        }
-        refreshStats()
-
-        // ── Screen 0: Hub Home (Search + Snapshot + Category Rows) ─────────
-        val hubPane = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val hubSearchBox = EditText(ctx).apply {
-            hint = "Search settings…"
-            setHintTextColor(safeColor("#9699AF"))
-            setTextColor(Color.WHITE)
-            textSize = 11.8f
-            isSingleLine = true
-            background = cardBg("#0E1525", "#24314B", dpf(ctx, 13f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply {
-                bottomMargin = dp(ctx, 9)
-            }
-        }
-        hubPane.addView(header)
-        hubPane.addView(hubSearchBox)
-
-        val hubScroll = ScrollView(ctx).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            clipToPadding = false
-            addView(hubPane)
-        }
-
-        lateinit var openScreen: (Int) -> Unit
-
-        val hubRowsHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        data class HubEntry(
-            val screenIdx: Int,
-            val icon: String,
-            val iconHex: String,
-            val title: String,
-            val subtitle: String,
-            val pillProvider: () -> Pair<String, String>,
-            val keywords: String
-        )
-
-        val hubEntries = listOf(
-            HubEntry(
-                1, "⚡", "#38BDF8", "Providers",
-                "Choose sources, languages and server order",
-                { "${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size}" to "#38BDF8" },
-                "providers servers hindi south asian language dead off"
-            ),
-            HubEntry(
-                2, "🧩", "#C084FC", "Extractors",
-                "HubCloud, GDFlix, Pixeldrain, XCloud & embeds",
-                { "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}" to "#C084FC" },
-                "extractors hubcloud gdflix pixeldrain xcloud voe streamtape"
-            ),
-            HubEntry(
-                3, "🎛️", "#34D399", "Playback & appearance",
-                "Quality, player, speed and color theme",
-                { "$selectedLinkStyle • ${currentConcurrency}x" to "#34D399" },
-                "streaming rules quality 4k 1080p link appearance preview speed theme player"
-            ),
-            HubEntry(
-                4, "🖼️", "#FBBF24", "Home & posters",
-                "Customize your artwork and home screen",
-                { selectedPosterProv to "#FBBF24" },
-                "home poster banner thumbnail preview tmdb cinemeta stremio"
-            ),
-            HubEntry(
-                5, "📦", "#818CF8", "Repos & Manifests",
-                "CS3, SkyStream & Nuvio manifest repositories",
-                { "${cs3RepoList.size} repos" to "#818CF8" },
-                "repos cs3 skystream nuvio manifest json add fetch"
-            ),
-            HubEntry(
-                6, "🩺", "#F87171", "Diagnostics",
-                "Live server probe, Cloudflare solver & console logs",
-                { (if (useWebViewCf) "CF On" else "CF Off") to "#F87171" },
-                "health cloudflare cf logs probe timeout error dead"
-            ),
-            HubEntry(
-                7, "💬", "#22D3EE", "Subtitles & CC",
-                "Preferred languages, SDH filter & session cache",
-                { selectedLanguage to "#22D3EE" },
-                "subtitles cc language sdh cache audio"
-            )
-        )
-
-        fun rebuildHubRows(filterText: String = "") {
-            hubRowsHolder.removeAllViews()
-            val q = filterText.trim().lowercase()
-            val matches = hubEntries.filter { q.isEmpty() || it.keywords.contains(q) || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q) }
-            var previousGroup = ""
-            matches.forEach { entry ->
-                    val group = when (entry.screenIdx) {
-                        1, 2 -> "Sources"
-                        3, 4 -> "Your experience"
-                        else -> "Tools & preferences"
-                    }
-                    if (group != previousGroup) {
-                        hubRowsHolder.addView(makeSectionLabel(ctx, group, activeTheme.primaryHex))
-                        previousGroup = group
-                    }
-                    val (pillTxt, pillHex) = entry.pillProvider()
-                    hubRowsHolder.addView(
-                        buildHubNavRow(
-                            ctx = ctx,
-                            iconText = entry.icon,
-                            iconAccentHex = entry.iconHex,
-                            title = entry.title,
-                            subtitle = entry.subtitle,
-                            pillText = pillTxt,
-                            pillAccentHex = pillHex
-                        ) { openScreen(entry.screenIdx) }
-                    )
-                }
-            if (matches.isEmpty()) {
-                hubRowsHolder.addView(TextView(ctx).apply {
-                    text = "No settings found\nTry player, quality, subtitles or providers."
-                    textSize = 14f
-                    gravity = Gravity.CENTER
-                    setTextColor(safeColor("#A6A8BA"))
-                    setPadding(dp(ctx, 16), dp(ctx, 32), dp(ctx, 16), dp(ctx, 32))
-                })
-            }
-        }
-        rebuildHubRows()
-
-        hubSearchBox.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
-                rebuildHubRows(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        hubPane.addView(hubRowsHolder)
-
-        // ── Screen 1: Providers (Search + Lang + OFF Dead + Category + List) ─
-        val providersPane = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        val providerFilters = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val actionRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) }
-        }
-        val searchBox = EditText(ctx).apply {
-            hint = "Search providers…"
-            setHintTextColor(safeColor("#9699AF"))
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            isSingleLine = true
-            background = cardBg("#0F1524", "#24314B", dpf(ctx, 12f), 2)
-            setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f).apply { marginEnd = dp(ctx, 6) }
-        }
-        val allOnBtn = Button(ctx).apply {
-            text = "ALL ON"
-            textSize = 11f
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 5) }
-            attachPressAnim(this)
-        }
-        val allOffBtn = Button(ctx).apply {
-            text = "OFF"
-            textSize = 11f
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#CBD5E1"))
-            background = cardBg("#1A2234", "#2D3A54", dpf(ctx, 12f), 2)
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
-            attachPressAnim(this)
-        }
-        actionRow.addView(searchBox)
-        actionRow.addView(allOnBtn)
-        actionRow.addView(allOffBtn)
-        providerFilters.addView(actionRow)
-
-        val langFilterRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 6) }
-        }
-        val langChips = linkedMapOf<String, TextView>()
-        val langLabels = mapOf(
-            "ALL" to "🌐 ALL LANG",
-            "HI" to "🇮🇳 HINDI",
-            "EN" to "🇺🇸 ENGLISH",
-            "SOUTH" to "🎬 SOUTH",
-            "ASIAN" to "🌏 ASIAN"
-        )
-        fun refreshLangChips() {
-            MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
-                val tv = langChips[code] ?: return@forEach
-                val active = code.equals(selectedLanguage, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn("#0284C7", dpf(ctx, 9f))
-                else cardBg("#0F1523", "#222E46", dpf(ctx, 9f), 1)
-            }
-        }
-        MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
-            val tv = TextView(ctx).apply {
-                text = langLabels[code] ?: code
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedLanguage = code
-                    MovieFoxProvider.setPreferredLanguage(ctx, code)
-                    if (code == "HI") {
-                        hindiOnly = true
-                        setHindiOnly(ctx, true)
-                    }
-                    hasUnsavedChanges = true
-                    refreshLangChips()
-                    applyServerFilter()
-                    safeToast(ctx, "Language filter: $code")
-                }
-            }
-            langChips[code] = tv
-            langFilterRow.addView(tv)
-        }
-        refreshLangChips()
-        providerFilters.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(langFilterRow) })
-
-        val deadServersActionRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-        }
-        val offDeadBtn = Button(ctx).apply {
-            text = "Disable failed"
-            textSize = 11f
-            isAllCaps = false
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#FCA5A5"))
-            background = tintBadgeBg("#EF4444", dpf(ctx, 10f), 42, 120)
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.3f).apply { marginEnd = dp(ctx, 6) }
-            attachPressAnim(this)
-        }
-        val testAndOffDeadBtn = Button(ctx).apply {
-            text = "Scan & clean"
-            textSize = 11f
-            isAllCaps = false
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#D97706", dpf(ctx, 10f))
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f)
-            attachPressAnim(this)
-        }
-        deadServersActionRow.addView(offDeadBtn)
-        deadServersActionRow.addView(testAndOffDeadBtn)
-        providerFilters.addView(deadServersActionRow)
-
-        val chipRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val categories = listOf("All", "Movies", "Series", "AsianDrama", "Hindi", "Custom")
-        val chipViews = mutableListOf<TextView>()
-
-        fun refreshCategoryChips() {
-            chipViews.forEachIndexed { idx, tv ->
-                val active = categories[idx] == selectedCategory
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-                else cardBg("#111726", "#202A40", dpf(ctx, 10f), 1)
-            }
-        }
-        categories.forEach { cat ->
-            val tv = TextView(ctx).apply {
-                text = cat
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedCategory = cat
-                    refreshCategoryChips()
-                    applyServerFilter()
-                }
-            }
-            chipViews.add(tv)
-            chipRow.addView(tv)
-        }
-        refreshCategoryChips()
-        providerFilters.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
-
-
-
-        lateinit var serverAdapter: ServerListAdapter
-        serverAdapter = ServerListAdapter(
-            ctx = ctx,
-            getAccentHex = { activeTheme.primaryHex },
-            onToggleChanged = {
-                hasUnsavedChanges = true
-                refreshStats()
-            },
-            onMoveUp = { srv ->
-                val order = getServerOrder(ctx).toMutableList()
-                val idx = order.indexOf(srv.key)
-                if (idx > 0) {
-                    order[idx] = order[idx - 1].also { order[idx - 1] = order[idx] }
-                    saveServerOrder(ctx, order)
-                    hasUnsavedChanges = true
-                    applyServerFilter()
-                }
-            },
-            onMoveDown = { srv ->
-                val order = getServerOrder(ctx).toMutableList()
-                val idx = order.indexOf(srv.key)
-                if (idx in 0 until order.lastIndex) {
-                    order[idx] = order[idx + 1].also { order[idx + 1] = order[idx] }
-                    saveServerOrder(ctx, order)
-                    hasUnsavedChanges = true
-                    applyServerFilter()
-                }
-            }
-        )
-
-        val serversListView = ListView(ctx).apply {
-            addHeaderView(providerFilters, null, false)
-            adapter = serverAdapter
-            divider = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-            dividerHeight = dp(ctx, 7)
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        providersPane.addView(serversListView)
-
-        applyServerFilter = {
-            val orderMap = getServerOrder(ctx).withIndex().associate { it.value to it.index }
-            val sorted = SERVERS.sortedBy { orderMap[it.key] ?: Int.MAX_VALUE }
-            val filtered = sorted.filter { item ->
-                val langOk = when (selectedLanguage) {
-                    "HI" -> item.isHindi || item.isCustom
-                    "ASIAN" -> item.category.equals("AsianDrama", true) || item.isCustom
-                    else -> true
-                }
-                val catOk = when (selectedCategory) {
-                    "All" -> true
-                    "Hindi" -> item.isHindi
-                    "Custom" -> item.isCustom
-                    else -> item.category.equals(selectedCategory, ignoreCase = true)
-                }
-                val qOk = currentQuery.isEmpty() ||
-                    item.name.lowercase().contains(currentQuery) ||
-                    item.tag.lowercase().contains(currentQuery) ||
-                    item.probeUrl.lowercase().contains(currentQuery)
-                langOk && catOk && qOk
-            }
-            serverAdapter.submitList(filtered)
-            refreshStats()
-        }
-        applyServerFilter()
-
-        offDeadBtn.setOnClickListener {
-            val turnedOff = disableDeadServers(ctx)
-            hasUnsavedChanges = true
-            applyServerFilter()
-            refreshHealthPane()
-            if (turnedOff > 0) {
-                safeToast(ctx, "$turnedOff non-working servers turned OFF")
-            } else {
-                safeToast(ctx, "No failed/dead servers found yet — tap SCAN & OFF DEAD")
-            }
-        }
-
-        testAndOffDeadBtn.setOnClickListener {
-            testAndOffDeadBtn.text = "SCANNING..."
-            testAndOffDeadBtn.isEnabled = false
-            dialogScope.launch {
-                supervisorScope {
-                    SERVERS.map { srv -> async { probeServerLive(srv) } }.awaitAll()
-                }
-                val turnedOff = disableDeadServers(ctx)
-                hasUnsavedChanges = true
-                testAndOffDeadBtn.text = "Scan & clean"
-                testAndOffDeadBtn.isEnabled = true
-                applyServerFilter()
-                refreshHealthPane()
-                safeToast(ctx, "Scan complete: $turnedOff dead servers turned OFF")
-            }
-        }
-
-        allOnBtn.setOnClickListener {
-            val ed = prefs(ctx).edit()
-            SERVERS.forEach { ed.putBoolean("$KEY_SRV_PREFIX${it.key.lowercase()}", true) }
-            ed.apply()
-            hasUnsavedChanges = true
-            applyServerFilter()
-        }
-        allOffBtn.setOnClickListener {
-            val ed = prefs(ctx).edit()
-            SERVERS.forEach { ed.putBoolean("$KEY_SRV_PREFIX${it.key.lowercase()}", false) }
-            ed.apply()
-            hasUnsavedChanges = true
-            applyServerFilter()
-        }
-        searchBox.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
-                currentQuery = s?.toString().orEmpty().trim().lowercase()
-                applyServerFilter()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
-        // ── Scrollable Sub-Screens Container ───────────────────────────────
-
-        val scrollView = ScrollView(ctx).apply {
-            isVerticalScrollBarEnabled = false
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val wrapper = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val extractorPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val streamPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val homePosterPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val cs3Pane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val healthPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val subsPane = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-
-        // ── Screen 2: Extractors ─────────────────────────────────────────────
-        val extSec = makeSectionLabel(ctx, "Link Extractors & Mirrors", activeTheme.primaryHex)
-        themedSectionBars.add(extSec.getChildAt(0))
-        extractorPane.addView(extSec)
-
-        EXTRACTORS.forEachIndexed { idx, ext ->
-            val badgeAccent = AVATAR_PALETTE[idx % AVATAR_PALETTE.size]
-            val card = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-                setPadding(dp(ctx, 11), dp(ctx, 10), dp(ctx, 11), dp(ctx, 10))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-            }
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
-            }
-            val headRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            headRow.addView(TextView(ctx).apply {
-                text = ext.name
-                textSize = 12.5f
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            headRow.addView(TextView(ctx).apply {
-                text = ext.tag
-                textSize = 11f
-                isSingleLine = true
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor(badgeAccent))
-                background = tintBadgeBg(badgeAccent, dpf(ctx, 6f), 34, 85)
-                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(ctx, 6) }
-            })
-            col.addView(headRow)
-            col.addView(TextView(ctx).apply {
-                text = ext.hosts
-                textSize = 11f
-                setTextColor(safeColor("#A6A8BA"))
-                setPadding(0, dp(ctx, 3), 0, 0)
-            })
-            val sw = NeonSwitch(ctx, isExtractorEnabled(ctx, ext.key), activeTheme.primaryHex).apply {
-                contentDescription = "Enable ${ext.name}"
-                onCheckedChange = { checked ->
-                    setExtractorEnabled(ctx, ext.key, checked)
-                    hasUnsavedChanges = true
-                    refreshStats()
-                }
-            }
-            themedSwitches.add(sw)
-            card.setOnClickListener { sw.toggle() }
-            card.addView(col)
-            card.addView(sw)
-            extractorPane.addView(card)
-        }
-
-        // ── Screen 3: Streaming, Link Appearance & Engine ────────────────────
-        fun makeToggleCard(parent: LinearLayout, title: String, desc: String, initial: Boolean, onChange: (Boolean) -> Unit) {
-            val card = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-            }
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
-            }
-            col.addView(TextView(ctx).apply { text = title; textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-            col.addView(TextView(ctx).apply { text = desc; textSize = 12f; setTextColor(safeColor("#A6A8BA")); setPadding(0, dp(ctx, 2), 0, 0) })
-            val sw = NeonSwitch(ctx, initial, activeTheme.primaryHex).apply {
-                contentDescription = title
-                onCheckedChange = { checked ->
-                    hasUnsavedChanges = true
-                    onChange(checked)
-                }
-            }
-            themedSwitches.add(sw)
-            card.setOnClickListener { sw.toggle() }
-            card.addView(col)
-            card.addView(sw)
-            parent.addView(card)
-        }
-
-        fun makeStepperCard(parent: LinearLayout, title: String, desc: String, initial: Int, step: Int, minVal: Int, maxVal: Int, suffix: String, onChange: (Int) -> Unit) {
-            var cur = initial
-            val card = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-            }
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
-            }
-            col.addView(TextView(ctx).apply { text = title; textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-            col.addView(TextView(ctx).apply { text = desc; textSize = 12f; setTextColor(safeColor("#A6A8BA")); setPadding(0, dp(ctx, 2), 0, 0) })
-            val valTv = TextView(ctx).apply {
-                text = "$cur$suffix"
-                textSize = 12.5f
+        private fun action(text: String, description: String = text, onClick: () -> Unit): TextView =
+            label(text, 12f, safeColor("#B6B2FF"), true).apply {
                 gravity = Gravity.CENTER
-                minWidth = dp(ctx, 40)
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            }
-            val minusBtn = TextView(ctx).apply {
-                text = "−"
-                textSize = 16f
-                gravity = Gravity.CENTER
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = cardBg("#1A2338", "#2C3B59", dpf(ctx, 9f), 1)
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
-                attachPressAnim(this)
-                setOnClickListener {
-                    if (cur - step >= minVal) {
-                        cur -= step; valTv.text = "$cur$suffix"; hasUnsavedChanges = true; onChange(cur)
-                    }
-                }
-            }
-            val plusBtn = TextView(ctx).apply {
-                text = "+"
-                textSize = 16f
-                gravity = Gravity.CENTER
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 9f))
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 48))
-                attachPressAnim(this)
-                setOnClickListener {
-                    if (cur + step <= maxVal) {
-                        cur += step; valTv.text = "$cur$suffix"; hasUnsavedChanges = true; onChange(cur)
-                    }
-                }
-            }
-            themedPlusBtns.add(plusBtn)
-            card.addView(col)
-            card.addView(minusBtn)
-            card.addView(valTv)
-            card.addView(plusBtn)
-            parent.addView(card)
-        }
-
-        // Link Appearance Live Preview Card
-        val linkPreviewBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#0B1324", "#080D1A", alphaColor("#38BDF8", 110), dpf(ctx, 15f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val linkPreviewHeader = TextView(ctx).apply {
-            text = "LIVE LINK PREVIEW ($selectedLinkStyle)"
-            textSize = 11f
-            letterSpacing = 0.07f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#38BDF8"))
-        }
-        val linkPreviewRow1 = TextView(ctx).apply {
-            textSize = 11.2f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 2))
-        }
-        val linkPreviewRow2 = TextView(ctx).apply {
-            textSize = 11f
-            setTextColor(safeColor("#94A3B8"))
-        }
-        linkPreviewBox.addView(linkPreviewHeader)
-        linkPreviewBox.addView(linkPreviewRow1)
-        linkPreviewBox.addView(linkPreviewRow2)
-
-        refreshLinkPreview = {
-            linkPreviewHeader.text = "LIVE LINK PREVIEW • $selectedLinkStyle"
-            when (selectedLinkStyle) {
-                "Enhanced" -> {
-                    linkPreviewRow1.text = "VegaMovies • HubCloud (FSL) ⚡ 1080p • $selectedLanguage"
-                    linkPreviewRow2.text = "HEVC • 10bit • 5.1 CH • WEB-DL • 2.45 GB"
-                }
-                "Multi-Line" -> {
-                    linkPreviewRow1.text = "VegaMovies >> HubCloud [1080p]"
-                    linkPreviewRow2.text = "Audio: $selectedLanguage • Codec: x265 • Size: 2.10 GB"
-                }
-                "Boxed" -> {
-                    linkPreviewRow1.text = "[VegaMovies] [HubCloud] [$selectedLanguage] [1080p]"
-                    linkPreviewRow2.text = "[WEB-DL] [DD+ 5.1] [Direct Fast]"
-                }
-                "Sleek" -> {
-                    linkPreviewRow1.text = "VegaMovies • HubCloud • 1080p • $selectedLanguage"
-                    linkPreviewRow2.text = "Fast stream • Low buffer • Ready"
-                }
-                else -> {
-                    linkPreviewRow1.text = "VegaMovies >> HubCloud ($selectedLanguage) • 1080p"
-                    linkPreviewRow2.text = "WEB-DL • 5.1 • Standard stream label"
-                }
-            }
-        }
-        refreshLinkPreview()
-
-        val lSec = makeSectionLabel(ctx, "✨ Link Appearance & Preview", activeTheme.primaryHex)
-        themedSectionBars.add(lSec.getChildAt(0))
-        streamPane.addView(lSec)
-        streamPane.addView(linkPreviewBox)
-
-        val linkStyleScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
-        val linkStyleRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val linkStyleChips = mutableListOf<TextView>()
-        fun refreshLinkStyleChips() {
-            linkStyleChips.forEachIndexed { idx, tv ->
-                val active = LINK_STYLE_OPTIONS[idx].equals(selectedLinkStyle, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-                else cardBg("#101624", "#222E46", dpf(ctx, 10f), 1)
-            }
-        }
-        LINK_STYLE_OPTIONS.forEach { st ->
-            val tv = TextView(ctx).apply {
-                text = st
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedLinkStyle = st
-                    setLinkAppearanceStyle(ctx, st)
-                    hasUnsavedChanges = true
-                    refreshLinkStyleChips()
-                    refreshLinkPreview()
-                    refreshBannerAndThumbnails()
-                }
-            }
-            linkStyleChips.add(tv)
-            linkStyleRow.addView(tv)
-        }
-        refreshLinkStyleChips()
-        linkStyleScroll.addView(linkStyleRow)
-        streamPane.addView(linkStyleScroll)
-
-        val qSec = makeSectionLabel(ctx, "🎞️ Video Quality Filters", activeTheme.primaryHex)
-        themedSectionBars.add(qSec.getChildAt(0))
-        streamPane.addView(qSec)
-        makeToggleCard(streamPane, "4K + 1440p UHD", "Ultra HD & QHD streams", q4k) { q4k = it; setQuality4kEnabled(ctx, it); refreshStats() }
-        makeToggleCard(streamPane, "1080p Full HD", "Crisp FHD streams", q1080) { q1080 = it; setQuality1080Enabled(ctx, it); refreshStats() }
-        makeToggleCard(streamPane, "720p HD & Web", "Standard HD & WebRip", q720) { q720 = it; setQuality720Enabled(ctx, it); refreshStats() }
-        makeToggleCard(streamPane, "480p & Below", "Data saver streams", q480) { q480 = it; setQuality480Enabled(ctx, it); refreshStats() }
-
-        val pSec = makeSectionLabel(ctx, "⚡ Playback, Language & Engine", activeTheme.primaryHex)
-        themedSectionBars.add(pSec.getChildAt(0))
-        streamPane.addView(pSec)
-        makeToggleCard(streamPane, "Auto-Off Dead Servers", "Automatically switch OFF servers that fail or time out", autoOffDead) {
-            autoOffDead = it
-            setAutoOffDeadServers(ctx, it)
-            if (it) {
-                disableDeadServers(ctx)
-                applyServerFilter()
-            }
-        }
-        makeToggleCard(streamPane, "Hindi Providers Only 🇮🇳", "Syncs HI language filter & hides English-only providers", hindiOnly) {
-            hindiOnly = it
-            setHindiOnly(ctx, it)
-            selectedLanguage = if (it) "HI" else "ALL"
-            MovieFoxProvider.setPreferredLanguage(ctx, selectedLanguage)
-            refreshLangChips()
-            applyServerFilter()
-        }
-        makeToggleCard(streamPane, "Download Only Links", "Prefer direct MP4/MKV links", downloadOnly) { downloadOnly = it; setDownloadOnly(ctx, it) }
-        makeToggleCard(streamPane, "Zero-Buffer Mode", "Prioritize fast HLS/MP4 streams first", lowBuffer) { lowBuffer = it; setLowBufferMode(ctx, it) }
-        makeToggleCard(streamPane, "Shuffle Home", "Shuffle home categories", shuffleHome) { shuffleHome = it; setShuffleHomeCategories(ctx, it) }
-
-        val tSec = makeSectionLabel(ctx, "🚀 Performance Tuning", activeTheme.primaryHex)
-        themedSectionBars.add(tSec.getChildAt(0))
-        streamPane.addView(tSec)
-        makeStepperCard(streamPane, "Parallel Workers", "Concurrent server fetch threads", currentConcurrency, 2, 4, 40, "x") {
-            currentConcurrency = it; setConcurrency(ctx, it); refreshStats()
-        }
-        makeStepperCard(streamPane, "Request Timeout", "Per-server connection timeout", currentTimeout, 5, 10, 60, "s") {
-            currentTimeout = it; setTimeoutSeconds(ctx, it)
-        }
-
-        val aSec = makeSectionLabel(ctx, "🎨 Appearance & Network", activeTheme.primaryHex)
-        themedSectionBars.add(aSec.getChildAt(0))
-        streamPane.addView(aSec)
-
-        val themeCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-        }
-        themeCard.addView(TextView(ctx).apply { text = "UI Accent Theme"; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-        val themeScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
-        val themeRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(ctx, 8), 0, 0) }
-        val themeChipMap = linkedMapOf<String, LinearLayout>()
-
-        lateinit var applyThemeEverywhere: () -> Unit
-
-        fun refreshThemeSwatches() {
-            UI_THEMES.forEach { pal ->
-                val chip = themeChipMap[pal.id] ?: return@forEach
-                val isSel = pal.id == activeTheme.id
-                chip.background = if (isSel) {
-                    GradientDrawable().apply {
-                        setColor(alphaColor(pal.primaryHex, 70))
-                        cornerRadius = dpf(ctx, 10f)
-                        setStroke(dp(ctx, 2), safeColor(pal.primaryHex))
-                    }
-                } else {
-                    cardBg("#0F1523", "#222E46", dpf(ctx, 10f), 1)
-                }
-            }
-        }
-
-        UI_THEMES.forEach { pal ->
-            val chip = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                addView(View(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(ctx, 10), dp(ctx, 10)).apply { marginEnd = dp(ctx, 6) }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(safeColor(pal.primaryHex))
-                    }
-                })
-                addView(TextView(ctx).apply {
-                    text = pal.name
-                    textSize = 11f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                })
-                setOnClickListener {
-                    activeTheme = pal
-                    setSelectedTheme(ctx, pal.id)
-                    hasUnsavedChanges = true
-                    applyThemeEverywhere()
-                    refreshThemeSwatches()
-                    refreshBannerAndThumbnails()
-                }
-            }
-            themeChipMap[pal.id] = chip
-            themeRow.addView(chip)
-        }
-        refreshThemeSwatches()
-        themeScroll.addView(themeRow)
-        themeCard.addView(themeScroll)
-        streamPane.addView(themeCard)
-
-        val playerCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-        }
-        playerCard.addView(TextView(ctx).apply { text = "🎬 Preferred Player"; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-        val playerScroll = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
-        val playerRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(ctx, 8), 0, 0) }
-        val playerChips = mutableListOf<TextView>()
-        fun refreshPlayerChips() {
-            playerChips.forEachIndexed { idx, tv ->
-                val active = PLAYER_OPTIONS[idx].equals(selectedPlayer, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-                else cardBg("#0F1523", "#222E46", dpf(ctx, 10f), 1)
-            }
-        }
-        PLAYER_OPTIONS.forEach { pl ->
-            val tv = TextView(ctx).apply {
-                text = pl
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedPlayer = pl
-                    setPreferredPlayer(ctx, pl)
-                    hasUnsavedChanges = true
-                    refreshPlayerChips()
-                }
-            }
-            playerChips.add(tv)
-            playerRow.addView(tv)
-        }
-        refreshPlayerChips()
-        playerScroll.addView(playerRow)
-        playerCard.addView(playerScroll)
-        streamPane.addView(playerCard)
-
-        val hostCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-        }
-        hostCard.addView(TextView(ctx).apply { text = "🌐 Sflix Mirror Host"; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE) })
-        val rg = RadioGroup(ctx).apply { setPadding(0, dp(ctx, 4), 0, 0) }
-        SFLIX_HOSTS.forEach { h ->
-            rg.addView(RadioButton(ctx).apply {
-                text = h
-                textSize = 11.2f
-                setTextColor(safeColor("#CBD5E1"))
-                isChecked = selectedSflixHost.equals(h, true)
-                setOnCheckedChangeListener { _, checked ->
-                    if (checked) {
-                        selectedSflixHost = h
-                        hasUnsavedChanges = true
-                    }
-                }
-            })
-        }
-        hostCard.addView(rg)
-        streamPane.addView(hostCard)
-
-        // ── Screen 4: Home & Poster Live Preview ─────────────────────────────
-        val hpSec = makeSectionLabel(ctx, "🖼️ Poster & Banner Live Preview", activeTheme.primaryHex)
-        themedSectionBars.add(hpSec.getChildAt(0))
-        homePosterPane.addView(hpSec)
-
-        val posterPreviewCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#121A2E", "#0B101D", alphaColor("#FBBF24", 110), dpf(ctx, 16f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val posterTopRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val miniPosterBox = TextView(ctx).apply {
-            text = "4K\nHDR"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#2563EB", dpf(ctx, 10f))
-            layoutParams = LinearLayout.LayoutParams(dp(ctx, 52), dp(ctx, 72)).apply { marginEnd = dp(ctx, 11) }
-        }
-        val posterMetaCol = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val posterSampleTitleTv = TextView(ctx).apply {
-            textSize = 13.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        val posterSampleMetaTv = TextView(ctx).apply {
-            textSize = 11f
-            setTextColor(safeColor("#94A3B8"))
-            setPadding(0, dp(ctx, 3), 0, dp(ctx, 6))
-        }
-        val nextSampleBtn = Button(ctx).apply {
-            text = "Next Sample"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = cardBg("#1A243B", "#2E4066", dpf(ctx, 9f), 1)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
-            attachPressAnim(this)
-        }
-        posterMetaCol.addView(posterSampleTitleTv)
-        posterMetaCol.addView(posterSampleMetaTv)
-        posterMetaCol.addView(nextSampleBtn)
-        posterTopRow.addView(miniPosterBox)
-        posterTopRow.addView(posterMetaCol)
-        posterPreviewCard.addView(posterTopRow)
-
-        refreshPosterPreview = {
-            val currentSample = sampleTitles[sampleIdx % sampleTitles.size]
-            posterSampleTitleTv.text = currentSample
-            posterSampleMetaTv.text = "Provider: $selectedPosterProv • Res: $selectedPosterQual • Lang: $selectedLanguage"
-        }
-        refreshPosterPreview()
-        nextSampleBtn.setOnClickListener {
-            sampleIdx++
-            refreshPosterPreview()
-        }
-        homePosterPane.addView(posterPreviewCard)
-
-        // Poster Provider Chips
-        val provChipRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val provChipMap = linkedMapOf<String, TextView>()
-        fun refreshPosterProvChips() {
-            POSTER_PROVIDERS.forEach { pName ->
-                val tv = provChipMap[pName] ?: return@forEach
-                val active = pName.equals(selectedPosterProv, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-                else cardBg("#101624", "#222E46", dpf(ctx, 10f), 1)
-            }
-        }
-        POSTER_PROVIDERS.forEach { pName ->
-            val tv = TextView(ctx).apply {
-                text = pName
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
+                contentDescription = description
+                minHeight = dp(ctx, 48)
                 setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedPosterProv = pName
-                    setPosterProvider(ctx, pName)
-                    hasUnsavedChanges = true
-                    refreshPosterProvChips()
-                    refreshPosterPreview()
-                }
+                background = bg("#252336", 24)
+                interactive(this)
+                setOnClickListener { onClick() }
             }
-            provChipMap[pName] = tv
-            provChipRow.addView(tv)
-        }
-        refreshPosterProvChips()
-        homePosterPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(provChipRow) })
 
-        // Poster Resolution Chips
-        val qualChipRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val qualChipMap = linkedMapOf<String, TextView>()
-        fun refreshPosterQualChips() {
-            POSTER_QUALITIES.forEach { qName ->
-                val tv = qualChipMap[qName] ?: return@forEach
-                val active = qName.equals(selectedPosterQual, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn("#0284C7", dpf(ctx, 10f))
-                else cardBg("#101624", "#222E46", dpf(ctx, 10f), 1)
-            }
-        }
-        POSTER_QUALITIES.forEach { qName ->
-            val tv = TextView(ctx).apply {
-                text = qName
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedPosterQual = qName
-                    setPosterQuality(ctx, qName)
-                    hasUnsavedChanges = true
-                    refreshPosterQualChips()
-                    refreshPosterPreview()
-                }
-            }
-            qualChipMap[qName] = tv
-            qualChipRow.addView(tv)
-        }
-        refreshPosterQualChips()
-        homePosterPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(qualChipRow) })
-
-        // Custom Banner Thumbnail URL Card
-        val thumbConfigCard = LinearLayout(ctx).apply {
+        private fun column(): LinearLayout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#131A2B", "#0D121F", safeColor("#222D45"), dpf(ctx, 15f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        thumbConfigCard.addView(TextView(ctx).apply {
-            text = "🖼️ Custom Banner / Thumbnail Image URL"
-            textSize = 12.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        val thumbUrlInput = EditText(ctx).apply {
-            hint = "https://.../banner-or-thumbnail.jpg (leave empty for dynamic)"
-            setText(bannerThumbUrl)
-            setHintTextColor(safeColor("#9699AF"))
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            isSingleLine = true
-            background = cardBg("#0B111E", "#263654", dpf(ctx, 10f), 1)
-            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 36)).apply {
-                topMargin = dp(ctx, 6)
+
+        private fun card(): LinearLayout = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(ctx, 58)
+            background = bg()
+            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(ctx, 6)
             }
         }
-        thumbConfigCard.addView(thumbUrlInput)
-        thumbConfigCard.addView(Button(ctx).apply {
-            text = "APPLY BANNER THUMBNAIL"
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48))
-            attachPressAnim(this)
-            setOnClickListener {
-                bannerThumbUrl = thumbUrlInput.text?.toString().orEmpty().trim()
-                setCustomBannerThumbnailUrl(ctx, bannerThumbUrl)
-                hasUnsavedChanges = true
-                refreshBannerAndThumbnails()
-                safeToast(ctx, "Banner thumbnail updated")
-            }
-        })
-        homePosterPane.addView(thumbConfigCard)
 
-        // ── Screen 5: Repos & Manifest ───────────────────────────────────────
-        val addRepoCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#0E1A30", "#0A1120", alphaColor("#38BDF8", 115), dpf(ctx, 16f), 2)
-            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 9) }
-        }
-        addRepoCard.addView(TextView(ctx).apply {
-            text = "🔗 Add CS3 / SkyStream / Nuvio Manifest"
-            textSize = 13.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        addRepoCard.addView(TextView(ctx).apply {
-            text = "Paste repo.json, plugins.json, .cs3, SkyStream repo, or Nuvio/Stremio manifest.json link"
-            textSize = 11f
-            setTextColor(safeColor("#8A9AB8"))
-            setPadding(0, dp(ctx, 3), 0, dp(ctx, 8))
-        })
-
-        val repoNameInput = EditText(ctx).apply {
-            hint = "Repo / Addon Name (optional)"
-            setHintTextColor(safeColor("#9699AF"))
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            isSingleLine = true
-            background = cardBg("#0B111E", "#263654", dpf(ctx, 11f), 2)
-            setPadding(dp(ctx, 11), dp(ctx, 7), dp(ctx, 11), dp(ctx, 7))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply { bottomMargin = dp(ctx, 7) }
-        }
-        val repoUrlInput = EditText(ctx).apply {
-            hint = "https://.../repo.json or .../manifest.json"
-            setHintTextColor(safeColor("#9699AF"))
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            isSingleLine = true
-            background = cardBg("#0B111E", "#263654", dpf(ctx, 11f), 2)
-            setPadding(dp(ctx, 11), dp(ctx, 7), dp(ctx, 11), dp(ctx, 7))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 48)).apply { bottomMargin = dp(ctx, 8) }
-        }
-
-        val repoTypes = listOf("AUTO", "CS3", "SKYSTREAM", "NUVIO")
-        val repoTypeChips = mutableListOf<TextView>()
-        val repoTypeRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 9) }
-        }
-        fun refreshRepoTypeChips() {
-            repoTypeChips.forEachIndexed { i, tv ->
-                val active = repoTypes[i] == selectedRepoType
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 9f))
-                else cardBg("#11192B", "#22304C", dpf(ctx, 9f), 1)
-            }
-        }
-        repoTypes.forEach { rt ->
-            val tv = TextView(ctx).apply {
-                text = rt
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener { selectedRepoType = rt; refreshRepoTypeChips() }
-            }
-            repoTypeChips.add(tv)
-            repoTypeRow.addView(tv)
-        }
-        refreshRepoTypeChips()
-
-        val cs3RepoHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        lateinit var renderRepoCards: () -> Unit
-
-        suspend fun syncAllReposAndSave(): Int {
-            val allFetched = mutableListOf<ServerItem>()
-            supervisorScope {
-                cs3RepoList.filter { it.enabled }.map { r ->
-                    async {
-                        val list = fetchServersFromCs3Repo(r)
-                        r.serverCount = list.size
-                        list
-                    }
-                }.awaitAll().forEach { allFetched.addAll(it) }
-            }
-            saveCs3Servers(ctx, allFetched)
-            saveCs3Repos(ctx, cs3RepoList)
-            applyServerFilter()
-            renderRepoCards()
-            return allFetched.size
-        }
-
-        val addBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        addBtnRow.addView(Button(ctx).apply {
-            text = "+ ADD & FETCH"
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#059669", dpf(ctx, 11f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.3f).apply { marginEnd = dp(ctx, 6) }
-            attachPressAnim(this)
-            setOnClickListener {
-                val rawUrl = repoUrlInput.text?.toString().orEmpty().trim()
-                if (rawUrl.isBlank() || !rawUrl.contains(".")) {
-                    safeToast(ctx, "Valid URL enter karein")
-                    return@setOnClickListener
-                }
-                val finalUrl = toRawGithubUrl(rawUrl)
-                val finalType = detectRepoType(finalUrl, selectedRepoType)
-                val customName = repoNameInput.text?.toString().orEmpty().trim().ifBlank {
-                    val host = runCatching { URL(finalUrl).host.removePrefix("www.") }.getOrDefault("Custom Repo")
-                    "$finalType • $host"
-                }
-                val newRepo = Cs3RepoConfig(
-                    id = "repo_${System.currentTimeMillis()}",
-                    name = customName,
-                    repoUrl = finalUrl,
-                    repoType = finalType,
-                    enabled = true,
-                    serverCount = 0
-                )
-                cs3RepoList.add(newRepo)
-                saveCs3Repos(ctx, cs3RepoList)
-                repoNameInput.setText("")
-                repoUrlInput.setText("")
-                renderRepoCards()
-                dialogScope.launch {
-                    val total = syncAllReposAndSave()
-                    safeToast(ctx, "Added $finalType! Total custom servers: $total")
-                }
-            }
-        })
-        addBtnRow.addView(Button(ctx).apply {
-            text = "FETCH ALL"
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#0284C7", dpf(ctx, 11f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f)
-            attachPressAnim(this)
-            setOnClickListener {
-                dialogScope.launch {
-                    val total = syncAllReposAndSave()
-                    safeToast(ctx, "Synced ${cs3RepoList.size} repos ($total servers)")
-                }
-            }
-        })
-
-        addRepoCard.addView(repoNameInput)
-        addRepoCard.addView(repoUrlInput)
-        addRepoCard.addView(repoTypeRow)
-        addRepoCard.addView(addBtnRow)
-
-        val permanentIds = PERMANENT_REPOS.map { it.id }.toSet()
-
-        renderRepoCards = {
-            cs3RepoHolder.removeAllViews()
-            cs3RepoList.forEach { repo ->
-                val typeColor = when (repo.repoType.uppercase()) {
-                    "NUVIO" -> "#10B981"
-                    "SKYSTREAM" -> "#38BDF8"
-                    else -> "#A855F7"
-                }
-                val card = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = glassCardBg("#131A2B", "#0D121F", alphaColor(typeColor, 75), dpf(ctx, 15f), 2)
-                    setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-                }
-                val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                head.addView(TextView(ctx).apply {
-                    text = repo.name
-                    textSize = 12.8f
-                    isSingleLine = true
-                    ellipsize = TextUtils.TruncateAt.END
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) }
-                })
-                head.addView(TextView(ctx).apply {
-                    text = "${repo.repoType} • ${repo.serverCount}"
-                    textSize = 11f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(safeColor(typeColor))
-                    background = tintBadgeBg(typeColor, dpf(ctx, 8f), 40, 110)
-                    setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
-                })
-                card.addView(head)
-                card.addView(TextView(ctx).apply {
-                    text = repo.repoUrl
-                    textSize = 11f
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(safeColor("#A6A8BA"))
-                    setPadding(0, dp(ctx, 4), 0, dp(ctx, 8))
-                })
-
-                val rowBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                rowBtns.addView(Button(ctx).apply {
-                    text = "⟳ FETCH SERVERS"
-                    textSize = 11f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    background = neonGradBtn("#0284C7", dpf(ctx, 10f))
-                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 35), 1f).apply { marginEnd = dp(ctx, 6) }
-                    attachPressAnim(this)
-                    setOnClickListener {
-                        dialogScope.launch {
-                            val fetched = fetchServersFromCs3Repo(repo)
-                            repo.serverCount = fetched.size
-                            val existingOther = cachedCs3Servers.filterNot { it.key.contains(repo.id.takeLast(6)) }
-                            saveCs3Servers(ctx, existingOther + fetched)
-                            saveCs3Repos(ctx, cs3RepoList)
-                            applyServerFilter()
-                            renderRepoCards()
-                            safeToast(ctx, "${repo.name}: ${fetched.size} loaded!")
-                        }
-                    }
-                })
-                if (repo.id !in permanentIds) {
-                    rowBtns.addView(Button(ctx).apply {
-                        text = "DELETE"
-                        textSize = 11f
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(safeColor("#FCA5A5"))
-                        background = tintBadgeBg("#EF4444", dpf(ctx, 10f), 42, 120)
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 35))
-                        setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0)
-                        attachPressAnim(this)
-                        setOnClickListener {
-                            cs3RepoList.remove(repo)
-                            saveCs3Repos(ctx, cs3RepoList)
-                            val remaining = cachedCs3Servers.filterNot { it.key.contains(repo.id.takeLast(6)) }
-                            saveCs3Servers(ctx, remaining)
-                            applyServerFilter()
-                            renderRepoCards()
-                            safeToast(ctx, "Removed ${repo.name}")
-                        }
-                    })
-                }
-                card.addView(rowBtns)
-                cs3RepoHolder.addView(card)
-            }
-        }
-        renderRepoCards()
-        cs3Pane.addView(addRepoCard)
-        cs3Pane.addView(cs3RepoHolder)
-
-        // ── Screen 6: Health, CF & Logs ──────────────────────────────────────
-        val cfBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassCardBg("#0B1D1E", "#081216", alphaColor("#10B981", 105), dpf(ctx, 16f), 2)
-            setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 9) }
-        }
-        val cfHeader = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        cfHeader.addView(TextView(ctx).apply {
-            text = "🛡️ Cloudflare Shield"
-            textSize = 13.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-
-        cfHeader.addView(Button(ctx).apply {
-            text = "⚡ Solve All"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#059669", dpf(ctx, 9f))
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 5) }
-            attachPressAnim(this)
-            setOnClickListener {
-                val cfTargets = SERVERS.filter { isServerEnabled(ctx, it.key) && !isDomainCfVerified(ctx, it.probeUrl) }
-                    .ifEmpty { SERVERS.filter { isServerEnabled(ctx, it.key) } }
-                openCfBypassQueue(ctx, cfTargets) {
-                    refreshHealthPane()
-                    applyServerFilter()
-                }
-            }
-        })
-        cfHeader.addView(Button(ctx).apply {
-            text = "✓ Sync"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#2563EB", dpf(ctx, 9f))
-            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
-            attachPressAnim(this)
-            setOnClickListener {
-                val synced = syncCookiesFromWebView(ctx)
-                refreshHealthPane()
-                safeToast(ctx, "Synced CF cookies ($synced servers)")
-            }
-        })
-        cfBox.addView(cfHeader)
-
-        cfBox.addView(TextView(ctx).apply {
-            text = "Auto-verifies non-CF sites & pauses only when a real Cloudflare challenge appears."
-            textSize = 11f
-            setTextColor(safeColor("#8EA3B5"))
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 7))
-        })
-
-        val wvRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-        }
-        wvRow.addView(TextView(ctx).apply {
-            text = "Use WebView for CF challenges"
-            textSize = 11.8f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val cfSwitch = NeonSwitch(ctx, useWebViewCf, activeTheme.primaryHex).apply {
-            contentDescription = "Use Cloudflare browser verification"
-            onCheckedChange = { checked -> useWebViewCf = checked; setUseWebViewCf(ctx, checked); hasUnsavedChanges = true }
-        }
-        themedSwitches.add(cfSwitch)
-        wvRow.setOnClickListener { cfSwitch.toggle() }
-        wvRow.addView(cfSwitch)
-        cfBox.addView(wvRow)
-
-        val cfStatusBanner = TextView(ctx).apply {
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
-            attachPressAnim(this)
-        }
-        fun refreshCfBanner() {
-            val totalSrvs = SERVERS.size.coerceAtLeast(1)
-            val solvedSrvs = SERVERS.count { isDomainCfVerified(ctx, it.probeUrl) }
-            if (solvedSrvs >= totalSrvs) {
-                cfStatusBanner.text = "✓ All Servers Verified ($solvedSrvs/$totalSrvs)"
-                cfStatusBanner.setTextColor(safeColor("#6EE7B7"))
-                cfStatusBanner.background = tintBadgeBg("#10B981", dpf(ctx, 10f), 42, 120)
-            } else if (solvedSrvs > 0) {
-                cfStatusBanner.text = "✓ Verified ($solvedSrvs/$totalSrvs) — Tap to Verify Remaining"
-                cfStatusBanner.setTextColor(safeColor("#FDE68A"))
-                cfStatusBanner.background = tintBadgeBg("#D97706", dpf(ctx, 10f), 42, 120)
-            } else {
-                cfStatusBanner.text = "⚡ Tap Here to Verify & Solve CF for All Servers"
-                cfStatusBanner.setTextColor(safeColor("#93C5FD"))
-                cfStatusBanner.background = tintBadgeBg("#2563EB", dpf(ctx, 10f), 42, 120)
-            }
-        }
-        cfStatusBanner.setOnClickListener {
-            val remaining = SERVERS.filter { !isDomainCfVerified(ctx, it.probeUrl) }.ifEmpty { SERVERS }
-            openCfBypassQueue(ctx, remaining) { refreshHealthPane() }
-        }
-        cfBox.addView(cfStatusBanner)
-
-        cfBox.addView(Button(ctx).apply {
-            text = "Clear CF cookies"
-            textSize = 11f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#FCA5A5"))
-            background = tintBadgeBg("#EF4444", dpf(ctx, 10f), 36, 110)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 35))
-            attachPressAnim(this)
-            setOnClickListener {
-                clearAllCfCookies(ctx)
-                refreshHealthPane()
-                safeToast(ctx, "CF cookies cleared")
-            }
-        })
-
-        val metricsRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        fun metricPill(label: String, colorHex: String, endDp: Int): Pair<LinearLayout, TextView> {
-            val box = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = glassCardBg("#111829", "#0B101C", alphaColor(colorHex, 80), dpf(ctx, 11f), 2)
-                setPadding(dp(ctx, 6), dp(ctx, 7), dp(ctx, 6), dp(ctx, 7))
+        private fun copyColumn(row: LinearLayout, heading: String, detail: String = ""): LinearLayout {
+            val col = column().apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (endDp > 0) marginEnd = dp(ctx, endDp)
+                    marginEnd = dp(ctx, 8)
                 }
+                addView(label(heading))
+                if (detail.isNotBlank()) addView(label(detail, 11.5f, muted).apply { setPadding(0, dp(ctx, 3), 0, 0) })
             }
-            val vTv = TextView(ctx).apply { text = "0"; textSize = 12f; setTypeface(typeface, Typeface.BOLD); setTextColor(safeColor(colorHex)) }
-            val lTv = TextView(ctx).apply { text = label; textSize = 11f; letterSpacing = 0.06f; setTypeface(typeface, Typeface.BOLD); setTextColor(safeColor("#A6A8BA")) }
-            box.addView(vTv)
-            box.addView(lTv)
-            return box to vTv
+            row.addView(col)
+            return col
         }
-        val (mLiveBox, mLiveTv) = metricPill("LIVE", "#34D399", 5)
-        val (mToBox, mToTv) = metricPill("TIMEOUT", "#FBBF24", 5)
-        val (mParseBox, mParseTv) = metricPill("PARSE ERR", "#F87171", 5)
-        val (mAvgBox, mAvgTv) = metricPill("AVG MS", "#38BDF8", 0)
-        metricsRow.addView(mLiveBox)
-        metricsRow.addView(mToBox)
-        metricsRow.addView(mParseBox)
-        metricsRow.addView(mAvgBox)
 
-        val logFilterNames = listOf("ALL", "SEARCH", "LOADLINK", "PARSING", "TIMEOUT", "ERROR")
-        val logFilterChips = mutableListOf<TextView>()
-        val logFilterRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 7) }
+        private fun section(parent: LinearLayout, text: String) {
+            parent.addView(label(text, 12f, muted).apply {
+                setPadding(dp(ctx, 2), dp(ctx, 18), 0, dp(ctx, 8))
+            })
         }
-        val healthCardsHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val logTv = TextView(ctx).apply {
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextColor(safeColor("#CBD5E1"))
-            background = cardBg("#060911", "#1E2A42", dpf(ctx, 13f), 2)
-            setPadding(dp(ctx, 11), dp(ctx, 10), dp(ctx, 11), dp(ctx, 10))
+
+        private fun note(parent: LinearLayout, text: String) {
+            parent.addView(label(text, 11.5f, muted).apply {
+                setPadding(dp(ctx, 2), dp(ctx, 8), dp(ctx, 2), dp(ctx, 12))
+            })
         }
-        fun refreshLogChips() {
-            logFilterChips.forEachIndexed { idx, tv ->
-                val active = logFilterNames[idx] == selectedLogFilter
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 9f))
-                else cardBg("#101624", "#202A40", dpf(ctx, 9f), 1)
+
+        private fun nav(parent: LinearLayout, text: String, detail: String, symbol: String = "", onClick: () -> Unit) {
+            val row = card()
+            if (symbol.isNotEmpty()) row.addView(label(symbol, 18f, safeColor("#B6B2FF")).apply {
+                gravity = Gravity.CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34)).apply { marginEnd = dp(ctx, 8) }
+            })
+            copyColumn(row, text, detail)
+            row.addView(label("›", 22f, muted).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+            interactive(row)
+            row.setOnClickListener { onClick() }
+            parent.addView(row)
+        }
+
+        private fun toggle(parent: LinearLayout, text: String, detail: String, checked: Boolean, change: (Boolean) -> Unit) {
+            val row = card()
+            copyColumn(row, text, detail)
+            val control = Switch(ctx).apply {
+                isChecked = checked
+                contentDescription = text
+                minWidth = dp(ctx, 48)
+                minHeight = dp(ctx, 48)
+                thumbTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, safeColor("#B7B7C0"))
+                )
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(safeColor("#504B85"), safeColor("#424249"))
+                )
+                setOnCheckedChangeListener { _, value -> change(value) }
+            }
+            row.addView(control)
+            row.setOnClickListener { control.isChecked = !control.isChecked }
+            parent.addView(row)
+        }
+
+        private fun check(checked: Boolean, description: String, change: (Boolean) -> Unit) = CheckBox(ctx).apply {
+            isChecked = checked
+            contentDescription = description
+            buttonTintList = android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, muted)
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 42), dp(ctx, 48))
+            setOnCheckedChangeListener { _, value -> change(value) }
+        }
+
+        private fun input(hintText: String, value: String = ""): EditText = EditText(ctx).apply {
+            hint = hintText
+            setText(value)
+            textSize = 14f
+            setTextColor(fg)
+            setHintTextColor(muted)
+            isSingleLine = true
+            minHeight = dp(ctx, 48)
+            background = GradientDrawable().apply {
+                setColor(safeColor("#171717")); cornerRadius = dpf(ctx, 8f); setStroke(dp(ctx, 1), safeColor("#333333"))
+            }
+            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(ctx, 10)
             }
         }
-        fun renderFilteredLogs() {
-            val logs = getDiagnosticLogs(selectedLogFilter)
-            logTv.text = if (logs.isEmpty()) {
-                "> No [$selectedLogFilter] logs yet • ADB tag: $LOG_TAG"
-            } else {
-                logs.asReversed().take(80).joinToString("\n\n")
-            }
+
+        private fun onText(input: EditText, changed: (String) -> Unit) {
+            input.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changed(s?.toString().orEmpty()) }
+                override fun afterTextChanged(s: Editable?) {}
+            })
         }
-        logFilterNames.forEach { cat ->
-            val tv = TextView(ctx).apply {
-                text = cat
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 5) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedLogFilter = cat
-                    refreshLogChips()
-                    renderFilteredLogs()
-                }
-            }
-            logFilterChips.add(tv)
-            logFilterRow.addView(tv)
+
+        private fun scrollPage(): LinearLayout {
+            val body = column().apply { setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 16)) }
+            content.addView(ScrollView(ctx).apply {
+                isFillViewport = true
+                isVerticalScrollBarEnabled = false
+                addView(body)
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return body
         }
-        refreshLogChips()
 
-        refreshHealthPane = {
-            refreshCfBanner()
-            refreshBannerAndThumbnails()
-            val healthValues = serverHealthMap.values
-            val liveCount = healthValues.count { it.isHealthy }
-            val timeoutCount = diagLogs.count { it.category == "TIMEOUT" }
-            val parseErrCount = diagLogs.count { it.category == "PARSING" }
-            val validLatencies = healthValues.map { it.latencyMs }.filter { it > 0L }
-            val avgMs = if (validLatencies.isNotEmpty()) validLatencies.average().toLong() else 0L
+        private fun presentPopup(box: LinearLayout): AlertDialog {
+            val popup = AlertDialog.Builder(ctx).setView(box, 0, 0, 0, 0).create()
+            popups.add(popup)
+            popup.setOnDismissListener { popups.remove(popup) }
+            popup.show()
+            popup.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            popup.window?.setLayout(minOf((ctx.resources.displayMetrics.widthPixels * 0.88f).toInt(), dp(ctx, 440)), ViewGroup.LayoutParams.WRAP_CONTENT)
+            return popup
+        }
 
-            mLiveTv.text = "$liveCount/${SERVERS.size}"
-            mToTv.text = "$timeoutCount"
-            mParseTv.text = "$parseErrCount"
-            mAvgTv.text = if (avgMs > 0) "${avgMs}ms" else "-"
+        private fun popupBox(text: String): LinearLayout = column().apply {
+            background = bg("#242424", 22)
+            setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 16))
+            addView(label(text, 20f, bold = true).apply { setPadding(0, 0, 0, dp(ctx, 16)) })
+        }
 
-            healthCardsHolder.removeAllViews()
-            SERVERS.forEach { srv ->
-                healthCardsHolder.addView(buildServerHealthCard(ctx, srv, getServerHealth(srv.key)) {
-                    refreshHealthPane()
-                    applyServerFilter()
+        private fun choose(title: String, values: List<String>, selected: String, change: (String) -> Unit) {
+            val box = popupBox(title)
+            val options = column()
+            lateinit var popup: AlertDialog
+            values.forEach { value ->
+                options.addView(RadioButton(ctx).apply {
+                    text = value; textSize = 14f; setTextColor(fg); minHeight = dp(ctx, 48)
+                    isChecked = value == selected
+                    buttonTintList = android.content.res.ColorStateList.valueOf(accent)
+                    setOnClickListener { change(value); popup.dismiss(); navigate(screen) }
                 })
             }
-            renderFilteredLogs()
+            box.addView(ScrollView(ctx).apply { addView(options) }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                minOf(dp(ctx, values.size * 48), (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
+            ))
+            box.addView(action("Cancel") { popup.dismiss() })
+            popup = presentPopup(box)
         }
 
-        val testAllBtn = Button(ctx).apply {
-            text = "⚡ TEST ALL (${SERVERS.size})"
-            textSize = 11f
-            isSingleLine = true
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = neonGradBtn("#059669", dpf(ctx, 11f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 1.3f).apply { marginEnd = dp(ctx, 6) }
-            attachPressAnim(this)
-            setOnClickListener {
-                text = "TESTING..."
-                isEnabled = false
-                dialogScope.launch {
-                    supervisorScope { SERVERS.map { srv -> async { probeServerLive(srv) } }.awaitAll() }
-                    if (isAutoOffDeadServers(ctx)) {
-                        disableDeadServers(ctx)
-                    }
-                    text = "⚡ TEST ALL (${SERVERS.size})"
-                    isEnabled = true
-                    refreshHealthPane()
-                    applyServerFilter()
-                }
+        private fun confirm(title: String, message: String, button: String, action: () -> Unit) {
+            val box = popupBox(title)
+            note(box, message)
+            lateinit var popup: AlertDialog
+            box.addView(this.action(button) { action(); popup.dismiss() })
+            box.addView(this.action("Cancel") { popup.dismiss() })
+            popup = presentPopup(box)
+        }
+
+        fun show() {
+            val toolbar = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+                addView(back)
+                addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(save, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)))
             }
-        }
-
-        healthPane.addView(cfBox)
-        healthPane.addView(metricsRow)
-        healthPane.addView(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-            addView(testAllBtn)
-            addView(Button(ctx).apply {
-                text = "COPY LOGS"
-                textSize = 11f
-                isSingleLine = true
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = neonGradBtn("#0284C7", dpf(ctx, 11f))
-                layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 1f).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    val report = buildString {
-                        appendLine("=== MovieFox Diagnostics ($selectedLogFilter) ===")
-                        SERVERS.forEach { srv ->
-                            val h = getServerHealth(srv.key)
-                            appendLine("${srv.name}: ${h?.status ?: "READY"} (${h?.latencyMs ?: -1}ms)")
-                        }
-                        appendLine()
-                        append(getDiagnosticLogs(selectedLogFilter).joinToString("\n"))
-                    }
-                    copyToClipboard(ctx, "Diagnostics", report)
-                }
-            })
-            addView(Button(ctx).apply {
-                text = "CLEAR"
-                textSize = 11f
-                isSingleLine = true
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#CBD5E1"))
-                background = cardBg("#1A2234", "#2D3A54", dpf(ctx, 11f), 1)
-                layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 0.72f)
-                attachPressAnim(this)
-                setOnClickListener {
-                    clearDiagnosticLogs()
-                    serverHealthMap.clear()
-                    refreshHealthPane()
-                    applyServerFilter()
-                }
-            })
-        })
-        healthPane.addView(healthCardsHolder)
-
-        val logSec = makeSectionLabel(ctx, "Live Console Output", activeTheme.primaryHex)
-        themedSectionBars.add(logSec.getChildAt(0))
-        healthPane.addView(logSec)
-        healthPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(logFilterRow) })
-        healthPane.addView(logTv)
-        refreshHealthPane()
-
-        // ── Screen 7: Subtitles & CC ─────────────────────────────────────────
-        val subSec = makeSectionLabel(ctx, "💬 Subtitles & CC Filters", activeTheme.primaryHex)
-        themedSectionBars.add(subSec.getChildAt(0))
-        subsPane.addView(subSec)
-
-        val subLangRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val subLangMap = linkedMapOf<String, TextView>()
-        fun refreshSubLangChips() {
-            MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
-                val tv = subLangMap[code] ?: return@forEach
-                val active = code.equals(selectedLanguage, true)
-                tv.setTextColor(if (active) Color.WHITE else safeColor("#94A3B8"))
-                tv.background = if (active) neonGradBtn(activeTheme.primaryHex, dpf(ctx, 10f))
-                else cardBg("#101624", "#222E46", dpf(ctx, 10f), 1)
+            root.addView(toolbar)
+            root.addView(View(ctx).apply { setBackgroundColor(safeColor("#2A2A2A")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 1)))
+            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            dialog.setOnDismissListener {
+                scope.cancel()
+                popups.toList().forEach { it.dismiss() }
             }
-        }
-        MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
-            val tv = TextView(ctx).apply {
-                text = langLabels[code] ?: code
-                textSize = 11f
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 11), dp(ctx, 6), dp(ctx, 11), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    selectedLanguage = code
-                    MovieFoxProvider.setPreferredLanguage(ctx, code)
-                    hasUnsavedChanges = true
-                    refreshSubLangChips()
-                    refreshLangChips()
-                    applyServerFilter()
-                }
+            dialog.setOnKeyListener { _, key, event ->
+                if (key == android.view.KeyEvent.KEYCODE_BACK && screen != "home") {
+                    if (event.action == android.view.KeyEvent.ACTION_UP) navigate("home")
+                    true
+                } else false
             }
-            subLangMap[code] = tv
-            subLangRow.addView(tv)
-        }
-        refreshSubLangChips()
-        subsPane.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(subLangRow) })
-
-        makeToggleCard(subsPane, "Skip SDH / Hearing Impaired", "Filter out SDH or HI tagged subtitle tracks", skipSdhSubs) {
-            skipSdhSubs = it
-            setSkipSdhSubs(ctx, it)
-        }
-        makeToggleCard(subsPane, "Session Subtitle Cache", "Cache fetched subtitles in memory while switching servers", subSessionCache) {
-            subSessionCache = it
-            setSubSessionCache(ctx, it)
-        }
-
-        val scrollPanes = listOf(extractorPane, streamPane, homePosterPane, cs3Pane, healthPane, subsPane)
-        scrollPanes.forEach { wrapper.addView(it) }
-        scrollView.addView(wrapper)
-
-        val dialog = AlertDialog.Builder(ctx).setView(root).create()
-        dialog.setOnDismissListener { runCatching { dialogScope.cancel() } }
-
-        fun commitAllSettings() {
-            saveCs3Repos(ctx, cs3RepoList)
-            setSflixHost(ctx, selectedSflixHost)
-            setSelectedTheme(ctx, activeTheme.id)
-            MovieFoxProvider.setPreferredLanguage(ctx, selectedLanguage)
-            setPreferredPlayer(ctx, selectedPlayer)
-            setLinkAppearanceStyle(ctx, selectedLinkStyle)
-            setPosterProvider(ctx, selectedPosterProv)
-            setPosterQuality(ctx, selectedPosterQual)
-            setSkipSdhSubs(ctx, skipSdhSubs)
-            setSubSessionCache(ctx, subSessionCache)
-            setQuality4kEnabled(ctx, q4k)
-            setQuality1080Enabled(ctx, q1080)
-            setQuality720Enabled(ctx, q720)
-            setQuality480Enabled(ctx, q480)
-            setLowBufferMode(ctx, lowBuffer)
-            setAutoOffDeadServers(ctx, autoOffDead)
-            setCustomBannerThumbnailUrl(ctx, thumbUrlInput.text?.toString().orEmpty().trim())
-            setConcurrency(ctx, currentConcurrency)
-            setTimeoutSeconds(ctx, currentTimeout)
-            setHindiOnly(ctx, hindiOnly)
-            setDownloadOnly(ctx, downloadOnly)
-            setShuffleHomeCategories(ctx, shuffleHome)
-            hasUnsavedChanges = false
-        }
-
-        fun promptChangesAppliedThenClose() {
-            if (!hasUnsavedChanges) {
-                runCatching { dialog.dismiss() }
-                return
+            dialog.setCanceledOnTouchOutside(false)
+            dialog.show()
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                val metrics = ctx.resources.displayMetrics
+                setLayout(minOf((metrics.widthPixels * 0.93f).toInt(), dp(ctx, 560)), (metrics.heightPixels * 0.84f).toInt())
+                setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.64f)
             }
-            val dlgContainer = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                background = glassCardBg("#12192B", "#0B0F1B", alphaColor(activeTheme.primaryHex, 130), dpf(ctx, 18f), 2)
-                setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
-            }
-            dlgContainer.addView(TextView(ctx).apply {
-                text = "Changes applied"
-                textSize = 15f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            })
-            dlgContainer.addView(TextView(ctx).apply {
-                text = "Changes take effect immediately. Save to finish applying your settings."
-                textSize = 11.5f
-                setTextColor(safeColor("#94A3B8"))
-                setPadding(0, dp(ctx, 5), 0, dp(ctx, 14))
-            })
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
-            val confirmDlg = AlertDialog.Builder(ctx).setView(dlgContainer).create()
-            row.addView(Button(ctx).apply {
-                text = "Close"
-                textSize = 11f
-                isAllCaps = false
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(safeColor("#CBD5E1"))
-                background = cardBg("#1A2234", "#2D3A54", dpf(ctx, 11f), 1)
-                setPadding(dp(ctx, 14), 0, dp(ctx, 14), 0)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48)).apply { marginEnd = dp(ctx, 8) }
-                attachPressAnim(this)
-                setOnClickListener {
-                    hasUnsavedChanges = false
-                    runCatching { confirmDlg.dismiss() }
-                    runCatching { dialog.dismiss() }
-                }
-            })
-            row.addView(Button(ctx).apply {
-                text = "Save"
-                textSize = 11f
-                isAllCaps = false
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 11f))
-                setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 48))
-                attachPressAnim(this)
-                setOnClickListener {
-                    commitAllSettings()
-                    runCatching { confirmDlg.dismiss() }
-                    runCatching { dialog.dismiss() }
-                }
-            })
-            dlgContainer.addView(row)
-            runCatching {
-                confirmDlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                confirmDlg.show()
-            }
+            navigate("home")
         }
 
-        openScreen = { idx ->
-            activeScreenIdx = idx
-            val titleMap = mapOf(
-                0 to "MovieFox",
-                1 to "Providers",
-                2 to "Extractors",
-                3 to "Playback & appearance",
-                4 to "Home & Posters",
-                5 to "Repos & Manifests",
-                6 to "Health & CF Logs",
-                7 to "Subtitles & CC"
-            )
-            screenTitleTv.text = titleMap[idx] ?: "MovieFox"
-            backBtn.visibility = if (idx == 0) View.GONE else View.VISIBLE
-            livePillTv.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        private fun navigate(destination: String) {
+            val previousScroll = if (screen == destination) (content.getChildAt(0) as? ScrollView)?.scrollY ?: 0 else 0
+            screen = destination
+            content.removeAllViews()
+            providerAdapter = null
+            enabledCount = null
+            testAllButton = null
+            providerEmpty = null
+            title.text = when (destination) {
+                "providers" -> "Providers"
+                "order" -> "Provider Order"
+                "extractors" -> "Extractors"
+                "filters" -> "Link Filters"
+                "links" -> "Link Appearance"
+                "player" -> "Player"
+                "repos" -> "Catalogs & Repos"
+                "cloudflare" -> "Cloudflare Checks"
+                "posters" -> "Posters"
+                "sections" -> "Home Sections"
+                "language" -> "Content Language"
+                "subtitles" -> "Subtitles"
+                "speed" -> "Speed"
+                "health" -> "Provider Health"
+                "logs" -> "Recent Activity"
+                "theme" -> "Color Theme"
+                else -> "MovieFox Settings"
+            }
+            back.visibility = if (destination == "home") View.GONE else View.VISIBLE
+            save.setTextColor(safeColor("#C7C4FF"))
             root.requestFocus()
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
                 ?.hideSoftInputFromWindow(root.windowToken, 0)
+            when (destination) {
+                "providers" -> providers()
+                "order" -> providerOrder()
+                "extractors" -> extractors()
+                "filters" -> filters()
+                "links" -> linkAppearance()
+                "player" -> player()
+                "repos" -> repositories()
+                "cloudflare" -> cloudflare()
+                "posters" -> posters()
+                "sections" -> homeSections()
+                "language" -> languages()
+                "subtitles" -> subtitles()
+                "speed" -> speed()
+                "health" -> health()
+                "logs" -> logs()
+                "theme" -> themes()
+                else -> home()
+            }
+            if (previousScroll > 0) (content.getChildAt(0) as? ScrollView)?.let { scroll ->
+                scroll.post { scroll.scrollTo(0, previousScroll) }
+            }
+        }
 
-            if (idx == 0) {
-                hubScroll.visibility = View.VISIBLE
-                providersPane.visibility = View.GONE
-                scrollView.visibility = View.GONE
-                rebuildHubRows(hubSearchBox.text?.toString().orEmpty())
-                hubPane.alpha = 0f
-                hubPane.translationY = dpf(ctx, 6f)
-                hubPane.animate().alpha(1f).translationY(0f).setDuration(140).start()
-            } else if (idx == 1) {
-                hubScroll.visibility = View.GONE
-                providersPane.visibility = View.VISIBLE
-                scrollView.visibility = View.GONE
-                refreshLangChips()
-                refreshCategoryChips()
-                applyServerFilter()
-                providersPane.alpha = 0f
-                providersPane.translationY = dpf(ctx, 6f)
-                providersPane.animate().alpha(1f).translationY(0f).setDuration(140).start()
-            } else {
-                hubScroll.visibility = View.GONE
-                providersPane.visibility = View.GONE
-                scrollView.visibility = View.VISIBLE
-                scrollView.scrollTo(0, 0)
-                scrollPanes.forEachIndexed { i, p ->
-                    val showPane = (i == idx - 2)
-                    p.visibility = if (showPane) View.VISIBLE else View.GONE
-                    if (showPane) {
-                        p.alpha = 0f
-                        p.translationY = dpf(ctx, 6f)
-                        p.animate().alpha(1f).translationY(0f).setDuration(140).start()
+        private fun home() {
+            val p = scrollPage()
+            note(p, "Changes apply immediately.")
+            section(p, "Streaming")
+            nav(p, "Providers", "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled · test and arrange sources", "▦") { navigate("providers") }
+            nav(p, "Extractors", "Choose how streaming links are resolved", "↗") { navigate("extractors") }
+            nav(p, "Link Filters", "Quality, language and download preferences", "≡") { navigate("filters") }
+            nav(p, "Link Appearance", "${getLinkAppearanceStyle(ctx)} · names and formatting", "Aa") { navigate("links") }
+            nav(p, "Player", getPreferredPlayer(ctx), "▷") { navigate("player") }
+            section(p, "Catalogs")
+            nav(p, "Catalogs & Repositories", "CS3, SkyStream and Nuvio manifests", "⊞") { navigate("repos") }
+            section(p, "Cloudflare")
+            nav(p, "Cloudflare Checks", "Verify provider sites in the browser", "◇") { navigate("cloudflare") }
+            section(p, "Content")
+            nav(p, "Posters", "${getPosterProvider(ctx)} · ${getPosterQuality(ctx)}", "▣") { navigate("posters") }
+            nav(p, "Home Sections", "Choose and reorder your home page rows", "⌂") { navigate("sections") }
+            nav(p, "Content Language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎") { navigate("language") }
+            nav(p, "Subtitles", "Language, SDH filtering and session cache", "CC") { navigate("subtitles") }
+            section(p, "Smart loading")
+            nav(p, "Speed", "Parallel requests, time limits and source priority", "ϟ") { navigate("speed") }
+            nav(p, "Provider Health", "Reachability, response times and recent results", "▥") { navigate("health") }
+            nav(p, "Recent Activity", "Search, link and error logs for this session", "◷") { navigate("logs") }
+            section(p, "Appearance")
+            nav(p, "Color Theme", getSelectedTheme(ctx).name, "◐") { navigate("theme") }
+        }
+
+        private fun refreshProviderRows() {
+            providerItems = visibleProviders()
+            providerAdapter?.notifyDataSetChanged()
+            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled"
+            providerEmpty?.visibility = if (providerItems.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        private fun visibleProviders(): List<ServerItem> {
+            val order = getServerOrder(ctx).withIndex().associate { it.value to it.index }
+            return SERVERS.sortedBy { order[it.key] ?: Int.MAX_VALUE }.filter {
+                providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category}".contains(providerQuery, true)
+            }
+        }
+
+        private fun providers() {
+            val list = ListView(ctx).apply {
+                divider = ColorDrawable(Color.TRANSPARENT); dividerHeight = dp(ctx, 6)
+                isVerticalScrollBarEnabled = false
+                setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 14)); clipToPadding = false
+            }
+            val header = column()
+            enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 12), 0, dp(ctx, 12)) }
+            header.addView(enabledCount)
+            val search = input("Search providers", providerQuery)
+            header.addView(search)
+            val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(action("Select all") {
+                visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }; refreshProviderRows()
+            })
+            actions.addView(action("Deselect all") {
+                visibleProviders().forEach { setServerEnabled(ctx, it.key, false) }; refreshProviderRows()
+            })
+            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }
+            actions.addView(testAllButton)
+            actions.addView(action("Order") { navigate("order") })
+            header.addView(HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false; addView(actions)
+                setPadding(0, 0, 0, dp(ctx, 8))
+            })
+            providerEmpty = label("No providers match your search.", 13f, muted).apply { setPadding(0, dp(ctx, 24), 0, dp(ctx, 24)) }
+            header.addView(providerEmpty)
+            list.addHeaderView(header, null, false)
+            providerAdapter = object : BaseAdapter() {
+                override fun getCount() = providerItems.size
+                override fun getItem(position: Int) = providerItems[position]
+                override fun getItemId(position: Int) = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                    val srv = getItem(position)
+                    val holder = (convertView?.tag as? ProviderRow) ?: run {
+                        val row = card().apply {
+                            setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        }
+                        val cb = check(false, "") {}
+                        val name = label("")
+                        val status = label("", 10f)
+                        val col = column().apply {
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            addView(name); addView(status)
+                        }
+                        val test = action("TEST") {}.apply {
+                            setTextColor(safeColor("#65C6BE")); background = ColorDrawable(Color.TRANSPARENT)
+                        }
+                        row.addView(cb); row.addView(col); row.addView(test)
+                        ProviderRow(row, cb, name, status, test).also { row.tag = it }
+                    }
+                    holder.checked.setOnCheckedChangeListener(null)
+                    holder.checked.isChecked = isServerEnabled(ctx, srv.key)
+                    holder.checked.contentDescription = "Enable ${srv.name}"
+                    holder.checked.setOnCheckedChangeListener { _, it ->
+                        setServerEnabled(ctx, srv.key, it); refreshProviderRows()
+                    }
+                    holder.name.text = srv.name
+                    val h = getServerHealth(srv.key)
+                    val busy = srv.key in busyProviders
+                    holder.status.visibility = if (busy || h != null) View.VISIBLE else View.GONE
+                    holder.status.text = if (busy) "TESTING…" else h?.let { "${it.status} · ${it.latencyMs} ms" }.orEmpty()
+                    holder.status.setTextColor(safeColor(if (busy) "#F2B76B" else if (h?.isHealthy == true) "#8AD6AB" else "#E6B27A"))
+                    holder.test.contentDescription = "Test ${srv.name}"
+                    holder.test.isEnabled = !busy
+                    holder.test.setOnClickListener { testOne(srv) }
+                    holder.root.setOnClickListener { holder.checked.isChecked = !holder.checked.isChecked }
+                    return holder.root
+                }
+            }
+            list.adapter = providerAdapter
+            onText(search) { providerQuery = it.trim(); refreshProviderRows() }
+            content.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            refreshProviderRows()
+        }
+
+        private class ProviderRow(
+            val root: LinearLayout,
+            val checked: CheckBox,
+            val name: TextView,
+            val status: TextView,
+            val test: TextView
+        )
+
+        private suspend fun runProbe(srv: ServerItem) {
+            if (!busyProviders.add(srv.key)) return
+            refreshProviderRows()
+            try {
+                probeSlots.acquire()
+                try { probeServerLive(srv) } finally { probeSlots.release() }
+            } finally {
+                busyProviders.remove(srv.key)
+                if (dialog.isShowing) refreshProviderRows()
+            }
+        }
+
+        private fun testOne(srv: ServerItem) {
+            scope.launch { runProbe(srv) }
+        }
+
+        private fun testAll() {
+            if (testingAll) return
+            testingAll = true
+            testAllButton?.text = "Testing…"
+            val targets = if (screen == "providers") visibleProviders() else SERVERS.toList()
+            scope.launch {
+                try { supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
+                finally {
+                    testingAll = false
+                    if (dialog.isShowing) {
+                        testAllButton?.text = "Test all"
+                        if (screen == "health") navigate("health")
                     }
                 }
-                if (idx == 3) {
-                    refreshLinkStyleChips()
-                    refreshLinkPreview()
-                } else if (idx == 4) {
-                    refreshPosterProvChips()
-                    refreshPosterQualChips()
-                    refreshPosterPreview()
-                } else if (idx == 6) {
-                    refreshHealthPane()
-                } else if (idx == 7) {
-                    refreshSubLangChips()
+            }
+        }
+
+        private fun providerOrder() {
+            val p = scrollPage()
+            note(p, "Use the arrows to set the order in which providers are requested.")
+            val byKey = SERVERS.associateBy { it.key }
+            val keys = getServerOrder(ctx)
+            keys.forEachIndexed { index, key ->
+                val srv = byKey[key] ?: return@forEachIndexed
+                val row = card()
+                copyColumn(row, srv.name)
+                listOf(-1 to "↑", 1 to "↓").forEach { (delta, glyph) ->
+                    row.addView(action(glyph, "Move ${srv.name} ${if (delta < 0) "up" else "down"}") {
+                        val order = getServerOrder(ctx).toMutableList()
+                        val from = order.indexOf(key); val to = from + delta
+                        if (from >= 0 && to in order.indices) {
+                            java.util.Collections.swap(order, from, to); saveServerOrder(ctx, order); navigate("order")
+                        }
+                    }.apply { isEnabled = index + delta in keys.indices; alpha = if (isEnabled) 1f else 0.25f })
+                }
+                p.addView(row)
+            }
+        }
+
+        private fun extractors() {
+            val p = scrollPage()
+            note(p, "Choose which link resolvers MovieFox can use.")
+            EXTRACTORS.forEach { ext ->
+                val row = card()
+                val cb = check(isExtractorEnabled(ctx, ext.key), "Enable ${ext.name}") { setExtractorEnabled(ctx, ext.key, it) }
+                row.addView(cb); copyColumn(row, ext.name, ext.hosts)
+                row.setOnClickListener { cb.isChecked = !cb.isChecked }; p.addView(row)
+            }
+        }
+
+        private fun filters() {
+            val p = scrollPage()
+            section(p, "Resolution")
+            toggle(p, "4K & 1440p", "Ultra HD and QHD links", isQuality4kEnabled(ctx)) { setQuality4kEnabled(ctx, it) }
+            toggle(p, "1080p", "Full HD links", isQuality1080Enabled(ctx)) { setQuality1080Enabled(ctx, it) }
+            toggle(p, "720p", "HD links", isQuality720Enabled(ctx)) { setQuality720Enabled(ctx, it) }
+            toggle(p, "480p & below", "Lower resolution links", isQuality480Enabled(ctx)) { setQuality480Enabled(ctx, it) }
+            note(p, "Adaptive streams and links with unknown quality may still appear.")
+            section(p, "Language")
+            nav(p, "Preferred language", languageName(MovieFoxProvider.getPreferredLanguage(ctx))) { navigate("language") }
+            toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
+            section(p, "Link type")
+            toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
+            section(p, "Provider health")
+            toggle(p, "Disable failing providers", "Turn off providers when a request or test fails", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
+        }
+
+        private fun radioCard(parent: LinearLayout, title: String, description: String, selected: Boolean, select: () -> Unit) {
+            val row = card()
+            copyColumn(row, title, description)
+            row.addView(RadioButton(ctx).apply {
+                isChecked = selected
+                contentDescription = title
+                buttonTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, muted)
+                )
+                minHeight = dp(ctx, 48); minWidth = dp(ctx, 40)
+                setOnClickListener { select() }
+            })
+            interactive(row); row.setOnClickListener { select() }; parent.addView(row)
+        }
+
+        private fun linkAppearance() {
+            val p = scrollPage()
+            note(p, "Choose how MovieFox names links in the source picker.")
+            section(p, "Format")
+            val descriptions = mapOf(
+                "Standard" to "Keep the original link name.\nMovieFox [1080p HLS]",
+                "Enhanced" to "Add clear quality and language tags.\nMovieFox • HLS ⚡ 1080p • HI",
+                "Multi-Line" to "Separate the source and technical details.\nMovieFox >> HLS\n1080p • HLS • HI",
+                "Boxed" to "Put each detail in its own brackets.\n[MovieFox] [HLS] [1080p] [HLS] [HI]",
+                "Sleek" to "A compact line separated by dots.\nMovieFox • HLS • 1080p • HI"
+            )
+            LINK_STYLE_OPTIONS.forEach { style ->
+                radioCard(p, style, descriptions[style].orEmpty(), getLinkAppearanceStyle(ctx) == style) {
+                    setLinkAppearanceStyle(ctx, style); navigate("links")
                 }
             }
         }
 
-        backBtn.setOnClickListener {
-            if (activeScreenIdx != 0) {
-                openScreen(0)
-            } else {
-                promptChangesAppliedThenClose()
+        private fun player() {
+            val p = scrollPage()
+            section(p, "Preferred player")
+            PLAYER_OPTIONS.forEach { option ->
+                radioCard(p, option, "", getPreferredPlayer(ctx) == option) { setPreferredPlayer(ctx, option); navigate("player") }
             }
-        }
-        closeXBtn.setOnClickListener { promptChangesAppliedThenClose() }
-
-        attachEdgeBackGesture(root) {
-            if (activeScreenIdx != 0) openScreen(0)
+            note(p, "Player launch behavior is managed by the host app.")
         }
 
-        root.addView(hubScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(providersPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(scrollView)
-
-        root.addView(View(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 1)).apply {
-                topMargin = dp(ctx, 10)
-                bottomMargin = dp(ctx, 9)
-            }
-            setBackgroundColor(safeColor("#1C263B"))
-        })
-
-        val footer = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val resetBtn = Button(ctx).apply {
-            text = "Reset"
-            textSize = 11.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(safeColor("#CBD5E1"))
-            background = cardBg("#151C2C", "#2A3652", dpf(ctx, 13f), 2)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1f).apply { marginEnd = dp(ctx, 8) }
-            attachPressAnim(this)
-            setOnClickListener {
-                prefs(ctx).edit().clear().apply()
-                MovieFoxProvider.setPreferredLanguage(ctx, "ALL")
-                selectedLanguage = "ALL"
-                cachedCs3Repos = null
-                cachedCs3Servers.clear()
-                serverHealthMap.clear()
-                clearDiagnosticLogs()
-                hasUnsavedChanges = false
-                applyServerFilter()
-                runCatching { dialog.dismiss() }
-            }
-        }
-        val saveApplyBtn = Button(ctx).apply {
-            text = "Save changes"
-            textSize = 14f
-            letterSpacing = 0.04f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 48), 1.4f).apply { marginStart = dp(ctx, 4) }
-            attachPressAnim(this)
-            setOnClickListener {
-                commitAllSettings()
-                safeToast(ctx, "Settings saved & applied ($selectedLanguage)")
-                runCatching { dialog.dismiss() }
-            }
-        }
-        footer.addView(resetBtn)
-        footer.addView(saveApplyBtn)
-        root.addView(footer)
-
-        applyThemeEverywhere = {
-            root.background = cardBg("#0D0E16", "#292C3C", dpf(ctx, 28f), dp(ctx, 1))
-            header.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(safeColor(activeTheme.gradStart), safeColor(activeTheme.gradMid), safeColor(activeTheme.gradEnd))
-            ).apply {
-                cornerRadius = dpf(ctx, 18f)
-                setStroke(dp(ctx, 1), alphaColor(activeTheme.primaryHex, 65))
-            }
-            allOnBtn.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 12f))
-            saveApplyBtn.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 13f))
-            themedSwitches.forEach { it.updateAccent(activeTheme.primaryHex) }
-            themedPlusBtns.forEach { it.background = neonGradBtn(activeTheme.primaryHex, dpf(ctx, 9f)) }
-            themedSectionBars.forEach { it.background = pillBg(activeTheme.primaryHex, 4f) }
-            refreshLangChips()
-            refreshSubLangChips()
-            refreshCategoryChips()
-            refreshPlayerChips()
-            refreshLinkStyleChips()
-            refreshPosterProvChips()
-            refreshPosterQualChips()
-            refreshRepoTypeChips()
-            refreshLogChips()
-            serverAdapter.notifyDataSetChanged()
+        private fun languageName(code: String): String = when (code) {
+            "HI" -> "Hindi"; "EN" -> "English"; "SOUTH" -> "South Indian"; "ASIAN" -> "Asian"; else -> "All languages"
         }
 
-        applyThemeEverywhere()
-        refreshBannerAndThumbnails()
-        openScreen(0)
-
-        runCatching {
-            dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-            dialog.show()
-            val metrics = ctx.resources.displayMetrics
-            val width = minOf((metrics.widthPixels * 0.96f).toInt(), dp(ctx, 640))
-            dialog.window?.apply {
-                setLayout(width, (metrics.heightPixels * 0.92f).toInt())
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.72f)
+        private fun languages() {
+            val p = scrollPage()
+            note(p, "Applies to content requests and link filtering.")
+            MovieFoxProvider.SUPPORTED_LANGUAGE_FILTERS.forEach { code ->
+                radioCard(p, languageName(code), "", MovieFoxProvider.getPreferredLanguage(ctx) == code) {
+                    MovieFoxProvider.setPreferredLanguage(ctx, code)
+                    setHindiOnly(ctx, code == "HI")
+                    navigate("language")
+                }
             }
-            root.requestFocus()
+        }
+
+        private fun subtitles() {
+            val p = scrollPage()
+            section(p, "Language")
+            nav(p, "Content language", languageName(MovieFoxProvider.getPreferredLanguage(ctx))) { navigate("language") }
+            section(p, "Subtitle preferences")
+            toggle(p, "Skip SDH subtitles", "Filter tracks tagged for hearing-impaired viewers", isSkipSdhSubs(ctx)) { setSkipSdhSubs(ctx, it) }
+            toggle(p, "Session subtitle cache", "Reuse fetched subtitles while switching sources", isSubSessionCache(ctx)) { setSubSessionCache(ctx, it) }
+        }
+
+        private fun posters() {
+            val p = scrollPage()
+            section(p, "Artwork source")
+            nav(p, "Poster provider", getPosterProvider(ctx)) {
+                choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) { setPosterProvider(ctx, it) }
+            }
+            section(p, "Image quality")
+            POSTER_QUALITIES.forEach { quality ->
+                val detail = when (quality) {
+                    "Low (w342)" -> "Smaller images for slower connections."
+                    "Medium (w500)" -> "Balanced detail and loading time."
+                    "High (w780)" -> "Sharper images for larger screens."
+                    else -> "The largest image available from the source."
+                }
+                radioCard(p, quality, detail, getPosterQuality(ctx) == quality) { setPosterQuality(ctx, quality); navigate("posters") }
+            }
+            note(p, "Refresh the home page to load updated artwork.")
+        }
+
+        private fun homeSections() {
+            val p = scrollPage()
+            note(p, "Uncheck to hide. Use the arrows to reorder. Refresh the home page after making changes.")
+            val sections = getOrderedHomeSections(ctx)
+            sections.forEachIndexed { index, entry ->
+                val row = card().apply { setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2)) }
+                val cb = check(isHomeSectionEnabled(ctx, entry.first), "Show ${entry.second}") { checked ->
+                    if (!checked && getHomeSections(ctx).size <= 1) {
+                        safeToast(ctx, "Keep at least one home section enabled"); navigate("sections")
+                    } else setHomeSectionEnabled(ctx, entry.first, checked)
+                }
+                row.addView(cb); copyColumn(row, entry.second)
+                listOf(-1 to "↑", 1 to "↓").forEach { (delta, symbol) ->
+                    row.addView(action(symbol, "Move ${entry.second} ${if (delta < 0) "up" else "down"}") {
+                        val ordered = getOrderedHomeSections(ctx).map { it.first }.toMutableList()
+                        val from = ordered.indexOf(entry.first); val to = from + delta
+                        if (from >= 0 && to in ordered.indices) {
+                            java.util.Collections.swap(ordered, from, to); saveHomeSectionOrder(ctx, ordered)
+                            navigate("sections")
+                        }
+                    }.apply {
+                        background = ColorDrawable(Color.TRANSPARENT)
+                        setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
+                        minWidth = dp(ctx, 40)
+                        isEnabled = index + delta in sections.indices
+                        alpha = if (isEnabled) 1f else 0.25f
+                    })
+                }
+                row.setOnClickListener { cb.isChecked = !cb.isChecked }; p.addView(row)
+            }
+            section(p, "Order within rows")
+            toggle(p, "Shuffle titles", "Randomize the titles returned inside each home row", isShuffleHomeCategories(ctx)) { setShuffleHomeCategories(ctx, it) }
+            p.addView(action("Reset to Default") {
+                prefs(ctx).edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).apply(); navigate("sections")
+            })
+        }
+
+        private fun speed() {
+            val p = scrollPage()
+            section(p, "Requests")
+            nav(p, "Parallel requests", "${getConcurrency(ctx)} providers at once") {
+                choose("Parallel requests", (6..50 step 2).map { it.toString() }, getConcurrency(ctx).toString()) { setConcurrency(ctx, it.toInt()) }
+            }
+            nav(p, "Request timeout", "${getTimeoutSeconds(ctx)} seconds") {
+                choose("Request timeout", (10..60 step 5).map { "$it seconds" }, "${getTimeoutSeconds(ctx)} seconds") {
+                    setTimeoutSeconds(ctx, it.substringBefore(' ').toInt())
+                }
+            }
+            toggle(p, "Prioritize fast sources", "Try providers configured for faster streams first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
+            toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
+            section(p, "Sflix")
+            nav(p, "Sflix host", getSflixHost(ctx)) { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
+        }
+
+        private fun themes() {
+            val p = scrollPage()
+            section(p, "Accent color")
+            UI_THEMES.forEach { theme ->
+                radioCard(p, theme.name, "", getSelectedTheme(ctx).id == theme.id) { setSelectedTheme(ctx, theme.id); navigate("theme") }
+            }
+        }
+
+        private fun repositories() {
+            val p = scrollPage()
+            note(p, "Import providers from a CS3, SkyStream or Nuvio repository.")
+            p.addView(action(if (syncing) "Syncing…" else "Sync repositories") { syncRepos() }.apply { isEnabled = !syncing })
+            p.addView(action("Add repository or manifest") { addRepository() }.apply { isEnabled = !syncing })
+            section(p, "Saved repositories")
+            getCs3Repos(ctx).forEach { repo ->
+                val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
+                val line = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+                line.addView(check(repo.enabled, "Enable ${repo.name}") {
+                    repo.enabled = it; saveCs3Repos(ctx, getCs3Repos(ctx)); syncRepos()
+                }.apply { isEnabled = !syncing })
+                copyColumn(line, repo.name, "${repo.repoType} · ${repo.serverCount} providers")
+                row.addView(line)
+                row.addView(label(runCatching { URL(repo.repoUrl).host }.getOrDefault(repo.repoType), 11f, muted))
+                if (PERMANENT_REPOS.none { it.id == repo.id }) row.addView(action("Remove") {
+                    confirm("Remove repository?", "Remove ${repo.name} from the saved repositories?", "Remove") {
+                        val repos = getCs3Repos(ctx).filterNot { it.id == repo.id }
+                        saveCs3Repos(ctx, repos); syncRepos()
+                    }
+                }.apply { isEnabled = !syncing })
+                p.addView(row)
+            }
+        }
+
+        private fun addRepository() {
+            val box = popupBox("Add repository")
+            val name = input("Name (optional)")
+            val url = input("https://…/repo.json or manifest.json")
+            url.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            box.addView(name); box.addView(url)
+            var type = "AUTO"
+            val typeRow = LinearLayout(ctx)
+            listOf("AUTO", "CS3", "SKYSTREAM", "NUVIO").forEach { value ->
+                typeRow.addView(action(value) { type = value; safeToast(ctx, "Repository type: $value") })
+            }
+            box.addView(HorizontalScrollView(ctx).apply { addView(typeRow); isHorizontalScrollBarEnabled = false })
+            lateinit var popup: AlertDialog
+            box.addView(action("Add & fetch") {
+                val raw = url.text.toString().trim()
+                val parsed = runCatching { URL(raw) }.getOrNull()
+                if (parsed == null || parsed.protocol !in listOf("http", "https") || parsed.host.isBlank()) {
+                    url.error = "Enter a valid http or https URL"
+                } else {
+                    val repos = getCs3Repos(ctx).toMutableList()
+                    val finalUrl = toRawGithubUrl(raw)
+                    if (repos.any { it.repoUrl == finalUrl }) url.error = "This repository is already saved"
+                    else {
+                        repos.add(Cs3RepoConfig("repo_${System.currentTimeMillis()}", name.text.toString().trim().ifBlank { parsed.host }, finalUrl, detectRepoType(finalUrl, type)))
+                        saveCs3Repos(ctx, repos); popup.dismiss(); syncRepos()
+                    }
+                }
+            })
+            box.addView(action("Cancel") { popup.dismiss() })
+            popup = presentPopup(box)
+            popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
+        private fun syncRepos() {
+            if (syncing) return
+            syncing = true
+            if (screen == "repos") navigate("repos")
+            scope.launch {
+                try {
+                    val repos = getCs3Repos(ctx).toMutableList()
+                    val fetched = supervisorScope {
+                        repos.filter { it.enabled }.map { repo -> async {
+                            val list = fetchServersFromCs3Repo(repo)
+                            repo.serverCount = list.size
+                            list
+                        } }.awaitAll().flatten()
+                    }
+                    if (fetched.isNotEmpty() || repos.none { it.enabled }) {
+                        saveCs3Servers(ctx, fetched); saveCs3Repos(ctx, repos)
+                        safeToast(ctx, "Loaded ${fetched.size} providers")
+                    } else safeToast(ctx, "No providers returned. Existing providers were kept; check the repository URLs.")
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    safeToast(ctx, "Could not sync repositories: ${error.message.orEmpty().take(90)}")
+                } finally {
+                    syncing = false
+                    if (dialog.isShowing && screen == "repos") navigate("repos")
+                }
+            }
+        }
+
+        private fun cloudflare() {
+            val p = scrollPage()
+            section(p, "Browser verification")
+            toggle(p, "Use Cloudflare cookies", "Reuse browser verification when requesting provider sites", isUseWebViewCf(ctx)) { setUseWebViewCf(ctx, it) }
+            p.addView(action("Verify enabled providers") {
+                openCfBypassQueue(ctx, SERVERS.filter { isServerEnabled(ctx, it.key) }) {
+                    if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
+                }
+            })
+            p.addView(action("Sync browser cookies") {
+                safeToast(ctx, "Synced ${syncCookiesFromWebView(ctx)} cookies"); navigate("cloudflare")
+            })
+            section(p, "Provider sites")
+            SERVERS.forEach { srv ->
+                nav(p, srv.name, if (isDomainCfVerified(ctx, srv.probeUrl)) "Verified" else "Open verification browser") {
+                    openCfBypassWindow(ctx, srv.name, srv.probeUrl) {
+                        if (dialog.isShowing && screen == "cloudflare") navigate("cloudflare")
+                    }
+                }
+            }
+            p.addView(action("Clear saved cookies") {
+                confirm("Clear cookies?", "Providers may ask you to verify again.", "Clear cookies") { clearAllCfCookies(ctx); navigate("cloudflare") }
+            })
+        }
+
+        private fun health() {
+            val p = scrollPage()
+            note(p, "Results from provider requests and reachability tests. A reachable website does not guarantee playable links.")
+            testAllButton = action(if (testingAll) "Testing…" else "Test all") { testAll() }
+            p.addView(testAllButton)
+            nav(p, "Sort by", healthSort) { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
+            val sorted = when (healthSort) {
+                "Fastest" -> SERVERS.sortedBy { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }
+                "Healthy first" -> SERVERS.sortedBy { if (getServerHealth(it.key)?.isHealthy == true) 0 else 1 }
+                else -> SERVERS.sortedBy { it.name.lowercase() }
+            }
+            sorted.forEachIndexed { index, srv ->
+                val h = getServerHealth(srv.key)
+                val row = card()
+                copyColumn(row, "${index + 1}  ${srv.name}", if (h == null) "Not tested yet" else "${h.status} · ${h.latencyMs} ms · ${h.updatedAt}")
+                row.addView(action("TEST", "Test ${srv.name}") {
+                    scope.launch { runProbe(srv); if (dialog.isShowing && screen == "health") navigate("health") }
+                }.apply { isEnabled = srv.key !in busyProviders })
+                p.addView(row)
+            }
+            p.addView(action("Disable failed providers") {
+                val count = disableDeadServers(ctx); safeToast(ctx, "Disabled $count providers"); navigate("health")
+            })
+        }
+
+        private fun logs() {
+            val p = scrollPage()
+            nav(p, "Show", logFilter) {
+                choose("Activity filter", listOf("ALL", "SEARCH", "LOADLINK", "PARSING", "TIMEOUT", "ERROR", "INFO"), logFilter) { logFilter = it }
+            }
+            val entries = getDiagnosticLogs(logFilter)
+            if (entries.isEmpty()) note(p, "No activity yet. Search for a title or test a provider to see results here.")
+            else p.addView(label(entries.takeLast(100).reversed().joinToString("\n\n"), 11.5f, muted).apply {
+                typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+            })
+            p.addView(action("Refresh") { navigate("logs") })
+            p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) })
+            p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") })
         }
     }
 }
-
 
