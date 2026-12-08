@@ -858,18 +858,37 @@ class HindiDramaProvider : MainAPI() {
         }
     }
 
+    private fun isPlayDramaBadImage(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.isBlank() ||
+            lower.contains("via.placeholder.com") ||
+            lower.contains("uploads/icon.jpg") ||
+            lower.contains("home-screen.png") ||
+            lower.contains("site_logo") ||
+            lower.contains("site_favicon") ||
+            lower.contains("no-poster") ||
+            lower.contains("no-thumb") ||
+            lower.contains("default-thumb")
+    }
+
     private fun fixPlayDramaUrlNull(raw: String?): String? {
         val cleaned = raw?.replace("\\/", "/")?.trim().orEmpty()
-        if (cleaned.isBlank() || cleaned.contains("via.placeholder.com", ignoreCase = true)) return null
+        if (cleaned.isBlank() || isPlayDramaBadImage(cleaned)) return null
         return fixPlayDramaUrl(cleaned)
     }
 
-    private fun cleanPlayDramaTitle(raw: String): String {
-        return raw
+    private fun cleanPlayDramaDisplayTitle(raw: String): String {
+        return raw.trim()
             .substringBefore(" | ")
-            .substringBefore(" - Watch")
+            .replace(Regex("""\s+[-–]\s+(?:Watch|Full)\b.*$""", RegexOption.IGNORE_CASE), "")
             .substringBefore(" – ")
-            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(
+                Regex(
+                    """\[(?:Hindi|Bangla|Bengali|English|Dual|Multi|Subtitled)[^\]]*]""",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
             .replace(
                 Regex(
                     """\((?:Korean|China|Chinese|Japanese|Thai|Hindi|Bangla|Bengali|English|Dual|Multi)[^)]*\)""",
@@ -877,24 +896,134 @@ class HindiDramaProvider : MainAPI() {
                 ),
                 " "
             )
+            .replace(
+                Regex("""(?i)\b(?:China|Korean|Chinese|Japanese|Thai)\s+(?:Short\s+)?Drama\b.*$"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:China|Korean|Chinese|Japanese|Thai)\s+(?:Hindi|Bangla|Bengali|Dual|Multi)\b.*$"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:Hindi|Bangla|Bengali|English|Dual|Multi)\s*(?:Dubbed|Dub|Audio)(?:\s*Available)?\b.*$"""),
+                " "
+            )
+            .replace(Regex("""(?i)\b(?:Hindi|Bangla|Bengali)\s*$"""), " ")
+            .replace(Regex("""(?i)\bAll\s*(?:\d+\s*)?Episodes?\b.*$"""), " ")
+            .replace(Regex("""(?i)\bWatch\s*Online\b.*$"""), " ")
+            .replace(Regex("""(?i)\bFull\s*(?:Series|Episodes?|HD)\b.*$"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '|', '–', ':')
+            .ifBlank { raw.trim() }
+    }
+
+    private fun cleanPlayDramaTitle(raw: String): String {
+        return cleanPlayDramaDisplayTitle(raw)
+            .replace(Regex("""\[[^\]]*]"""), " ")
             .replace(Regex("""(?i)\b(?:Season|S)\s*\d+.*$"""), " ")
             .replace(Regex("""(?i)\b(?:Episode|Ep\.?)\s*\d+.*$"""), " ")
-            .replace(
-                Regex("""(?i)\b(?:China|Korean|Chinese|Japanese|Thai)\s+(?:Hindi|Bangla|Bengali|Dual|Multi).*$"""),
-                " "
-            )
-            .replace(
-                Regex("""(?i)\b(?:Hindi|Bangla|Bengali|English|Dual|Multi)\s*(?:Dubbed|Dub|Audio)?(?:\s*Available)?\b.*$"""),
-                " "
-            )
-            .replace(Regex("""(?i)\b(?:Korean|Chinese|Japanese|Thai|Shorts?)\s*Drama\b.*$"""), " ")
-            .replace(Regex("""(?i)\bAll\s*(?:\d+\s*)?Episodes?.*$"""), " ")
-            .replace(Regex("""(?i)\bWatch\s*Online.*$"""), " ")
-            .replace(Regex("""(?i)\bFull\s*(?:Series|Episodes?|HD).*$"""), " ")
             .replace(Regex("""\(\d{4}\)"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim(' ', '-', '|', '–', ':')
             .ifBlank { raw.trim() }
+    }
+
+    private data class PlayDramaJsonLdInfo(
+        val name: String? = null,
+        val alternateName: String? = null,
+        val poster: String? = null,
+        val banner: String? = null,
+        val description: String? = null,
+        val year: Int? = null,
+        val rating: String? = null,
+        val inLanguage: String? = null
+    )
+
+    private fun extractPlayDramaJsonLd(doc: Document): PlayDramaJsonLdInfo {
+        var name: String? = null
+        var alternateName: String? = null
+        var poster: String? = null
+        var banner: String? = null
+        var description: String? = null
+        var year: Int? = null
+        var rating: String? = null
+        var inLanguage: String? = null
+
+        doc.select("script[type='application/ld+json']").forEach { script ->
+            val raw = script.data().trim()
+            if (raw.isBlank()) return@forEach
+            runCatching {
+                val root = JSONObject(raw)
+                val nodes = mutableListOf<JSONObject>()
+                val graph = root.optJSONArray("@graph")
+                if (graph != null) {
+                    for (i in 0 until graph.length()) {
+                        graph.optJSONObject(i)?.let { nodes.add(it) }
+                    }
+                } else {
+                    nodes.add(root)
+                }
+
+                for (node in nodes) {
+                    val type = node.optString("@type", "")
+                    if (!type.equals("TVSeries", true) && !type.equals("Movie", true)) continue
+
+                    if (name.isNullOrBlank()) name = node.optString("name", "").trim().takeIf { it.isNotBlank() }
+                    if (alternateName.isNullOrBlank()) {
+                        alternateName = node.optString("alternateName", "").trim().takeIf { it.isNotBlank() }
+                    }
+                    if (description.isNullOrBlank()) {
+                        description = node.optString("description", "").trim().takeIf { it.isNotBlank() }
+                    }
+                    if (year == null) {
+                        year = Regex("""\b(19|20)\d{2}\b""").find(node.optString("datePublished", ""))
+                            ?.value?.toIntOrNull()
+                    }
+                    if (rating.isNullOrBlank()) {
+                        rating = node.optJSONObject("aggregateRating")?.optString("ratingValue", "")
+                            ?.trim()?.takeIf { it.isNotBlank() }
+                    }
+                    if (inLanguage.isNullOrBlank()) {
+                        inLanguage = node.optString("inLanguage", "").trim().takeIf { it.isNotBlank() }
+                    }
+
+                    val imgField = node.opt("image")
+                    val imgUrls = mutableListOf<String>()
+                    when (imgField) {
+                        is JSONArray -> {
+                            for (i in 0 until imgField.length()) {
+                                val u = imgField.optString(i, "").trim()
+                                if (u.isNotBlank()) imgUrls.add(u)
+                            }
+                        }
+                        is String -> if (imgField.isNotBlank()) imgUrls.add(imgField.trim())
+                        is JSONObject -> imgField.optString("url", "").trim().takeIf { it.isNotBlank() }?.let { imgUrls.add(it) }
+                    }
+
+                    for (u in imgUrls) {
+                        val fixed = fixPlayDramaUrlNull(u) ?: continue
+                        when {
+                            fixed.contains("/posters/", ignoreCase = true) && poster == null -> poster = fixed
+                            fixed.contains("/banner/", ignoreCase = true) && banner == null -> banner = fixed
+                        }
+                    }
+                    if (poster == null) poster = imgUrls.firstNotNullOfOrNull { fixPlayDramaUrlNull(it) }
+                    if (banner == null && imgUrls.size > 1) banner = fixPlayDramaUrlNull(imgUrls[1])
+                }
+            }
+        }
+
+        return PlayDramaJsonLdInfo(name, alternateName, poster, banner, description, year, rating, inLanguage)
+    }
+
+    private suspend fun isPlayDramaThumbReachable(url: String): Boolean {
+        return runCatching {
+            val res = app.head(url, headers = playDramaHeaders, timeout = 4L)
+            if (res.code == 405) return@runCatching true
+            if (res.code !in 200..299) return@runCatching false
+            val ct = res.headers["content-type"] ?: res.headers["Content-Type"] ?: ""
+            ct.isBlank() || ct.startsWith("image/", ignoreCase = true)
+        }.getOrDefault(true)
     }
 
     private fun Element.toPlayDramaSearchResponse(
@@ -908,22 +1037,26 @@ class HindiDramaProvider : MainAPI() {
         val href = if (isShortReelHint && !baseHref.contains("#shortreel")) "$baseHref#shortreel" else baseHref
         val rawTitle = selectFirst("div.card-title-bottom")?.text()?.trim()
             ?.takeIf { it.isNotBlank() }
+            ?: selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
             ?: attr("title").trim().takeIf { it.isNotBlank() }
-            ?: selectFirst("img")?.attr("alt")?.trim()
             ?: return null
 
         if (rawTitle.contains("http://", ignoreCase = true) || rawTitle.contains("https://", ignoreCase = true)) {
             return null
         }
 
+        val cleanTitle = cleanPlayDramaDisplayTitle(rawTitle)
         val dubBadge = selectFirst("span.badge-dub-orange")?.text()?.trim()
-        val displayTitle = if (!dubBadge.isNullOrBlank() && !rawTitle.contains(dubBadge, ignoreCase = true)) {
-            "$rawTitle [$dubBadge]"
+        val displayTitle = if (!dubBadge.isNullOrBlank() && !cleanTitle.contains(dubBadge, ignoreCase = true)) {
+            "$cleanTitle [$dubBadge]"
         } else {
-            rawTitle
+            cleanTitle
         }
 
-        val posterUrl = fixPlayDramaUrlNull(selectFirst("img")?.attr("src"))
+        val imgEl = selectFirst("img")
+        val posterUrl = fixPlayDramaUrlNull(
+            imgEl?.attr("src")?.takeIf { it.isNotBlank() } ?: imgEl?.attr("data-src")
+        )
         val epText = selectFirst("div.overlay-episodes-text")?.text()?.trim().orEmpty()
         val ratingText = selectFirst("div.overlay-rating-tag")?.text()?.trim()
         val isMovie = isMovieHint || epText.equals("Movie", ignoreCase = true)
@@ -931,11 +1064,13 @@ class HindiDramaProvider : MainAPI() {
         return if (isMovie) {
             newMovieSearchResponse(displayTitle, href, TvType.Movie) {
                 this.posterUrl = posterUrl
+                this.posterHeaders = playDramaHeaders
                 this.score = Score.from10(ratingText)
             }
         } else {
             newTvSeriesSearchResponse(displayTitle, href, TvType.AsianDrama) {
                 this.posterUrl = posterUrl
+                this.posterHeaders = playDramaHeaders
                 this.score = Score.from10(ratingText)
             }
         }
@@ -1027,14 +1162,15 @@ class HindiDramaProvider : MainAPI() {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val slug = obj.optString("slug").trim().trimStart('/')
-                    val title = obj.optString("title").trim()
-                    if (slug.isBlank() || title.isBlank()) continue
+                    val rawTitle = obj.optString("title").trim()
+                    if (slug.isBlank() || rawTitle.isBlank()) continue
 
+                    val cleanTitle = cleanPlayDramaDisplayTitle(rawTitle)
                     val langTag = obj.optString("language").trim()
-                    val finalTitle = if (langTag.isNotBlank() && !title.contains(langTag, ignoreCase = true)) {
-                        "$title [$langTag]"
+                    val finalTitle = if (langTag.isNotBlank() && !cleanTitle.contains(langTag, ignoreCase = true)) {
+                        "$cleanTitle [$langTag]"
                     } else {
-                        title
+                        cleanTitle
                     }
 
                     val href = "$playDramaMainUrl/$slug"
@@ -1045,10 +1181,12 @@ class HindiDramaProvider : MainAPI() {
                         if (isMovie) {
                             newMovieSearchResponse(finalTitle, href, TvType.Movie) {
                                 this.posterUrl = poster
+                                this.posterHeaders = playDramaHeaders
                             }
                         } else {
                             newTvSeriesSearchResponse(finalTitle, href, TvType.AsianDrama) {
                                 this.posterUrl = poster
+                                this.posterHeaders = playDramaHeaders
                             }
                         }
                     )
@@ -1073,7 +1211,7 @@ class HindiDramaProvider : MainAPI() {
         val initialDoc = initialRes.document
         val cleanBaseUrl = cleanFetchUrl.substringBefore("?")
 
-        // Watch page (?ep=1) contains full allEpisodesData + episodeServersData (with direct cdn raw_url)
+        // Watch page (?ep=1) contains full allEpisodesData + episodeServersData + #ottDescDrawerSheet + TVSeries JSON-LD
         val hasJsDataInitially = initialHtml.contains("episodeServersData") || initialHtml.contains("movieServersData")
         val watchBtnHrefInitial = initialDoc.selectFirst("a.btn-dt-watch-online[href]")?.attr("href")?.trim()
         val (doc, pageHtml) = if (!hasJsDataInitially && !watchBtnHrefInitial.isNullOrBlank()) {
@@ -1088,9 +1226,27 @@ class HindiDramaProvider : MainAPI() {
             initialDoc to initialHtml
         }
 
-        val rawTitle = doc.selectFirst("h1#activeEpMainTitle")?.attr("title")
-            ?.takeIf { it.isNotBlank() }
-            ?: initialDoc.selectFirst("h1")?.text()?.trim()
+        // Structured metadata from JSON-LD (both watch page & detail page)
+        val watchLd = extractPlayDramaJsonLd(doc)
+        val initLd = if (doc !== initialDoc) extractPlayDramaJsonLd(initialDoc) else PlayDramaJsonLdInfo()
+
+        // Clean clone of initial detail page with recommended/For-You/nav sections stripped so wrong posters can NEVER match
+        val cleanInitial = initialDoc.clone().apply {
+            select(".movies-grid-row, .home-section, .style1-header-bar, .winter-filter-drawer, .style1-bottom-nav, footer, .app-download-overlay, .live-search-modal-overlay").remove()
+        }
+
+        // Drawer meta table values from #ottDescDrawerSheet (Series Name, Rating, Release Date, Audio)
+        val drawerMeta = mutableMapOf<String, String>()
+        doc.select("#ottDescDrawerSheet .drawer-meta-row").forEach { row ->
+            val k = row.selectFirst(".meta-field-name")?.text()?.trim()?.trimEnd(':')?.trim()?.lowercase().orEmpty()
+            val v = row.selectFirst(".meta-field-value")?.text()?.trim().orEmpty()
+            if (k.isNotBlank() && v.isNotBlank()) drawerMeta[k] = v
+        }
+
+        val rawSeoTitle = watchLd.name
+            ?: initLd.name
+            ?: doc.selectFirst("h1#activeEpMainTitle")?.attr("title")?.takeIf { it.isNotBlank() }
+            ?: cleanInitial.selectFirst("h1")?.text()?.trim()
                 ?.takeIf { it.isNotBlank() && !it.contains("Play Drama Flix", ignoreCase = true) }
             ?: doc.selectFirst("h1")?.text()?.trim()
                 ?.takeIf { it.isNotBlank() && !it.contains("Play Drama Flix", ignoreCase = true) }
@@ -1100,31 +1256,61 @@ class HindiDramaProvider : MainAPI() {
                 ?.trim()
             ?: return null
 
-        val displayTitle = rawTitle
-            .substringBefore(" - Watch")
-            .substringBefore(" | ")
-            .trim()
-            .ifBlank { rawTitle }
+        val seriesNameCandidate = watchLd.alternateName
+            ?: initLd.alternateName
+            ?: drawerMeta["series name"]
+            ?: doc.selectFirst("img.more-details-poster")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
 
-        val pureName = cleanPlayDramaTitle(rawTitle)
+        val displayTitle = seriesNameCandidate
+            ?.let { cleanPlayDramaDisplayTitle(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: cleanPlayDramaDisplayTitle(rawSeoTitle)
+
+        val pureName = cleanPlayDramaTitle(displayTitle)
         val seasonNum = Regex("""(?i)\b(?:Season|S)\s*0*(\d+)""")
-            .find("$rawTitle $cleanBaseUrl")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+            .find("$rawSeoTitle $cleanBaseUrl")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
 
-        val poster = fixPlayDramaUrlNull(
-            doc.selectFirst("img.more-details-poster, img[src*='/images/posters/'], img[src*='/uploads/posters/']")?.attr("src")
-                ?: initialDoc.selectFirst("img[src*='/images/posters/'], img[src*='/uploads/posters/']")?.attr("src")
-                ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
-        )
+        // Extract banner fallback from a.ep-card-row img onerror="this.src='...'"
+        val onerrorBanner = doc.select("a.ep-card-row img[onerror]")
+            .firstNotNullOfOrNull { img ->
+                Regex("""this\.src\s*=\s*['"]([^'"]+)['"]""")
+                    .find(img.attr("onerror"))?.groupValues?.getOrNull(1)
+                    ?.let { fixPlayDramaUrlNull(it) }
+            }
 
-        val plot = doc.selectFirst(".details-info-body, .synopsis, .description, .movie-description, meta[name=description]")
-            ?.let { if (it.tagName() == "meta") it.attr("content") else it.text() }
-            ?.trim()
+        // Strict priority poster extraction (NEVER comma-combined with For-You grid images!)
+        val poster = watchLd.poster
+            ?: initLd.poster
+            ?: fixPlayDramaUrlNull(doc.selectFirst("img.more-details-poster")?.attr("src"))
+            ?: fixPlayDramaUrlNull(cleanInitial.selectFirst("img[src*='/images/posters/'], img[src*='/uploads/posters/']")?.attr("src"))
+            ?: fixPlayDramaUrlNull(initialDoc.selectFirst("meta[property=og:image]")?.attr("content"))
+            ?: fixPlayDramaUrlNull(doc.selectFirst("meta[property=og:image]")?.attr("content"))
 
-        val year = Regex("""\b(19|20)\d{2}\b""").find(doc.text())?.value?.toIntOrNull()
+        val banner = watchLd.banner
+            ?: initLd.banner
+            ?: onerrorBanner
+            ?: fixPlayDramaUrlNull(cleanInitial.selectFirst("img[src*='/images/banner/'], img[src*='/uploads/banner/']")?.attr("src"))
+            ?: poster
 
-        val contentClone = initialDoc.clone()
-        contentClone.select(".style1-header-bar, .winter-filter-drawer, .style1-bottom-nav, footer, .live-search-modal-overlay").remove()
-        val tags = contentClone.select("span.tag-pill, .genre-badge, a[href*='/category/'], a[href*='/shorts-drama']")
+        // Strict priority plot extraction (NEVER let <head> meta[name=description] win over real synopsis!)
+        val plot = watchLd.description
+            ?: initLd.description
+            ?: doc.selectFirst("#ottDescDrawerSheet .details-info-body")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst(".details-info-body")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: cleanInitial.selectFirst(".synopsis, .description, .movie-description")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: initialDoc.selectFirst("meta[name=description]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[name=description]")?.attr("content")?.trim()
+
+        val year = drawerMeta["release date"]?.let { Regex("""\b(19|20)\d{2}\b""").find(it)?.value?.toIntOrNull() }
+            ?: watchLd.year
+            ?: initLd.year
+            ?: Regex("""\b(19|20)\d{2}\b""").find(cleanInitial.text())?.value?.toIntOrNull()
+
+        val ratingText = drawerMeta["rating"]?.replace(Regex("""[^0-9.]"""), "")?.takeIf { it.isNotBlank() }
+            ?: watchLd.rating
+            ?: initLd.rating
+
+        val tags = cleanInitial.select("span.tag-pill, .genre-badge, a[href*='/category/'], a[href*='/shorts-drama']")
             .map { it.text().trim() }
             .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
             .distinct()
@@ -1145,18 +1331,29 @@ class HindiDramaProvider : MainAPI() {
             pageHtml.contains("/streams/Short_", ignoreCase = true) ||
             pageHtml.contains("/streams/short/", ignoreCase = true) ||
             pageHtml.contains("short drama series", ignoreCase = true) ||
-            contentClone.selectFirst("a[href*='/shorts-drama']") != null
+            cleanInitial.selectFirst("a[href*='/shorts-drama']") != null
 
         // Map episode thumbnails from vertical episode cards (a.ep-card-row)
         val epThumbById = mutableMapOf<String, String>()
         val epThumbByNum = mutableMapOf<Int, String>()
         doc.select("a.ep-card-row").forEach { card ->
-            val imgUrl = fixPlayDramaUrlNull(card.selectFirst("img")?.attr("src")) ?: return@forEach
+            val imgEl = card.selectFirst("img")
+            val rawImg = imgEl?.attr("src")?.takeIf { it.isNotBlank() } ?: imgEl?.attr("data-src")
+            val imgUrl = fixPlayDramaUrlNull(rawImg) ?: return@forEach
             val eId = card.attr("data-ep-id").trim()
             val eNum = card.attr("data-ep-num").toIntOrNull()
             if (eId.isNotBlank()) epThumbById[eId] = imgUrl
             if (eNum != null) epThumbByNum[eNum] = imgUrl
         }
+
+        // Single quick HEAD check on 1st episode thumb: if series has 404/broken thumb.jpg, use show's real banner/poster
+        val sampleEpThumb = epThumbByNum[1] ?: epThumbById.values.firstOrNull() ?: epThumbByNum.values.firstOrNull()
+        val useEpSceneThumbs = if (!sampleEpThumb.isNullOrBlank() && sampleEpThumb != banner && sampleEpThumb != poster) {
+            isPlayDramaThumbReachable(sampleEpThumb)
+        } else {
+            true
+        }
+        val fallbackEpPoster = banner ?: poster
 
         val parsedEpisodes = mutableListOf<Episode>()
 
@@ -1166,7 +1363,7 @@ class HindiDramaProvider : MainAPI() {
                 val epObj = allEpArr.optJSONObject(i) ?: continue
                 val epId = epObj.optInt("id", 0)
                 val epNum = epObj.optInt("num", i + 1)
-                val epTitle = epObj.optString("title", "").trim().ifBlank { "Episode $epNum" }
+                val epTitle = epObj.optString("title", "").trim().ifBlank { "$displayTitle Episode $epNum" }
                 val duration = epObj.optString("duration", "").trim()
                 val sizeText = epObj.optString("file_size", "").trim()
                 val embedUrl = fixPlayDramaUrlNull(epObj.optString("url", ""))
@@ -1190,7 +1387,11 @@ class HindiDramaProvider : MainAPI() {
                     put("episode", epNum)
                 }.toString()
 
-                val epPoster = epThumbById[epId.toString()] ?: epThumbByNum[epNum] ?: poster
+                val epPoster = if (useEpSceneThumbs) {
+                    epThumbById[epId.toString()] ?: epThumbByNum[epNum] ?: fallbackEpPoster
+                } else {
+                    fallbackEpPoster
+                }
 
                 parsedEpisodes.add(
                     newEpisode(epPayload) {
@@ -1249,7 +1450,11 @@ class HindiDramaProvider : MainAPI() {
                 }
 
                 val serversForEp = if (epId > 0) epServersObj?.optJSONArray(epId.toString()) else null
-                val epPoster = fixPlayDramaUrlNull(el.selectFirst("img")?.attr("src")) ?: poster
+                val epPoster = if (useEpSceneThumbs) {
+                    fixPlayDramaUrlNull(el.selectFirst("img")?.attr("src")) ?: fallbackEpPoster
+                } else {
+                    fallbackEpPoster
+                }
                 val metaParts = listOfNotNull(
                     duration.takeIf { it.isNotBlank() },
                     sizeText.takeIf { it.isNotBlank() }
@@ -1270,7 +1475,7 @@ class HindiDramaProvider : MainAPI() {
 
                 parsedEpisodes.add(
                     newEpisode(epPayload) {
-                        this.name = cardTitle.ifBlank { "Episode $epNum" }
+                        this.name = cardTitle.ifBlank { "$displayTitle Episode $epNum" }
                         this.episode = epNum
                         this.posterUrl = epPoster
                         if (metaParts.isNotEmpty()) {
@@ -1298,9 +1503,9 @@ class HindiDramaProvider : MainAPI() {
 
                 parsedEpisodes.add(
                     newEpisode(ep1Payload) {
-                        this.name = "$pureName Episode $btnEpNum"
+                        this.name = "$displayTitle Episode $btnEpNum"
                         this.episode = btnEpNum
-                        this.posterUrl = poster
+                        this.posterUrl = fallbackEpPoster
                     }
                 )
             }
@@ -1313,8 +1518,11 @@ class HindiDramaProvider : MainAPI() {
         return if (episodes.isNotEmpty()) {
             newTvSeriesLoadResponse(displayTitle, cleanFetchUrl, TvType.AsianDrama, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
+                this.posterHeaders = playDramaHeaders
                 this.plot = plot
                 this.year = year
+                this.score = Score.from10(ratingText)
                 this.tags = tags
             }
         } else {
@@ -1338,8 +1546,11 @@ class HindiDramaProvider : MainAPI() {
 
             newMovieLoadResponse(displayTitle, cleanFetchUrl, TvType.Movie, moviePayload) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = banner ?: poster
+                this.posterHeaders = playDramaHeaders
                 this.plot = plot
                 this.year = year
+                this.score = Score.from10(ratingText)
                 this.tags = tags
             }
         }
