@@ -16,10 +16,10 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -30,7 +30,6 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.fragment.app.DialogFragment
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.Qualities
 import kotlinx.coroutines.CoroutineScope
@@ -645,7 +644,9 @@ object GokuHdSettings {
  * StreamPlay-inspired dark modal settings UI for GokuHD Cloudstream plugin.
  * Supports Clone / Moved Domain auto-failover + Custom Title-Matching Stream Sources.
  */
-class GokuHdSettingsDialog : DialogFragment() {
+class GokuHdSettingsDialog(context: Context) : Dialog(context) {
+    private val ctx: Context = context
+
 
     private enum class Page(val title: String) {
         MAIN("GokuHD Settings"),
@@ -710,7 +711,7 @@ class GokuHdSettingsDialog : DialogFragment() {
     private lateinit var backBtn: TextView
     private lateinit var contentContainer: FrameLayout
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
 
     private fun roundedBg(
         fill: Int,
@@ -765,14 +766,15 @@ class GokuHdSettingsDialog : DialogFragment() {
         GokuHdSettings.gokuMainUrl = draftGokuUrl
         GokuHdSettings.toonPlayMainUrl = draftToonUrl
         GokuHdSettings.infoApiBase = draftInfoApi
-        Toast.makeText(requireContext(), "GokuHD settings saved", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, "GokuHD settings saved", Toast.LENGTH_SHORT).show()
     }
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = Dialog(requireContext())
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dialog.setOnKeyListener { _, keyCode, event ->
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && currentPage != Page.MAIN) {
                 navigateTo(Page.MAIN)
                 true
@@ -780,38 +782,27 @@ class GokuHdSettingsDialog : DialogFragment() {
                 false
             }
         }
-        return dialog
-    }
 
-    override fun onStart() {
-        super.onStart()
-        val dm = resources.displayMetrics
-        val maxW = (dm.widthPixels * 0.94f).toInt().coerceAtMost(dp(460))
-        val maxH = (dm.heightPixels * 0.88f).toInt()
-        dialog?.window?.setLayout(maxW, maxH)
-    }
+        setOnDismissListener {
+            uiScope.cancel()
+        }
 
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        GokuHdSettings.init(requireContext())
+        GokuHdSettings.init(ctx)
         loadDraftFromSettings()
 
-        val root = LinearLayout(requireContext()).apply {
+        val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(bgWindow, 22, bgCardStroke, 1)
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
 
-        val topBar = LinearLayout(requireContext()).apply {
+        val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(2), 0, dp(12))
         }
 
-        backBtn = TextView(requireContext()).apply {
+        backBtn = TextView(ctx).apply {
             text = "‹"
             textSize = 26f
             setTextColor(textPrimary)
@@ -820,7 +811,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener { navigateTo(Page.MAIN) }
         }
 
-        titleView = TextView(requireContext()).apply {
+        titleView = TextView(ctx).apply {
             text = Page.MAIN.title
             textSize = 19f
             setTypeface(null, Typeface.BOLD)
@@ -828,7 +819,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val saveBtn = TextView(requireContext()).apply {
+        val saveBtn = TextView(ctx).apply {
             text = "✓  Save"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
@@ -846,7 +837,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         topBar.addView(saveBtn)
         root.addView(topBar)
 
-        contentContainer = FrameLayout(requireContext()).apply {
+        contentContainer = FrameLayout(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
@@ -855,13 +846,21 @@ class GokuHdSettingsDialog : DialogFragment() {
         }
         root.addView(contentContainer)
 
+        setContentView(root)
         navigateTo(Page.MAIN)
-        return root
     }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        uiScope.cancel()
+    override fun onStart() {
+        super.onStart()
+        val dm = ctx.resources.displayMetrics
+        val maxW = (dm.widthPixels * 0.94f).toInt().coerceAtMost(dp(460))
+        val maxH = (dm.heightPixels * 0.88f).toInt()
+        window?.setLayout(maxW, maxH)
+        window?.clearFlags(
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        )
+        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun navigateTo(page: Page) {
@@ -888,14 +887,14 @@ class GokuHdSettingsDialog : DialogFragment() {
     // MAIN DASHBOARD
     // =========================================================================
     private fun buildMainPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         val totalBuiltIn = GokuHdSettings.allSources.size
         val enabledBuiltIn = totalBuiltIn - draftDisabledSources.size
         val enabledCustom = draftCustomDomains.count { it.enabled }
 
-        val heroCard = LinearLayout(requireContext()).apply {
+        val heroCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -907,12 +906,12 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
 
-        val badgeRow = LinearLayout(requireContext()).apply {
+        val badgeRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val pillBadge = TextView(requireContext()).apply {
+        val pillBadge = TextView(ctx).apply {
             text = "$enabledBuiltIn/$totalBuiltIn core on"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -921,7 +920,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
 
-        val extraBadge = TextView(requireContext()).apply {
+        val extraBadge = TextView(ctx).apply {
             text = "+$enabledCustom custom • ${draftCloneDomains.size} clones"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
@@ -937,7 +936,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         badgeRow.addView(pillBadge)
         badgeRow.addView(extraBadge)
 
-        val heroDesc = TextView(requireContext()).apply {
+        val heroDesc = TextView(ctx).apply {
             text = "GokuHD + ToonPlay hybrid engine with Moved/Clone URL failover & automatic title-matching custom stream domains."
             textSize = 12.5f
             setTextColor(textMuted)
@@ -1027,15 +1026,15 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 1: SOURCES / PROVIDER TOGGLES + LIVE TEST
     // =========================================================================
     private fun buildSourcesPage(): View {
-        val root = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        val counterView = TextView(requireContext()).apply {
+        val counterView = TextView(ctx).apply {
             textSize = 12.5f
             setTextColor(textMuted)
             setPadding(dp(2), 0, 0, dp(8))
         }
 
-        val searchBox = EditText(requireContext()).apply {
+        val searchBox = EditText(ctx).apply {
             hint = "Search sources..."
             setText(sourceSearchQuery)
             setHintTextColor(textMuted)
@@ -1046,14 +1045,14 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
-        val actionsRow = LinearLayout(requireContext()).apply {
+        val actionsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, dp(10))
         }
 
-        val listContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(requireContext()).apply {
+        val listContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
@@ -1070,7 +1069,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
 
             filtered.forEach { spec ->
-                val row = LinearLayout(requireContext()).apply {
+                val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = roundedBg(bgCard, 12, bgCardStroke, 1)
@@ -1081,7 +1080,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     ).apply { bottomMargin = dp(8) }
                 }
 
-                val cb = CheckBox(requireContext()).apply {
+                val cb = CheckBox(ctx).apply {
                     isChecked = !draftDisabledSources.contains(spec.id)
                     buttonTintList = ColorStateList.valueOf(accent)
                     setOnCheckedChangeListener { _, checked ->
@@ -1091,14 +1090,14 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val textCol = LinearLayout(requireContext()).apply {
+                val textCol = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         leftMargin = dp(6)
                     }
                 }
 
-                textCol.addView(TextView(requireContext()).apply {
+                textCol.addView(TextView(ctx).apply {
                     text = spec.name
                     textSize = 14.5f
                     setTextColor(textPrimary)
@@ -1107,7 +1106,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
                 buildStatusBadgeView(spec.id)?.let { textCol.addView(it) }
 
-                val testBtn = TextView(requireContext()).apply {
+                val testBtn = TextView(ctx).apply {
                     text = "TEST"
                     textSize = 12f
                     setTypeface(null, Typeface.BOLD)
@@ -1160,10 +1159,10 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 2: OTHER STREAM DOMAINS (AUTO TITLE-MATCHING SERVERS)
     // =========================================================================
     private fun buildCustomStreamDomainsPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        col.addView(TextView(requireContext()).apply {
+        col.addView(TextView(ctx).apply {
             text = "Add any other anime/movie site domain here. When you play a title in GokuHD, it automatically searches these domains, matches the title + episode, and plays their servers."
             textSize = 12.5f
             setTextColor(textMuted)
@@ -1180,7 +1179,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
         col.addView(sectionLabel("Add Other Domain Source"))
 
-        val addCard = LinearLayout(requireContext()).apply {
+        val addCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -1190,7 +1189,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             ).apply { bottomMargin = dp(10) }
         }
 
-        val nameInput = EditText(requireContext()).apply {
+        val nameInput = EditText(ctx).apply {
             hint = "Source Name (e.g. AnimeWorld, GokuMirror)"
             setHintTextColor(textMuted)
             setTextColor(textPrimary)
@@ -1200,7 +1199,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(dp(10), dp(9), dp(10), dp(9))
         }
 
-        val urlInput = EditText(requireContext()).apply {
+        val urlInput = EditText(ctx).apply {
             hint = "Domain URL (e.g. https://site.com)"
             setHintTextColor(textMuted)
             setTextColor(textPrimary)
@@ -1214,7 +1213,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             ).apply { topMargin = dp(8) }
         }
 
-        val modePickerBtn = TextView(requireContext()).apply {
+        val modePickerBtn = TextView(ctx).apply {
             text = "Parser Mode: $newCustomMode  ▾"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
@@ -1233,12 +1232,12 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
         }
 
-        val listHolder = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val listHolder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         fun renderCustomList() {
             listHolder.removeAllViews()
             if (draftCustomDomains.isEmpty()) {
-                listHolder.addView(TextView(requireContext()).apply {
+                listHolder.addView(TextView(ctx).apply {
                     text = "No extra domains added yet. Add a domain above to auto-fetch matching servers."
                     textSize = 12.5f
                     setTextColor(textMuted)
@@ -1250,7 +1249,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
             draftCustomDomains.forEachIndexed { idx, item ->
                 val testKey = "custom_${item.id}"
-                val row = LinearLayout(requireContext()).apply {
+                val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = roundedBg(bgCard, 12, bgCardStroke, 1)
@@ -1261,7 +1260,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     ).apply { bottomMargin = dp(8) }
                 }
 
-                val cb = CheckBox(requireContext()).apply {
+                val cb = CheckBox(ctx).apply {
                     isChecked = item.enabled
                     buttonTintList = ColorStateList.valueOf(accent)
                     setOnCheckedChangeListener { _, checked ->
@@ -1269,7 +1268,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val infoCol = LinearLayout(requireContext()).apply {
+                val infoCol = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         leftMargin = dp(4)
@@ -1277,7 +1276,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                infoCol.addView(TextView(requireContext()).apply {
+                infoCol.addView(TextView(ctx).apply {
                     text = "${item.name}  [${item.mode}]"
                     textSize = 14f
                     setTypeface(null, Typeface.BOLD)
@@ -1286,7 +1285,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     ellipsize = TextUtils.TruncateAt.END
                 })
 
-                infoCol.addView(TextView(requireContext()).apply {
+                infoCol.addView(TextView(ctx).apply {
                     text = item.baseUrl
                     textSize = 11.5f
                     setTextColor(textMuted)
@@ -1296,7 +1295,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
                 buildStatusBadgeView(testKey)?.let { infoCol.addView(it) }
 
-                val testBtn = TextView(requireContext()).apply {
+                val testBtn = TextView(ctx).apply {
                     text = "TEST"
                     textSize = 11.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1307,7 +1306,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val delBtn = TextView(requireContext()).apply {
+                val delBtn = TextView(ctx).apply {
                     text = "✕"
                     textSize = 14f
                     setTypeface(null, Typeface.BOLD)
@@ -1327,7 +1326,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
         }
 
-        val addBtn = TextView(requireContext()).apply {
+        val addBtn = TextView(ctx).apply {
             text = "+  Add Stream Domain"
             textSize = 14f
             gravity = Gravity.CENTER
@@ -1342,14 +1341,14 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener {
                 val cleanUrl = GokuHdSettings.normalizeDomainUrl(urlInput.text.toString())
                 if (cleanUrl.isBlank() || !cleanUrl.contains(".")) {
-                    Toast.makeText(requireContext(), "Enter a valid domain URL", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Enter a valid domain URL", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 val cleanName = nameInput.text.toString().trim().ifBlank {
                     GokuHdSettings.extractOrigin(cleanUrl)?.removePrefix("https://")?.removePrefix("http://") ?: "Custom"
                 }
                 if (draftCustomDomains.any { it.baseUrl.equals(cleanUrl, ignoreCase = true) }) {
-                    Toast.makeText(requireContext(), "Domain already added", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Domain already added", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 draftCustomDomains.add(
@@ -1384,8 +1383,8 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 3: CLONE & MOVED DOMAINS + ENDPOINTS
     // =========================================================================
     private fun buildDomainsPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         col.addView(sectionLabel("Moved Domain Auto-Recovery"))
         col.addView(
@@ -1396,14 +1395,14 @@ class GokuHdSettingsDialog : DialogFragment() {
             ) { draftAutoFollowMoved = it }
         )
 
-        val detectStatusTv = TextView(requireContext()).apply {
+        val detectStatusTv = TextView(ctx).apply {
             textSize = 12f
             setTextColor(textMuted)
             visibility = View.GONE
             setPadding(dp(4), dp(4), dp(4), dp(6))
         }
 
-        val checkMovedBtn = TextView(requireContext()).apply {
+        val checkMovedBtn = TextView(ctx).apply {
             text = "🔄  Check & Auto-Update Moved Domain"
             textSize = 13.5f
             gravity = Gravity.CENTER
@@ -1423,7 +1422,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     val moved = withContext(Dispatchers.IO) {
                         GokuHdSettings.detectMovedDomain(draftGokuUrl, draftTimeoutSec.toLong())
                     }
-                    if (!isAdded) return@launch
+                    if (!isShowing) return@launch
                     if (moved != null) {
                         val old = GokuHdSettings.normalizeDomainUrl(draftGokuUrl)
                         if (old.isNotBlank() && !draftCloneDomains.any { it.equals(old, true) }) {
@@ -1431,7 +1430,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                         }
                         draftCloneDomains.removeAll { it.equals(moved, true) }
                         draftGokuUrl = moved
-                        Toast.makeText(requireContext(), "Moved domain detected: $moved", Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, "Moved domain detected: $moved", Toast.LENGTH_LONG).show()
                         navigateTo(Page.DOMAINS)
                     } else {
                         detectStatusTv.setTextColor(greenColor)
@@ -1449,14 +1448,14 @@ class GokuHdSettingsDialog : DialogFragment() {
         col.addView(inputCard("StreamIndia Info API", draftInfoApi, GokuHdSettings.DEFAULT_INFO_API) { draftInfoApi = it })
 
         col.addView(sectionLabel("GokuHD Clone / Mirror / Backup URLs"))
-        col.addView(TextView(requireContext()).apply {
+        col.addView(TextView(ctx).apply {
             text = "If GokuHD main domain goes down or moves, these clone URLs are tried automatically in order."
             textSize = 12f
             setTextColor(textMuted)
             setPadding(dp(2), 0, dp(2), dp(8))
         })
 
-        val cloneInputRow = LinearLayout(requireContext()).apply {
+        val cloneInputRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1465,7 +1464,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             ).apply { bottomMargin = dp(10) }
         }
 
-        val cloneInput = EditText(requireContext()).apply {
+        val cloneInput = EditText(ctx).apply {
             hint = "https://gokuhd-clone.com"
             setHintTextColor(textMuted)
             setTextColor(textPrimary)
@@ -1478,12 +1477,12 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
         }
 
-        val clonesListCol = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val clonesListCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         fun renderClones() {
             clonesListCol.removeAllViews()
             if (draftCloneDomains.isEmpty()) {
-                clonesListCol.addView(TextView(requireContext()).apply {
+                clonesListCol.addView(TextView(ctx).apply {
                     text = "No clone/mirror URLs added yet."
                     textSize = 12.5f
                     setTextColor(textMuted)
@@ -1495,7 +1494,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
             draftCloneDomains.forEachIndexed { idx, cloneUrl ->
                 val testKey = "clone_$cloneUrl"
-                val row = LinearLayout(requireContext()).apply {
+                val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = roundedBg(bgCard, 12, bgCardStroke, 1)
@@ -1506,13 +1505,13 @@ class GokuHdSettingsDialog : DialogFragment() {
                     ).apply { bottomMargin = dp(8) }
                 }
 
-                val leftCol = LinearLayout(requireContext()).apply {
+                val leftCol = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         rightMargin = dp(6)
                     }
                 }
-                leftCol.addView(TextView(requireContext()).apply {
+                leftCol.addView(TextView(ctx).apply {
                     text = cloneUrl
                     textSize = 13.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1522,7 +1521,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                 })
                 buildStatusBadgeView(testKey)?.let { leftCol.addView(it) }
 
-                val useBtn = TextView(requireContext()).apply {
+                val useBtn = TextView(ctx).apply {
                     text = "USE"
                     textSize = 11.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1535,12 +1534,12 @@ class GokuHdSettingsDialog : DialogFragment() {
                             draftCloneDomains.add(0, oldMain)
                         }
                         draftGokuUrl = cloneUrl
-                        Toast.makeText(requireContext(), "Active GokuHD URL set to $cloneUrl", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "Active GokuHD URL set to $cloneUrl", Toast.LENGTH_SHORT).show()
                         navigateTo(Page.DOMAINS)
                     }
                 }
 
-                val testBtn = TextView(requireContext()).apply {
+                val testBtn = TextView(ctx).apply {
                     text = "TEST"
                     textSize = 11.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1551,7 +1550,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val delBtn = TextView(requireContext()).apply {
+                val delBtn = TextView(ctx).apply {
                     text = "✕"
                     textSize = 13.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1571,7 +1570,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
         }
 
-        val addCloneBtn = TextView(requireContext()).apply {
+        val addCloneBtn = TextView(ctx).apply {
             text = "+ Add"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
@@ -1581,7 +1580,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener {
                 val clean = GokuHdSettings.normalizeDomainUrl(cloneInput.text.toString())
                 if (clean.isBlank() || !clean.contains(".")) {
-                    Toast.makeText(requireContext(), "Enter a valid clone URL", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Enter a valid clone URL", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 if (!draftCloneDomains.any { it.equals(clean, true) } && !draftGokuUrl.equals(clean, true)) {
@@ -1589,7 +1588,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     cloneInput.setText("")
                     renderClones()
                 } else {
-                    Toast.makeText(requireContext(), "URL already exists", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "URL already exists", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1600,7 +1599,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         col.addView(clonesListCol)
         renderClones()
 
-        val resetBtn = TextView(requireContext()).apply {
+        val resetBtn = TextView(ctx).apply {
             text = "Reset Default URLs"
             textSize = 14f
             gravity = Gravity.CENTER
@@ -1629,10 +1628,10 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 4: LINK FILTERS
     // =========================================================================
     private fun buildFiltersPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        col.addView(TextView(requireContext()).apply {
+        col.addView(TextView(ctx).apply {
             text = "A link is hidden only when it says so. Links without that tag or resolution stay visible."
             textSize = 12.5f
             setTextColor(textMuted)
@@ -1684,10 +1683,10 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 5: LINK APPEARANCE (WITH LIVE PREVIEW)
     // =========================================================================
     private fun buildAppearancePage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        val previewBox = LinearLayout(requireContext()).apply {
+        val previewBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(Color.parseColor("#141724"), 14, Color.parseColor("#293052"), 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -1696,18 +1695,18 @@ class GokuHdSettingsDialog : DialogFragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
-        val previewHeader = TextView(requireContext()).apply {
+        val previewHeader = TextView(ctx).apply {
             text = "Preview"
             textSize = 11.5f
             setTextColor(textMuted)
         }
-        val previewLine1 = TextView(requireContext()).apply {
+        val previewLine1 = TextView(ctx).apply {
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
             setPadding(0, dp(6), 0, dp(2))
         }
-        val previewLine2 = TextView(requireContext()).apply {
+        val previewLine2 = TextView(ctx).apply {
             textSize = 13.5f
             setTextColor(Color.parseColor("#C7D2FE"))
         }
@@ -1746,7 +1745,7 @@ class GokuHdSettingsDialog : DialogFragment() {
 
         val radioMap = mutableMapOf<String, RadioButton>()
         GokuHdSettings.linkFormats.forEach { fmt ->
-            val card = LinearLayout(requireContext()).apply {
+            val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = roundedBg(bgCard, 14, bgCardStroke, 1)
@@ -1757,29 +1756,29 @@ class GokuHdSettingsDialog : DialogFragment() {
                 ).apply { bottomMargin = dp(8) }
             }
 
-            val textCol = LinearLayout(requireContext()).apply {
+            val textCol = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            textCol.addView(TextView(requireContext()).apply {
+            textCol.addView(TextView(ctx).apply {
                 text = fmt
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(textPrimary)
             })
-            textCol.addView(TextView(requireContext()).apply {
+            textCol.addView(TextView(ctx).apply {
                 text = descriptions[fmt].orEmpty()
                 textSize = 12f
                 setTextColor(textMuted)
                 setPadding(0, dp(2), 0, dp(4))
             })
-            textCol.addView(TextView(requireContext()).apply {
+            textCol.addView(TextView(ctx).apply {
                 text = GokuHdSettings.formatLinkName("GokuHD", "NexDrive", "Hindi", "1080p", fmt)
                 textSize = 12f
                 setTextColor(Color.parseColor("#A5B4FC"))
             })
 
-            val rb = RadioButton(requireContext()).apply {
+            val rb = RadioButton(ctx).apply {
                 isChecked = draftLinkFormat == fmt
                 buttonTintList = ColorStateList.valueOf(accent)
                 isClickable = false
@@ -1805,13 +1804,13 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 6: HOME SECTIONS (CHECKBOX + ▲ / ▼ REORDER)
     // =========================================================================
     private fun buildHomeSectionsPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         fun renderRows() {
             col.removeAllViews()
             draftHomeSections.forEachIndexed { idx, item ->
-                val row = LinearLayout(requireContext()).apply {
+                val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = roundedBg(bgCard, 12, bgCardStroke, 1)
@@ -1822,7 +1821,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     ).apply { bottomMargin = dp(6) }
                 }
 
-                val cb = CheckBox(requireContext()).apply {
+                val cb = CheckBox(ctx).apply {
                     isChecked = item.enabled
                     buttonTintList = ColorStateList.valueOf(accent)
                     setOnCheckedChangeListener { _, checked ->
@@ -1830,7 +1829,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val label = TextView(requireContext()).apply {
+                val label = TextView(ctx).apply {
                     text = item.title
                     textSize = 14f
                     setTextColor(textPrimary)
@@ -1841,7 +1840,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val upBtn = TextView(requireContext()).apply {
+                val upBtn = TextView(ctx).apply {
                     text = "▲"
                     textSize = 14f
                     setTextColor(if (idx > 0) accent else Color.parseColor("#353545"))
@@ -1855,7 +1854,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                     }
                 }
 
-                val downBtn = TextView(requireContext()).apply {
+                val downBtn = TextView(ctx).apply {
                     text = "▼"
                     textSize = 14f
                     setTextColor(if (idx < draftHomeSections.lastIndex) accent else Color.parseColor("#353545"))
@@ -1886,8 +1885,8 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 7: SPEED & NETWORK
     // =========================================================================
     private fun buildSpeedPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         col.addView(sectionLabel("Execution"))
         col.addView(
@@ -1933,10 +1932,10 @@ class GokuHdSettingsDialog : DialogFragment() {
     // SUBPAGE 8: BACKUP & RESTORE
     // =========================================================================
     private fun buildBackupPage(): View {
-        val scroll = ScrollView(requireContext()).apply { isVerticalScrollBarEnabled = false }
-        val col = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        val exportBtn = TextView(requireContext()).apply {
+        val exportBtn = TextView(ctx).apply {
             text = "Copy Settings JSON to Clipboard"
             textSize = 14f
             gravity = Gravity.CENTER
@@ -1946,15 +1945,15 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             setOnClickListener {
                 commitDraftToSettings()
-                val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("GokuHD Settings", GokuHdSettings.exportJson()))
-                Toast.makeText(requireContext(), "Settings copied to clipboard", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Settings copied to clipboard", Toast.LENGTH_SHORT).show()
             }
         }
         col.addView(exportBtn)
 
         col.addView(sectionLabel("Restore from JSON"))
-        val pasteBox = EditText(requireContext()).apply {
+        val pasteBox = EditText(ctx).apply {
             hint = "Paste exported settings JSON here..."
             setHintTextColor(textMuted)
             setTextColor(textPrimary)
@@ -1966,7 +1965,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         }
         col.addView(pasteBox)
 
-        val importBtn = TextView(requireContext()).apply {
+        val importBtn = TextView(ctx).apply {
             text = "Import & Apply JSON"
             textSize = 14f
             gravity = Gravity.CENTER
@@ -1982,16 +1981,16 @@ class GokuHdSettingsDialog : DialogFragment() {
                 val ok = GokuHdSettings.importJson(pasteBox.text.toString())
                 if (ok) {
                     loadDraftFromSettings()
-                    Toast.makeText(requireContext(), "Settings restored!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Settings restored!", Toast.LENGTH_SHORT).show()
                     navigateTo(Page.MAIN)
                 } else {
-                    Toast.makeText(requireContext(), "Invalid JSON format", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Invalid JSON format", Toast.LENGTH_SHORT).show()
                 }
             }
         }
         col.addView(importBtn)
 
-        val wipeBtn = TextView(requireContext()).apply {
+        val wipeBtn = TextView(ctx).apply {
             text = "Reset All Settings to Default"
             textSize = 13.5f
             gravity = Gravity.CENTER
@@ -2006,7 +2005,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener {
                 GokuHdSettings.resetAll()
                 loadDraftFromSettings()
-                Toast.makeText(requireContext(), "All settings reset", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "All settings reset", Toast.LENGTH_SHORT).show()
                 navigateTo(Page.MAIN)
             }
         }
@@ -2053,14 +2052,14 @@ class GokuHdSettingsDialog : DialogFragment() {
             }
             sourceTestStatus[key] = result.first
             if (result.second != null) testDetailMessage[key] = result.second!!
-            if (isAdded) onUpdate()
+            if (isShowing) onUpdate()
         }
     }
 
     private fun buildStatusBadgeView(key: String): TextView? {
         val st = sourceTestStatus[key] ?: TestStatus.IDLE
         if (st == TestStatus.IDLE) return null
-        return TextView(requireContext()).apply {
+        return TextView(ctx).apply {
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(8), dp(2), dp(8), dp(2))
@@ -2094,7 +2093,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         }
     }
 
-    private fun sectionLabel(text: String): TextView = TextView(requireContext()).apply {
+    private fun sectionLabel(text: String): TextView = TextView(ctx).apply {
         this.text = text
         textSize = 12.5f
         setTypeface(null, Typeface.BOLD)
@@ -2109,7 +2108,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         subtitle: String,
         onClick: () -> Unit
     ): View {
-        val card = LinearLayout(requireContext()).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
@@ -2121,7 +2120,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener { onClick() }
         }
 
-        val iconTv = TextView(requireContext()).apply {
+        val iconTv = TextView(ctx).apply {
             text = icon
             textSize = 16f
             gravity = Gravity.CENTER
@@ -2129,20 +2128,20 @@ class GokuHdSettingsDialog : DialogFragment() {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
         }
 
-        val textCol = LinearLayout(requireContext()).apply {
+        val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = dp(12)
                 rightMargin = dp(8)
             }
         }
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = title
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
         })
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = subtitle
             textSize = 12f
             setTextColor(textMuted)
@@ -2150,7 +2149,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             ellipsize = TextUtils.TruncateAt.END
         })
 
-        val chevron = TextView(requireContext()).apply {
+        val chevron = TextView(ctx).apply {
             text = "›"
             textSize = 20f
             setTextColor(textMuted)
@@ -2163,7 +2162,7 @@ class GokuHdSettingsDialog : DialogFragment() {
     }
 
     private fun pickerCard(title: String, value: String, onClick: () -> Unit): View {
-        val card = LinearLayout(requireContext()).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
@@ -2175,24 +2174,24 @@ class GokuHdSettingsDialog : DialogFragment() {
             setOnClickListener { onClick() }
         }
 
-        val textCol = LinearLayout(requireContext()).apply {
+        val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = title
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
         })
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = value
             textSize = 12.5f
             setTextColor(textMuted)
             setPadding(0, dp(2), 0, 0)
         })
 
-        val chevron = TextView(requireContext()).apply {
+        val chevron = TextView(ctx).apply {
             text = "›"
             textSize = 20f
             setTextColor(textMuted)
@@ -2209,7 +2208,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         checked: Boolean,
         onToggle: (Boolean) -> Unit
     ): View {
-        val card = LinearLayout(requireContext()).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
@@ -2220,26 +2219,26 @@ class GokuHdSettingsDialog : DialogFragment() {
             ).apply { bottomMargin = dp(8) }
         }
 
-        val textCol = LinearLayout(requireContext()).apply {
+        val textCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = dp(10)
             }
         }
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = title
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
         })
-        textCol.addView(TextView(requireContext()).apply {
+        textCol.addView(TextView(ctx).apply {
             text = subtitle
             textSize = 12f
             setTextColor(textMuted)
             setPadding(0, dp(2), 0, 0)
         })
 
-        val sw = Switch(requireContext()).apply {
+        val sw = Switch(ctx).apply {
             isChecked = checked
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             trackTintList = ColorStateList(
@@ -2262,7 +2261,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         initial: Int,
         onChange: (Int) -> Unit
     ): View {
-        val card = LinearLayout(requireContext()).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -2272,18 +2271,18 @@ class GokuHdSettingsDialog : DialogFragment() {
             ).apply { bottomMargin = dp(8) }
         }
 
-        val headerRow = LinearLayout(requireContext()).apply {
+        val headerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val titleTv = TextView(requireContext()).apply {
+        val titleTv = TextView(ctx).apply {
             text = title
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val valTv = TextView(requireContext()).apply {
+        val valTv = TextView(ctx).apply {
             text = initial.toString()
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
@@ -2292,14 +2291,14 @@ class GokuHdSettingsDialog : DialogFragment() {
         headerRow.addView(titleTv)
         headerRow.addView(valTv)
 
-        val subTv = TextView(requireContext()).apply {
+        val subTv = TextView(ctx).apply {
             text = subtitle
             textSize = 12f
             setTextColor(textMuted)
             setPadding(0, dp(3), 0, dp(10))
         }
 
-        val bar = SeekBar(requireContext()).apply {
+        val bar = SeekBar(ctx).apply {
             this.max = max - min
             progress = (initial - min).coerceIn(0, max - min)
             thumbTintList = ColorStateList.valueOf(accent)
@@ -2328,7 +2327,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         hintText: String,
         onChanged: (String) -> Unit
     ): View {
-        val card = LinearLayout(requireContext()).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(bgCard, 14, bgCardStroke, 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -2337,14 +2336,14 @@ class GokuHdSettingsDialog : DialogFragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        card.addView(TextView(requireContext()).apply {
+        card.addView(TextView(ctx).apply {
             text = label
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textPrimary)
             setPadding(0, 0, 0, dp(6))
         })
-        val et = EditText(requireContext()).apply {
+        val et = EditText(ctx).apply {
             setText(currentValue)
             hint = hintText
             setHintTextColor(textMuted)
@@ -2367,7 +2366,7 @@ class GokuHdSettingsDialog : DialogFragment() {
     }
 
     private fun actionChip(label: String, dotColor: Int, onClick: () -> Unit): TextView =
-        TextView(requireContext()).apply {
+        TextView(ctx).apply {
             text = label
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
@@ -2388,17 +2387,17 @@ class GokuHdSettingsDialog : DialogFragment() {
         onConfirm: (String) -> Unit
     ) {
         var selected = current
-        val dlg = Dialog(requireContext())
+        val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
-        val box = LinearLayout(requireContext()).apply {
+        val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(Color.parseColor("#13131A"), 20, bgCardStroke, 1)
             setPadding(dp(18), dp(16), dp(18), dp(16))
         }
 
-        box.addView(TextView(requireContext()).apply {
+        box.addView(TextView(ctx).apply {
             text = title
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
@@ -2406,7 +2405,7 @@ class GokuHdSettingsDialog : DialogFragment() {
             setPadding(0, 0, 0, dp(10))
         })
 
-        val scroll = ScrollView(requireContext()).apply {
+        val scroll = ScrollView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2414,7 +2413,7 @@ class GokuHdSettingsDialog : DialogFragment() {
                 if (options.size > 6) height = dp(280)
             }
         }
-        val listCol = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val listCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val rowViews = mutableListOf<Pair<String, TextView>>()
 
         fun refreshMarks() {
@@ -2427,7 +2426,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         }
 
         options.forEach { opt ->
-            val tv = TextView(requireContext()).apply {
+            val tv = TextView(ctx).apply {
                 textSize = 15f
                 setPadding(dp(6), dp(11), dp(6), dp(11))
                 setOnClickListener {
@@ -2442,19 +2441,19 @@ class GokuHdSettingsDialog : DialogFragment() {
         scroll.addView(listCol)
         box.addView(scroll)
 
-        val footer = LinearLayout(requireContext()).apply {
+        val footer = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, 0)
         }
-        val cancelBtn = TextView(requireContext()).apply {
+        val cancelBtn = TextView(ctx).apply {
             text = "Cancel"
             textSize = 14f
             setTextColor(textMuted)
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { dlg.dismiss() }
         }
-        val okBtn = TextView(requireContext()).apply {
+        val okBtn = TextView(ctx).apply {
             text = "Ok"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
@@ -2473,7 +2472,7 @@ class GokuHdSettingsDialog : DialogFragment() {
         dlg.setContentView(box)
         dlg.show()
         dlg.window?.setLayout(
-            (resources.displayMetrics.widthPixels * 0.84f).toInt().coerceAtMost(dp(380)),
+            (ctx.resources.displayMetrics.widthPixels * 0.84f).toInt().coerceAtMost(dp(380)),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
     }
