@@ -1621,17 +1621,26 @@ class MovieFoxProvider : MainAPI() {
             }
         }
 
-        // If opened from YouTube Indian / International Trailers row, load official YouTube trailers directly!
+        // If opened from YouTube Indian / International Trailers row, load official YouTube trailers across ALL languages!
         if (isTrailerPage) {
             val ytList = mutableListOf<Triple<Int, String, String>>()
-            tmdbObj?.optJSONObject("videos")?.optJSONArray("results")?.let { vArr ->
+            val seenYtKeys = HashSet<String>()
+            val isIndianTrailerSection = url.contains("/trailers/indian", true)
+
+            fun collectVideos(vArr: JSONArray?) {
+                if (vArr == null) return
                 for (i in 0 until vArr.length()) {
                     val v = vArr.optJSONObject(i) ?: continue
                     if (!v.safeStr("site").equals("YouTube", true)) continue
                     val key = v.safeStr("key")
-                    if (key.isBlank()) continue
+                    if (key.isBlank() || !seenYtKeys.add(key)) continue
                     val vType = v.safeStr("type")
-                    val vName = v.safeStr("name").ifBlank { "$title Trailer" }
+                    if (isIndianTrailerSection && !vType.equals("Trailer", true) && !vType.equals("Teaser", true)) {
+                        continue
+                    }
+                    val iso639 = v.safeStr("iso_639_1").uppercase(Locale.US)
+                    val rawName = v.safeStr("name").ifBlank { "$title Trailer" }
+                    val vName = if (iso639.isNotBlank() && !rawName.contains(iso639, true)) "[$iso639] $rawName" else rawName
                     val prio = when {
                         vType.equals("Trailer", true) && v.optBoolean("official", false) -> 4
                         vType.equals("Trailer", true) -> 3
@@ -1641,7 +1650,16 @@ class MovieFoxProvider : MainAPI() {
                     ytList.add(Triple(prio, key, vName))
                 }
             }
-            val topYts = ytList.sortedByDescending { it.first }.distinctBy { it.second }.take(5)
+
+            collectVideos(tmdbObj?.optJSONObject("videos")?.optJSONArray("results"))
+
+            if (!tmdbId.isNullOrBlank()) {
+                val mediaPath = if (isTv) "tv/$tmdbId" else "movie/$tmdbId"
+                val multiLangVideosUrl = "$tmdbBaseUrl/$mediaPath/videos?api_key=$tmdbApiKey&include_video_language=en,hi,ta,te,ml,kn,pa,bn,mr,ko,ja,zh,es,fr,tr,null"
+                val extraVidRaw = safeGetText(multiLangVideosUrl, timeoutSec = timeoutSec.coerceAtMost(12L), sourceTag = "TMDB").orEmpty()
+                collectVideos(runCatching { JSONObject(extraVidRaw).optJSONArray("results") }.getOrNull())
+            }
+            val topYts = ytList.sortedByDescending { it.first }.distinctBy { it.second }.take(8)
             val ytJsonArr = JSONArray()
             topYts.forEach { (_, key, label) ->
                 ytJsonArr.put(JSONObject().put("key", key).put("name", label))
@@ -5029,7 +5047,7 @@ class MovieFoxProvider : MainAPI() {
             "https://pipedapi.kavin.rocks",
             "https://api.piped.private.coffee"
         )
-        for (i in 0 until ytVideos.length().coerceAtMost(4)) {
+        for (i in 0 until ytVideos.length().coerceAtMost(8)) {
             val vObj = ytVideos.optJSONObject(i) ?: continue
             val key = vObj.safeStr("key")
             if (key.isBlank()) continue
