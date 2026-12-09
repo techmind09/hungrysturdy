@@ -401,8 +401,10 @@ object MovieFoxSettingsDialog {
 
     // Individual Sub-Servers (File Hosts & Embed Resolvers) — toggle GDFlix or any host independently!
     val EXTRACTORS = listOf(
+        ExtractorItem("link_wrappers", "Linksmod / Howblogs", "linksmod.* • howblogs.*", "LINKS", "", true, "Resolve nested host links before playback"),
+        ExtractorItem("file_hosts", "VikingFile / Buzzheavier / Transfer", "vikingfile • buzzheavier • transfer", "HOST APP", "https://vikingfile.com/", true, "Delegates to installed Cloudstream extractors; host support is required"),
         ExtractorItem("uhd_drive", "UHDMovies Drive & VideoSeed", "driveleech.net/pro • driveseed • video-seed.xyz", "DRIVE"),
-        ExtractorItem("hubcloud", "HubCloud", "hubcloud.pw • hubcloud.dad • hubcloud.one • hubcloud.club", "FAST", "https://hubcloud.one/", true, "Primary 10Gbps Indian host"),
+        ExtractorItem("hubcloud", "HubCloud / MCloud / ViCloud", "hubcloud.* • mcloud.* • vicloud.*", "FAST", "https://hubcloud.one/", true, "Primary 10Gbps Indian host"),
         ExtractorItem("vcloud", "V-Cloud", "vcloud.lol • vcloud.zip • vcloud.dad", "FAST", "https://vcloud.lol/", true, "VegaMovies & Mirror direct host"),
         ExtractorItem("pixeldrain", "Pixeldrain", "pixeldrain.com • pixeldrain.dev", "FAST", "https://pixeldrain.com/", true, "Direct fast MP4/MKV host"),
         ExtractorItem("fastdl", "FastDL / HubCDN", "fastdl.icu • fastdlserver.* • hubcdn.*", "DIRECT", "https://fastdlserver.cfd/", true, "G-Direct / Worker links"),
@@ -432,6 +434,14 @@ object MovieFoxSettingsDialog {
 
     // Source availability depends on the upstream service and saved domain/cookie settings.
     val BASE_SERVERS = listOf(
+        ServerItem("hindmoviez", "HindMoviez", "MASTER", "https://v5.hindmovie.im", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("skymovies", "SkyMovies", "MASTER", "https://new6.skymovieshd.clinic", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("mlsbd", "Mlsbd", "MASTER", "https://mlsbd.co", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("zinkmovies", "ZinkMovies", "MASTER", "https://new2.zinkmovies.casa", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("zeefliz4k", "ZeeFliz4k", "MASTER", "https://zeefliz4k.cfd", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("fibwatch", "Fibwatch", "MASTER", "https://fibwatch.art", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
+        ServerItem("vidrock", "Vidrock", "MASTER", "https://vidrock.to", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
+        ServerItem("peachify", "Peachify", "MASTER", "https://x.eat-peach.sbs", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
         ServerItem("anivortex", "AniVortex", "ANIME/OTT", "https://api.anivortex.in", "#818CF8", false, true, "Anime", "API", requiresCf = false),
         ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
             mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
@@ -2723,7 +2733,7 @@ object MovieFoxSettingsDialog {
 
             section(p, "Streaming Engine", "#38BDF8")
             nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
-            nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & 18 hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
+            nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & ${EXTRACTORS.size} hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
             nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
             nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
             nav(p, "Player", getPreferredPlayer(ctx), "▷", "#F59E0B") { navigate("player") }
