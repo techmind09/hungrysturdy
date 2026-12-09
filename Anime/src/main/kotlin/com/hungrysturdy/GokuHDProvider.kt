@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,12 +40,12 @@ class GokuHDProvider : MainAPI() {
         TvType.Cartoon
     )
 
-    // ToonPlay / StreamIndia secondary backend (dynamic from settings)
-    private val toonPlayMainUrl: String
-        get() = GokuHdSettings.toonPlayMainUrl
-
-    private val infoApiBase: String
-        get() = GokuHdSettings.infoApiBase
+    // Dynamic backend endpoints from GokuHdSettings (auto-updated via domains.json)
+    private val toonPlayMainUrl: String get() = GokuHdSettings.toonPlayMainUrl
+    private val infoApiBase: String get() = GokuHdSettings.infoApiBase
+    private val animesaltUrl: String get() = GokuHdSettings.animesaltUrl
+    private val animeDekhoUrl: String get() = GokuHdSettings.animeDekhoUrl
+    private val animeDubHindiUrl: String get() = GokuHdSettings.animeDubHindiUrl
 
     private val extractApiBases: List<String>
         get() = buildList {
@@ -64,6 +65,14 @@ class GokuHDProvider : MainAPI() {
     )
 
     private fun timeoutMs(): Long = GokuHdSettings.timeoutSeconds.toLong() * 1000L
+
+    private suspend fun ensureRemoteDomainsSynced() {
+        if (GokuHdSettings.autoSyncDomainsJson) {
+            try {
+                GokuHdSettings.syncDomainsFromRemote(forceRefresh = false)
+            } catch (_: Exception) {}
+        }
+    }
 
     private fun createSlug(title: String): String {
         return title.lowercase()
@@ -112,10 +121,15 @@ class GokuHDProvider : MainAPI() {
         }
     }
 
-    /**
-     * Fetches a GokuHD URL with automatic Moved-Domain detection + Clone/Mirror URL failover.
-     * Returns Pair(responseText, activeBaseDomainUsed).
-     */
+    private fun isUrlFromOrigin(url: String, origin: String): Boolean {
+        val uOrigin = GokuHdSettings.extractOrigin(url) ?: return false
+        val targetOrigin = GokuHdSettings.extractOrigin(origin) ?: return false
+        return uOrigin.equals(targetOrigin, ignoreCase = true)
+    }
+
+    // =========================================================================
+    // GOKUHD MOVED / CLONE DOMAIN FAILOVER
+    // =========================================================================
     private suspend fun fetchGokuHtmlWithFailover(targetUrl: String): Pair<String, String>? {
         val candidates = GokuHdSettings.allGokuCandidateDomains()
         val originalOrigin = GokuHdSettings.extractOrigin(targetUrl) ?: mainUrl
@@ -136,11 +150,9 @@ class GokuHDProvider : MainAPI() {
             }
 
             if (res != null && res.code in 200..399 && res.text.isNotBlank()) {
-                // Check if page canonical / refresh indicates domain moved
                 if (GokuHdSettings.autoFollowMovedDomain && res.text.contains("<html", ignoreCase = true)) {
-                    val detected = extractMovedHostFromHtml(res.text, candidateDomain)
-                    if (detected != null) {
-                        GokuHdSettings.promoteActiveGokuDomain(detected)
+                    extractMovedHostFromHtml(res.text, candidateDomain)?.let {
+                        GokuHdSettings.promoteActiveGokuDomain(it)
                     }
                 }
                 if (index > 0 && GokuHdSettings.autoFollowMovedDomain) {
@@ -149,7 +161,6 @@ class GokuHDProvider : MainAPI() {
                 return res.text to candidateDomain
             }
 
-            // If primary failed, check HTTP redirect directly via app.get
             if (index == 0 && GokuHdSettings.autoFollowMovedDomain) {
                 val movedOrigin = GokuHdSettings.detectMovedDomain(originalOrigin, GokuHdSettings.timeoutSeconds.toLong())
                 if (movedOrigin != null && !movedOrigin.equals(candidateDomain, ignoreCase = true)) {
@@ -178,13 +189,11 @@ class GokuHDProvider : MainAPI() {
             val metaRefresh = doc.selectFirst("meta[http-equiv=refresh]")?.attr("content").orEmpty()
             val refreshUrl = Regex("""(?i)url\s*=\s*['"]?([^'";\s]+)""").find(metaRefresh)?.groupValues?.get(1).orEmpty()
             val refreshOrigin = GokuHdSettings.extractOrigin(refreshUrl)
-            if (refreshOrigin != null && !refreshOrigin.equals(currentOrigin, true)) {
-                return refreshOrigin
-            }
+            if (refreshOrigin != null && !refreshOrigin.equals(currentOrigin, true)) return refreshOrigin
+
             val canonical = doc.selectFirst("link[rel=canonical]")?.attr("href").orEmpty()
             val canonicalOrigin = GokuHdSettings.extractOrigin(canonical)
             if (canonicalOrigin != null && !canonicalOrigin.equals(currentOrigin, true)) {
-                // Only promote canonical if it looks like a moved goku/anime site and not an external CDN
                 if (!canonicalOrigin.contains("google") && !canonicalOrigin.contains("cloudflare")) {
                     return canonicalOrigin
                 }
@@ -208,8 +217,7 @@ class GokuHDProvider : MainAPI() {
         val candWords = candClean.split(Regex("\\s+")).filter { it.length >= 2 }.toSet()
         if (targetWords.isNotEmpty() && candWords.isNotEmpty()) {
             val overlap = targetWords.intersect(candWords).size
-            val ratio = (overlap * 100) / targetWords.size
-            score += ratio
+            score += (overlap * 100) / targetWords.size
         }
 
         if (!isMovie && desiredSeason > 1) {
@@ -224,7 +232,26 @@ class GokuHDProvider : MainAPI() {
         return score
     }
 
+    private fun pickBestTitleMatch(
+        results: List<SearchResponse>,
+        cleanQuery: String,
+        combined: CombinedEpisodeData
+    ): SearchResponse? {
+        if (results.isEmpty()) return null
+        val scored = results.map { item ->
+            item to titleMatchScore(cleanQuery, item.name, combined.season, combined.isMovie)
+        }.sortedByDescending { it.second }
+        val top = scored.first()
+        return if (top.second >= 35) top.first else null
+    }
+
+    // =========================================================================
+    // MAIN PAGE (GokuHD + ToonPlay + Animesalt + AnimeDekho + AnimeDubHindi)
+    // =========================================================================
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        ensureRemoteDomainsSynced()
+
+        // 1. ToonPlay sections
         if (request.data.startsWith("toon:")) {
             val sectionKey = request.data.removePrefix("toon:")
             val results = mutableListOf<SearchResponse>()
@@ -238,7 +265,6 @@ class GokuHDProvider : MainAPI() {
                     ).text
                     val dataObj = JSONObject(res).optJSONObject("data")
                     val arr = dataObj?.optJSONArray(sectionKey)
-
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
@@ -259,6 +285,62 @@ class GokuHDProvider : MainAPI() {
             return newHomePageResponse(request.name, unique, hasNext = unique.isNotEmpty())
         }
 
+        // 2. Animesalt Direct sections
+        if (request.data.startsWith("salt:")) {
+            if (!GokuHdSettings.isSourceEnabled("animesalt_web")) {
+                return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            }
+            val rawPath = request.data.removePrefix("salt:")
+            val targetUrl = if (rawPath.contains("type=")) {
+                val parts = rawPath.split("/?type=")
+                "$animesaltUrl/${parts[0]}/page/$page/?type=${parts.getOrElse(1) { "series" }}"
+            } else {
+                "$animesaltUrl/$rawPath/page/$page"
+            }
+            val html = fetchGenericHtml(targetUrl, "$animesaltUrl/") ?: return newHomePageResponse(request.name, emptyList(), false)
+            val doc = Jsoup.parse(html)
+            val items = doc.select("article").mapNotNull { it.toAnimesaltSearchResult(animesaltUrl) }.distinctBy { it.url }
+            return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        }
+
+        // 3. AnimeDekho sections
+        if (request.data.startsWith("dekho:")) {
+            if (!GokuHdSettings.isSourceEnabled("animedekho")) {
+                return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            }
+            val rawPath = request.data.removePrefix("dekho:")
+            val isBrowse = rawPath.contains("/browse/?")
+            val targetUrl = when {
+                page <= 1 -> "$animeDekhoUrl$rawPath"
+                isBrowse -> "$animeDekhoUrl$rawPath&pg=$page"
+                else -> "$animeDekhoUrl${rawPath.removeSuffix("/")}/page/$page/"
+            }
+            val html = fetchGenericHtml(targetUrl, "$animeDekhoUrl/") ?: return newHomePageResponse(request.name, emptyList(), false)
+            val doc = Jsoup.parse(html)
+            val items = doc.select("a.dgt-card").mapNotNull { it.toAnimeDekhoSearchResult(animeDekhoUrl) }.distinctBy { it.url }
+            val hasNext = doc.selectFirst("a.next.page-numbers") != null || items.isNotEmpty()
+            return newHomePageResponse(request.name, items, hasNext = hasNext)
+        }
+
+        // 4. AnimeDubHindi sections
+        if (request.data.startsWith("dubhindi:")) {
+            if (!GokuHdSettings.isSourceEnabled("animedubhindi")) {
+                return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            }
+            val rawPath = request.data.removePrefix("dubhindi:").trim('/')
+            val targetUrl = when {
+                rawPath.isBlank() && page <= 1 -> "$animeDubHindiUrl/"
+                rawPath.isBlank() -> "$animeDubHindiUrl/page/$page/"
+                page <= 1 -> "$animeDubHindiUrl/$rawPath/"
+                else -> "$animeDubHindiUrl/$rawPath/page/$page/"
+            }
+            val html = fetchGenericHtml(targetUrl, "$animeDubHindiUrl/") ?: return newHomePageResponse(request.name, emptyList(), false)
+            val doc = Jsoup.parse(html)
+            val items = doc.select("article").mapNotNull { it.toAnimeDubHindiSearchResult(animeDubHindiUrl) }.distinctBy { it.url }
+            return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        }
+
+        // 5. GokuHD Main sections (with Moved/Clone failover)
         if (!GokuHdSettings.isSourceEnabled("gokuhd")) {
             return newHomePageResponse(request.name, emptyList(), hasNext = false)
         }
@@ -281,6 +363,9 @@ class GokuHDProvider : MainAPI() {
         return newHomePageResponse(request.name, home, hasNext = home.isNotEmpty())
     }
 
+    // =========================================================================
+    // CARD PARSERS
+    // =========================================================================
     private fun Element.toSearchResult(baseDomain: String = mainUrl): SearchResponse? {
         val titleEl = this.selectFirst("p.poster-title, .poster-title, .entry-title a, h2.entry-title a, h3.entry-title a, h2 a, h3 a, .post-title a, a[title]")
             ?: (if (this.tagName() == "a") this else this.selectFirst("a[href]"))
@@ -312,6 +397,60 @@ class GokuHDProvider : MainAPI() {
         return newAnimeSearchResponse(title, href, TvType.Anime) {
             this.posterUrl = posterUrl
             this.addDubStatus(isDub, isSub)
+        }
+    }
+
+    private fun Element.toAnimesaltSearchResult(baseDomain: String): SearchResponse? {
+        val title = this.selectFirst("header h2, h2.entry-title, h2")?.text()?.trim().orEmpty()
+        if (title.isBlank()) return null
+        val href = resolveRelativeUrl(baseDomain, this.selectFirst("a[href]")?.attr("href").orEmpty())
+        if (href.isBlank()) return null
+        val img = this.selectFirst("img")
+        val poster = resolveRelativeUrl(
+            baseDomain,
+            img?.attr("data-src")?.takeIf { it.isNotBlank() } ?: img?.attr("src").orEmpty()
+        )
+        val isMovie = href.contains("/movies/", ignoreCase = true)
+        return newAnimeSearchResponse(title, href, if (isMovie) TvType.AnimeMovie else TvType.Anime) {
+            this.posterUrl = poster.takeIf { it.isNotBlank() }
+            this.addDubStatus(true, true)
+        }
+    }
+
+    private fun Element.toAnimeDekhoSearchResult(baseDomain: String): SearchResponse? {
+        val rawHref = if (this.tagName() == "a") this.attr("href") else this.selectFirst("a[href]")?.attr("href").orEmpty()
+        val href = resolveRelativeUrl(baseDomain, rawHref)
+        if (href.isBlank()) return null
+        val title = this.selectFirst(".dgt-card__title, .dgt-title, h3, h2, .title")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: this.attr("title").trim().takeIf { it.isNotBlank() }
+            ?: this.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+        if (title.isBlank()) return null
+        val img = this.selectFirst("img")
+        val poster = resolveRelativeUrl(
+            baseDomain,
+            img?.attr("data-src")?.takeIf { it.isNotBlank() }
+                ?: img?.attr("data-lazy-src")?.takeIf { it.isNotBlank() }
+                ?: img?.attr("src").orEmpty()
+        )
+        val isMovie = href.contains("/movie", true) || title.contains("Movie", true)
+        return newAnimeSearchResponse(title, href, if (isMovie) TvType.AnimeMovie else TvType.Anime) {
+            this.posterUrl = poster.takeIf { it.isNotBlank() }
+            this.addDubStatus(true, false)
+        }
+    }
+
+    private fun Element.toAnimeDubHindiSearchResult(baseDomain: String): SearchResponse? {
+        val linkEl = this.selectFirst("h2 a") ?: return null
+        val title = linkEl.text().substringBeforeLast("(").trim()
+        if (title.isBlank()) return null
+        val href = resolveRelativeUrl(baseDomain, linkEl.attr("href"))
+        if (href.isBlank()) return null
+        val poster = resolveRelativeUrl(baseDomain, this.selectFirst("img")?.attr("src").orEmpty())
+        val isMovie = linkEl.text().contains("Movie", ignoreCase = true)
+        return newAnimeSearchResponse(title, href, if (isMovie) TvType.AnimeMovie else TvType.Anime) {
+            this.posterUrl = poster.takeIf { it.isNotBlank() }
+            this.addDubStatus(true, false)
         }
     }
 
@@ -407,6 +546,9 @@ class GokuHDProvider : MainAPI() {
         }
     }
 
+    // =========================================================================
+    // PER-SOURCE SEARCHERS
+    // =========================================================================
     private suspend fun searchGokuStyleDomain(baseDomain: String, cleanQuery: String): List<SearchResponse> {
         val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8")
         val searchUrl = "${baseDomain.removeSuffix("/")}/search.php?q=$encodedQuery&page=1"
@@ -452,7 +594,6 @@ class GokuHDProvider : MainAPI() {
             } catch (_: Exception) {}
         }
 
-        // Fallback WordPress / HTML search on GokuHD clone domains
         if (out.isEmpty()) {
             val wpUrl = "${baseDomain.removeSuffix("/")}/?s=$encodedQuery"
             val html = withTimeoutOrNull(timeoutMs()) {
@@ -464,7 +605,7 @@ class GokuHDProvider : MainAPI() {
             }
             if (!html.isNullOrBlank()) {
                 val doc = Jsoup.parse(html)
-                doc.select("a:has(p.poster-title), article, div.post, div.item, div.result-item, li.film_list-wrap")
+                doc.select("a:has(p.poster-title), article, div.post, div.item, div.result-item")
                     .mapNotNull { it.toSearchResult(baseDomain) }
                     .forEach { out.add(it) }
             }
@@ -475,7 +616,6 @@ class GokuHDProvider : MainAPI() {
 
     private suspend fun searchGokuHDOnly(cleanQuery: String): List<SearchResponse> {
         if (!GokuHdSettings.isSourceEnabled("gokuhd")) return emptyList()
-
         for ((idx, domain) in GokuHdSettings.allGokuCandidateDomains().withIndex()) {
             val results = searchGokuStyleDomain(domain, cleanQuery)
             if (results.isNotEmpty()) {
@@ -542,21 +682,111 @@ class GokuHDProvider : MainAPI() {
         return out.distinctBy { it.url }
     }
 
+    private suspend fun searchAnimesaltDirect(cleanQuery: String): List<SearchResponse> {
+        if (!GokuHdSettings.isSourceEnabled("animesalt_web")) return emptyList()
+        val base = animesaltUrl
+        val out = mutableListOf<SearchResponse>()
+
+        // Primary: torofilm_infinite_scroll AJAX (from Animesalt.kt)
+        try {
+            val res = app.post(
+                "$base/wp-admin/admin-ajax.php",
+                headers = mapOf("Referer" to "$base/", "Origin" to base),
+                data = mapOf(
+                    "action" to "torofilm_infinite_scroll",
+                    "page" to "1",
+                    "per_page" to "12",
+                    "query_type" to "search",
+                    "query_args[s]" to cleanQuery
+                ),
+                timeout = GokuHdSettings.timeoutSeconds.toLong()
+            ).text
+            val root = JSONObject(res)
+            val dataNode = root.opt("data")
+            val html = when (dataNode) {
+                is JSONObject -> dataNode.optString("html").ifBlank { dataNode.optString("content") }
+                is String -> dataNode
+                else -> ""
+            }
+            if (html.isNotBlank()) {
+                Jsoup.parse(html).select("article")
+                    .mapNotNull { it.toAnimesaltSearchResult(base) }
+                    .forEach { out.add(it) }
+            }
+        } catch (_: Exception) {}
+
+        // Fallback: standard WordPress search
+        if (out.isEmpty()) {
+            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+            fetchGenericHtml("$base/?s=$encoded", "$base/")?.let { html ->
+                Jsoup.parse(html).select("article")
+                    .mapNotNull { it.toAnimesaltSearchResult(base) }
+                    .forEach { out.add(it) }
+            }
+        }
+
+        return out.distinctBy { it.url }
+    }
+
+    private suspend fun searchAnimeDekhoOnly(cleanQuery: String): List<SearchResponse> {
+        if (!GokuHdSettings.isSourceEnabled("animedekho")) return emptyList()
+        val base = animeDekhoUrl
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        val out = mutableListOf<SearchResponse>()
+
+        // Try AnimeDekho browse search + WP search
+        val urls = listOf(
+            "$base/browse/?search=$encoded",
+            "$base/?s=$encoded"
+        )
+        for (u in urls) {
+            val html = fetchGenericHtml(u, "$base/") ?: continue
+            val doc = Jsoup.parse(html)
+            doc.select("a.dgt-card").mapNotNull { it.toAnimeDekhoSearchResult(base) }.forEach { out.add(it) }
+            if (out.isNotEmpty()) break
+        }
+        return out.distinctBy { it.url }
+    }
+
+    private suspend fun searchAnimeDubHindiOnly(cleanQuery: String): List<SearchResponse> {
+        if (!GokuHdSettings.isSourceEnabled("animedubhindi")) return emptyList()
+        val base = animeDubHindiUrl
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        val html = fetchGenericHtml("$base/?s=$encoded", "$base/") ?: return emptyList()
+        return Jsoup.parse(html)
+            .select("article")
+            .mapNotNull { it.toAnimeDubHindiSearchResult(base) }
+            .distinctBy { it.url }
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
+        ensureRemoteDomainsSynced()
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return emptyList()
 
         return if (GokuHdSettings.parallelFetch) {
             coroutineScope {
-                val gokuDeferred = async { searchGokuHDOnly(cleanQuery) }
-                val toonDeferred = async { searchToonPlayOnly(cleanQuery) }
-                (gokuDeferred.await() + toonDeferred.await()).distinctBy { it.url }
+                val jobs = listOf(
+                    async { searchGokuHDOnly(cleanQuery) },
+                    async { searchToonPlayOnly(cleanQuery) },
+                    async { searchAnimesaltDirect(cleanQuery) },
+                    async { searchAnimeDekhoOnly(cleanQuery) },
+                    async { searchAnimeDubHindiOnly(cleanQuery) }
+                )
+                jobs.awaitAll().flatten().distinctBy { it.url }
             }
         } else {
-            (searchGokuHDOnly(cleanQuery) + searchToonPlayOnly(cleanQuery)).distinctBy { it.url }
+            (searchGokuHDOnly(cleanQuery) +
+                searchToonPlayOnly(cleanQuery) +
+                searchAnimesaltDirect(cleanQuery) +
+                searchAnimeDekhoOnly(cleanQuery) +
+                searchAnimeDubHindiOnly(cleanQuery)).distinctBy { it.url }
         }
     }
 
+    // =========================================================================
+    // LOAD (Routes cleanly to GokuHD / ToonPlay / Animesalt / AnimeDekho / AnimeDubHindi)
+    // =========================================================================
     private data class GokuParsedPage(
         val title: String,
         val poster: String,
@@ -658,53 +888,65 @@ class GokuHDProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        if (url.contains("toonplay.in", ignoreCase = true) ||
-            url.contains("animesalt", ignoreCase = true) ||
-            url.startsWith(toonPlayMainUrl, ignoreCase = true)
-        ) {
-            return loadToonPlay(url)
-        }
+        ensureRemoteDomainsSynced()
 
-        val parsed = parseGokuHDPage(url) ?: throw ErrorLoadingException("Failed to load page")
-        val seasonNum = extractSeasonFromTitle(parsed.title)
+        return when {
+            url.contains("toonplay.in", ignoreCase = true) ||
+                isUrlFromOrigin(url, toonPlayMainUrl) -> loadToonPlay(url)
 
-        return if (parsed.isMovie) {
-            val movieData = CombinedEpisodeData(
-                title = parsed.title,
-                season = 1,
-                episode = 1,
-                isMovie = true,
-                gokuLinks = parsed.allMovieLinks
-            ).toJson()
+            url.contains("animesalt.", ignoreCase = true) ||
+                isUrlFromOrigin(url, animesaltUrl) -> loadAnimesaltPage(url)
 
-            newMovieLoadResponse(parsed.title, url, TvType.AnimeMovie, movieData) {
-                this.posterUrl = parsed.poster
-                this.plot = parsed.description
-            }
-        } else {
-            val episodes = parsed.episodeMap.map { (epNum, links) ->
-                val epData = CombinedEpisodeData(
-                    title = parsed.title,
-                    season = seasonNum,
-                    episode = epNum,
-                    isMovie = false,
-                    gokuLinks = links
-                ).toJson()
+            url.contains("animedekho.", ignoreCase = true) ||
+                isUrlFromOrigin(url, animeDekhoUrl) -> loadAnimeDekhoPage(url)
 
-                newEpisode(epData) {
-                    this.name = "Episode $epNum"
-                    this.season = seasonNum
-                    this.episode = epNum
+            url.contains("animedubhindi.", ignoreCase = true) ||
+                isUrlFromOrigin(url, animeDubHindiUrl) -> loadAnimeDubHindiPage(url)
+
+            else -> {
+                val parsed = parseGokuHDPage(url) ?: throw ErrorLoadingException("Failed to load page")
+                val seasonNum = extractSeasonFromTitle(parsed.title)
+
+                if (parsed.isMovie) {
+                    val movieData = CombinedEpisodeData(
+                        title = parsed.title,
+                        season = 1,
+                        episode = 1,
+                        isMovie = true,
+                        gokuLinks = parsed.allMovieLinks
+                    ).toJson()
+
+                    newMovieLoadResponse(parsed.title, url, TvType.AnimeMovie, movieData) {
+                        this.posterUrl = parsed.poster
+                        this.plot = parsed.description
+                    }
+                } else {
+                    val episodes = parsed.episodeMap.map { (epNum, links) ->
+                        val epData = CombinedEpisodeData(
+                            title = parsed.title,
+                            season = seasonNum,
+                            episode = epNum,
+                            isMovie = false,
+                            gokuLinks = links
+                        ).toJson()
+
+                        newEpisode(epData) {
+                            this.name = "Episode $epNum"
+                            this.season = seasonNum
+                            this.episode = epNum
+                        }
+                    }
+
+                    newTvSeriesLoadResponse(parsed.title, url, TvType.Anime, episodes) {
+                        this.posterUrl = parsed.poster
+                        this.plot = parsed.description
+                    }
                 }
-            }
-
-            newTvSeriesLoadResponse(parsed.title, url, TvType.Anime, episodes) {
-                this.posterUrl = parsed.poster
-                this.plot = parsed.description
             }
         }
     }
 
+    // --- Load: ToonPlay ---
     private suspend fun loadToonPlay(url: String): LoadResponse {
         val slugId = url.substringAfter("id=")
             .substringAfter("/watch/")
@@ -776,8 +1018,8 @@ class GokuHDProvider : MainAPI() {
 
                             val episodeUrl = when {
                                 epId.startsWith("http") -> epId
-                                epId.isNotBlank() -> "https://animesalt.cx/$epId/"
-                                else -> "https://animesalt.cx/episode/${slugId.removePrefix("series-")}-${seasonNum}x$epNum/"
+                                epId.isNotBlank() -> "$animesaltUrl/$epId/"
+                                else -> "$animesaltUrl/episode/${slugId.removePrefix("series-")}-${seasonNum}x$epNum/"
                             }
 
                             val epData = CombinedEpisodeData(
@@ -786,7 +1028,8 @@ class GokuHDProvider : MainAPI() {
                                 episode = epNum,
                                 isMovie = isMovie,
                                 toonEpisodeUrl = episodeUrl,
-                                toonSlugId = slugId
+                                toonSlugId = slugId,
+                                saltEpisodeUrl = episodeUrl
                             ).toJson()
 
                             episodes.add(
@@ -808,9 +1051,9 @@ class GokuHDProvider : MainAPI() {
         return if (isMovie) {
             val movieEpisodeUrl = if (episodes.isNotEmpty()) {
                 tryParseJson<CombinedEpisodeData>(episodes.first().data)?.toonEpisodeUrl
-                    ?: "https://animesalt.cx/movies/$cleanSlug/"
+                    ?: "$animesaltUrl/movies/$cleanSlug/"
             } else {
-                "https://animesalt.cx/movies/$cleanSlug/"
+                "$animesaltUrl/movies/$cleanSlug/"
             }
 
             val movieData = CombinedEpisodeData(
@@ -819,7 +1062,8 @@ class GokuHDProvider : MainAPI() {
                 episode = 1,
                 isMovie = true,
                 toonEpisodeUrl = movieEpisodeUrl,
-                toonSlugId = slugId
+                toonSlugId = slugId,
+                saltEpisodeUrl = movieEpisodeUrl
             ).toJson()
 
             newMovieLoadResponse(title, url, TvType.AnimeMovie, movieData) {
@@ -832,13 +1076,15 @@ class GokuHDProvider : MainAPI() {
             }
         } else {
             if (episodes.isEmpty()) {
+                val fallbackEpUrl = "$animesaltUrl/episode/$cleanSlug-1x1/"
                 val epData = CombinedEpisodeData(
                     title = title,
                     season = 1,
                     episode = 1,
                     isMovie = false,
-                    toonEpisodeUrl = "https://animesalt.cx/episode/$cleanSlug-1x1/",
-                    toonSlugId = slugId
+                    toonEpisodeUrl = fallbackEpUrl,
+                    toonSlugId = slugId,
+                    saltEpisodeUrl = fallbackEpUrl
                 ).toJson()
                 episodes.add(
                     newEpisode(epData) {
@@ -860,29 +1106,374 @@ class GokuHDProvider : MainAPI() {
         }
     }
 
+    // --- Load: Animesalt Direct Web ---
+    private suspend fun loadAnimesaltPage(url: String): LoadResponse {
+        val base = GokuHdSettings.extractOrigin(url) ?: animesaltUrl
+        val html = fetchGenericHtml(url, "$base/") ?: throw ErrorLoadingException("Failed to load Animesalt page")
+        val doc = Jsoup.parse(html)
+
+        val title = doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() } ?: "Anime"
+        val poster = resolveRelativeUrl(base, doc.selectFirst("div.bd > div:nth-child(1) > img")?.attr("data-src").orEmpty())
+        val backdrop = resolveRelativeUrl(base, doc.selectFirst("div.bgft img")?.attr("data-src").orEmpty()).ifBlank { poster }
+        val plot = doc.selectFirst("#overview-text p")?.text()?.trim().orEmpty()
+        val year = doc.select("div").firstOrNull { Regex("^\\d{4}$").matches(it.text().trim()) }?.text()?.trim()?.toIntOrNull()
+        val tags = listOf("Genres", "Languages").flatMap { label ->
+            doc.selectFirst("h4:contains($label)")?.nextElementSibling()?.select("a")?.map { it.text().trim() }.orEmpty()
+        }
+        val isMovie = url.contains("movies", ignoreCase = true)
+
+        return if (isMovie) {
+            val dataJson = CombinedEpisodeData(
+                title = title,
+                season = 1,
+                episode = 1,
+                isMovie = true,
+                saltEpisodeUrl = url,
+                toonEpisodeUrl = url
+            ).toJson()
+            newMovieLoadResponse(title, url, TvType.AnimeMovie, dataJson) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.backgroundPosterUrl = backdrop.takeIf { it.isNotBlank() }
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+            }
+        } else {
+            val episodes = mutableListOf<Episode>()
+            val seasonBtns = doc.select("div.season-buttons a")
+            for (btn in seasonBtns) {
+                val postId = btn.attr("data-post").trim()
+                val dataSeason = btn.attr("data-season").trim()
+                val sNum = dataSeason.toIntOrNull() ?: 1
+                if (postId.isBlank()) continue
+                try {
+                    val seasonHtml = app.post(
+                        "$base/wp-admin/admin-ajax.php",
+                        headers = mapOf("Referer" to url, "Origin" to base),
+                        data = mapOf(
+                            "action" to "action_select_season",
+                            "season" to dataSeason,
+                            "post" to postId
+                        ),
+                        timeout = GokuHdSettings.timeoutSeconds.toLong()
+                    ).text
+                    Jsoup.parse(seasonHtml).select("li article").forEachIndexed { idx, epEl ->
+                        val epHref = resolveRelativeUrl(base, epEl.selectFirst("a[href]")?.attr("href").orEmpty())
+                        if (epHref.isBlank()) return@forEachIndexed
+                        val epImg = resolveRelativeUrl(base, epEl.selectFirst("div.post-thumbnail img")?.attr("src").orEmpty())
+                        val rawName = epEl.selectFirst("h2.entry-title")?.text()?.trim().orEmpty()
+                        val epNum = idx + 1
+                        val epName = if (rawName.isBlank() || rawName.contains("x$epNum")) "Episode $epNum" else rawName
+                        val epData = CombinedEpisodeData(
+                            title = title,
+                            season = sNum,
+                            episode = epNum,
+                            isMovie = false,
+                            saltEpisodeUrl = epHref,
+                            toonEpisodeUrl = epHref
+                        ).toJson()
+                        episodes.add(
+                            newEpisode(epData) {
+                                this.name = epName
+                                this.season = sNum
+                                this.episode = epNum
+                                this.posterUrl = epImg.takeIf { it.isNotBlank() }
+                            }
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            if (episodes.isEmpty()) {
+                val epData = CombinedEpisodeData(title = title, season = 1, episode = 1, isMovie = false, saltEpisodeUrl = url).toJson()
+                episodes.add(newEpisode(epData) { this.name = "Episode 1"; this.season = 1; this.episode = 1 })
+            }
+            newTvSeriesLoadResponse(title, url, TvType.Anime, episodes) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.backgroundPosterUrl = backdrop.takeIf { it.isNotBlank() }
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+            }
+        }
+    }
+
+    // --- Load: AnimeDekho ---
+    private suspend fun loadAnimeDekhoPage(url: String): LoadResponse {
+        val base = GokuHdSettings.extractOrigin(url) ?: animeDekhoUrl
+        val html = fetchGenericHtml(url, "$base/") ?: throw ErrorLoadingException("Failed to load AnimeDekho page")
+        val doc = Jsoup.parse(html)
+
+        val snapJson = doc.selectFirst("[data-snapshot]")?.attr("data-snapshot").orEmpty()
+        val snapObj = try {
+            if (snapJson.isNotBlank()) JSONObject(snapJson) else null
+        } catch (_: Exception) {
+            null
+        }
+
+        val title = snapObj?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("span.dgt-titletext")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("div.dgt-muted")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Anime"
+        val poster = snapObj?.optString("poster")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[property=og:image]")?.attr("content").orEmpty()
+        val backdrop = snapObj?.optString("backdrop")?.takeIf { it.isNotBlank() } ?: poster
+        val plot = doc.selectFirst("p.dgt-overview")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.select("meta[property=og:description]").lastOrNull()?.attr("content").orEmpty()
+        val year = snapObj?.optInt("year", 0)?.takeIf { it > 0 }
+        val seriesId = snapObj?.optInt("id", 0)?.takeIf { it > 0 }
+            ?: doc.selectFirst("[data-series]")?.attr("data-series")?.toIntOrNull()
+
+        val seasons = mutableListOf<Int>()
+        doc.selectFirst("#dgt-season-tabs")?.attr("data-tabs")?.takeIf { it.isNotBlank() }?.let { tabsRaw ->
+            try {
+                val arr = JSONArray(tabsRaw)
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i)?.optInt("season", 0) ?: 0
+                    if (s > 0) seasons.add(s)
+                }
+            } catch (_: Exception) {}
+        }
+
+        val episodes = mutableListOf<Episode>()
+        if (seriesId != null && seasons.isNotEmpty()) {
+            for (sNum in seasons.distinct().sorted()) {
+                val epItems = fetchAnimeDekhoSeasonEpisodes(base, seriesId, sNum, title)
+                episodes.addAll(epItems)
+            }
+        }
+
+        return if (episodes.isEmpty()) {
+            val movieData = CombinedEpisodeData(
+                title = title,
+                season = 1,
+                episode = 1,
+                isMovie = true,
+                dekhoPageUrl = url,
+                dekhoPostId = seriesId,
+                dekhoEpId = 0
+            ).toJson()
+            newMovieLoadResponse(title, url, TvType.AnimeMovie, movieData) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.backgroundPosterUrl = backdrop.takeIf { it.isNotBlank() }
+                this.plot = plot
+                this.year = year
+            }
+        } else {
+            newTvSeriesLoadResponse(title, url, TvType.Anime, episodes) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.backgroundPosterUrl = backdrop.takeIf { it.isNotBlank() }
+                this.plot = plot
+                this.year = year
+            }
+        }
+    }
+
+    private suspend fun fetchAnimeDekhoSeasonEpisodes(
+        base: String,
+        seriesId: Int,
+        seasonNum: Int,
+        showTitle: String
+    ): List<Episode> {
+        val out = mutableListOf<Episode>()
+        try {
+            val res = app.get(
+                "$base/wp-json/dgt/v1/episodes?series=$seriesId&season=$seasonNum",
+                headers = mapOf("Referer" to "$base/"),
+                timeout = GokuHdSettings.timeoutSeconds.toLong()
+            ).text
+            val trimmed = res.trim()
+            val arr = when {
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val o = JSONObject(trimmed)
+                    o.optJSONArray("episodes") ?: o.optJSONArray("data") ?: o.optJSONArray("items")
+                }
+                else -> null
+            } ?: return emptyList()
+
+            for (i in 0 until arr.length()) {
+                val epObj = arr.optJSONObject(i) ?: continue
+                val epNum = epObj.optInt("episode", epObj.optInt("number", i + 1))
+                val epId = epObj.optInt("term_id", epObj.optInt("episode_id", epObj.optInt("id", 0)))
+                val epTitle = epObj.optString("title").ifBlank { epObj.optString("name").ifBlank { "Episode $epNum" } }
+                val epUrl = epObj.optString("url").ifBlank { epObj.optString("link") }
+                val epThumb = epObj.optString("still").ifBlank { epObj.optString("image").ifBlank { epObj.optString("poster") } }
+
+                val epData = CombinedEpisodeData(
+                    title = showTitle,
+                    season = seasonNum,
+                    episode = epNum,
+                    isMovie = false,
+                    dekhoPageUrl = epUrl.takeIf { it.isNotBlank() },
+                    dekhoPostId = seriesId,
+                    dekhoEpId = epId
+                ).toJson()
+                out.add(
+                    newEpisode(epData) {
+                        this.name = epTitle
+                        this.season = seasonNum
+                        this.episode = epNum
+                        this.posterUrl = epThumb.takeIf { it.isNotBlank() }
+                    }
+                )
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    // --- Load: AnimeDubHindi ---
+    private suspend fun loadAnimeDubHindiPage(url: String): LoadResponse {
+        val base = GokuHdSettings.extractOrigin(url) ?: animeDubHindiUrl
+        val html = fetchGenericHtml(url, "$base/") ?: throw ErrorLoadingException("Failed to load AnimeDubHindi page")
+        val doc = Jsoup.parse(html)
+
+        val rawTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim().orEmpty()
+        val title = rawTitle.substringBeforeLast("(").trim().ifBlank { "Anime" }
+        val poster = resolveRelativeUrl(base, doc.selectFirst("div.entry-content img")?.attr("src").orEmpty())
+        val plot = doc.selectFirst("div.entry-content p")?.ownText()?.trim().orEmpty()
+        val isMovie = rawTitle.contains("Movie", ignoreCase = true)
+        val linksPageUrl = resolveRelativeUrl(base, doc.selectFirst("div.wp-block-button a")?.attr("href").orEmpty())
+
+        val linksDoc = if (linksPageUrl.isNotBlank()) {
+            fetchGenericHtml(linksPageUrl, url)?.let { Jsoup.parse(it) } ?: doc
+        } else {
+            doc
+        }
+
+        val parsed = extractAnimeDubHindiLinks(linksDoc, isMovie)
+        val seasonNum = extractSeasonFromTitle(rawTitle)
+
+        return if (isMovie || parsed.episodes.isEmpty()) {
+            val movieData = CombinedEpisodeData(
+                title = title,
+                season = 1,
+                episode = 1,
+                isMovie = true,
+                dubHindiLinks = parsed.movieLinks
+            ).toJson()
+            newMovieLoadResponse(title, url, TvType.AnimeMovie, movieData) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.plot = plot
+            }
+        } else {
+            val episodes = parsed.episodes.map { (epNum, epLinks) ->
+                val epData = CombinedEpisodeData(
+                    title = title,
+                    season = seasonNum,
+                    episode = epNum,
+                    isMovie = false,
+                    dubHindiLinks = epLinks
+                ).toJson()
+                newEpisode(epData) {
+                    this.name = "Episode $epNum"
+                    this.season = seasonNum
+                    this.episode = epNum
+                }
+            }
+            newTvSeriesLoadResponse(title, url, TvType.Anime, episodes) {
+                this.posterUrl = poster.takeIf { it.isNotBlank() }
+                this.plot = plot
+            }
+        }
+    }
+
+    private data class DubHindiParsed(
+        val movieLinks: List<NamedLink>,
+        val episodes: Map<Int, List<NamedLink>>
+    )
+
+    private fun extractAnimeDubHindiLinks(doc: Document, isMovie: Boolean): DubHindiParsed {
+        val movieLinks = mutableListOf<NamedLink>()
+        val epMap = LinkedHashMap<Int, MutableList<NamedLink>>()
+
+        fun isSupportedHost(href: String): Boolean =
+            href.contains("hubcloud", ignoreCase = true) || href.contains("gdflix", ignoreCase = true)
+
+        if (!isMovie) {
+            // Layout 1: div.wp-block-group with h2:contains(Episode) & h4
+            doc.select("div.wp-block-group").forEach { block ->
+                val epHeading = block.selectFirst("h2:contains(Episode)") ?: return@forEach
+                if (block.selectFirst("h4") == null) return@forEach
+                val epNum = epHeading.text().substringAfter("Episode:").substringBefore(" ").trim().toIntOrNull()
+                    ?: Regex("""(?i)ep(?:isode)?\.?\s*:?\s*0*(\d+)""").find(epHeading.text())?.groupValues?.get(1)?.toIntOrNull()
+                    ?: return@forEach
+                block.select("a").forEach { a ->
+                    val href = a.attr("href").trim()
+                    if (href.isNotBlank() && isSupportedHost(href)) {
+                        val label = a.text().trim().ifBlank { "Link" }
+                        epMap.getOrPut(epNum) { mutableListOf() }.add(NamedLink(label, href))
+                    }
+                }
+            }
+
+            // Layout 2: div.pro-ep-card
+            doc.select("div.pro-ep-card").forEach { card ->
+                val epText = card.selectFirst(".pro-ep-title")?.text().orEmpty()
+                val epNum = epText.substringAfter("Episode:").trim().toIntOrNull()
+                    ?: Regex("""(?i)ep(?:isode)?\.?\s*:?\s*0*(\d+)""").find(epText)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: return@forEach
+                card.select(".pro-btn-group a").forEach { a ->
+                    val href = a.attr("href").trim()
+                    if (href.isNotBlank() && isSupportedHost(href)) {
+                        val label = a.text().trim().ifBlank { "Link" }
+                        epMap.getOrPut(epNum) { mutableListOf() }.add(NamedLink(label, href))
+                    }
+                }
+            }
+        }
+
+        // Movie layouts (or fallback if no episode cards)
+        doc.select("div.entry-content h4").forEach { h4 ->
+            val quality = h4.ownText().substringBefore("[Size").trim()
+            h4.select("a").forEach { a ->
+                val href = a.attr("href").trim()
+                if (href.isNotBlank() && isSupportedHost(href)) {
+                    movieLinks.add(NamedLink("${a.text().trim()} $quality".trim(), href))
+                }
+            }
+        }
+        doc.select("div.pro-ep-card .pro-quality-wrapper").forEach { sec ->
+            val quality = sec.selectFirst(".pro-ep-quality")?.text()?.removeSurrounding("[", "]").orEmpty()
+            sec.select(".pro-btn-group a").forEach { a ->
+                val href = a.attr("href").trim()
+                if (href.isNotBlank() && isSupportedHost(href)) {
+                    movieLinks.add(NamedLink("${a.text().trim()} $quality".trim(), href))
+                }
+            }
+        }
+
+        val cleanEpMap = LinkedHashMap<Int, List<NamedLink>>()
+        epMap.forEach { (k, v) -> cleanEpMap[k] = v.distinctBy { it.url } }
+        return DubHindiParsed(movieLinks.distinctBy { it.url }, cleanEpMap)
+    }
+
+    // =========================================================================
+    // LOAD LINKS — UNIFIED MULTI-SOURCE AUTO TITLE-MATCHING PLAYBACK
+    // =========================================================================
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        ensureRemoteDomainsSynced()
         val combined = tryParseJson<CombinedEpisodeData>(data)
 
-        // Legacy fallback if raw URL or old payload is passed
         if (combined == null) {
-            if (data.contains("animesalt.cx", ignoreCase = true)) {
-                return if (GokuHdSettings.isSourceEnabled("toonplay")) {
+            if (data.contains("animesalt.", ignoreCase = true)) {
+                val a = if (GokuHdSettings.isSourceEnabled("toonplay")) {
                     resolveToonPlayFromUrl(data, "", subtitleCallback, callback)
-                } else {
-                    false
-                }
+                } else false
+                val b = if (GokuHdSettings.isSourceEnabled("animesalt_web")) {
+                    resolveAnimesaltDirectPage(data, subtitleCallback, callback)
+                } else false
+                return a || b
             }
             if (data.startsWith("http")) {
                 return if (GokuHdSettings.isSourceEnabled("gokuhd")) {
                     resolveGokuLinks(listOf(EpisodeLink(data, null)), callback)
-                } else {
-                    false
-                }
+                } else false
             }
             return false
         }
@@ -895,14 +1486,8 @@ class GokuHDProvider : MainAPI() {
                         combined.gokuLinks
                     } else if (combined.title.isNotBlank()) {
                         findMatchingGokuLinks(combined)
-                    } else {
-                        emptyList()
-                    }
-                    if (linksToResolve.isNotEmpty()) {
-                        resolveGokuLinks(linksToResolve, callback)
-                    } else {
-                        false
-                    }
+                    } else emptyList()
+                    if (linksToResolve.isNotEmpty()) resolveGokuLinks(linksToResolve, callback) else false
                 } catch (_: Exception) {
                     false
                 }
@@ -917,9 +1502,58 @@ class GokuHDProvider : MainAPI() {
                         resolveToonPlayFromUrl(combined.toonEpisodeUrl, combined.toonSlugId, subtitleCallback, callback)
                     } else if (combined.title.isNotBlank()) {
                         findAndResolveToonPlay(combined, subtitleCallback, callback)
-                    } else {
-                        false
-                    }
+                    } else false
+                } catch (_: Exception) {
+                    false
+                }
+            } ?: false
+        }
+
+        suspend fun runAnimesaltWeb(): Boolean {
+            if (!GokuHdSettings.isSourceEnabled("animesalt_web")) return false
+            return withTimeoutOrNull(timeoutMs()) {
+                try {
+                    if (!combined.saltEpisodeUrl.isNullOrBlank()) {
+                        resolveAnimesaltDirectPage(combined.saltEpisodeUrl, subtitleCallback, callback)
+                    } else if (combined.title.isNotBlank()) {
+                        findAndResolveAnimesaltDirect(combined, subtitleCallback, callback)
+                    } else false
+                } catch (_: Exception) {
+                    false
+                }
+            } ?: false
+        }
+
+        suspend fun runAnimeDekho(): Boolean {
+            if (!GokuHdSettings.isSourceEnabled("animedekho")) return false
+            return withTimeoutOrNull(timeoutMs()) {
+                try {
+                    if (combined.dekhoPostId != null || !combined.dekhoPageUrl.isNullOrBlank()) {
+                        resolveAnimeDekhoDirect(
+                            pageUrl = combined.dekhoPageUrl,
+                            postIdInit = combined.dekhoPostId,
+                            epIdInit = combined.dekhoEpId ?: 0,
+                            subtitleCallback = subtitleCallback,
+                            callback = callback
+                        )
+                    } else if (combined.title.isNotBlank()) {
+                        findAndResolveAnimeDekho(combined, subtitleCallback, callback)
+                    } else false
+                } catch (_: Exception) {
+                    false
+                }
+            } ?: false
+        }
+
+        suspend fun runAnimeDubHindi(): Boolean {
+            if (!GokuHdSettings.isSourceEnabled("animedubhindi")) return false
+            return withTimeoutOrNull(timeoutMs()) {
+                try {
+                    if (combined.dubHindiLinks.isNotEmpty()) {
+                        emitAnimeDubHindiLinks(combined.dubHindiLinks, subtitleCallback, callback)
+                    } else if (combined.title.isNotBlank()) {
+                        findAndResolveAnimeDubHindi(combined, subtitleCallback, callback)
+                    } else false
                 } catch (_: Exception) {
                     false
                 }
@@ -928,14 +1562,17 @@ class GokuHDProvider : MainAPI() {
 
         val extraDomains = if (combined.title.isNotBlank()) {
             GokuHdSettings.getEnabledCustomDomains()
-        } else {
-            emptyList()
-        }
+        } else emptyList()
 
         return if (GokuHdSettings.parallelFetch) {
             coroutineScope {
-                val gokuJob = async { runGoku() }
-                val toonJob = async { runToon() }
+                val coreJobs = listOf(
+                    async { runGoku() },
+                    async { runToon() },
+                    async { runAnimesaltWeb() },
+                    async { runAnimeDekho() },
+                    async { runAnimeDubHindi() }
+                )
                 val customJobs = extraDomains.map { domainSrc ->
                     async {
                         withTimeoutOrNull(timeoutMs()) {
@@ -943,14 +1580,16 @@ class GokuHDProvider : MainAPI() {
                         } ?: false
                     }
                 }
-                val gokuFound = gokuJob.await()
-                val toonFound = toonJob.await()
+                val coreFound = coreJobs.awaitAll().any { it }
                 val customFound = customJobs.awaitAll().any { it }
-                gokuFound || toonFound || customFound
+                coreFound || customFound
             }
         } else {
-            val gokuFound = runGoku()
-            val toonFound = runToon()
+            val f1 = runGoku()
+            val f2 = runToon()
+            val f3 = runAnimesaltWeb()
+            val f4 = runAnimeDekho()
+            val f5 = runAnimeDubHindi()
             var customFound = false
             for (domainSrc in extraDomains) {
                 val ok = withTimeoutOrNull(timeoutMs()) {
@@ -958,8 +1597,461 @@ class GokuHDProvider : MainAPI() {
                 } ?: false
                 if (ok) customFound = true
             }
-            gokuFound || toonFound || customFound
+            f1 || f2 || f3 || f4 || f5 || customFound
         }
+    }
+
+    // =========================================================================
+    // BUILT-IN SOURCE 1: ANIMESALT DIRECT WEB RESOLVER
+    // =========================================================================
+    private suspend fun findAndResolveAnimesaltDirect(
+        combined: CombinedEpisodeData,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val query = cleanTitleForMatch(combined.title)
+        if (query.isBlank()) return false
+        val results = searchAnimesaltDirect(query)
+        val best = pickBestTitleMatch(results, query, combined) ?: return false
+
+        if (combined.isMovie || best.url.contains("/movies/", ignoreCase = true)) {
+            return resolveAnimesaltDirectPage(best.url, subtitleCallback, callback)
+        }
+
+        val base = GokuHdSettings.extractOrigin(best.url) ?: animesaltUrl
+        val html = fetchGenericHtml(best.url, "$base/") ?: return false
+        val doc = Jsoup.parse(html)
+
+        val seasonBtns = doc.select("div.season-buttons a")
+        val targetBtn = seasonBtns.firstOrNull {
+            it.attr("data-season").trim().toIntOrNull() == combined.season
+        } ?: seasonBtns.firstOrNull()
+
+        if (targetBtn != null) {
+            val postId = targetBtn.attr("data-post").trim()
+            val dataSeason = targetBtn.attr("data-season").trim()
+            if (postId.isNotBlank()) {
+                try {
+                    val seasonHtml = app.post(
+                        "$base/wp-admin/admin-ajax.php",
+                        headers = mapOf("Referer" to best.url, "Origin" to base),
+                        data = mapOf(
+                            "action" to "action_select_season",
+                            "season" to dataSeason,
+                            "post" to postId
+                        ),
+                        timeout = GokuHdSettings.timeoutSeconds.toLong()
+                    ).text
+                    val epArticles = Jsoup.parse(seasonHtml).select("li article")
+                    val epArticle = epArticles.getOrNull(combined.episode - 1) ?: epArticles.firstOrNull {
+                        it.selectFirst("h2.entry-title")?.text().orEmpty().contains("x${combined.episode}")
+                    }
+                    val epHref = resolveRelativeUrl(base, epArticle?.selectFirst("a[href]")?.attr("href").orEmpty())
+                    if (epHref.isNotBlank()) {
+                        return resolveAnimesaltDirectPage(epHref, subtitleCallback, callback)
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        return resolveAnimesaltDirectPage(best.url, subtitleCallback, callback)
+    }
+
+    private suspend fun resolveAnimesaltDirectPage(
+        episodeUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val base = GokuHdSettings.extractOrigin(episodeUrl) ?: animesaltUrl
+        val html = fetchGenericHtml(episodeUrl, "$base/") ?: return false
+        val doc = Jsoup.parse(html)
+        val iframes = doc.select("iframe")
+        if (iframes.isEmpty()) return false
+
+        val maxLinks = GokuHdSettings.maxLinksPerSourceInt()
+        val emitted = AtomicInteger(0)
+
+        for ((idx, frame) in iframes.withIndex()) {
+            if (maxLinks != null && emitted.get() >= maxLinks) break
+            val src = frame.attr("data-src").ifBlank { frame.attr("data-lazy-src").ifBlank { frame.attr("src") } }
+            val embedUrl = resolveRelativeUrl(base, src)
+            if (!embedUrl.startsWith("http")) continue
+
+            val collected = mutableListOf<ExtractorLink>()
+            try {
+                when {
+                    embedUrl.contains("ravok", true) && GokuHdSettings.isSourceEnabled("ravok") ->
+                        RavokExtractor().getUrl(embedUrl, episodeUrl, subtitleCallback) { collected.add(it) }
+                    embedUrl.contains("flixcloud", true) && GokuHdSettings.isSourceEnabled("flixcloud") ->
+                        FlixCloudExtractor().getUrl(embedUrl, episodeUrl, subtitleCallback) { collected.add(it) }
+                    embedUrl.contains("abyss", true) && GokuHdSettings.isSourceEnabled("abyss") ->
+                        AbyssPlayerExtractor().getUrl(embedUrl, episodeUrl, subtitleCallback) { collected.add(it) }
+                    else -> loadExtractor(embedUrl, episodeUrl, subtitleCallback) { collected.add(it) }
+                }
+            } catch (_: Exception) {}
+
+            for (link in collected) {
+                if (maxLinks != null && emitted.get() >= maxLinks) break
+                val qLabel = GokuHdSettings.qualityLabelOf(link.quality)
+                val formatted = GokuHdSettings.formatLinkName(
+                    source = "Animesalt",
+                    server = link.name.ifBlank { "Server ${idx + 1}" },
+                    lang = null,
+                    qualityLabel = qLabel
+                )
+                if (!GokuHdSettings.shouldKeepLink("${link.name} $formatted", link.quality)) continue
+                val c = emitted.incrementAndGet()
+                if (maxLinks != null && c > maxLinks) break
+
+                callback.invoke(
+                    newExtractorLink(
+                        source = "Animesalt",
+                        name = formatted,
+                        url = link.url,
+                        type = link.type
+                    ) {
+                        this.referer = link.referer.ifBlank { episodeUrl }
+                        this.quality = link.quality
+                        this.headers = link.headers
+                    }
+                )
+            }
+        }
+        return emitted.get() > 0
+    }
+
+    // =========================================================================
+    // BUILT-IN SOURCE 2: ANIMEDEKHO RESOLVER (Watch API + Nonce + Ad-Gate Bypass)
+    // =========================================================================
+    private suspend fun findAndResolveAnimeDekho(
+        combined: CombinedEpisodeData,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val query = cleanTitleForMatch(combined.title)
+        if (query.isBlank()) return false
+        val results = searchAnimeDekhoOnly(query)
+        val best = pickBestTitleMatch(results, query, combined) ?: return false
+
+        val base = GokuHdSettings.extractOrigin(best.url) ?: animeDekhoUrl
+        val html = fetchGenericHtml(best.url, "$base/") ?: return false
+        val doc = Jsoup.parse(html)
+
+        val snapJson = doc.selectFirst("[data-snapshot]")?.attr("data-snapshot").orEmpty()
+        val seriesId = try {
+            if (snapJson.isNotBlank()) JSONObject(snapJson).optInt("id", 0).takeIf { it > 0 } else null
+        } catch (_: Exception) {
+            null
+        } ?: doc.selectFirst("[data-series]")?.attr("data-series")?.toIntOrNull()
+
+        if (combined.isMovie || seriesId == null) {
+            return resolveAnimeDekhoDirect(best.url, seriesId, 0, subtitleCallback, callback)
+        }
+
+        // Fetch matching episode ID from episodes API
+        try {
+            val res = app.get(
+                "$base/wp-json/dgt/v1/episodes?series=$seriesId&season=${combined.season}",
+                headers = mapOf("Referer" to best.url),
+                timeout = GokuHdSettings.timeoutSeconds.toLong()
+            ).text
+            val trimmed = res.trim()
+            val arr = when {
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val o = JSONObject(trimmed)
+                    o.optJSONArray("episodes") ?: o.optJSONArray("data") ?: o.optJSONArray("items")
+                }
+                else -> null
+            }
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val epObj = arr.optJSONObject(i) ?: continue
+                    val epNum = epObj.optInt("episode", epObj.optInt("number", i + 1))
+                    if (epNum == combined.episode) {
+                        val epId = epObj.optInt("term_id", epObj.optInt("episode_id", epObj.optInt("id", 0)))
+                        val epUrl = epObj.optString("url").ifBlank { best.url }
+                        return resolveAnimeDekhoDirect(epUrl, seriesId, epId, subtitleCallback, callback)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return resolveAnimeDekhoDirect(best.url, seriesId, 0, subtitleCallback, callback)
+    }
+
+    private suspend fun resolveAnimeDekhoDirect(
+        pageUrl: String?,
+        postIdInit: Int?,
+        epIdInit: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val base = pageUrl?.let { GokuHdSettings.extractOrigin(it) } ?: animeDekhoUrl
+        var postId = postIdInit
+        var epId = epIdInit
+
+        if (postId == null && !pageUrl.isNullOrBlank()) {
+            val watchUrl = if (pageUrl.contains("/epi/") || pageUrl.contains("?")) pageUrl else "${pageUrl.trimEnd('/')}?watch=1"
+            fetchGenericHtml(watchUrl, "$base/")?.let { html ->
+                val root = Jsoup.parse(html).selectFirst("#dgt-watch")
+                postId = root?.attr("data-title")?.toIntOrNull()
+                epId = root?.attr("data-term")?.toIntOrNull() ?: epId
+            }
+        }
+        val validPostId = postId ?: return false
+
+        var cookie: String? = null
+        var watchJson = fetchAnimeDekhoWatch(base, validPostId, epId, null, null)
+
+        // Bypass ad gate if gated == true
+        if (watchJson?.optBoolean("gated", false) == true) {
+            val gateUrl = watchJson.optString("gate").trim()
+            if (gateUrl.isNotBlank()) {
+                cookie = bypassAnimeDekhoGate(base, gateUrl)
+            }
+            watchJson = fetchAnimeDekhoWatch(base, validPostId, epId, cookie, null)
+        }
+
+        // Nonce fallback if still empty or gated
+        if (watchJson == null || watchJson.optBoolean("gated", false)) {
+            val nonce = fetchAnimeDekhoNonce(base)
+            if (!nonce.isNullOrBlank()) {
+                watchJson = fetchAnimeDekhoWatch(base, validPostId, epId, cookie, nonce)
+            }
+        }
+
+        val sourcesArr = watchJson?.optJSONArray("sources") ?: return false
+        if (sourcesArr.length() == 0) return false
+
+        val maxLinks = GokuHdSettings.maxLinksPerSourceInt()
+        val emitted = AtomicInteger(0)
+        val referer = pageUrl ?: "$base/"
+
+        for (i in 0 until sourcesArr.length()) {
+            if (maxLinks != null && emitted.get() >= maxLinks) break
+            val srcObj = sourcesArr.optJSONObject(i) ?: continue
+            val serverRaw = srcObj.optString("server").ifBlank { "Server ${i + 1}" }
+            val qualityHint = srcObj.optString("quality").ifBlank { srcObj.optString("language") }
+            val langHint = srcObj.optString("language").takeIf { it.isNotBlank() }
+
+            val candidateUrls = mutableListOf<String>()
+            if (srcObj.optString("kind") == "embed" && srcObj.optBoolean("show_embed", true)) {
+                srcObj.optString("embed").trim().takeIf { it.startsWith("http") }?.let { candidateUrls.add(it) }
+            }
+            if (srcObj.optBoolean("show_download", true)) {
+                srcObj.optString("download").trim().takeIf { it.startsWith("http") }?.let { candidateUrls.add(it) }
+            }
+
+            for (rawUrl in candidateUrls.distinct()) {
+                if (maxLinks != null && emitted.get() >= maxLinks) break
+                val collected = mutableListOf<ExtractorLink>()
+                try {
+                    loadExtractor(rawUrl, referer, subtitleCallback) { collected.add(it) }
+                } catch (_: Exception) {}
+
+                for (link in collected) {
+                    if (maxLinks != null && emitted.get() >= maxLinks) break
+                    val qVal = listOf(
+                        GokuHdSettings.getIndexQuality(serverRaw),
+                        GokuHdSettings.getIndexQuality(qualityHint),
+                        link.quality
+                    ).firstOrNull { it > 0 && it != Qualities.Unknown.value } ?: Qualities.Unknown.value
+
+                    val cleanServer = serverRaw.replace(Regex("[ -]\\d{3,4}p$"), "").trim()
+                    val tags = GokuHdSettings.extractReleaseTags(link.name)
+                    val serverDisplay = listOfNotNull(cleanServer, tags.takeIf { it.isNotBlank() }).joinToString(" ")
+                    val formatted = GokuHdSettings.formatLinkName(
+                        source = "AnimeDekho",
+                        server = serverDisplay,
+                        lang = langHint,
+                        qualityLabel = GokuHdSettings.qualityLabelOf(qVal)
+                    )
+                    if (!GokuHdSettings.shouldKeepLink("$serverRaw $langHint $formatted", qVal)) continue
+                    val c = emitted.incrementAndGet()
+                    if (maxLinks != null && c > maxLinks) break
+
+                    callback.invoke(
+                        newExtractorLink(
+                            source = "AnimeDekho",
+                            name = formatted,
+                            url = link.url,
+                            type = link.type
+                        ) {
+                            this.referer = link.referer.ifBlank { referer }
+                            this.quality = qVal
+                            this.headers = link.headers
+                        }
+                    )
+                }
+            }
+        }
+        return emitted.get() > 0
+    }
+
+    private suspend fun fetchAnimeDekhoWatch(
+        base: String,
+        postId: Int,
+        epId: Int,
+        cookie: String?,
+        nonce: String?
+    ): JSONObject? {
+        return try {
+            val headers = mutableMapOf(
+                "Content-Type" to "application/json",
+                "Referer" to "$base/",
+                "Origin" to base
+            )
+            if (!cookie.isNullOrBlank()) headers["Cookie"] = "dgt_verified=$cookie"
+            if (!nonce.isNullOrBlank()) headers["x-wp-nonce"] = nonce
+
+            val text = app.post(
+                "$base/wp-json/dgt/v1/watch",
+                headers = headers,
+                json = mapOf("post_id" to postId, "episode_id" to epId),
+                timeout = GokuHdSettings.timeoutSeconds.toLong()
+            ).text
+            JSONObject(text)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun fetchAnimeDekhoNonce(base: String): String? {
+        return try {
+            val text = app.get("$base/browse/", timeout = GokuHdSettings.timeoutSeconds.toLong()).text
+            Regex("DGT=\\{[^}]*?\"nonce\":\"([a-f0-9]{8,20})\"").find(text)?.groupValues?.getOrNull(1)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun bypassAnimeDekhoGate(base: String, gateUrl: String): String? {
+        return try {
+            val gateRes = app.get(gateUrl, referer = base, timeout = GokuHdSettings.timeoutSeconds.toLong())
+            val gateDoc = Jsoup.parse(gateRes.text)
+            val verifyUrl = gateDoc.selectFirst("input[name=shortlink]")?.attr("value")?.takeIf { it.isNotBlank() }
+                ?: Regex("""https?://[^"'\s<>]*\?dgt_verify=1[^"'\s<>]*""")
+                    .find(gateRes.text)?.value?.replace("&#038;", "&")
+                ?: return null
+            val postLink = gateDoc.selectFirst("input[name=postlink]")?.attr("value").orEmpty()
+
+            try {
+                app.post(
+                    "$base/skip/vshort.php",
+                    headers = mapOf("Referer" to gateUrl),
+                    data = mapOf("postlink" to postLink, "shortlink" to verifyUrl),
+                    timeout = GokuHdSettings.timeoutSeconds.toLong()
+                )
+            } catch (_: Exception) {}
+
+            val issuedAt = Regex("""[?&]i=(\d+)""").find(verifyUrl)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            val targets = if (issuedAt != null) longArrayOf(4L, 12L) else longArrayOf(8L)
+            for (target in targets) {
+                val waitSec = ((issuedAt ?: (System.currentTimeMillis() / 1000L)) + target) - (System.currentTimeMillis() / 1000L)
+                if (waitSec > 0) delay(waitSec.coerceAtMost(15L) * 1000L)
+                val verifiedRes = app.get(
+                    verifyUrl,
+                    headers = mapOf(
+                        "Referer" to "$base/",
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                    ),
+                    allowRedirects = false,
+                    timeout = GokuHdSettings.timeoutSeconds.toLong()
+                )
+                val fromMap = verifiedRes.cookies["dgt_verified"]
+                if (!fromMap.isNullOrBlank()) return fromMap
+                for (hdr in verifiedRes.headers.values("Set-Cookie")) {
+                    val m = Regex("""dgt_verified=([^;]+)""").find(hdr)?.groupValues?.getOrNull(1)
+                    if (!m.isNullOrBlank()) return m
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // =========================================================================
+    // BUILT-IN SOURCE 3: ANIMEDUBHINDI RESOLVER (HubCloud & GDFlix)
+    // =========================================================================
+    private suspend fun findAndResolveAnimeDubHindi(
+        combined: CombinedEpisodeData,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val query = cleanTitleForMatch(combined.title)
+        if (query.isBlank()) return false
+        val results = searchAnimeDubHindiOnly(query)
+        val best = pickBestTitleMatch(results, query, combined) ?: return false
+
+        val base = GokuHdSettings.extractOrigin(best.url) ?: animeDubHindiUrl
+        val html = fetchGenericHtml(best.url, "$base/") ?: return false
+        val doc = Jsoup.parse(html)
+        val linksPageUrl = resolveRelativeUrl(base, doc.selectFirst("div.wp-block-button a")?.attr("href").orEmpty())
+        val linksDoc = if (linksPageUrl.isNotBlank()) {
+            fetchGenericHtml(linksPageUrl, best.url)?.let { Jsoup.parse(it) } ?: doc
+        } else {
+            doc
+        }
+
+        val parsed = extractAnimeDubHindiLinks(linksDoc, combined.isMovie)
+        val targetLinks = if (combined.isMovie) {
+            parsed.movieLinks
+        } else {
+            parsed.episodes[combined.episode] ?: parsed.movieLinks
+        }
+        if (targetLinks.isEmpty()) return false
+        return emitAnimeDubHindiLinks(targetLinks, subtitleCallback, callback)
+    }
+
+    private suspend fun emitAnimeDubHindiLinks(
+        links: List<NamedLink>,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val maxLinks = GokuHdSettings.maxLinksPerSourceInt()
+        val emitted = AtomicInteger(0)
+
+        for (item in links) {
+            if (maxLinks != null && emitted.get() >= maxLinks) break
+            val collected = mutableListOf<ExtractorLink>()
+            try {
+                loadExtractor(item.url, "$animeDubHindiUrl/", subtitleCallback) { collected.add(it) }
+            } catch (_: Exception) {}
+
+            for (link in collected) {
+                if (maxLinks != null && emitted.get() >= maxLinks) break
+                val qVal = listOf(
+                    GokuHdSettings.getIndexQuality(item.name),
+                    link.quality
+                ).firstOrNull { it > 0 && it != Qualities.Unknown.value } ?: Qualities.Unknown.value
+                val tags = GokuHdSettings.extractReleaseTags(link.name)
+                val serverDisplay = listOfNotNull(item.name.ifBlank { link.name }, tags.takeIf { it.isNotBlank() }).joinToString(" ")
+                val formatted = GokuHdSettings.formatLinkName(
+                    source = "AnimeDubHindi",
+                    server = serverDisplay,
+                    lang = "Hindi",
+                    qualityLabel = GokuHdSettings.qualityLabelOf(qVal)
+                )
+                if (!GokuHdSettings.shouldKeepLink("${item.name} $formatted", qVal)) continue
+                val c = emitted.incrementAndGet()
+                if (maxLinks != null && c > maxLinks) break
+
+                callback.invoke(
+                    newExtractorLink(
+                        source = "AnimeDubHindi",
+                        name = formatted,
+                        url = link.url,
+                        type = link.type
+                    ) {
+                        this.referer = link.referer.ifBlank { "$animeDubHindiUrl/" }
+                        this.quality = qVal
+                        this.headers = link.headers
+                    }
+                )
+            }
+        }
+        return emitted.get() > 0
     }
 
     // =========================================================================
@@ -977,7 +2069,6 @@ class GokuHDProvider : MainAPI() {
         val base = GokuHdSettings.normalizeDomainUrl(domainSrc.baseUrl)
         if (base.isBlank()) return false
 
-        // 1. ToonPlay / StreamIndia API compatible domain
         if (domainSrc.mode == "TOON_API") {
             val apiBase = if (base.endsWith("/api")) base else "$base/api"
             return findAndResolveToonPlay(
@@ -990,7 +2081,6 @@ class GokuHDProvider : MainAPI() {
             )
         }
 
-        // 2. GokuHD Clone layout domain
         if (domainSrc.mode == "GOKU_CLONE") {
             val results = searchGokuStyleDomain(base, query)
             val best = pickBestTitleMatch(results, query, combined) ?: return false
@@ -1004,9 +2094,7 @@ class GokuHDProvider : MainAPI() {
             return resolveGokuLinks(links, callback, sourceLabel = domainSrc.name, refererBase = base)
         }
 
-        // 3. AUTO or GENERIC_EMBED: multi-strategy search + title match + multi-extractor playback
         if (domainSrc.mode == "AUTO") {
-            // Try StreamIndia/Toon API if endpoint responds
             val apiBase = if (base.endsWith("/api")) base else "$base/api"
             val apiMatches = searchToonPlayOnly(query, apiBaseOverride = apiBase, originOverride = base)
             if (apiMatches.isNotEmpty()) {
@@ -1028,7 +2116,6 @@ class GokuHDProvider : MainAPI() {
         val pageHtml = fetchGenericHtml(bestMatch.url, referer = "$base/") ?: return false
         val doc = Jsoup.parse(pageHtml)
 
-        // If series and episode page link exists, navigate into the matching episode page
         val targetDoc = if (!combined.isMovie) {
             val epPageUrl = findMatchingEpisodeLink(doc, base, combined.season, combined.episode)
             if (epPageUrl != null && !epPageUrl.equals(bestMatch.url, ignoreCase = true)) {
@@ -1050,19 +2137,6 @@ class GokuHDProvider : MainAPI() {
             subtitleCallback = subtitleCallback,
             callback = callback
         )
-    }
-
-    private fun pickBestTitleMatch(
-        results: List<SearchResponse>,
-        cleanQuery: String,
-        combined: CombinedEpisodeData
-    ): SearchResponse? {
-        if (results.isEmpty()) return null
-        val scored = results.map { item ->
-            item to titleMatchScore(cleanQuery, item.name, combined.season, combined.isMovie)
-        }.sortedByDescending { it.second }
-        val top = scored.first()
-        return if (top.second >= 35) top.first else null
     }
 
     private suspend fun fetchGenericHtml(url: String, referer: String): String? {
@@ -1113,15 +2187,12 @@ class GokuHDProvider : MainAPI() {
             Regex("""(?i)-episode-0*$episode(?:[^0-9]|$)""")
         )
 
-        val anchors = doc.select("a[href]")
-        for (a in anchors) {
+        for (a in doc.select("a[href]")) {
             val href = resolveRelativeUrl(baseDomain, a.attr("href"))
             if (href.isBlank() || href.startsWith("javascript", true)) continue
             if (GokuHDSources.isServerLink(href)) continue
             val text = "${a.text()} ${a.attr("title")} $href"
-            if (patterns.any { it.containsMatchIn(text) }) {
-                return href
-            }
+            if (patterns.any { it.containsMatchIn(text) }) return href
         }
         return null
     }
@@ -1139,7 +2210,6 @@ class GokuHDProvider : MainAPI() {
         val maxLinks = GokuHdSettings.maxLinksPerSourceInt()
         val emitted = AtomicInteger(0)
 
-        // A. GokuHDSources compatible links (NexDrive / file hosts / download buttons)
         val gokuStyleLinks = mutableListOf<EpisodeLink>()
         doc.select("a[href], button[onclick]").forEach { el ->
             val link = el.attr("href").takeIf { it.isNotBlank() }
@@ -1158,7 +2228,6 @@ class GokuHDProvider : MainAPI() {
             if (ok) emitted.incrementAndGet()
         }
 
-        // B. Embedded iframes & player attributes
         val embedUrls = linkedSetOf<String>()
         doc.select("iframe[src], iframe[data-src], iframe[data-lazy-src]").forEach { el ->
             val src = el.attr("data-src").ifBlank { el.attr("data-lazy-src").ifBlank { el.attr("src") } }
@@ -1218,7 +2287,6 @@ class GokuHDProvider : MainAPI() {
             }
         }
 
-        // C. Direct M3U8 / MP4 stream URLs found in video tags or inline scripts
         val directStreams = linkedSetOf<String>()
         doc.select("video source[src], video[src]").forEach { el ->
             val resolved = resolveRelativeUrl(baseDomain, el.attr("src"))
@@ -1259,6 +2327,9 @@ class GokuHDProvider : MainAPI() {
         return emitted.get() > 0
     }
 
+    // =========================================================================
+    // GOKUHD & TOONPLAY CORE RESOLVERS
+    // =========================================================================
     private suspend fun findMatchingGokuLinks(combined: CombinedEpisodeData): List<EpisodeLink> {
         val query = cleanTitleForMatch(combined.title)
         if (query.isBlank()) return emptyList()
@@ -1321,8 +2392,8 @@ class GokuHDProvider : MainAPI() {
                             val epId = epObj.optString("id").trim('/')
                             targetEpUrl = when {
                                 epId.startsWith("http") -> epId
-                                epId.isNotBlank() -> "https://animesalt.cx/$epId/"
-                                else -> "https://animesalt.cx/episode/$cleanSlug-${combined.season}x${combined.episode}/"
+                                epId.isNotBlank() -> "$animesaltUrl/$epId/"
+                                else -> "$animesaltUrl/episode/$cleanSlug-${combined.season}x${combined.episode}/"
                             }
                             break
                         }
@@ -1333,9 +2404,9 @@ class GokuHDProvider : MainAPI() {
         } catch (_: Exception) {}
 
         val finalUrl = targetEpUrl ?: if (combined.isMovie) {
-            "https://animesalt.cx/movies/$cleanSlug/"
+            "$animesaltUrl/movies/$cleanSlug/"
         } else {
-            "https://animesalt.cx/episode/$cleanSlug-${combined.season}x${combined.episode}/"
+            "$animesaltUrl/episode/$cleanSlug-${combined.season}x${combined.episode}/"
         }
 
         val apiBases = if (apiBaseOverride == infoApiBase) extractApiBases else listOf(apiBaseOverride)
@@ -1407,7 +2478,7 @@ class GokuHDProvider : MainAPI() {
         val candidateEpisodeUrls = mutableListOf(episodeUrl)
         val cleanSlug = slugId.removePrefix("series-").removePrefix("movies-").removePrefix("movie-")
         if (episodeUrl.contains("/movies/") && cleanSlug.isNotBlank()) {
-            candidateEpisodeUrls.add("https://animesalt.cx/episode/$cleanSlug-1x1/")
+            candidateEpisodeUrls.add("$animesaltUrl/episode/$cleanSlug-1x1/")
         }
 
         val serverPlayers = mutableListOf<Pair<String, String>>()
@@ -1430,9 +2501,7 @@ class GokuHDProvider : MainAPI() {
                             val srv = watchServers.optJSONObject(i) ?: continue
                             val sName = srv.optString("name", "Server ${i + 1}")
                             val sUrl = srv.optString("url").trim()
-                            if (sUrl.isNotBlank()) {
-                                serverPlayers.add(sName to sUrl)
-                            }
+                            if (sUrl.isNotBlank()) serverPlayers.add(sName to sUrl)
                         }
                     }
 
@@ -1440,16 +2509,12 @@ class GokuHDProvider : MainAPI() {
                     if (playerUrls != null) {
                         for (i in 0 until playerUrls.length()) {
                             val pUrl = playerUrls.optString(i).trim()
-                            if (pUrl.isNotBlank()) {
-                                serverPlayers.add("Server ${i + 1}" to pUrl)
-                            }
+                            if (pUrl.isNotBlank()) serverPlayers.add("Server ${i + 1}" to pUrl)
                         }
                     }
 
                     val singleUrl = dataObj.optString("videoPlayerUrl").trim()
-                    if (singleUrl.isNotBlank()) {
-                        serverPlayers.add("Primary" to singleUrl)
-                    }
+                    if (singleUrl.isNotBlank()) serverPlayers.add("Primary" to singleUrl)
                 } catch (_: Exception) {}
             }
             if (serverPlayers.isNotEmpty()) break
@@ -1593,6 +2658,11 @@ class GokuHDProvider : MainAPI() {
         val episode: Int? = null
     )
 
+    data class NamedLink(
+        val name: String = "",
+        val url: String = ""
+    )
+
     data class CombinedEpisodeData(
         val title: String = "",
         val season: Int = 1,
@@ -1600,6 +2670,11 @@ class GokuHDProvider : MainAPI() {
         val isMovie: Boolean = false,
         val gokuLinks: List<EpisodeLink> = emptyList(),
         val toonEpisodeUrl: String? = null,
-        val toonSlugId: String = ""
+        val toonSlugId: String = "",
+        val saltEpisodeUrl: String? = null,
+        val dekhoPageUrl: String? = null,
+        val dekhoPostId: Int? = null,
+        val dekhoEpId: Int? = null,
+        val dubHindiLinks: List<NamedLink> = emptyList()
     )
 }
