@@ -37,20 +37,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URI
+import java.util.Locale
 import java.util.UUID
 
 /**
- * Persistent settings manager for GokuHDProvider, Clone/Moved Domains,
- * Custom Title-Matching Stream Domains & Extractors.
+ * Persistent settings manager for GokuHDProvider, built-in multi-site sources
+ * (GokuHD, ToonPlay, Animesalt, AnimeDekho, AnimeDubHindi), remote domains.json auto-updater,
+ * Clone/Moved Domains failover, and Custom Title-Matching Stream Domains.
+ *
  * Call GokuHdSettings.init(context) inside Plugin.load(context).
  */
 object GokuHdSettings {
-    private const val PREF_NAME = "gokuhd_plugin_settings_v2"
+    private const val PREF_NAME = "gokuhd_plugin_settings_v3"
     private var prefs: SharedPreferences? = null
 
     fun init(context: Context) {
@@ -74,6 +79,11 @@ object GokuHdSettings {
     private const val KEY_GOKU_URL = "goku_url"
     private const val KEY_TOON_URL = "toon_url"
     private const val KEY_INFO_API = "info_api"
+    private const val KEY_ANIMESALT_URL = "animesalt_url"
+    private const val KEY_ANIMEDEKHO_URL = "animedekho_url"
+    private const val KEY_ANIMEDUBHINDI_URL = "animedubhindi_url"
+    private const val KEY_DOMAINS_JSON_URL = "domains_json_url"
+    private const val KEY_AUTO_SYNC_DOMAINS = "auto_sync_domains_json"
     private const val KEY_HOME_SECTIONS = "home_sections_json"
     private const val KEY_GOKU_CLONE_DOMAINS = "goku_clone_domains_json"
     private const val KEY_AUTO_FOLLOW_MOVED = "auto_follow_moved_domain"
@@ -84,6 +94,11 @@ object GokuHdSettings {
     const val DEFAULT_GOKU_URL = "https://gokuhd.nl"
     const val DEFAULT_TOON_URL = "https://toonplay.in"
     const val DEFAULT_INFO_API = "https://animesalt.streamindia.co.in/api"
+    const val DEFAULT_ANIMESALT_URL = "https://animesalt.cx"
+    const val DEFAULT_ANIMEDEKHO_URL = "https://animedekho.tv"
+    const val DEFAULT_ANIMEDUBHINDI_URL = "https://www.animedubhindi.link"
+    const val DEFAULT_DOMAINS_JSON_URL =
+        "https://raw.githubusercontent.com/phisher98/Utils/refs/heads/main/domains.json"
 
     val customDomainModes = listOf("AUTO", "GOKU_CLONE", "TOON_API", "GENERIC_EMBED")
 
@@ -103,7 +118,10 @@ object GokuHdSettings {
 
     val allSources: List<SourceSpec> = listOf(
         SourceSpec("gokuhd", "GokuHD (Main)") { gokuMainUrl },
-        SourceSpec("toonplay", "ToonPlay / AnimeSalt") { "$infoApiBase/home" },
+        SourceSpec("toonplay", "ToonPlay / StreamIndia API") { "$infoApiBase/home" },
+        SourceSpec("animesalt_web", "Animesalt (Direct Web)") { animesaltUrl },
+        SourceSpec("animedekho", "AnimeDekho (Auto Gate)") { animeDekhoUrl },
+        SourceSpec("animedubhindi", "AnimeDubHindi (HubCloud/GDFlix)") { animeDubHindiUrl },
         SourceSpec("streamindia_extract", "StreamIndia Extract API") { "https://anime.streamindia.co.in/api/home" },
         SourceSpec("anilist", "AniList Fallback") { "https://graphql.anilist.co" },
         SourceSpec("ravok", "Ravok Extractor") { toonPlayMainUrl },
@@ -118,6 +136,7 @@ object GokuHdSettings {
     )
 
     fun defaultHomeSections(): List<HomeSectionItem> = listOf(
+        // GokuHD Core
         HomeSectionItem("goku:/", "Home / Latest"),
         HomeSectionItem("goku:/series/", "Series"),
         HomeSectionItem("goku:/series/hindi-dubbed-series/", "Hindi Dubbed Series"),
@@ -129,10 +148,25 @@ object GokuHdSettings {
         HomeSectionItem("goku:/movies/hindi-subbed-movies/", "Hindi Subbed Movies"),
         HomeSectionItem("goku:/ongoing-series/", "Ongoing Series"),
         HomeSectionItem("goku:/trending/", "Trending"),
+
+        // Integrated Multi-Site Sections (Animesalt, AnimeDekho, AnimeDubHindi)
+        HomeSectionItem("salt:category/status/ongoing", "Animesalt: On-Air Shows"),
+        HomeSectionItem("salt:category/type/anime/?type=series", "Animesalt: New Anime Series"),
+        HomeSectionItem("salt:category/type/anime/?type=movies", "Animesalt: Latest Anime Movies"),
+        HomeSectionItem("dekho:/browse/?sort=latest", "AnimeDekho: Recently Added"),
+        HomeSectionItem("dekho:/browse/?sort=popular", "AnimeDekho: Popular"),
+        HomeSectionItem("dekho:/category/hindi-dub/", "AnimeDekho: Hindi Dubbed"),
+        HomeSectionItem("dubhindi:", "AnimeDubHindi: Latest"),
+        HomeSectionItem("dubhindi:category/series", "AnimeDubHindi: Series"),
+        HomeSectionItem("dubhindi:category/movie", "AnimeDubHindi: Movies"),
+
+        // ToonPlay Spotlight
         HomeSectionItem("toon:global_latest_releases", "Global Latest Releases"),
         HomeSectionItem("toon:popular_series", "Most Popular TV Series"),
         HomeSectionItem("toon:popular_movies", "Blockbuster Anime Movies"),
         HomeSectionItem("toon:hero", "Featured Spotlight"),
+
+        // Languages
         HomeSectionItem("goku:/language/hindi/", "Language: Hindi"),
         HomeSectionItem("goku:/language/english/", "Language: English"),
         HomeSectionItem("goku:/language/japanese/", "Language: Japanese"),
@@ -141,6 +175,8 @@ object GokuHdSettings {
         HomeSectionItem("toon:lang:mal", "Language: Malayalam"),
         HomeSectionItem("toon:lang:kan", "Language: Kannada"),
         HomeSectionItem("toon:lang:ben", "Language: Bengali"),
+
+        // Genres
         HomeSectionItem("goku:/genres/action/", "Genre: Action"),
         HomeSectionItem("goku:/genres/adventure/", "Genre: Adventure"),
         HomeSectionItem("goku:/genres/comedy/", "Genre: Comedy"),
@@ -168,6 +204,176 @@ object GokuHdSettings {
     val linksPerSourceOptions = listOf("All", "1", "2", "3", "5", "10")
     val linkFormats = listOf("Classic", "Emoji", "Clean", "Brackets", "Compact")
 
+    // --- Remote domains.json Auto-Updater (with Mutex + 60s cooldown) ---
+    @Volatile
+    private var cachedRemoteDomains: Map<String, String>? = null
+
+    @Volatile
+    private var lastDomainsAttempt: Long = 0L
+
+    private val domainsMutex = Mutex()
+
+    suspend fun getRemoteDomainsMap(forceRefresh: Boolean = false): Map<String, String>? {
+        if (!forceRefresh) {
+            cachedRemoteDomains?.let { return it }
+        }
+        return domainsMutex.withLock {
+            if (!forceRefresh) {
+                cachedRemoteDomains?.let { return it }
+                if (System.currentTimeMillis() - lastDomainsAttempt < 60_000L) {
+                    return null
+                }
+            }
+            lastDomainsAttempt = System.currentTimeMillis()
+            try {
+                val text = app.get(domainsJsonUrl, timeout = 10L).text
+                val obj = JSONObject(text)
+                val map = LinkedHashMap<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k).trim().trimEnd('/')
+                    if (v.startsWith("http", ignoreCase = true)) {
+                        map[k.lowercase(Locale.ROOT)] = v
+                    }
+                }
+                if (map.isNotEmpty()) {
+                    cachedRemoteDomains = map
+                    map
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    suspend fun getLatestRemoteDomain(vararg keys: String, forceRefresh: Boolean = false): String? {
+        val map = getRemoteDomainsMap(forceRefresh) ?: return null
+        for (key in keys) {
+            val found = map[key.lowercase(Locale.ROOT)]
+            if (!found.isNullOrBlank()) return found
+        }
+        return null
+    }
+
+    /**
+     * Fetches domains.json and updates stored URLs for Animesalt, AnimeDekho, AnimeDubHindi,
+     * GokuHD, and ToonPlay if matching entries are present.
+     * Returns number of updated domains.
+     */
+    suspend fun syncDomainsFromRemote(forceRefresh: Boolean = false): Int {
+        val map = getRemoteDomainsMap(forceRefresh) ?: return 0
+        var updated = 0
+
+        fun pick(vararg keys: String): String? {
+            for (k in keys) {
+                val v = map[k.lowercase(Locale.ROOT)]
+                if (!v.isNullOrBlank() && v.startsWith("http", true)) return v
+            }
+            return null
+        }
+
+        pick("animesalt", "anime_salt")?.let { latest ->
+            if (!animesaltUrl.equals(latest, ignoreCase = true)) {
+                animesaltUrl = latest
+                updated++
+            }
+        }
+        pick("animedekho", "anime_dekho")?.let { latest ->
+            if (!animeDekhoUrl.equals(latest, ignoreCase = true)) {
+                animeDekhoUrl = latest
+                updated++
+            }
+        }
+        pick("animedubhindi", "anime_dub_hindi")?.let { latest ->
+            if (!animeDubHindiUrl.equals(latest, ignoreCase = true)) {
+                animeDubHindiUrl = latest
+                updated++
+            }
+        }
+        pick("gokuhd", "goku_hd")?.let { latest ->
+            if (!gokuMainUrl.equals(latest, ignoreCase = true)) {
+                promoteActiveGokuDomain(latest)
+                updated++
+            }
+        }
+        pick("toonplay", "toon_play")?.let { latest ->
+            if (!toonPlayMainUrl.equals(latest, ignoreCase = true)) {
+                toonPlayMainUrl = latest
+                updated++
+            }
+        }
+        return updated
+    }
+
+    /**
+     * Follows up to 7 HEAD redirects to resolve final URL (ported from ExtractorUtilsKt).
+     */
+    suspend fun resolveFinalUrl(startUrl: String, timeoutSec: Long = 10L): String? {
+        var currentUrl = startUrl
+        repeat(7) {
+            try {
+                val res = app.head(currentUrl, timeout = timeoutSec)
+                if (res.code != 200 && res.code !in 300..399) return null
+                val location = res.headers["Location"]
+                if (location.isNullOrEmpty()) return currentUrl
+                currentUrl = if (location.startsWith("http", true)) {
+                    location
+                } else {
+                    val origin = extractOrigin(currentUrl).orEmpty()
+                    if (location.startsWith("/")) "$origin$location" else "$origin/$location"
+                }
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return currentUrl
+    }
+
+    // --- Release Tag & Quality Helpers (ported from ExtractorUtilsKt) ---
+    private val extensionRegex = Regex("\\.[a-zA-Z0-9]{2,4}$")
+    private val tagPatterns = listOf(
+        Regex("(WEB[- ]?DL|WEB[- ]?RIP|WEBDL|WEBRIP|BLURAY|BDRIP|BRRIP|REMUX|HDRIP|DVDRIP|HDTV|UHD|HDTC|HDTS|CAMRIP)", RegexOption.IGNORE_CASE),
+        Regex("(H[ .]?264|H[ .]?265|X264|X265|HEVC|AVC|AV1|10[ -]?BIT)", RegexOption.IGNORE_CASE),
+        Regex("(DDP?[ .]?[0-9]\\.[0-9]|AAC[ .]?[0-9]\\.[0-9]|AC3|DTS[- ]?HD|DTS|EAC3|TRUEHD|ATMOS)", RegexOption.IGNORE_CASE),
+        Regex("(HDR10\\+?|HDR|\\bDV\\b|DOLBY[ .]?VISION)", RegexOption.IGNORE_CASE),
+        Regex("\\b(NF|AMZN|DSNP|HS|JC|ZEE5|SONYLIV|HULU|ATVP|HMAX|MX|CR)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(DUAL|MULTI|ORG)\\b", RegexOption.IGNORE_CASE)
+    )
+
+    fun extractReleaseTags(fileName: String?): String {
+        if (fileName.isNullOrBlank()) return ""
+        val cleaned = extensionRegex.replace(fileName, "")
+        val out = LinkedHashSet<String>()
+        for (p in tagPatterns) {
+            p.findAll(cleaned).forEach { m ->
+                val normalized = m.value.uppercase(Locale.ROOT)
+                    .replace(Regex("WEB[-_. ]?DL"), "WEB-DL")
+                    .replace(Regex("WEB[-_. ]?RIP"), "WEBRIP")
+                    .replace(Regex("H[ .]?265"), "H265")
+                    .replace(Regex("H[ .]?264"), "H264")
+                    .replace(Regex("10[ -]?BIT"), "10BIT")
+                    .replace(Regex("DOLBY[ .]?VISION"), "DV")
+                out.add(normalized)
+            }
+        }
+        return out.joinToString(" ")
+    }
+
+    fun getIndexQuality(str: String?): Int {
+        if (str.isNullOrBlank()) return Qualities.Unknown.value
+        Regex("(\\d{3,4})[pP]").find(str)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        val lower = str.lowercase(Locale.ROOT)
+        return when {
+            lower.contains("8k") -> 4320
+            lower.contains("4k") -> 2160
+            lower.contains("2k") -> 1440
+            else -> Qualities.Unknown.value
+        }
+    }
+
     fun normalizeDomainUrl(raw: String): String {
         val trimmed = raw.trim().removeSuffix("/")
         if (trimmed.isBlank()) return ""
@@ -181,8 +387,8 @@ object GokuHdSettings {
     fun extractOrigin(url: String): String? {
         return try {
             val uri = URI(normalizeDomainUrl(url))
-            val scheme = uri.scheme?.lowercase() ?: return null
-            val host = uri.host?.lowercase() ?: return null
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return null
             val portPart = if (uri.port > 0 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
             "$scheme://$host$portPart"
         } catch (_: Exception) {
@@ -285,6 +491,48 @@ object GokuHdSettings {
             if (clean.isNotBlank()) sp()?.edit()?.putString(KEY_INFO_API, clean)?.apply()
         }
 
+    var animesaltUrl: String
+        get() = sp()?.getString(KEY_ANIMESALT_URL, DEFAULT_ANIMESALT_URL)?.let { normalizeDomainUrl(it) }
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_ANIMESALT_URL
+        set(value) {
+            val clean = normalizeDomainUrl(value)
+            if (clean.isNotBlank()) sp()?.edit()?.putString(KEY_ANIMESALT_URL, clean)?.apply()
+        }
+
+    var animeDekhoUrl: String
+        get() = sp()?.getString(KEY_ANIMEDEKHO_URL, DEFAULT_ANIMEDEKHO_URL)?.let { normalizeDomainUrl(it) }
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_ANIMEDEKHO_URL
+        set(value) {
+            val clean = normalizeDomainUrl(value)
+            if (clean.isNotBlank()) sp()?.edit()?.putString(KEY_ANIMEDEKHO_URL, clean)?.apply()
+        }
+
+    var animeDubHindiUrl: String
+        get() = sp()?.getString(KEY_ANIMEDUBHINDI_URL, DEFAULT_ANIMEDUBHINDI_URL)?.let { normalizeDomainUrl(it) }
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_ANIMEDUBHINDI_URL
+        set(value) {
+            val clean = normalizeDomainUrl(value)
+            if (clean.isNotBlank()) sp()?.edit()?.putString(KEY_ANIMEDUBHINDI_URL, clean)?.apply()
+        }
+
+    var domainsJsonUrl: String
+        get() = sp()?.getString(KEY_DOMAINS_JSON_URL, DEFAULT_DOMAINS_JSON_URL)?.trim()
+            ?.takeIf { it.startsWith("http", true) } ?: DEFAULT_DOMAINS_JSON_URL
+        set(value) {
+            val clean = value.trim()
+            if (clean.startsWith("http", true)) {
+                sp()?.edit()?.putString(KEY_DOMAINS_JSON_URL, clean)?.apply()
+                cachedRemoteDomains = null
+                lastDomainsAttempt = 0L
+            }
+        }
+
+    var autoSyncDomainsJson: Boolean
+        get() = sp()?.getBoolean(KEY_AUTO_SYNC_DOMAINS, true) ?: true
+        set(value) {
+            sp()?.edit()?.putBoolean(KEY_AUTO_SYNC_DOMAINS, value)?.apply()
+        }
+
     var autoFollowMovedDomain: Boolean
         get() = sp()?.getBoolean(KEY_AUTO_FOLLOW_MOVED, true) ?: true
         set(value) {
@@ -325,10 +573,6 @@ object GokuHdSettings {
             .distinct()
     }
 
-    /**
-     * When GokuHD moves to a new domain or a clone works while main is down,
-     * promote the new domain to active mainUrl and keep the old domain in clones.
-     */
     fun promoteActiveGokuDomain(newDomain: String) {
         val cleanNew = normalizeDomainUrl(newDomain)
         if (cleanNew.isBlank()) return
@@ -388,10 +632,6 @@ object GokuHdSettings {
         return customDomainSources.filter { it.enabled && it.baseUrl.isNotBlank() }
     }
 
-    /**
-     * Checks if a URL redirects (301/302/meta-refresh/canonical) to a moved domain.
-     * Returns the new origin URL if moved, or null if unchanged / failed.
-     */
     suspend fun detectMovedDomain(url: String, timeoutSec: Long = timeoutSeconds.toLong()): String? {
         val clean = normalizeDomainUrl(url)
         val originalOrigin = extractOrigin(clean) ?: return null
@@ -470,7 +710,7 @@ object GokuHdSettings {
     }
 
     // --- Link Filter & Format Helpers ---
-    private fun parseResValue(res: String): Int? = when (res.lowercase()) {
+    private fun parseResValue(res: String): Int? = when (res.lowercase(Locale.ROOT)) {
         "480p" -> 480
         "720p" -> 720
         "1080p" -> 1080
@@ -490,12 +730,12 @@ object GokuHdSettings {
             if (maxQ != null && quality > maxQ) return false
         }
         if (hideOtherLanguages && preferredLanguage != "None") {
-            val lower = name.lowercase()
+            val lower = name.lowercase(Locale.ROOT)
             val isMulti = lower.contains("multi") || lower.contains("dual")
             if (!isMulti) {
                 val otherLangs = languages.filter { it != "None" && !it.equals(preferredLanguage, true) }
-                val mentionsPreferred = lower.contains(preferredLanguage.lowercase())
-                val mentionsOther = otherLangs.any { lower.contains(it.lowercase()) }
+                val mentionsPreferred = lower.contains(preferredLanguage.lowercase(Locale.ROOT))
+                val mentionsOther = otherLangs.any { lower.contains(it.lowercase(Locale.ROOT)) }
                 if (mentionsOther && !mentionsPreferred) return false
             }
         }
@@ -523,6 +763,9 @@ object GokuHdSettings {
                 val shortSrc = when {
                     source.equals("GokuHD", true) -> "GHD"
                     source.equals("ToonPlay", true) -> "TP"
+                    source.equals("Animesalt", true) -> "AS"
+                    source.equals("AnimeDekho", true) -> "AD"
+                    source.equals("AnimeDubHindi", true) -> "ADH"
                     else -> source.take(6)
                 }
                 listOfNotNull(shortSrc, cleanQual, cleanLang, server).joinToString(" · ")
@@ -550,6 +793,11 @@ object GokuHdSettings {
             put(KEY_GOKU_URL, gokuMainUrl)
             put(KEY_TOON_URL, toonPlayMainUrl)
             put(KEY_INFO_API, infoApiBase)
+            put(KEY_ANIMESALT_URL, animesaltUrl)
+            put(KEY_ANIMEDEKHO_URL, animeDekhoUrl)
+            put(KEY_ANIMEDUBHINDI_URL, animeDubHindiUrl)
+            put(KEY_DOMAINS_JSON_URL, domainsJsonUrl)
+            put(KEY_AUTO_SYNC_DOMAINS, autoSyncDomainsJson)
             put(KEY_AUTO_FOLLOW_MOVED, autoFollowMovedDomain)
             put(KEY_AUTO_MATCH_EXTRA, autoMatchExtraDomains)
             put(KEY_GOKU_CLONE_DOMAINS, JSONArray(gokuCloneDomains))
@@ -593,6 +841,11 @@ object GokuHdSettings {
             if (obj.has(KEY_GOKU_URL)) gokuMainUrl = obj.optString(KEY_GOKU_URL, DEFAULT_GOKU_URL)
             if (obj.has(KEY_TOON_URL)) toonPlayMainUrl = obj.optString(KEY_TOON_URL, DEFAULT_TOON_URL)
             if (obj.has(KEY_INFO_API)) infoApiBase = obj.optString(KEY_INFO_API, DEFAULT_INFO_API)
+            if (obj.has(KEY_ANIMESALT_URL)) animesaltUrl = obj.optString(KEY_ANIMESALT_URL, DEFAULT_ANIMESALT_URL)
+            if (obj.has(KEY_ANIMEDEKHO_URL)) animeDekhoUrl = obj.optString(KEY_ANIMEDEKHO_URL, DEFAULT_ANIMEDEKHO_URL)
+            if (obj.has(KEY_ANIMEDUBHINDI_URL)) animeDubHindiUrl = obj.optString(KEY_ANIMEDUBHINDI_URL, DEFAULT_ANIMEDUBHINDI_URL)
+            if (obj.has(KEY_DOMAINS_JSON_URL)) domainsJsonUrl = obj.optString(KEY_DOMAINS_JSON_URL, DEFAULT_DOMAINS_JSON_URL)
+            if (obj.has(KEY_AUTO_SYNC_DOMAINS)) autoSyncDomainsJson = obj.optBoolean(KEY_AUTO_SYNC_DOMAINS, true)
             if (obj.has(KEY_AUTO_FOLLOW_MOVED)) autoFollowMovedDomain = obj.optBoolean(KEY_AUTO_FOLLOW_MOVED, true)
             if (obj.has(KEY_AUTO_MATCH_EXTRA)) autoMatchExtraDomains = obj.optBoolean(KEY_AUTO_MATCH_EXTRA, true)
             obj.optJSONArray(KEY_GOKU_CLONE_DOMAINS)?.let { arr ->
@@ -637,16 +890,16 @@ object GokuHdSettings {
 
     fun resetAll() {
         sp()?.edit()?.clear()?.apply()
+        cachedRemoteDomains = null
+        lastDomainsAttempt = 0L
     }
 }
 
 /**
- * StreamPlay-inspired dark modal settings UI for GokuHD Cloudstream plugin.
- * Supports Clone / Moved Domain auto-failover + Custom Title-Matching Stream Sources.
+ * Pure Android SDK dark modal settings UI (zero androidx dependencies) for GokuHD plugin.
  */
 class GokuHdSettingsDialog(context: Context) : Dialog(context) {
     private val ctx: Context = context
-
 
     private enum class Page(val title: String) {
         MAIN("GokuHD Settings"),
@@ -656,13 +909,12 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         APPEARANCE("Link Appearance"),
         SECTIONS("Home Sections"),
         SPEED("Speed"),
-        DOMAINS("Clone & Moved Domains"),
+        DOMAINS("Domains & Auto-Sync"),
         BACKUP("Backup & Restore")
     }
 
     private enum class TestStatus { IDLE, TESTING, ONLINE, OFFLINE, MOVED }
 
-    // Palette matching dark StreamPlay Settings design
     private val bgWindow = Color.parseColor("#0E0E12")
     private val bgCard = Color.parseColor("#18181F")
     private val bgCardStroke = Color.parseColor("#252530")
@@ -694,6 +946,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
     private var draftLinkFormat = "Classic"
     private var draftParallelFetch = true
     private var draftAniListFallback = true
+    private var draftAutoSyncDomains = true
     private var draftAutoFollowMoved = true
     private var draftAutoMatchExtra = true
     private var draftTimeoutSec = 25
@@ -701,6 +954,10 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
     private var draftGokuUrl = GokuHdSettings.DEFAULT_GOKU_URL
     private var draftToonUrl = GokuHdSettings.DEFAULT_TOON_URL
     private var draftInfoApi = GokuHdSettings.DEFAULT_INFO_API
+    private var draftAnimesaltUrl = GokuHdSettings.DEFAULT_ANIMESALT_URL
+    private var draftAnimeDekhoUrl = GokuHdSettings.DEFAULT_ANIMEDEKHO_URL
+    private var draftAnimeDubHindiUrl = GokuHdSettings.DEFAULT_ANIMEDUBHINDI_URL
+    private var draftDomainsJsonUrl = GokuHdSettings.DEFAULT_DOMAINS_JSON_URL
 
     private val sourceTestStatus = mutableMapOf<String, TestStatus>()
     private val testDetailMessage = mutableMapOf<String, String>()
@@ -737,6 +994,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         draftLinkFormat = GokuHdSettings.linkFormat
         draftParallelFetch = GokuHdSettings.parallelFetch
         draftAniListFallback = GokuHdSettings.anilistFallback
+        draftAutoSyncDomains = GokuHdSettings.autoSyncDomainsJson
         draftAutoFollowMoved = GokuHdSettings.autoFollowMovedDomain
         draftAutoMatchExtra = GokuHdSettings.autoMatchExtraDomains
         draftTimeoutSec = GokuHdSettings.timeoutSeconds
@@ -744,6 +1002,10 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         draftGokuUrl = GokuHdSettings.gokuMainUrl
         draftToonUrl = GokuHdSettings.toonPlayMainUrl
         draftInfoApi = GokuHdSettings.infoApiBase
+        draftAnimesaltUrl = GokuHdSettings.animesaltUrl
+        draftAnimeDekhoUrl = GokuHdSettings.animeDekhoUrl
+        draftAnimeDubHindiUrl = GokuHdSettings.animeDubHindiUrl
+        draftDomainsJsonUrl = GokuHdSettings.domainsJsonUrl
     }
 
     private fun commitDraftToSettings() {
@@ -759,6 +1021,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         GokuHdSettings.linkFormat = draftLinkFormat
         GokuHdSettings.parallelFetch = draftParallelFetch
         GokuHdSettings.anilistFallback = draftAniListFallback
+        GokuHdSettings.autoSyncDomainsJson = draftAutoSyncDomains
         GokuHdSettings.autoFollowMovedDomain = draftAutoFollowMoved
         GokuHdSettings.autoMatchExtraDomains = draftAutoMatchExtra
         GokuHdSettings.timeoutSeconds = draftTimeoutSec
@@ -766,6 +1029,10 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         GokuHdSettings.gokuMainUrl = draftGokuUrl
         GokuHdSettings.toonPlayMainUrl = draftToonUrl
         GokuHdSettings.infoApiBase = draftInfoApi
+        GokuHdSettings.animesaltUrl = draftAnimesaltUrl
+        GokuHdSettings.animeDekhoUrl = draftAnimeDekhoUrl
+        GokuHdSettings.animeDubHindiUrl = draftAnimeDubHindiUrl
+        GokuHdSettings.domainsJsonUrl = draftDomainsJsonUrl
         Toast.makeText(ctx, "GokuHD settings saved", Toast.LENGTH_SHORT).show()
     }
 
@@ -912,7 +1179,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         }
 
         val pillBadge = TextView(ctx).apply {
-            text = "$enabledBuiltIn/$totalBuiltIn core on"
+            text = "$enabledBuiltIn/$totalBuiltIn sources on"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#6EE7B7"))
@@ -937,7 +1204,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         badgeRow.addView(extraBadge)
 
         val heroDesc = TextView(ctx).apply {
-            text = "GokuHD + ToonPlay hybrid engine with Moved/Clone URL failover & automatic title-matching custom stream domains."
+            text = "GokuHD + ToonPlay + Animesalt + AnimeDekho + AnimeDubHindi unified engine with remote domains.json auto-sync & title-matching playback."
             textSize = 12.5f
             setTextColor(textMuted)
             setPadding(0, dp(8), 0, 0)
@@ -953,7 +1220,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                 icon = "📡",
                 iconBg = Color.parseColor("#163329"),
                 title = "Source Toggles",
-                subtitle = "$enabledBuiltIn/$totalBuiltIn enabled • Test live availability"
+                subtitle = "$enabledBuiltIn/$totalBuiltIn enabled • GokuHD, Animesalt, Dekho, DubHindi"
             ) { navigateTo(Page.SOURCES) }
         )
         col.addView(
@@ -961,7 +1228,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                 icon = "🔗",
                 iconBg = Color.parseColor("#172A40"),
                 title = "Other Stream Domains",
-                subtitle = "$enabledCustom/${draftCustomDomains.size} auto title-match stream sites"
+                subtitle = "$enabledCustom/${draftCustomDomains.size} custom auto title-match sites"
             ) { navigateTo(Page.CUSTOM_DOMAINS) }
         )
         col.addView(
@@ -986,8 +1253,8 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
             navCard(
                 icon = "🌐",
                 iconBg = Color.parseColor("#1D2E3B"),
-                title = "Clone & Moved Domains",
-                subtitle = "${draftGokuUrl.removePrefix("https://")} • ${draftCloneDomains.size} mirror(s)"
+                title = "Domains & Auto-Sync",
+                subtitle = "domains.json sync • ${draftCloneDomains.size} mirror(s)"
             ) { navigateTo(Page.DOMAINS) }
         )
         val enabledRows = draftHomeSections.count { it.enabled }
@@ -1061,7 +1328,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         fun refreshSourcesList() {
             val total = GokuHdSettings.allSources.size
             val enabled = total - draftDisabledSources.size
-            counterView.text = "$enabled / $total core sources enabled"
+            counterView.text = "$enabled / $total built-in sources enabled"
             listContainer.removeAllViews()
 
             val filtered = GokuHdSettings.allSources.filter {
@@ -1086,7 +1353,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                     setOnCheckedChangeListener { _, checked ->
                         if (checked) draftDisabledSources.remove(spec.id)
                         else draftDisabledSources.add(spec.id)
-                        counterView.text = "${total - draftDisabledSources.size} / $total core sources enabled"
+                        counterView.text = "${total - draftDisabledSources.size} / $total built-in sources enabled"
                     }
                 }
 
@@ -1163,7 +1430,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
         col.addView(TextView(ctx).apply {
-            text = "Add any other anime/movie site domain here. When you play a title in GokuHD, it automatically searches these domains, matches the title + episode, and plays their servers."
+            text = "Add any extra anime/movie site domain here. During playback, GokuHD automatically searches these domains, matches title + episode, and streams their servers."
             textSize = 12.5f
             setTextColor(textMuted)
             setPadding(dp(2), 0, dp(2), dp(10))
@@ -1380,13 +1647,20 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
     }
 
     // =========================================================================
-    // SUBPAGE 3: CLONE & MOVED DOMAINS + ENDPOINTS
+    // SUBPAGE 3: DOMAINS, REMOTE domains.json AUTO-SYNC & CLONE MIRRORS
     // =========================================================================
     private fun buildDomainsPage(): View {
         val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
-        col.addView(sectionLabel("Moved Domain Auto-Recovery"))
+        col.addView(sectionLabel("Auto-Updater (domains.json & Redirects)"))
+        col.addView(
+            toggleCard(
+                title = "Auto-sync domains.json on load",
+                subtitle = "Pulls latest working domains for Animesalt, AnimeDekho, AnimeDubHindi & GokuHD",
+                checked = draftAutoSyncDomains
+            ) { draftAutoSyncDomains = it }
+        )
         col.addView(
             toggleCard(
                 title = "Auto-detect moved / redirected URL",
@@ -1395,15 +1669,54 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
             ) { draftAutoFollowMoved = it }
         )
 
-        val detectStatusTv = TextView(ctx).apply {
+        val statusTv = TextView(ctx).apply {
             textSize = 12f
             setTextColor(textMuted)
             visibility = View.GONE
             setPadding(dp(4), dp(4), dp(4), dp(6))
         }
 
+        val syncRemoteBtn = TextView(ctx).apply {
+            text = "☁️  Sync Latest Domains from domains.json"
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundedBg(accent, 12)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                GokuHdSettings.domainsJsonUrl = draftDomainsJsonUrl
+                statusTv.visibility = View.VISIBLE
+                statusTv.setTextColor(amberColor)
+                statusTv.text = "Fetching latest domains from domains.json..."
+                uiScope.launch {
+                    val updatedCount = withContext(Dispatchers.IO) {
+                        GokuHdSettings.syncDomainsFromRemote(forceRefresh = true)
+                    }
+                    if (!isShowing) return@launch
+                    draftGokuUrl = GokuHdSettings.gokuMainUrl
+                    draftAnimesaltUrl = GokuHdSettings.animesaltUrl
+                    draftAnimeDekhoUrl = GokuHdSettings.animeDekhoUrl
+                    draftAnimeDubHindiUrl = GokuHdSettings.animeDubHindiUrl
+                    draftToonUrl = GokuHdSettings.toonPlayMainUrl
+                    draftCloneDomains = GokuHdSettings.gokuCloneDomains.toMutableList()
+                    Toast.makeText(
+                        ctx,
+                        if (updatedCount > 0) "Synced $updatedCount updated domain(s)!" else "All domains already up to date",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    navigateTo(Page.DOMAINS)
+                }
+            }
+        }
+        col.addView(syncRemoteBtn)
+
         val checkMovedBtn = TextView(ctx).apply {
-            text = "🔄  Check & Auto-Update Moved Domain"
+            text = "🔄  Check & Auto-Update Moved GokuHD Domain"
             textSize = 13.5f
             gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
@@ -1415,9 +1728,9 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
             setOnClickListener {
-                detectStatusTv.visibility = View.VISIBLE
-                detectStatusTv.setTextColor(amberColor)
-                detectStatusTv.text = "Checking redirects for $draftGokuUrl..."
+                statusTv.visibility = View.VISIBLE
+                statusTv.setTextColor(amberColor)
+                statusTv.text = "Checking redirects for $draftGokuUrl..."
                 uiScope.launch {
                     val moved = withContext(Dispatchers.IO) {
                         GokuHdSettings.detectMovedDomain(draftGokuUrl, draftTimeoutSec.toLong())
@@ -1433,19 +1746,23 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                         Toast.makeText(ctx, "Moved domain detected: $moved", Toast.LENGTH_LONG).show()
                         navigateTo(Page.DOMAINS)
                     } else {
-                        detectStatusTv.setTextColor(greenColor)
-                        detectStatusTv.text = "No redirect detected — current domain is active."
+                        statusTv.setTextColor(greenColor)
+                        statusTv.text = "No redirect detected — current GokuHD domain is active."
                     }
                 }
             }
         }
         col.addView(checkMovedBtn)
-        col.addView(detectStatusTv)
+        col.addView(statusTv)
 
-        col.addView(sectionLabel("Primary Endpoints"))
+        col.addView(sectionLabel("Built-in Site Endpoints"))
         col.addView(inputCard("GokuHD Active Main URL", draftGokuUrl, GokuHdSettings.DEFAULT_GOKU_URL) { draftGokuUrl = it })
+        col.addView(inputCard("Animesalt URL", draftAnimesaltUrl, GokuHdSettings.DEFAULT_ANIMESALT_URL) { draftAnimesaltUrl = it })
+        col.addView(inputCard("AnimeDekho URL", draftAnimeDekhoUrl, GokuHdSettings.DEFAULT_ANIMEDEKHO_URL) { draftAnimeDekhoUrl = it })
+        col.addView(inputCard("AnimeDubHindi URL", draftAnimeDubHindiUrl, GokuHdSettings.DEFAULT_ANIMEDUBHINDI_URL) { draftAnimeDubHindiUrl = it })
         col.addView(inputCard("ToonPlay Main URL", draftToonUrl, GokuHdSettings.DEFAULT_TOON_URL) { draftToonUrl = it })
         col.addView(inputCard("StreamIndia Info API", draftInfoApi, GokuHdSettings.DEFAULT_INFO_API) { draftInfoApi = it })
+        col.addView(inputCard("Remote domains.json URL", draftDomainsJsonUrl, GokuHdSettings.DEFAULT_DOMAINS_JSON_URL) { draftDomainsJsonUrl = it })
 
         col.addView(sectionLabel("GokuHD Clone / Mirror / Backup URLs"))
         col.addView(TextView(ctx).apply {
@@ -1615,6 +1932,10 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                 draftGokuUrl = GokuHdSettings.DEFAULT_GOKU_URL
                 draftToonUrl = GokuHdSettings.DEFAULT_TOON_URL
                 draftInfoApi = GokuHdSettings.DEFAULT_INFO_API
+                draftAnimesaltUrl = GokuHdSettings.DEFAULT_ANIMESALT_URL
+                draftAnimeDekhoUrl = GokuHdSettings.DEFAULT_ANIMEDEKHO_URL
+                draftAnimeDubHindiUrl = GokuHdSettings.DEFAULT_ANIMEDUBHINDI_URL
+                draftDomainsJsonUrl = GokuHdSettings.DEFAULT_DOMAINS_JSON_URL
                 navigateTo(Page.DOMAINS)
             }
         }
@@ -1724,8 +2045,8 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
                 formatOverride = draftLinkFormat
             )
             previewLine2.text = GokuHdSettings.formatLinkName(
-                source = "ToonPlay",
-                server = "Server 1",
+                source = "AnimeDekho",
+                server = "Vidstream",
                 lang = "Multi",
                 qualityLabel = "720p",
                 formatOverride = draftLinkFormat
@@ -1736,7 +2057,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         col.addView(sectionLabel("Format"))
 
         val descriptions = mapOf(
-            "Classic" to "Original GokuHD & ToonPlay names (default)",
+            "Classic" to "Original source & server names (default)",
             "Emoji" to "Each tag paired with a clean icon",
             "Clean" to "Tags separated by dots, no icons",
             "Brackets" to "Each tag inside its own [box]",
@@ -1892,7 +2213,7 @@ class GokuHdSettingsDialog(context: Context) : Dialog(context) {
         col.addView(
             toggleCard(
                 title = "Parallel multi-source loading",
-                subtitle = "Queries GokuHD, ToonPlay, and all custom domains simultaneously",
+                subtitle = "Queries GokuHD, ToonPlay, Animesalt, AnimeDekho, AnimeDubHindi & custom domains at once",
                 checked = draftParallelFetch
             ) { draftParallelFetch = it }
         )
