@@ -16,6 +16,193 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Calendar
 
+// ============================================================
+// MASTER EXTRACTOR REGISTRY
+// ============================================================
+object MasterExtractorRegistry {
+
+    // ---------- ApiKt Static URLs ----------
+    val apiKtStaticUrls = mapOf(
+        "malsyncAPI"        to "https://api.malsync.moe",
+        "tokyoInsiderAPI"   to "https://www.tokyoinsider.com",
+        "WYZIESubsAPI"      to "https://sub.wyzie.io",
+        "MostraguardaAPI"   to "https://mostraguarda.stream",
+        "animepaheAPI"      to "https://animepahe.pw",
+        "allmovielandAPI"   to "https://allmovieland.art",
+        "anizoneAPI"        to "https://anizone.to",
+        "PrimeSrcApi"       to "https://primesrc.me",
+        "asiaflixAPI"       to "https://asiaflix.net",
+        "dahmerMoviesAPI"   to "https://a.111477.xyz",
+        "hexaAPI"           to "https://theemoviedb.hexa.su",
+        "videasyAPI"        to "https://api.speedracelight.com",
+        "vidlinkAPI"        to "https://vidlink.pro",
+        "multiDecryptAPI"   to "https://enc-dec.app/api",
+        "animetoshoAPI"     to "https://feed.animetosho.xyz",
+        "animetoshoBaseAPI" to "https://animetosho.xyz",
+        "anizipAPI"         to "https://api.ani.zip",
+        "vidzeeApi"         to "https://player.vidzee.wtf",
+        "kissKhAPI"         to "https://kisskh.do",
+        "vidupAPI"          to "https://vidup.to",
+        "bollywoodAPI"      to "https://tga-hd.api.hashhackers.com",
+        "bollywoodBaseAPI"  to "https://bollywood.eu.org",
+        "xpassAPI"          to "https://play.xpass.top",
+        "levidiaAPI"        to "https://www.levidia.ch",
+        "febboxAPI"         to "https://www.febbox.com",
+        "anikotoAPI"        to "https://anikototv.to",
+        "projectfreetvAPI"  to "https://projectfreetv.sx",
+        "ctgMoviesBaseAPI"  to "https://ctgmovies.com",
+        "vidrockAPI"        to "https://vidrock.to",
+        "animekizzAPI"      to "https://animekizz.live",
+        "vidfastProApi"     to "https://vidfast.vc",
+        "onetouchtvAPI"     to "https://api3.devcorp.me",
+        "av1encodesAPI"     to "https://av1encodes.com",
+        "peachifyBaseAPI"   to "https://peachify.top",
+        "reanimeAPI"        to "https://reanime.to",
+        "animesaltAPI"      to "https://animesalt.cx",
+        "anidbAPI"          to "https://anidb.app",
+        "vaPlayerAPI"       to "https://streamdata.vaplayer.ru",
+        "fshareAPI"         to "https://fsharetv.cc",
+        "vidcoreAPI"        to "https://vidcore.io",
+        "anikageAPI"        to "https://anikage.cc",
+        "hdGharTvAPI"       to "https://hdghartv.cc",
+        "aninekoAPI"        to "https://anineko.to",
+        "torrentioAPI"      to "https://torrentio.strem.fun/limit=4",
+        "torrentsdbAPI"     to "https://torrentsdb.com/eyJsaW1pdCI6IjMiLCJkZWJyaWRvcHRpb25zIjpbIm5vZG93bmxvYWRsaW5rcyJdfQ==",
+        "just4animeAPI"     to "https://api.just4anime.live/api/v1",
+        "just4animeBaseAPI" to "https://just4anime.live"
+    )
+
+    // ---------- ApiKt Dynamic Keys ----------
+    val apiKtDynamicKeys = listOf(
+        "4khdhub", "multimovies", "bollyflixMain", "bollyflix",
+        "movies4u", "skymovies", "hindmoviez", "hdmovie2",
+        "nfmirror", "moviesdrive", "vegamovies", "rogmovies",
+        "uhdmovies", "moviesmod", "topmovies", "toonstream",
+        "rtally", "dudefilms", "m4ufree", "zinkmovies",
+        "animedao", "mlsbd", "fibwatch", "hdhub4u",
+        "mobilejsr", "moviesflix", "kmmovies", "sdmovies",
+        "zeefliz4k"
+    )
+
+    // ---------- Bingr ----------
+    val bingrBaseUrl = "https://bingr.st"
+
+    // ---------- Extractor.kt Families ----------
+    val jwpFamily = listOf(
+        "VidPrime" to "https://vidprime.top",
+        "Nitrox" to "https://wts.itsnitrox.tech",
+        "NxStreamHub" to "https://proxy.nxstreamhub.workers.dev",
+        "Vibuxer" to "https://vibuxer.com",
+        "LuluStream" to "https://luluvid.com",
+        "LuluStream" to "https://lulustream.com",
+        "LuluStream" to "https://luluvdo.com",
+        "Vidara" to "https://vidara.to",
+        "Vidara" to "https://vidara.so",
+        "Rabbitstream" to "https://rabbitstream.net",
+        "UpCloud" to "https://upcloud.to",
+        "MegaCloud" to "https://megacloud.tv",
+        "MegaCloud" to "https://megacloud.club",
+        "StreamWish" to "https://streamwish.to",
+        "EarnVids" to "https://earnvids.com",
+        "EarnVids" to "https://dingtezuni.com",
+        "UpBolt" to "https://upbolt.to",
+        "UpBolt" to "https://upbolt.tv",
+        "Abyss" to "https://player.abyssplayer.com",
+        "Abyss" to "https://abysscdn.com",
+        "Abyss" to "https://short.icu",
+        "LPlayGo" to "https://lplaygo.com",
+        "VidMoly" to "https://vidmoly.me",
+        "VidMoly" to "https://sw.vidmoly.me",
+        "VidMoly" to "https://vidmoly.to",
+        "Voe" to "https://voe.sx",
+        "Voe" to "https://voe.to",
+        "Voe" to "https://voe.co"
+    )
+
+    val streamtapeFamily = listOf(
+        "StreamTape" to "https://streamtape.com",
+        "StreamTape" to "https://streamtape.to",
+        "StreamTape" to "https://streamtape.net",
+        "StreamTape" to "https://streamtape.xyz",
+        "ShaveTape" to "https://shavetape.cash",
+        "StrCloud" to "https://strcloud.link",
+        "StrTape" to "https://strtape.tech",
+        "Stape" to "https://stape.fun"
+    )
+
+    val directHosts = listOf(
+        "GDrive" to "https://drive.google.com",
+        "Pixeldrain" to "https://pixeldrain.com",
+        "Pixeldrain" to "https://pixeldrain.dev",
+        "mCloud" to "https://mcloud.best",
+        "VegaDrive" to "https://one.vegadrive.me",
+        "DOTFLIX" to "https://dt.dotflix.website",
+        "FlixCloud" to "https://flixcloud.cc",
+        "RavokBuzz" to "https://ravok.buzz",
+        "Filemoon" to "https://filemoon.sx"
+    )
+
+    val hubcloudFamily = listOf(
+        "HubCloud" to "https://hubcloud.pw",
+        "HubCloud" to "https://hubcloud.mov",
+        "HubCloud" to "https://hubcloud.dad",
+        "HubCloud" to "https://hubcloud.club",
+        "HubCloud" to "https://hubcloud.one",
+        "HubCloud" to "https://hubcloud.cx",
+        "HubCloud" to "https://hubcloud.in",
+        "HubCDN" to "https://hubcdn.club",
+        "HubCloud 10Gbps" to "https://gpdl.hubcloud.mov",
+        "GamerXYT" to "https://gamerxyt.com"
+    )
+
+    val gdflixFamily = listOf(
+        "GDFlix" to "https://gdflix.vip",
+        "GDLink" to "https://gdlink.*",
+        "GDFlix" to "https://new.gdflix.*",
+        "GDFlix" to "https://new1.gdflix.*",
+        "GDFlix" to "https://*.gdflix.*",
+        "GDFlix" to "https://new15.gdflix.*",
+        "GDFlix" to "https://gdflix.cfd",
+        "GDFlix" to "https://gdflix.dad",
+        "GDFlix" to "https://new9.gdflix.io",
+        "GDFlix" to "https://new10.gdflix.io"
+    )
+
+    val multicloudFamily = listOf(
+        "MultiCloudLinks" to "https://multicloudlinks.com",
+        "MultiCloud" to "https://multicloudlinks.cc",
+        "MultiCloud" to "https://new3.multicloudlinks.com",
+        "DlInstant" to "https://dlinstant.xyz",
+        "ReqInstant" to "https://reqinstant.multicloudlinks.com",
+        "DLInstant" to "https://dlinstant.cc",
+        "HowBlogs" to "https://howblogs.xyz",
+        "fastdlserver" to "https://fastdlserver.*"
+    )
+
+    val kmcloudFamily = listOf(
+        "KMCloud" to "https://one.kmcloud.lol",
+        "SendNow" to "https://send.now",
+        "VikingFile" to "https://vikingfile.com",
+        "Buzzheavier" to "https://buzzheavier.com",
+        "PixelServer" to "https://pixeldrain.net",
+        "HBPlay" to "https://hbplay.pages.dev",
+        "BuzzServer" to "https://fuckingfast.net",
+        "GoFlix" to "https://goflix.sbs"
+    )
+
+    fun allExtractors(): List<Pair<String, String>> =
+        jwpFamily + streamtapeFamily + directHosts +
+        hubcloudFamily + gdflixFamily + multicloudFamily +
+        kmcloudFamily
+
+    fun totalCount(): Int =
+        apiKtStaticUrls.size + apiKtDynamicKeys.size + 1 +
+        allExtractors().size
+}
+
+// ============================================================
+// SHARED HELPERS & QUALITY PARSING
+// ============================================================
 private val katCfKiller by lazy { CloudflareKiller() }
 
 private val katBrowserHeaders = mapOf(
@@ -74,6 +261,9 @@ internal fun extractQuality(text: String): Int {
     }
 }
 
+// ============================================================
+// BASE JWP EXTRACTOR
+// ============================================================
 open class BaseJWPExtractor : ExtractorApi() {
     override var name = "BaseJWP"
     override var mainUrl = "https://example.com"
@@ -268,7 +458,7 @@ open class MCloudExtractor : ExtractorApi() {
             when {
                 lowerHref.contains("pixeldrain") || lowerLabel.contains("pixelserver") -> {
                     if (emitted.add(href)) {
-                        loadExtractor(href, currentUrl, subtitleCallback, callback)
+                        smartLoadExtractor(href, currentUrl, subtitleCallback, callback)
                     }
                 }
                 lowerHref.contains("hubcloud") || lowerLabel.contains("10gbps") || lowerLabel.contains("server") -> {
@@ -388,8 +578,10 @@ open class VegaDriveExtractor : ExtractorApi() {
 
             if (matched != null && emitted.add(resolvedHref)) {
                 val mirrorTitle = label.ifBlank { matched.second }
-                if (matched.first == "gofile" || lowerHref.contains("gofile.io")) {
-                    loadExtractor(resolvedHref, currentUrl, subtitleCallback, callback)
+                if (matched.first == "gofile" || lowerHref.contains("gofile.io") ||
+                    matched.first == "buzzheavier" || matched.first == "vikingfile"
+                ) {
+                    smartLoadExtractor(resolvedHref, currentUrl, subtitleCallback, callback)
                 } else {
                     callback.invoke(
                         newExtractorLink(
@@ -491,7 +683,7 @@ open class DotflixExtractor : ExtractorApi() {
                         val resolved = if (direct.startsWith("http")) direct else "$origin${if (direct.startsWith("/")) "" else "/"}$direct"
                         if (emitted.add(resolved)) {
                             if (resolved.contains("pixeldrain")) {
-                                loadExtractor(resolved, currentUrl, subtitleCallback, callback)
+                                smartLoadExtractor(resolved, currentUrl, subtitleCallback, callback)
                             } else {
                                 callback.invoke(
                                     newExtractorLink(
@@ -946,7 +1138,7 @@ open class KatFastDlServer : ExtractorApi() {
             } else {
                 location
             }
-            loadExtractor(unwrapped, "", subtitleCallback, callback)
+            smartLoadExtractor(unwrapped, "", subtitleCallback, callback)
         }
     }
 }
@@ -1116,7 +1308,7 @@ open class HubCloudExtractor : ExtractorApi() {
                 fullHref.contains("fuckingfast.net", ignoreCase = true) -> {
                     val serverName: String = btnText.ifBlank { "Buzz Server" }
                     if (seenUrls.add(fullHref)) {
-                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                        smartLoadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                         if (results.none { it.url == fullHref }) {
@@ -1128,7 +1320,7 @@ open class HubCloudExtractor : ExtractorApi() {
                 fullHref.contains("pixeldrain.dev", ignoreCase = true) ||
                     fullHref.contains("pixeldrain.com", ignoreCase = true) -> {
                     if (seenUrls.add(fullHref)) {
-                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                        smartLoadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                     }
@@ -1155,7 +1347,7 @@ open class HubCloudExtractor : ExtractorApi() {
         if (pxlRaw.isNotBlank()) {
             val fixedPxl: String = resolveUrl(pxlRaw, basePageUrl)
             if (seenUrls.add(fixedPxl)) {
-                loadExtractor(fixedPxl, basePageUrl, subtitleCallback) { extLink ->
+                smartLoadExtractor(fixedPxl, basePageUrl, subtitleCallback) { extLink ->
                     results.add(extLink)
                 }
             }
@@ -1407,7 +1599,7 @@ open class GDFlixExtractor : ExtractorApi() {
 
                 else -> {
                     if (seenUrls.add(targetUrl)) {
-                        loadExtractor(targetUrl, basePageUrl, subtitleCallback) { extLink ->
+                        smartLoadExtractor(targetUrl, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                     }
@@ -1469,7 +1661,7 @@ open class GDFlixExtractor : ExtractorApi() {
                     }
                 )
             } else if (!link.contains("gdflix", ignoreCase = true)) {
-                loadExtractor(link, cloudUrl, subtitleCallback) { extLink ->
+                smartLoadExtractor(link, cloudUrl, subtitleCallback) { extLink ->
                     out.add(extLink)
                 }
             }
@@ -1572,7 +1764,7 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
                     if (href != viewUrl) extractView(href, subtitleCallback, callback)
                 }
                 else -> {
-                    loadExtractor(href, viewUrl, subtitleCallback, callback)
+                    smartLoadExtractor(href, viewUrl, subtitleCallback, callback)
                 }
             }
         }
@@ -1962,7 +2154,7 @@ object KatServerLogic {
                         resolvedTarget.contains("gdflix") -> extractGdFlixServers("GDFlix", resolvedTarget, currentUrl, subtitleCallback, callback)
                         resolvedTarget.contains("pixeldrain") -> extractPixelDrain(resolvedTarget, quality, callback)
                         resolvedTarget.contains("fuckingfast") -> extractFuckingFast(resolvedTarget, quality, callback)
-                        resolvedTarget != target -> loadExtractor(resolvedTarget, currentUrl, subtitleCallback, callback)
+                        resolvedTarget != target -> smartLoadExtractor(resolvedTarget, currentUrl, subtitleCallback, callback)
                     }
                 } catch (_: Exception) {}
             }
@@ -2087,7 +2279,7 @@ object KatServerLogic {
                         extractPixelDrain(nextUrl, getQualityFromName(nextUrl), callback)
                     nextUrl.contains("fuckingfast") ->
                         extractFuckingFast(nextUrl, getQualityFromName(nextUrl), callback)
-                    else -> loadExtractor(nextUrl, currentUrl, subtitleCallback, callback)
+                    else -> smartLoadExtractor(nextUrl, currentUrl, subtitleCallback, callback)
                 }
             }
         } catch (e: Exception) {
@@ -2386,7 +2578,7 @@ object KatServerLogic {
                                 .select(".row .row a").amap { gofileAnchor ->
                                     val gLink = cleanUrl(gofileAnchor.attr("href"))
                                     if (gLink.contains("gofile", true)) {
-                                        loadExtractor(gLink, "", subtitleCallback, callback)
+                                        smartLoadExtractor(gLink, "", subtitleCallback, callback)
                                     }
                                 }
                         } catch (e: Exception) {
@@ -2574,7 +2766,7 @@ object KatServerLogic {
                     when {
                         href.contains("pixeldrain") -> extractPixelDrain(href, quality, callback)
                         href.contains("fuckingfast") -> extractFuckingFast(href, quality, callback)
-                        else -> loadExtractor(href, cleaned, subtitleCallback, callback)
+                        else -> smartLoadExtractor(href, cleaned, subtitleCallback, callback)
                     }
                 }
             }
@@ -3077,7 +3269,7 @@ open class KMCloudExtractor : ExtractorApi() {
                 KMUtils.emitDirectLink("KMMovies · Direct$suffix", targetUrl, referer, quality, callback = callback)
 
             else -> {
-                loadExtractor(targetUrl, referer, subtitleCallback, callback)
+                smartLoadExtractor(targetUrl, referer, subtitleCallback, callback)
             }
         }
     }
