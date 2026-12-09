@@ -28,6 +28,11 @@ class MovieFoxPlugin : Plugin() {
         registerExtractorAPI(Gofile())
         registerExtractorAPI(Driveleech())
         registerExtractorAPI(Driveseed())
+        registerExtractorAPI(MovieFoxDriveleechNet())
+        registerExtractorAPI(MovieFoxDriveleechPro())
+        registerExtractorAPI(MovieFoxVideoSeed())
+        registerExtractorAPI(MovieFoxHubstreamDad())
+        registerExtractorAPI(MovieFoxHubCloudMov())
 
         // StreamTape & Mirrors
         registerExtractorAPI(StreamTapeExtractor())
