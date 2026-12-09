@@ -640,14 +640,15 @@ open class VCloud : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        if (!isExtractorAllowed("hubcloud") && !isExtractorAllowed("pixeldrain")) return
+        val group = if (MovieFoxMaster.family(url, "vcloud")) "vcloud" else "hubcloud"
+        if (!isExtractorAllowed(group)) return
         try {
             var baseUrl = katGetBaseUrl(url)
             val latestBaseUrl = if (url.contains("hubcloud", true)) {
                 katGetLatestBaseUrl(baseUrl, "hubcloud")
-            } else {
+            } else if (MovieFoxMaster.family(url, "vcloud")) {
                 katGetLatestBaseUrl(baseUrl, "vcloud")
-            }
+            } else baseUrl
 
             var newUrl = url
             if (baseUrl != latestBaseUrl && latestBaseUrl.startsWith("http")) {
@@ -661,11 +662,8 @@ open class VCloud : ExtractorApi() {
                 doc.selectFirst("div.vd > center > a")?.attr("href").orEmpty()
             } else {
                 val scriptTag = doc.selectFirst("script:containsData(url)")?.toString().orEmpty()
-                if (newUrl.contains("vcloud", true)) {
-                    extractDoubleAtob(scriptTag).orEmpty()
-                } else {
-                    Regex("""var\s+url\s*=\s*['"]([^'"]*)['"]""").find(scriptTag)?.groupValues?.get(1).orEmpty()
-                }
+                extractDoubleAtob(scriptTag)
+                    ?: Regex("""var\s+url\s*=\s*['"]([^'"]*)['"]""").find(scriptTag)?.groupValues?.get(1).orEmpty()
             }
 
             if (nextLink.isBlank()) return
@@ -2484,6 +2482,296 @@ internal object MovieFoxMirrorDomains {
             } finally { lock.unlock() }
         }
         return cache[key.lowercase()]
+    }
+}
+
+// Master protocol helpers: ported from the user-supplied UtilsKt/ApiKt smali.
+// Keep this object independent of network requests so malformed inputs fail closed.
+internal object MovieFoxMaster {
+    fun host(url: String): String = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+    fun family(url: String, vararg names: String): Boolean {
+        val labels = host(url).split('.')
+        return labels.size >= 2 && labels.dropLast(1).any { it in names }
+    }
+    fun http(url: String): Boolean = runCatching {
+        val u = URI(url)
+        (u.scheme.equals("http", true) || u.scheme.equals("https", true)) && !u.host.isNullOrBlank() && u.userInfo == null
+    }.getOrDefault(false)
+    fun media(url: String): Boolean = http(url) && runCatching {
+        Regex("(?i)\\.(m3u8|mpd|mp4|mkv|webm|m4v)$").containsMatchIn(URI(url).path.orEmpty())
+    }.getOrDefault(false)
+    fun query(url: String, name: String): String? = runCatching {
+        URI(url).rawQuery.orEmpty().split('&').firstNotNullOfOrNull {
+            val p = it.split('=', limit = 2)
+            if (p.size == 2 && URLDecoder.decode(p[0], "UTF-8") == name) URLDecoder.decode(p[1], "UTF-8") else null
+        }
+    }.getOrNull()
+    fun absolute(base: String, value: String): String? = runCatching {
+        URI(base).resolve(value.trim()).toString().takeIf(::http)
+    }.getOrNull()
+    private fun b64(value: String): ByteArray = Base64.decode(value.replace('-', '+').replace('_', '/'), Base64.DEFAULT)
+    private fun text64(value: String) = String(b64(value), Charsets.UTF_8)
+    private fun key(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    private fun decryptGcm(keyHex: String, iv: ByteArray, encrypted: ByteArray): String? = runCatching {
+        require(iv.size == 12 && encrypted.size >= 16)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key(keyHex), "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
+        String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }.getOrNull()
+    fun decryptVidrockUrl(payload: String): String? = runCatching {
+        val raw = b64(payload)
+        require(raw.size >= 28)
+        decryptGcm("7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f", raw.copyOfRange(0, 12), raw.copyOfRange(12, raw.size))
+    }.getOrNull()
+    fun peachifyDecrypt(payload: String): String? = runCatching {
+        val p = payload.split('.')
+        require(p.size == 3 && b64(p[2]).size == 16)
+        decryptGcm("a8f2a1b5e9c470814f6b2c3a5d8e7f9c1a2b3c4d5e3f7a8b8cad1e2d0a4d5c5d", b64(p[0]), b64(p[1]) + b64(p[2]))
+    }.getOrNull()
+    // The supplied source uses CTR and excludes the trailing 16 bytes. This is
+    // decoding only; callers must still validate the resulting JSON/URLs.
+    fun decodeToBeParsed(encoded: String): String? = runCatching {
+        val raw = b64(encoded)
+        require(raw.size >= 29)
+        val ctr = ByteArray(16)
+        System.arraycopy(raw, 1, ctr, 0, 12)
+        ctr[15] = 2
+        val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+        val secret = MessageDigest.getInstance("SHA-256").digest("Xot36i3lK3:v1".toByteArray(Charsets.UTF_8))
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(secret, "AES"), IvParameterSpec(ctr))
+        String(cipher.doFinal(raw.copyOfRange(13, raw.size - 16)), Charsets.UTF_8)
+    }.getOrNull()
+    private fun rot13(value: String) = value.map { c -> when (c) {
+        in 'a'..'z' -> ('a'.code + (c.code - 'a'.code + 13) % 26).toChar()
+        in 'A'..'Z' -> ('A'.code + (c.code - 'A'.code + 13) % 26).toChar()
+        else -> c
+    } }.joinToString("")
+    data class Redirect(val target: String?, val handshake: String?)
+    fun redirectPayload(html: String): Redirect? = runCatching {
+        val pattern = Regex("""s\(\s*['"]o['"]\s*,\s*['"]([A-Za-z0-9+/=]+)['"]|ck\(\s*['"]_wp_http_\d+['"]\s*,\s*['"]([^'"]+)['"]""")
+        val encoded = pattern.findAll(html).joinToString("") { it.groupValues[1] + it.groupValues[2] }
+        if (encoded.isBlank() || encoded.length > 1_000_000) return null
+        val json = JSONObject(text64(rot13(text64(text64(encoded)))))
+        val target = text64(json.optString("o")).trim().takeIf(::http)
+        val blog = json.optString("blog_url").takeIf(::http)
+        val data = Base64.encodeToString(json.optString("data").toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        Redirect(target, blog?.let { it + (if (it.contains('?')) "&" else "?") + "re=" + URLEncoder.encode(data, "UTF-8") })
+    }.getOrNull()
+    fun hindmoviezsignHShare(rawId: String, domain: String, timestamp: Long = System.currentTimeMillis() / 1000): String {
+        val encoded = Base64.encodeToString(rawId.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val secret = text64("NWU5NjA4NWM1NmUwZjU0ZWRhNjU3NzkwYWM1OGQxOWIyNzE0NzljNTA0MzY3ZmM5ZTZhNmMzM2YxZjgyNGU2Yg==")
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val signature = mac.doFinal("$encoded|$timestamp".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }.take(16)
+        return "${domain.trimEnd('/')}/r.php?d=${URLEncoder.encode(encoded, "UTF-8")}&t=$timestamp&s=$signature"
+    }
+    // Balanced JSON scanning respects brackets and escaped quotes inside strings.
+    fun arrayAt(text: String, start: Int): String? {
+        if (start !in text.indices || text[start] != '[') return null
+        var depth = 0; var quoted = false; var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            if (quoted) {
+                if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') quoted = false
+            } else when (c) {
+                '"' -> quoted = true
+                '[' -> depth++
+                ']' -> { depth--; if (depth == 0) return text.substring(start, i + 1) }
+            }
+        }
+        return null
+    }
+    fun extractXpassBackups(html: String): List<Pair<String, String>> {
+        val match = Regex("""\b(?:var|let|const)\s+backups\s*=\s*\[""").find(html) ?: return emptyList()
+        val raw = arrayAt(html, match.range.last) ?: return emptyList()
+        val array = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            val url = obj.optString("url").takeIf(::http) ?: return@mapNotNull null
+            obj.optString("name").ifBlank { "Backup" } to url
+        }.distinctBy { it.second }
+    }
+    fun buildRscBlob(html: String): String = buildString {
+        Regex("""self\.__next_f\.push\(\s*\[\s*1\s*,\s*("(?:\\.|[^"\\])*")\s*]\s*\)""")
+            .findAll(html).forEach { m ->
+                runCatching { org.json.JSONArray("[${m.groupValues[1]}]").getString(0) }.getOrNull()?.let { append(it) }
+            }
+    }
+    fun extractAllLinksArraysJson(blob: String): List<String> = Regex(""""links"\s*:\s*\[""").findAll(blob)
+        .mapNotNull { arrayAt(blob, it.range.last) }.toList()
+    data class CtgLink(val url: String, val hlsUrl: String?, val quality: String, val type: String,
+        val source: String, val language: String, val season: Int?, val episode: Int?,
+        val audioTracks: List<Pair<String, String>>)
+    fun parseCtgLinks(html: String): List<CtgLink> {
+        val arrays = extractAllLinksArraysJson(buildRscBlob(html).ifBlank { html })
+        return arrays.flatMap { raw ->
+            val array = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return@flatMap emptyList()
+            (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                val hls = obj.optString("hls_url").takeIf(::http)
+                val url = obj.optString("url").takeIf(::http) ?: hls ?: return@mapNotNull null
+                val tracks = obj.optJSONArray("audio_tracks")
+                val audio = (0 until (tracks?.length() ?: 0)).mapNotNull { j ->
+                    val a = tracks?.optJSONObject(j) ?: return@mapNotNull null
+                    a.optString("url").takeIf(::http)?.let { it to a.optString("label").ifBlank { a.optString("language") } }
+                }
+                CtgLink(url, hls, obj.optString("quality"), obj.optString("type"), obj.optString("source"), obj.optString("language"),
+                    obj.optInt("season_number", -1).takeIf { it >= 0 }, obj.optInt("episode_number", -1).takeIf { it >= 0 }, audio)
+            }
+        }.distinctBy { it.url }
+    }
+    fun buildMagnetString(hash: String, name: String = "", trackers: List<String> = emptyList(), fileIndex: Int? = null): String? {
+        if (!Regex("(?i)([0-9a-f]{40}|[a-z2-7]{32})").matches(hash)) return null
+        return buildString {
+            append("magnet:?xt=urn:btih:"); append(hash)
+            if (name.isNotBlank()) append("&dn=" + URLEncoder.encode(name, "UTF-8"))
+            if (fileIndex != null && fileIndex >= 0) append("&index=$fileIndex")
+            trackers.filter { it.startsWith("udp://") || http(it) }.distinct().forEach { append("&tr=" + URLEncoder.encode(it, "UTF-8")) }
+        }
+    }
+    fun generateMagnetLink(hash: String, trackerText: String): String? = buildMagnetString(hash, trackers = trackerText.lines().map { it.trim() })
+}
+
+// Explicit dispatch also handles domains for which wildcard mainUrl registrations
+// are not understood by the host app. Nested links retain their audioTracks.
+internal suspend fun movieFoxLoadMaster(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit,
+    callback: (ExtractorLink) -> Unit, depth: Int = 0, visited: MutableSet<String> = mutableSetOf()) {
+    if (depth > 6 || !MovieFoxMaster.http(url) || !visited.add(url)) return
+    val group = when {
+        MovieFoxMaster.family(url, "hubcloud", "mcloud", "vicloud", "hubstream") -> "hubcloud"
+        MovieFoxMaster.family(url, "vcloud") -> "vcloud"
+        MovieFoxMaster.family(url, "gdlink") -> "gdlink"
+        MovieFoxMaster.family(url, "gdflix") -> "gdflix"
+        MovieFoxMaster.family(url, "fastdlserver", "fastdl", "hubcdn") -> "fastdl"
+        MovieFoxMaster.family(url, "gofile") -> "gofile"
+        MovieFoxMaster.family(url, "pixeldrain") -> "pixeldrain"
+        MovieFoxMaster.family(url, "driveleech", "driveseed") -> "uhd_drive"
+        MovieFoxMaster.family(url, "hubdrive", "gamerxyt") -> "gamerxyt"
+        MovieFoxMaster.family(url, "vikingfile", "buzzheavier", "transfer") -> "file_hosts"
+        MovieFoxMaster.family(url, "linksmod", "howblogs") -> "link_wrappers"
+        else -> null
+    }
+    if (group != null && !isExtractorAllowed(group)) return
+    if (MovieFoxMaster.media(url)) {
+        val type = when (URI(url).path.substringAfterLast('.').lowercase()) {
+            "m3u8" -> ExtractorLinkType.M3U8
+            "mpd" -> ExtractorLinkType.DASH
+            else -> ExtractorLinkType.VIDEO
+        }
+        callback(newExtractorLink("MovieFox", "Direct", url, type) { this.referer = referer.orEmpty() })
+        return
+    }
+    suspend fun next(target: String, from: String = url) {
+        MovieFoxMaster.absolute(from, target)?.let { movieFoxLoadMaster(it, from, subtitleCallback, callback, depth + 1, visited) }
+    }
+    when {
+        MovieFoxMaster.family(url, "linksmod", "hubdrive", "howblogs", "fastdlserver", "fastdl") -> {
+            val response = app.get(url, referer = referer, allowRedirects = false, headers = katBrowserHeaders)
+            val location = response.headers["location"]
+            if (!location.isNullOrBlank()) {
+                val target = MovieFoxMaster.absolute(url, location) ?: return
+                next(MovieFoxMaster.query(target, "url")?.takeIf(MovieFoxMaster::http) ?: target)
+                return
+            }
+            val doc = response.document
+            val selectors = when {
+                MovieFoxMaster.family(url, "linksmod") -> ".view-well > a[href]"
+                MovieFoxMaster.family(url, "hubdrive") -> "a.btn[href], a[href*=hubcloud], a[href*=gdflix]"
+                MovieFoxMaster.family(url, "howblogs") -> "div.center_it a[href], a[href*=hubcloud], a[href*=gdflix], a[href*=gofile], a[href*=driveleech], a.button[href]"
+                else -> "a[href*=gdflix], a[href*=gdlink], a[href*=hubcloud], a.button[href], a.btn[href]"
+            }
+            val links = doc.select(selectors).map { it.attr("href") }.distinct().take(12)
+            for (link in links) next(link)
+            if (links.isEmpty()) loadExtractor(url, referer, subtitleCallback, callback)
+        }
+        MovieFoxMaster.family(url, "vcloud", "mcloud", "vicloud") -> VCloud().getUrl(url, referer, subtitleCallback, callback)
+        MovieFoxMaster.family(url, "hubcloud") -> KatHubCloudExtractor().getUrl(url, referer, subtitleCallback, callback)
+        MovieFoxMaster.family(url, "gdflix", "gdlink") -> KatGDFlixExtractor().getUrl(url, referer, subtitleCallback, callback)
+        MovieFoxMaster.family(url, "gofile") -> Gofile().getUrl(url, referer, subtitleCallback, callback)
+        MovieFoxMaster.family(url, "driveleech", "driveseed") -> Driveleech().getUrl(url, referer, subtitleCallback, callback)
+        MovieFoxMaster.family(url, "pixeldrain") -> PixeldrainExtractor().getUrl(url, referer, subtitleCallback, callback)
+        // These leaf protocols are maintained by the installed Cloudstream app.
+        // A file-host landing page must never be emitted as a playable VIDEO URL.
+        else -> loadExtractor(url, referer, subtitleCallback, callback)
+    }
+}
+
+class MovieFoxMasterHost : ExtractorApi() {
+    override val name = "MovieFox Master Hosts"
+    override val mainUrl = "https://mcloud.*"
+    override val requiresReferer = false
+    override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
+        movieFoxLoadMaster(url, referer, subtitleCallback, callback)
+    }
+}
+
+class MovieFoxFibwatchExtractor : ExtractorApi() {
+    override val name = "Fibwatch"
+    override val mainUrl = "https://fibwatch.art"
+    override val requiresReferer = true
+    override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
+        val headers = mapOf("User-Agent" to CS_EXT_UA, "Referer" to "https://urlshortlink.top/", "Origin" to "https://urlshortlink.top")
+        val visited = mutableSetOf<String>()
+        suspend fun resolve(target: String, depth: Int): String? {
+            if (depth > 4 || !MovieFoxMaster.http(target) || !visited.add(target)) return null
+            if (MovieFoxMaster.media(target)) return target
+            MovieFoxMaster.query(target, "url")?.takeIf(MovieFoxMaster::http)?.let { embedded ->
+                resolve(embedded, depth + 1)?.let { return it }
+            }
+            val response = app.get(target, headers = headers, timeout = 10)
+            val html = response.text.replace("\\/", "/")
+            val doc = response.document
+            val direct = Regex("""https?://[^\s"'<>`\\]+""").findAll(html).map { it.value.replace("&amp;", "&") }
+                .firstOrNull(MovieFoxMaster::media)
+            if (direct != null) return direct
+            val links = doc.select("a.hidden-button.buttonDownloadnew[href], a[href*=watch2], iframe[src]")
+            for (element in links.take(5)) {
+                val child = MovieFoxMaster.absolute(target, element.attr(if (element.tagName() == "iframe") "src" else "href")) ?: continue
+                if (MovieFoxMaster.family(child, "youtube", "youtu", "google")) continue
+                resolve(child, depth + 1)?.let { return it }
+            }
+            return null
+        }
+        val resolved = resolve(url, 0) ?: return
+        callback(newExtractorLink(name, name, resolved, if (URI(resolved).path.endsWith(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+            this.headers = headers
+            this.referer = headers.getValue("Referer")
+            this.quality = getQualityFromName(resolved)
+        })
+    }
+}
+
+class MovieFoxXpassExtractor : ExtractorApi() {
+    override val name = "Xpass"
+    override val mainUrl = "https://play.xpass.top"
+    override val requiresReferer = true
+    override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
+        val html = app.get(url, referer = referer ?: "$mainUrl/").text
+        for ((_, target) in MovieFoxMaster.extractXpassBackups(html).take(12)) movieFoxLoadMaster(target, url, subtitleCallback, callback)
+    }
+}
+
+class MovieFoxCtgExtractor : ExtractorApi() {
+    override val name = "CTGMovies"
+    override val mainUrl = "https://ctgmovies.com"
+    override val requiresReferer = true
+    override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
+        val html = app.get(url, referer = referer ?: "$mainUrl/").text
+        for (link in MovieFoxMaster.parseCtgLinks(html)) {
+            // An episode selection belongs to the provider. Do not choose an
+            // arbitrary episode when this generic extractor is given a season.
+            if (link.season != null || link.episode != null) continue
+            val target = link.hlsUrl ?: link.url
+            val audio = if (link.hlsUrl != null) emptyList() else link.audioTracks.map {
+                com.lagradost.cloudstream3.newAudioFile(it.first) { this.headers = mapOf("Referer" to "$mainUrl/") }
+            }
+            callback(newExtractorLink(name, "$name ${link.quality} ${link.language}".trim(), target,
+                if (link.hlsUrl != null || link.type.contains("hls", true) || URI(target).path.endsWith("m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+                this.audioTracks = audio
+                this.referer = "$mainUrl/"
+                this.quality = getQualityFromName(link.quality)
+            })
+        }
     }
 }
 
