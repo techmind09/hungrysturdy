@@ -13,6 +13,15 @@ import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.nicehttp.NiceResponse
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -37,46 +46,6 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
-
-// ============================================================
-// SETTINGS STORE — FlixtendedSettingsStore
-// ============================================================
-object FlixtendedSettingsStore {
-    private const val KEY_POSTER_BASE = "flixtended_poster_base"
-    private const val KEY_SCRAPER_URL = "flixtended_scraper_url"
-
-    const val DEFAULT_SCRAPER_URL = "https://scraper.flix.quest"
-    const val DEFAULT_POSTER_BASE = "https://image.tmdb.org/t/p/w500"
-
-    fun load(): FlixtendedSettings {
-        return FlixtendedSettings(
-            customScraperUrl = getKey<String>(KEY_SCRAPER_URL)?.trim().orEmpty(),
-            posterBaseUrl = getKey<String>(KEY_POSTER_BASE)?.trim()
-                ?.takeIf { it.isNotBlank() } ?: DEFAULT_POSTER_BASE
-        )
-    }
-
-    fun save(settings: FlixtendedSettings) {
-        setKey(KEY_SCRAPER_URL, settings.customScraperUrl.trim())
-        setKey(
-            KEY_POSTER_BASE,
-            settings.posterBaseUrl.trim().ifBlank { DEFAULT_POSTER_BASE }
-        )
-    }
-
-    fun getScraperBaseUrl(): String =
-        getKey<String>(KEY_SCRAPER_URL)?.trim()
-            ?.takeIf { it.isNotBlank() } ?: DEFAULT_SCRAPER_URL
-
-    fun getPosterBaseUrl(): String =
-        getKey<String>(KEY_POSTER_BASE)?.trim()
-            ?.takeIf { it.isNotBlank() } ?: DEFAULT_POSTER_BASE
-}
-
-data class FlixtendedSettings(
-    val customScraperUrl: String = "",
-    val posterBaseUrl: String = FlixtendedSettingsStore.DEFAULT_POSTER_BASE
-)
 
 // ============================================================
 // MAIN PROVIDER — FlixtendedProvider
@@ -340,7 +309,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private val deviceId: String = ByteArray(16).apply { random.nextBytes(this) }
         .joinToString("") { String.format("%02x", it) }
 
-    override val mainPage = mainPageOf(
+    private val allHomePages = mainPageOf(
         "iptv://indian" to "Live TV · Indian",
         "iptv://international" to "Live TV · International",
         "$sflixMain/" to "Featured",
@@ -381,6 +350,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
+
+    override val mainPage: List<MainPageData>
+        get() {
+            val settings = FlixtendedSettingsStore.load()
+            val order = settings.homeSections.mapIndexed { index, section -> section.title to index }.toMap()
+            return allHomePages.filter { FlixtendedSettingsStore.isHomeSectionEnabled(it.name, settings) }
+                .sortedBy { order[it.name] ?: Int.MAX_VALUE }
+        }
 
     private data class StreamPayload(
         val mediaType: String,
@@ -487,6 +464,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         sflixDetailPath = obj.optString("sflixDetailPath", "").takeIf { it.isNotBlank() },
                         sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() }
                     ).takeIf { it.title.isNotBlank() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     null
                 }
@@ -576,7 +555,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     private suspend fun fetchSflixDocument(url: String): Document? {
-        return runCatching {
+        return runCatchingCancellable {
             val res = app.get(url, headers = sflixReqHeaders)
             if (res.code == 429 || res.text.contains("robot", true)) {
                 delay(1000L)
@@ -590,7 +569,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun extractSflixNuxtPosterMap(document: Document): Map<String, String> {
         val map = mutableMapOf<String, String>()
         val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data() ?: return map
-        runCatching {
+        runCatchingCancellable {
             val arr = JSONArray(nuxtRaw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -642,7 +621,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val results = mutableListOf<SearchResponse>()
         val seenUrls = mutableSetOf<String>()
 
-        runCatching {
+        runCatchingCancellable {
             val nuxtArr = JSONArray(nuxtRaw)
             for (i in 0 until nuxtArr.length()) {
                 val obj = nuxtArr.optJSONObject(i) ?: continue
@@ -680,6 +659,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        val settings = FlixtendedSettingsStore.load()
+        if (!FlixtendedSettingsStore.isHomeSectionEnabled(request.name, settings)) {
+            return newHomePageResponse(request.name, emptyList(), hasNext = false)
+        }
         if (request.data == "iptv://indian") {
             val channels = fetchIptvChannels(mode = "indian")
             return newHomePageResponse(
@@ -704,9 +687,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 val homeLists = document.select("section.comp-box").mapNotNull { section ->
                     val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim() ?: return@mapNotNull null
                     val items = section.select("a.video-item").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
-                    if (items.isEmpty()) null else HomePageList(sectionTitle, items)
+                    if (items.isEmpty() || !FlixtendedSettingsStore.isHomeSectionEnabled(sectionTitle, settings)) null else HomePageList(sectionTitle, items)
                 }
-                if (homeLists.isNotEmpty()) return newHomePageResponse(homeLists, hasNext = false)
+                if (document.select("section.comp-box").isNotEmpty()) {
+                    val order = settings.homeSections.mapIndexed { i, section -> section.title to i }.toMap()
+                    return newHomePageResponse(homeLists.sortedBy { order[it.name] ?: Int.MAX_VALUE }, hasNext = false)
+                }
             }
 
             var items = document.select("a.video-item, a[href*='/detail/']").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
@@ -769,10 +755,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         val isTv = normalizedTmdbUrl.contains("/tv/")
-        val detailsUrl = "$normalizedTmdbUrl?api_key=$tmdbApiKey&language=en-US&append_to_response=external_ids,credits,videos,recommendations"
-        val rawText = runCatching { app.get(detailsUrl).text }.getOrNull() ?: return null
-        val rootNode = runCatching { mapper.readTree(rawText) }.getOrNull() ?: return null
-        val details = runCatching { mapper.treeToValue(rootNode, TmdbItem::class.java) }.getOrNull() ?: return null
+        val extraMetadata = if (FlixtendedSettingsStore.load().enableTmdbEnrichment)
+            "external_ids,credits,videos,recommendations" else "external_ids"
+        val detailsUrl = "$normalizedTmdbUrl?api_key=$tmdbApiKey&language=en-US&append_to_response=$extraMetadata"
+        val rawText = runCatchingCancellable { app.get(detailsUrl).text }.getOrNull() ?: return null
+        val rootNode = runCatchingCancellable { mapper.readTree(rawText) }.getOrNull() ?: return null
+        val details = runCatchingCancellable { mapper.treeToValue(rootNode, TmdbItem::class.java) }.getOrNull() ?: return null
         val tmdbId = details.id ?: return null
 
         val itemTitle = (details.title ?: details.name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -823,7 +811,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             for (season in validSeasons) {
                 val sNum = season.seasonNumber ?: continue
                 val seasonUrl = "$normalizedTmdbUrl/season/$sNum?api_key=$tmdbApiKey&language=en-US"
-                val seasonData = runCatching { app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
+                val seasonData = runCatchingCancellable { app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
                 val epList = seasonData?.episodes.orEmpty()
 
                 if (epList.isNotEmpty()) {
@@ -941,7 +929,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     private suspend fun lookupTmdbMatch(title: String, isTv: Boolean, year: Int?): Int {
-        return runCatching {
+        return runCatchingCancellable {
             val endpoint = if (isTv) "tv" else "movie"
             val qUrl = "$tmdbBase/search/$endpoint?api_key=$tmdbApiKey&query=${urlEncode(title)}&include_adult=false"
             val results = app.get(qUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
@@ -991,7 +979,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data()
         if (!nuxtRaw.isNullOrEmpty()) {
-            runCatching {
+            runCatchingCancellable {
                 val nuxtArr = JSONArray(nuxtRaw)
                 var rootObj: JSONObject? = null
                 for (i in 0 until nuxtArr.length()) {
@@ -1209,78 +1197,113 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        val foundAny = AtomicBoolean(false)
-        coroutineScope {
-            launch {
-                val ok = withTimeoutOrNull(25_000L) {
-                    resolveScraperApi(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveCastle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveNetMirror(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveMxPlayer(payload, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveDramacool(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(15_000L) {
-                    resolveVixSrc(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveRKMoviesByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolveSflixByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            launch {
-                val ok = withTimeoutOrNull(18_000L) {
-                    resolvePrmoviesByTitle(payload, subtitleCallback, callback)
-                } == true
-                if (ok) foundAny.set(true)
-            }
-            if (payload.mediaType == "movie") {
-                launch {
-                    val ok = withTimeoutOrNull(15_000L) {
-                        resolveYouTube(payload, subtitleCallback, callback)
-                    } == true
-                    if (ok) foundAny.set(true)
-                }
-            }
-            launch {
-                withTimeoutOrNull(10_000L) {
-                    fetchScraperSubtitles(payload, subtitleCallback)
-                }
+        val settings = FlixtendedSettingsStore.load()
+        val startedAt = SystemClock.elapsedRealtime()
+        var firstLinkMs = 0L
+        var accepted = 0
+        val sources = linkedSetOf<String>()
+        val sourceCounts = mutableMapOf<String, Int>()
+        val seen = mutableSetOf<List<Any>>()
+        val subtitleSeen = ConcurrentHashMap.newKeySet<String>()
+        val subtitleLock = Any()
+        val safeSubtitle: (SubtitleFile) -> Unit = { sub ->
+            synchronized(subtitleLock) {
+                if (subtitleSeen.add("${sub.lang}|${sub.url}")) subtitleCallback(sub)
             }
         }
 
-        return foundAny.get()
+        coroutineScope {
+            // Serial delivery keeps per-source limits, deduplication and UI callbacks consistent.
+            val queue = Channel<ExtractorLink>(Channel.UNLIMITED)
+            val consumer = launch {
+                for (link in queue) {
+                    if (!FlixtendedSettingsStore.shouldEmitLink(link.name, link.url, link.quality, settings)) continue
+                    val key = listOf<Any>(link.url, link.referer, link.headers, link.quality, link.type, link.name)
+                    if (!seen.add(key)) continue
+                    val source = link.source.ifBlank { "Unknown" }
+                    val count = sourceCounts[source] ?: 0
+                    if (settings.linksPerSource > 0 && count >= settings.linksPerSource) continue
+                    val formatted = if (settings.appearanceFormat == "Classic" && settings.appearancePreset == "Original") {
+                        link
+                    } else if (link.javaClass != ExtractorLink::class.java) {
+                        // Keep specialized links (including DRM and playlists) intact.
+                        link
+                    } else {
+                        val langTag = Regex("""\[(HI|EN|TA|TE|ML|KN|KO|JA|MULTI|DUAL)]""", RegexOption.IGNORE_CASE)
+                            .find(link.name)?.groupValues?.get(1).orEmpty()
+                        val qualityLabel = link.quality.takeIf { it > 0 && it != Qualities.Unknown.value }?.let { "${it}p" }.orEmpty()
+                        val extra = link.name.removePrefix(link.source)
+                            .replace(Regex("""\[(HI|EN|TA|TE|ML|KN|KO|JA|MULTI|DUAL)]""", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("""\b\d{3,4}p\b""", RegexOption.IGNORE_CASE), "").trim(' ', '·', '|', '-')
+                        newExtractorLink(source, FlixtendedSettingsStore.formatLinkName(source, langTag, qualityLabel, extra, settings), link.url, link.type) {
+                            referer = link.referer
+                            headers = link.headers
+                            quality = link.quality
+                            extractorData = link.extractorData
+                            audioTracks = link.audioTracks
+                        }
+                    }
+                    callback(formatted)
+                    sourceCounts[source] = count + 1
+                    if (accepted == 0) firstLinkMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1)
+                    accepted++
+                    sources.add(source)
+                }
+            }
+            val permits = Semaphore(settings.providersAtOnce.coerceIn(1, 25))
+            val jobs = mutableListOf<kotlinx.coroutines.Job>()
+            fun provider(id: String, resolve: suspend ((ExtractorLink) -> Unit) -> Unit) {
+                if (!FlixtendedSettingsStore.isProviderEnabled(id, settings)) return
+                jobs += launch {
+                    permits.withPermit {
+                        val start = SystemClock.elapsedRealtime()
+                        val rawLinks = AtomicInteger(0)
+                        try {
+                            withTimeoutOrNull(FlixtendedSettingsStore.getProviderTimeoutMs(id, settings)) {
+                                val taskContext = coroutineContext
+                                resolve { link ->
+                                    taskContext.ensureActive()
+                                    rawLinks.incrementAndGet()
+                                    queue.trySend(link)
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            android.util.Log.w("Flixtended", "Provider $id failed: ${error.javaClass.simpleName}")
+                        } finally {
+                            if (coroutineContext.isActive) {
+                                FlixtendedSettingsStore.recordProviderRun(id, rawLinks.get(), SystemClock.elapsedRealtime() - start)
+                            }
+                        }
+                    }
+                }
+            }
+            provider("scraper") {
+                resolveScraperApi(payload, safeSubtitle, it)
+                fetchScraperSubtitles(payload, safeSubtitle)
+            }
+            provider("castle") { resolveCastle(payload, safeSubtitle, it) }
+            provider("netmirror") { resolveNetMirror(payload, safeSubtitle, it) }
+            provider("mxplayer") { resolveMxPlayer(payload, it) }
+            provider("dramacool") { resolveDramacool(payload, safeSubtitle, it) }
+            provider("vixsrc") { resolveVixSrc(payload, safeSubtitle, it) }
+            provider("rkmovies") { resolveRKMoviesByTitle(payload, safeSubtitle, it) }
+            provider("sflix_api") { resolveSflixByTitle(payload, safeSubtitle, it) }
+            provider("prmovies") { resolvePrmoviesByTitle(payload, safeSubtitle, it) }
+            if (payload.mediaType == "movie") provider("youtube") { resolveYouTube(payload, safeSubtitle, it) }
+            try {
+                jobs.joinAll()
+            } finally {
+                queue.close()
+            }
+            consumer.join()
+        }
+        FlixtendedSettingsStore.recordRecentSearch(FlixtendedRecentSearch(
+            title = payload.title, mediaType = payload.mediaType, firstLinkMs = firstLinkMs,
+            totalLinks = accepted, sources = sources.toList()
+        ))
+        return accepted > 0
     }
 
     private suspend fun emitLink(
@@ -1419,13 +1442,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         )
 
         val wantType = if (payload.mediaType == "tv") 2 else 1
-        val searchRes = runCatching {
+        val searchRes = runCatchingCancellable {
             app.post(
                 "$rkBase/subject/search",
                 headers = rkHeaders,
                 json = mapOf("keyword" to payload.title, "page" to 1, "perPage" to 24, "subjectType" to wantType)
             ).parsedSafe<RKListResponse>()
-        }.getOrNull() ?: runCatching {
+        }.getOrNull() ?: runCatchingCancellable {
             app.post(
                 "$rkBase/subject/search",
                 headers = rkHeaders,
@@ -1456,7 +1479,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         if (bestScore < 35.0) return false
         val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
 
-        val detailRes = runCatching {
+        val detailRes = runCatchingCancellable {
             app.get("$rkBase/detail?detailPath=${urlEncode(detailPath)}", headers = rkHeaders)
                 .parsedSafe<RKDetailResponse>()
         }.getOrNull()
@@ -1486,14 +1509,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         var emitted = false
 
         for (target in sortedTargets) {
-            val sid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatching {
+            val sid = target.subjectId?.takeIf { it.isNotBlank() } ?: runCatchingCancellable {
                 app.get("$rkBase/detail?detailPath=${urlEncode(target.detailPath)}", headers = rkHeaders)
                     .parsedSafe<RKDetailResponse>()?.data?.subject?.subjectId
             }.getOrNull() ?: continue
 
             val playHeaders = rkHeaders + mapOf("Referer" to "https://movie-box.co/movies/${target.detailPath}")
             val playUrl = "$rkBase/subject/play?subjectId=${urlEncode(sid)}&se=$se&ep=$ep&detailPath=${urlEncode(target.detailPath)}"
-            val playRes = runCatching {
+            val playRes = runCatchingCancellable {
                 app.get(playUrl, headers = playHeaders).parsedSafe<RKPlayResponse>()
             }.getOrNull() ?: continue
 
@@ -1506,7 +1529,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             streams.firstOrNull()?.id?.takeIf { it.isNotBlank() }?.let { streamId ->
                 val capUrl = "$rkBase/subject/caption?id=${urlEncode(streamId)}&subjectId=${urlEncode(sid)}&detailPath=${urlEncode(target.detailPath)}"
-                runCatching {
+                runCatchingCancellable {
                     app.get(capUrl, headers = playHeaders).parsedSafe<RKCaptionResponse>()
                 }.getOrNull()?.data?.captions.orEmpty().forEach { cap ->
                     val sUrl = cap.url?.takeIf { it.isNotBlank() } ?: return@forEach
@@ -1549,6 +1572,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val padded = std + "=".repeat((4 - (std.length % 4)) % 4)
             val json = String(java.util.Base64.getUrlDecoder().decode(padded))
             JSONObject(json).getLong("exp")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             0L
         }
@@ -1587,6 +1612,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val bodyLength = body?.toByteArray()?.size?.toString() ?: ""
             method.uppercase(Locale.ROOT) + "\n" + (accept ?: "") + "\n" + (contentType ?: "") + "\n" +
                 bodyLength + "\n" + timestamp + "\n" + bodyHash + "\n" + canonicalUrl
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             method.uppercase(Locale.ROOT) + "\n" + (accept ?: "") + "\n" + (contentType ?: "") + "\n\n" + timestamp + "\n\n"
         }
@@ -1623,13 +1650,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 "x-client-status" to "0"
             )
             val resp = app.get(sflixTokenBootstrapUrl, headers = headers)
-            val token = resp.headers["x-user"]?.let { runCatching { JSONObject(it).optString("token") }.getOrNull() }
+            val token = resp.headers["x-user"]?.let { runCatchingCancellable { JSONObject(it).optString("token") }.getOrNull() }
             if (!token.isNullOrBlank()) {
                 sflixBearerToken = token
                 token
             } else {
                 sflixBearerToken ?: ""
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             sflixBearerToken ?: ""
         }
@@ -1654,7 +1683,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         var detailPath = payload.sflixDetailPath.orEmpty()
 
         if (!payload.sflixDubsJson.isNullOrBlank()) {
-            runCatching {
+            runCatchingCancellable {
                 val arr = JSONArray(payload.sflixDubsJson)
                 for (i in 0 until arr.length()) {
                     val d = arr.optJSONObject(i) ?: continue
@@ -1691,7 +1720,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             if (hits.isEmpty()) {
                 val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
                 if (!nuxtRaw.isNullOrBlank()) {
-                    runCatching {
+                    runCatchingCancellable {
                         val arr = JSONArray(nuxtRaw)
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
@@ -1719,7 +1748,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data()
             if (!nuxtRaw.isNullOrBlank()) {
-                runCatching {
+                runCatchingCancellable {
                     val nuxtArr = JSONArray(nuxtRaw)
                     var rootObj: JSONObject? = null
                     for (i in 0 until nuxtArr.length()) {
@@ -1836,6 +1865,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "MP4") }
 
                     if (anyFound) break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     continue
                 }
@@ -1884,6 +1915,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     subtitleCallback.invoke(newSubtitleFile("$rawLang ($languageLabel)", u))
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
         }
     }
@@ -1913,7 +1946,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val resolved = if (response.code !in listOf(403, 503)) {
                 response
             } else {
-                val hostKey = try { Uri.parse(targetUrl).host ?: targetUrl } catch (_: Exception) { targetUrl }
+                val hostKey = try { Uri.parse(targetUrl).host ?: targetUrl } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { targetUrl }
                 val mutex = cfMutexMap.getOrPut(hostKey) { Mutex() }
                 mutex.withLock {
                     val killer = cfKillerMap.getOrPut(hostKey) { CloudflareKiller() }
@@ -1927,6 +1962,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
             if (resolved.code in 200..299) resolved else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         }
@@ -2021,8 +2058,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     if (resolvePrVidsrc(src, targetPageUrl, callback)) found = true
                 }
                 else -> {
-                    runCatching {
-                        smartLoadExtractor(src, targetPageUrl, subtitleCallback, callback)
+                    runCatchingCancellable {
+                        loadExtractor(src, targetPageUrl, subtitleCallback, callback)
                         found = true
                     }
                 }
@@ -2047,7 +2084,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return try {
             val clean = if (embedUrl.startsWith("//")) "https:$embedUrl" else embedUrl
             if (!clean.startsWith("http")) return false
-            val host = try { Uri.parse(clean).host ?: "speedostream1.com" } catch (_: Exception) { "speedostream1.com" }
+            val host = try { Uri.parse(clean).host ?: "speedostream1.com" } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { "speedostream1.com" }
             val r = prGetPage(clean, referer = "https://$host/") ?: return false
             val text = r.text
             if (text.contains("Embeds disabled", true)) return false
@@ -2065,6 +2104,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 headers = mapOf("User-Agent" to prUa, "Referer" to "https://$host/"),
                 quality = Qualities.P720.value
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         }
@@ -2100,6 +2141,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 headers = mapOf("User-Agent" to prUa, "Referer" to playerUrl),
                 quality = Qualities.P720.value
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         }
@@ -2155,7 +2198,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             } else {
                 "$root/dlhd/channels"
             }
-            runCatching {
+            runCatchingCancellable {
                 val rootObj = JSONObject(app.get(endpoint, timeout = 25).text)
                 val arr: JSONArray = rootObj.optJSONArray("channels") ?: JSONArray()
                 for (i in 0 until arr.length()) {
@@ -2221,7 +2264,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val cleanBase = scraperBaseUrl.trim().replace(Regex("/+$"), "")
             val root = if (cleanBase.endsWith("/api/v2")) cleanBase else "$cleanBase/api/v2"
 
-            val scraperEmbeds = runCatching {
+            val scraperEmbeds = runCatchingCancellable {
                 val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/embeds", timeout = 15).text)
                 val arr = resObj.optJSONArray("embeds") ?: JSONArray()
                 val list = mutableListOf<DlhdPlayerTarget>()
@@ -2249,7 +2292,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
             if (foundAny) return true
 
-            runCatching {
+            runCatchingCancellable {
                 val resObj = JSONObject(app.get("$root/dlhd/channels/${urlEncode(channelId)}/stream", timeout = 25).text)
                 val streamObj = resObj.optJSONObject("stream") ?: resObj.optJSONObject("data") ?: resObj
                 val embedUrl = streamObj.optString("embedUrl", "").trim()
@@ -2333,6 +2376,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             val firstFrame = extractDlhdIframeUrls(html, finalUrl).firstOrNull()
             if (firstFrame != null) listOf(DlhdPlayerTarget("Stream 1", firstFrame, finalUrl)) else emptyList()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             emptyList()
         }
@@ -2367,6 +2412,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     ),
                     timeout = 15
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 continue
             }
@@ -2427,6 +2474,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val origin = try {
             val u = URI(embedUrl)
             "${u.scheme}://${u.authority}"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             "https://dlhd.st"
         }
@@ -2455,6 +2504,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             listOf(obj.optString("stream_url", ""), obj.optString("stream_url_nop2p", ""))
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Throwable) {
             emptyList()
         }
@@ -2470,7 +2521,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val atobRegex = Regex("""atob\(\s*['"]([^'"]+)['"]\s*\)""", RegexOption.IGNORE_CASE)
         for (m in atobRegex.findAll(html)) {
-            runCatching {
+            runCatchingCancellable {
                 val decoded = String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.UTF_8).trim()
                 if (decoded.isNotBlank()) candidates.add(decoded)
             }
@@ -2511,6 +2562,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             } else {
                 null
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         }
@@ -2597,6 +2650,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     if (idx >= 0) idx else Int.MAX_VALUE
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             emptyList()
         }
@@ -2616,13 +2671,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         }
                         val path = if (isTvEpisode) "stream-tv" else "stream-movie"
 
-                        var body = runCatching {
+                        var body = runCatchingCancellable {
                             JSONObject(app.get("$root/$path?$baseParams").text)
                         }.getOrNull() ?: return@withTimeoutOrNull
 
                         var linksArr = extractScraperLinksArray(body)
                         if (!body.optBoolean("success", false) || linksArr == null || linksArr.length() == 0) {
-                            body = runCatching {
+                            body = runCatchingCancellable {
                                 JSONObject(app.get("$root/$path?$baseParams&proxy=false&noProxy=true").text)
                             }.getOrNull() ?: return@withTimeoutOrNull
                             linksArr = extractScraperLinksArray(body)
@@ -2700,7 +2755,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             "$root/subtitles/search?tmdbId=${payload.tmdbId}"
         }
 
-        runCatching {
+        runCatchingCancellable {
             val resObj = JSONObject(app.get(subUrl).text)
             if (!resObj.optBoolean("success", false)) return
             val arr = resObj.optJSONArray("subtitles") ?: return
@@ -2739,6 +2794,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val secUrl = "$base/v0.1/system/getSecurityKey/1?channel=$channel&clientType=1&lang=en-US"
             val secObj = JSONObject(app.get(secUrl, headers = headers).text)
             secObj.optString("data", "").takeIf { it.isNotBlank() } ?: return false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -2753,6 +2810,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 val plain = String(cipher.doFinal(Base64.decode(blobB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
                 val outer = JSONObject(plain)
                 outer.optJSONObject("data") ?: outer
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
@@ -2764,6 +2823,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 val obj = JSONObject(raw)
                 val d = obj.optString("data", "")
                 if (d.isNotBlank()) blob = d
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
             }
             return decryptCastle(blob, keyB64)
@@ -2772,6 +2833,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         suspend fun castleGet(url: String): JSONObject? {
             return try {
                 unwrapCastle(app.get(url, headers = headers).text, secKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
@@ -2781,6 +2844,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return try {
                 val postHeaders = headers + mapOf("Content-Type" to "application/json; charset=utf-8")
                 unwrapCastle(app.post(url, headers = postHeaders, json = body.toString()).text, secKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
@@ -2952,6 +3017,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     workingBase = b
                     break
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
             }
         }
@@ -2965,11 +3032,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val jsonStr = try {
             app.get(endpoint, headers = headers).text
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
         val obj = try {
             JSONObject(jsonStr)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3064,6 +3135,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
             }
             url
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             url
         }
@@ -3092,6 +3165,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val searchUrl = "$apiBase/search/resultv2?query=${urlEncode(payload.title)}&$params"
         val searchObj = try {
             JSONObject(app.post(searchUrl, headers = headers, json = "{}").text)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3134,6 +3209,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val detailObj = try {
             JSONObject(app.get("$apiBase/detail/video?type=$detailType&id=$targetId&$params", headers = headers).text)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3217,6 +3294,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 nextToken = n.takeIf { it.isNotBlank() }
             } while (nextToken != null)
             null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         }
@@ -3281,6 +3360,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     IvParameterSpec(vidBasicIv.toByteArray(Charsets.UTF_8))
                 )
                 String(cipher.doFinal(Base64.decode(cipherB64.trim(), Base64.DEFAULT)), Charsets.UTF_8)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 null
             }
@@ -3316,6 +3397,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     detailHtml = app.get(detailUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$b/")).text
                     break
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
             }
         }
@@ -3351,6 +3434,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val epHtml = try {
             app.get(targetEpUrl, headers = mapOf("User-Agent" to ua, "Referer" to (detailUrl ?: activeBase))).text
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3360,6 +3445,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val embedUrl = resolveUrl(iframeSrc, vidBasicOrigin)
         val embedHtml = try {
             app.get(embedUrl, headers = mapOf("User-Agent" to ua, "Referer" to targetEpUrl)).text
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3377,6 +3464,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         resolvedServer,
                         headers = mapOf("User-Agent" to ua, "Referer" to embedUrl, "Origin" to vidBasicOrigin)
                     ).text
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     continue
                 }
@@ -3401,6 +3490,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                             subtitleCallback.invoke(newSubtitleFile("English", subUrl))
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                 }
 
@@ -3419,6 +3510,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             } else {
                 val lowerPath = try {
                     URI(resolvedServer).path?.lowercase().orEmpty()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     ""
                 }
@@ -3437,8 +3530,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     }
                 } else {
                     try {
-                        smartLoadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
+                        loadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
                         emittedAny = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (_: Exception) {
                     }
                 }
@@ -3536,6 +3631,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     json = searchBody.toString()
                 ).text
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3642,6 +3739,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         json = playerBody.toString()
                     ).text
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 continue
             }
@@ -3721,6 +3820,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         val html = try {
             app.get(pageUrl, headers = mapOf("User-Agent" to ua, "Referer" to "$baseUrl/")).text
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -3731,8 +3832,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         if (urlMatch == null || tokenMatch == null || expiresMatch == null) {
             return try {
-                smartLoadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
+                loadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
                 true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 false
             }
@@ -3804,4 +3907,5 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
+
 
