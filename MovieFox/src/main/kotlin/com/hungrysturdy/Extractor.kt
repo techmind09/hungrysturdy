@@ -307,13 +307,27 @@ open class StreamTapeExtractor : ExtractorApi() {
     }
 }
 
-class StreamTapeToExtractor : StreamTapeExtractor() { override var mainUrl = "https://streamtape.to" }
-class StreamTapeNetExtractor : StreamTapeExtractor() { override var mainUrl = "https://streamtape.net" }
-class StreamTapeXyzExtractor : StreamTapeExtractor() { override var mainUrl = "https://streamtape.xyz" }
-class ShaveTapeExtractor : StreamTapeExtractor() { override var mainUrl = "https://shavetape.cash" }
-class StrCloudExtractor : StreamTapeExtractor() { override var mainUrl = "https://strcloud.link" }
-class StrTapeTechExtractor : StreamTapeExtractor() { override var mainUrl = "https://strtape.tech" }
-class StapeFunExtractor : StreamTapeExtractor() { override var mainUrl = "https://stape.fun" }
+class StreamTapeToExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://streamtape.to"
+}
+class StreamTapeNetExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://streamtape.net"
+}
+class StreamTapeXyzExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://streamtape.xyz"
+}
+class ShaveTapeExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://shavetape.cash"
+}
+class StrCloudExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://strcloud.link"
+}
+class StrTapeTechExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://strtape.tech"
+}
+class StapeFunExtractor : StreamTapeExtractor() {
+    override var mainUrl = "https://stape.fun"
+}
 
 // ==========================================
 // Voe (All Unique Mirrors)
@@ -389,8 +403,12 @@ open class VoeExtractor : BaseJWPExtractor() {
     }
 }
 
-class VoeToExtractor : VoeExtractor() { override var mainUrl = "https://voe.to" }
-class VoeCoExtractor : VoeExtractor() { override var mainUrl = "https://voe.co" }
+class VoeToExtractor : VoeExtractor() {
+    override var mainUrl = "https://voe.to"
+}
+class VoeCoExtractor : VoeExtractor() {
+    override var mainUrl = "https://voe.co"
+}
 
 // ==========================================
 // Pixeldrain (.com & .dev)
@@ -428,38 +446,92 @@ open class PixeldrainExtractor : ExtractorApi() {
     }
 }
 
-class PixeldrainDevExtractor : PixeldrainExtractor() { override var mainUrl = "https://pixeldrain.dev" }
+class PixeldrainDevExtractor : PixeldrainExtractor() {
+    override var mainUrl = "https://pixeldrain.dev"
+}
 
 // ==========================================
 // VidPrime, Nitrox, NxStreamHub, Vibuxer & Embeds
 // ==========================================
-class VidPrimeExtractor : BaseJWPExtractor() { override var name = "VidPrime"; override var mainUrl = "https://vidprime.top"; override val prefKey = "jwp_hosts" }
-class NitroxExtractor : BaseJWPExtractor() { override var name = "Nitrox"; override var mainUrl = "https://wts.itsnitrox.tech"; override val prefKey = "itsnitrox" }
-class NxStreamHubExtractor : BaseJWPExtractor() { override var name = "NxStreamHub"; override var mainUrl = "https://proxy.nxstreamhub.workers.dev"; override val prefKey = "nxstreamhub" }
-class VibuxerExtractor : BaseJWPExtractor() { override var name = "Vibuxer"; override var mainUrl = "https://vibuxer.com"; override val prefKey = "vibuxer" }
+class VidPrimeExtractor : BaseJWPExtractor() {
+    override var name = "VidPrime"; override var mainUrl = "https://vidprime.top"; override val prefKey = "jwp_hosts"
+}
+class NitroxExtractor : BaseJWPExtractor() {
+    override var name = "Nitrox"; override var mainUrl = "https://wts.itsnitrox.tech"; override val prefKey = "itsnitrox"
+}
+class NxStreamHubExtractor : BaseJWPExtractor() {
+    override var name = "NxStreamHub"; override var mainUrl = "https://proxy.nxstreamhub.workers.dev"; override val prefKey = "nxstreamhub"
+}
+class VibuxerExtractor : BaseJWPExtractor() {
+    override var name = "Vibuxer"; override var mainUrl = "https://vibuxer.com"; override val prefKey = "vibuxer"
+}
 
-class LuluVidExtractor : BaseJWPExtractor() { override var name = "LuluStream"; override var mainUrl = "https://luluvid.com"; override val prefKey = "jwp_embeds" }
-class LuluStreamAltExtractor : BaseJWPExtractor() { override var name = "LuluStream"; override var mainUrl = "https://lulustream.com"; override val prefKey = "jwp_embeds" }
-class LuluVdoExtractor : BaseJWPExtractor() { override var name = "LuluStream"; override var mainUrl = "https://luluvdo.com"; override val prefKey = "jwp_embeds" }
-class VidaraExtractor : BaseJWPExtractor() { override var name = "Vidara"; override var mainUrl = "https://vidara.to"; override val prefKey = "jwp_embeds" }
-class VidaraAltExtractor : BaseJWPExtractor() { override var name = "Vidara"; override var mainUrl = "https://vidara.so"; override val prefKey = "jwp_embeds" }
-class RabbitstreamExtractor : BaseJWPExtractor() { override var name = "Rabbitstream"; override var mainUrl = "https://rabbitstream.net"; override val prefKey = "jwp_embeds" }
-class UpCloudExtractor : BaseJWPExtractor() { override var name = "UpCloud"; override var mainUrl = "https://upcloud.to"; override val prefKey = "jwp_embeds" }
-class MegaCloudExtractor : BaseJWPExtractor() { override var name = "MegaCloud"; override var mainUrl = "https://megacloud.tv"; override val prefKey = "jwp_embeds" }
-class MegaCloudClubExtractor : BaseJWPExtractor() { override var name = "MegaCloud"; override var mainUrl = "https://megacloud.club"; override val prefKey = "jwp_embeds" }
-class StreamWishExtractor : BaseJWPExtractor() { override var name = "StreamWish"; override var mainUrl = "https://streamwish.to"; override val prefKey = "jwp_embeds" }
-class FilemoonExtractor : BaseJWPExtractor() { override var name = "Filemoon"; override var mainUrl = "https://filemoon.sx"; override val prefKey = "jwp_embeds" }
-class EarnVidsExtractor : BaseJWPExtractor() { override var name = "EarnVids"; override var mainUrl = "https://earnvids.com"; override val prefKey = "jwp_embeds" }
-class EarnVidsProExtractor : BaseJWPExtractor() { override var name = "EarnVids"; override var mainUrl = "https://dingtezuni.com"; override val prefKey = "jwp_embeds" }
-class UpBoltExtractor : BaseJWPExtractor() { override var name = "UpBolt"; override var mainUrl = "https://upbolt.to"; override val prefKey = "jwp_embeds" }
-class UpBoltTvExtractor : BaseJWPExtractor() { override var name = "UpBolt"; override var mainUrl = "https://upbolt.tv"; override val prefKey = "jwp_embeds" }
-class AbyssExtractor : BaseJWPExtractor() { override var name = "Abyss"; override var mainUrl = "https://player.abyssplayer.com"; override val prefKey = "jwp_embeds" }
-class AbyssCdnExtractor : BaseJWPExtractor() { override var name = "Abyss"; override var mainUrl = "https://abysscdn.com"; override val prefKey = "jwp_embeds" }
-class ShortIcuExtractor : BaseJWPExtractor() { override var name = "Abyss"; override var mainUrl = "https://short.icu"; override val prefKey = "jwp_embeds" }
-class LPlayGoExtractor : BaseJWPExtractor() { override var name = "LPlayGo"; override var mainUrl = "https://lplaygo.com"; override val prefKey = "jwp_embeds" }
-class VidMolyExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://vidmoly.me"; override val prefKey = "jwp_embeds" }
-class SwVidMolyExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://sw.vidmoly.me"; override val prefKey = "jwp_embeds" }
-class VidMolyToExtractor : BaseJWPExtractor() { override var name = "VidMoly"; override var mainUrl = "https://vidmoly.to"; override val prefKey = "jwp_embeds" }
+class LuluVidExtractor : BaseJWPExtractor() {
+    override var name = "LuluStream"; override var mainUrl = "https://luluvid.com"; override val prefKey = "jwp_embeds"
+}
+class LuluStreamAltExtractor : BaseJWPExtractor() {
+    override var name = "LuluStream"; override var mainUrl = "https://lulustream.com"; override val prefKey = "jwp_embeds"
+}
+class LuluVdoExtractor : BaseJWPExtractor() {
+    override var name = "LuluStream"; override var mainUrl = "https://luluvdo.com"; override val prefKey = "jwp_embeds"
+}
+class VidaraExtractor : BaseJWPExtractor() {
+    override var name = "Vidara"; override var mainUrl = "https://vidara.to"; override val prefKey = "jwp_embeds"
+}
+class VidaraAltExtractor : BaseJWPExtractor() {
+    override var name = "Vidara"; override var mainUrl = "https://vidara.so"; override val prefKey = "jwp_embeds"
+}
+class RabbitstreamExtractor : BaseJWPExtractor() {
+    override var name = "Rabbitstream"; override var mainUrl = "https://rabbitstream.net"; override val prefKey = "jwp_embeds"
+}
+class UpCloudExtractor : BaseJWPExtractor() {
+    override var name = "UpCloud"; override var mainUrl = "https://upcloud.to"; override val prefKey = "jwp_embeds"
+}
+class MegaCloudExtractor : BaseJWPExtractor() {
+    override var name = "MegaCloud"; override var mainUrl = "https://megacloud.tv"; override val prefKey = "jwp_embeds"
+}
+class MegaCloudClubExtractor : BaseJWPExtractor() {
+    override var name = "MegaCloud"; override var mainUrl = "https://megacloud.club"; override val prefKey = "jwp_embeds"
+}
+class StreamWishExtractor : BaseJWPExtractor() {
+    override var name = "StreamWish"; override var mainUrl = "https://streamwish.to"; override val prefKey = "jwp_embeds"
+}
+class FilemoonExtractor : BaseJWPExtractor() {
+    override var name = "Filemoon"; override var mainUrl = "https://filemoon.sx"; override val prefKey = "jwp_embeds"
+}
+class EarnVidsExtractor : BaseJWPExtractor() {
+    override var name = "EarnVids"; override var mainUrl = "https://earnvids.com"; override val prefKey = "jwp_embeds"
+}
+class EarnVidsProExtractor : BaseJWPExtractor() {
+    override var name = "EarnVids"; override var mainUrl = "https://dingtezuni.com"; override val prefKey = "jwp_embeds"
+}
+class UpBoltExtractor : BaseJWPExtractor() {
+    override var name = "UpBolt"; override var mainUrl = "https://upbolt.to"; override val prefKey = "jwp_embeds"
+}
+class UpBoltTvExtractor : BaseJWPExtractor() {
+    override var name = "UpBolt"; override var mainUrl = "https://upbolt.tv"; override val prefKey = "jwp_embeds"
+}
+class AbyssExtractor : BaseJWPExtractor() {
+    override var name = "Abyss"; override var mainUrl = "https://player.abyssplayer.com"; override val prefKey = "jwp_embeds"
+}
+class AbyssCdnExtractor : BaseJWPExtractor() {
+    override var name = "Abyss"; override var mainUrl = "https://abysscdn.com"; override val prefKey = "jwp_embeds"
+}
+class ShortIcuExtractor : BaseJWPExtractor() {
+    override var name = "Abyss"; override var mainUrl = "https://short.icu"; override val prefKey = "jwp_embeds"
+}
+class LPlayGoExtractor : BaseJWPExtractor() {
+    override var name = "LPlayGo"; override var mainUrl = "https://lplaygo.com"; override val prefKey = "jwp_embeds"
+}
+class VidMolyExtractor : BaseJWPExtractor() {
+    override var name = "VidMoly"; override var mainUrl = "https://vidmoly.me"; override val prefKey = "jwp_embeds"
+}
+class SwVidMolyExtractor : BaseJWPExtractor() {
+    override var name = "VidMoly"; override var mainUrl = "https://sw.vidmoly.me"; override val prefKey = "jwp_embeds"
+}
+class VidMolyToExtractor : BaseJWPExtractor() {
+    override var name = "VidMoly"; override var mainUrl = "https://vidmoly.to"; override val prefKey = "jwp_embeds"
+}
 
 // =========================================================================
 // HubCloud / VCloud / GDFlix / FastDL / BuzzServer / HBPlay / GoFlix
@@ -658,10 +730,18 @@ open class VCloud : ExtractorApi() {
     }
 }
 
-class HubCloudDrive : KatHubCloudExtractor() { override val mainUrl = "https://hubcloud.dad" }
-class HubCloudClub : KatHubCloudExtractor() { override val mainUrl = "https://hubcloud.club" }
-class HubCloudOne : KatHubCloudExtractor() { override val mainUrl = "https://hubcloud.one" }
-class GamerXYTExtractor : KatHubCloudExtractor() { override val name = "GamerXYT"; override val mainUrl = "https://gamerxyt.com" }
+class HubCloudDrive : KatHubCloudExtractor() {
+    override val mainUrl = "https://hubcloud.dad"
+}
+class HubCloudClub : KatHubCloudExtractor() {
+    override val mainUrl = "https://hubcloud.club"
+}
+class HubCloudOne : KatHubCloudExtractor() {
+    override val mainUrl = "https://hubcloud.one"
+}
+class GamerXYTExtractor : KatHubCloudExtractor() {
+    override val name = "GamerXYT"; override val mainUrl = "https://gamerxyt.com"
+}
 
 open class KatGDFlixExtractor : ExtractorApi() {
     override val name = "GDFlix"
@@ -679,15 +759,33 @@ open class KatGDFlixExtractor : ExtractorApi() {
     }
 }
 
-class GDLink : KatGDFlixExtractor() { override var mainUrl = "https://gdlink.*" }
-class GDFlixApp : KatGDFlixExtractor() { override var mainUrl = "https://new.gdflix.*" }
-class GdFlix1 : KatGDFlixExtractor() { override var mainUrl = "https://new1.gdflix.*" }
-class GdFlix2 : KatGDFlixExtractor() { override var mainUrl = "https://*.gdflix.*" }
-class GDFlixNet : KatGDFlixExtractor() { override var mainUrl = "https://new15.gdflix.*" }
-class GDFlixCfd : KatGDFlixExtractor() { override var mainUrl = "https://gdflix.cfd" }
-class GDFlixdad : KatGDFlixExtractor() { override var mainUrl = "https://gdflix.dad" }
-class GDFlixNew9 : KatGDFlixExtractor() { override var mainUrl = "https://new9.gdflix.io" }
-class GDFlixNew10 : KatGDFlixExtractor() { override var mainUrl = "https://new10.gdflix.io" }
+class GDLink : KatGDFlixExtractor() {
+    override var mainUrl = "https://gdlink.*"
+}
+class GDFlixApp : KatGDFlixExtractor() {
+    override var mainUrl = "https://new.gdflix.*"
+}
+class GdFlix1 : KatGDFlixExtractor() {
+    override var mainUrl = "https://new1.gdflix.*"
+}
+class GdFlix2 : KatGDFlixExtractor() {
+    override var mainUrl = "https://*.gdflix.*"
+}
+class GDFlixNet : KatGDFlixExtractor() {
+    override var mainUrl = "https://new15.gdflix.*"
+}
+class GDFlixCfd : KatGDFlixExtractor() {
+    override var mainUrl = "https://gdflix.cfd"
+}
+class GDFlixdad : KatGDFlixExtractor() {
+    override var mainUrl = "https://gdflix.dad"
+}
+class GDFlixNew9 : KatGDFlixExtractor() {
+    override var mainUrl = "https://new9.gdflix.io"
+}
+class GDFlixNew10 : KatGDFlixExtractor() {
+    override var mainUrl = "https://new10.gdflix.io"
+}
 
 class KatPixelDrainExtractor : ExtractorApi() {
     override val name = "PixelServer"
@@ -1464,7 +1562,7 @@ open class Driveleech : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        if (!isExtractorAllowed("gdrive")) return
+        if (!isExtractorAllowed("uhd_drive")) return
         val baseUrl = katGetBaseUrl(url)
         val document = if (url.contains("r?key=")) {
             val temp = app.get(url).document.selectFirst("script")?.data()?.substringAfter("replace(\"")?.substringBefore("\")") ?: ""
@@ -1984,5 +2082,451 @@ class Iqsmartgames : GDMirrorbot() {
     override var name = "Iqsmartgames"
     override var mainUrl = "https://streams.iqsmartgames.com"
     override var requiresReferer = true
+}
+
+
+
+// Protocol references and attribution are listed in SOURCES.txt in the update bundle.
+// Installation credentials are generated per device; no shared credentials are embedded.
+internal object MovieFoxAniApi {
+    private const val BASE = "https://api.anivortex.in"
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var retryAt = 0L
+
+    private fun prefs() = requireNotNull(extContext()) { "MovieFox context unavailable" }
+        .getSharedPreferences("moviefox_anivortex_auth_v1", Context.MODE_PRIVATE)
+    private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+    private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+    private fun sign(key: java.security.PrivateKey, value: String): ByteArray = java.security.Signature.getInstance("SHA256withECDSA").run {
+        initSign(key); update(value.toByteArray(Charsets.UTF_8)); sign()
+    }
+
+    // Minimal X.509 self-signed EC certificate for the installation registration protocol.
+    private fun der(tag: Int, bytes: ByteArray): ByteArray {
+        val length = if (bytes.size < 128) byteArrayOf(bytes.size.toByte()) else {
+            val raw = java.math.BigInteger.valueOf(bytes.size.toLong()).toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
+            byteArrayOf((0x80 or raw.size).toByte()) + raw
+        }
+        return byteArrayOf(tag.toByte()) + length + bytes
+    }
+    private fun seq(vararg values: ByteArray) = der(0x30, values.fold(byteArrayOf()) { a, b -> a + b })
+    private fun certificate(pair: java.security.KeyPair): ByteArray {
+        val algorithm = seq(der(6, byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 4, 3, 2)))
+        val name = seq(der(0x31, seq(der(6, byteArrayOf(0x55, 4, 3)), der(0x0c, "Android Keystore Key".toByteArray()))))
+        val fmt = java.text.SimpleDateFormat("yyMMddHHmmss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        val now = System.currentTimeMillis()
+        val serial = java.math.BigInteger(159, SecureRandom()).add(java.math.BigInteger.ONE).toByteArray()
+        val tbs = seq(der(0xa0, der(2, byteArrayOf(2))), der(2, serial), algorithm, name,
+            seq(der(0x17, fmt.format(java.util.Date(now - 86_400_000L)).toByteArray()), der(0x17, fmt.format(java.util.Date(now + 31_536_000_000L)).toByteArray())),
+            name, pair.public.encoded)
+        val signature = java.security.Signature.getInstance("SHA256withECDSA").run { initSign(pair.private); update(tbs); sign() }
+        return seq(tbs, algorithm, der(3, byteArrayOf(0) + signature))
+    }
+
+    private const val KEY_ALIAS = "moviefox_anivortex_install_signing_v1"
+    private data class Credentials(val installationId: String, val keyId: String, val privateKey: java.security.PrivateKey, val clockOffset: Long)
+    private class RateLimited(val seconds: Long) : IllegalStateException("AniVortex rate limited; retry after $seconds seconds")
+
+    private fun keyStore() = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private fun savedCredentials(): Credentials? = runCatching {
+        val p = prefs()
+        val installationId = p.getString("installation_id", "").orEmpty()
+        val keyId = p.getString("key_id", "").orEmpty()
+        if (installationId.isBlank() || keyId.isBlank()) return@runCatching null
+        val privateKey = if (p.getBoolean("use_keystore", false)) {
+            keyStore().getKey(KEY_ALIAS, null) as? java.security.PrivateKey
+        } else {
+            val encoded = p.getString("private_key", "").orEmpty()
+            if (encoded.isBlank()) null else java.security.KeyFactory.getInstance("EC").generatePrivate(
+                java.security.spec.PKCS8EncodedKeySpec(Base64.decode(encoded, Base64.DEFAULT)))
+        } ?: return@runCatching null
+        Credentials(installationId, keyId, privateKey, p.getLong("clock_offset", 0L))
+    }.getOrNull()
+
+    private fun attestedKey(challenge: ByteArray, strongBox: Boolean): java.security.KeyPair {
+        check(android.os.Build.VERSION.SDK_INT >= 24) { "AniVortex hardware attestation requires Android 7 or newer" }
+        val store = keyStore()
+        if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+        val spec = android.security.keystore.KeyGenParameterSpec.Builder(KEY_ALIAS, android.security.keystore.KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
+            .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(false)
+            .setAttestationChallenge(challenge)
+        if (strongBox && android.os.Build.VERSION.SDK_INT >= 28) spec.setIsStrongBoxBacked(true)
+        return java.security.KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply { initialize(spec.build()) }.generateKeyPair()
+    }
+
+    private fun rateLimit(retryAfter: String?): RateLimited {
+        val seconds = retryAfter?.trim()?.toLongOrNull()?.coerceAtLeast(1L) ?: runCatching {
+            val date = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US).parse(retryAfter.orEmpty())
+            ((requireNotNull(date).time - System.currentTimeMillis() + 999L) / 1000L).coerceAtLeast(1L)
+        }.getOrDefault(60L)
+        // Bound arithmetic, without shortening the server's practical Retry-After delay.
+        val safeSeconds = seconds.coerceAtMost((Long.MAX_VALUE - System.currentTimeMillis()) / 1000L)
+        retryAt = maxOf(retryAt, System.currentTimeMillis() + safeSeconds * 1000L)
+        return RateLimited(safeSeconds)
+    }
+
+    private suspend fun postRegistration(path: String, data: JSONObject, timeout: Long): JSONObject {
+        val response = app.post("$BASE$path", headers = mapOf("User-Agent" to "Dart/3.10 (dart:io)", "Accept" to "application/json"),
+            requestBody = data.toString().toRequestBody("application/json; charset=utf-8".toMediaType()), timeout = timeout, allowRedirects = false)
+        if (response.code == 429) throw rateLimit(response.headers["Retry-After"] ?: response.headers["retry-after"])
+        check(response.code in 200..299) { "AniVortex registration HTTP ${response.code}" }
+        return JSONObject(response.text)
+    }
+
+    private suspend fun performRegistration(hardware: Boolean, timeout: Long): Credentials {
+        val challenge = postRegistration("/api/v1/install/challenge", JSONObject().put("platform", "android")
+            .put("package_name", "app.anivortex.mobile").put("version_name", "5.0.1").put("version_code", 503), timeout)
+        val challengeId = challenge.getString("challenge_id")
+        val challengeBytes = Base64.decode(challenge.getString("challenge"), Base64.URL_SAFE or Base64.NO_WRAP)
+        require(challengeId.isNotBlank() && challengeBytes.size == 32) { "AniVortex returned an invalid challenge" }
+        val pair: java.security.KeyPair
+        val chain: List<String>
+        if (hardware) {
+            pair = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                try { attestedKey(challengeBytes, true) } catch (_: Exception) { attestedKey(challengeBytes, false) }
+            } else attestedKey(challengeBytes, false)
+            val certificates = keyStore().getCertificateChain(KEY_ALIAS)
+            check(!certificates.isNullOrEmpty()) { "AndroidKeyStore returned no attestation chain" }
+            chain = certificates.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
+        } else {
+            pair = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+            val certBytes = certificate(pair)
+            java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(java.io.ByteArrayInputStream(certBytes)).verify(pair.public)
+            val cert = Base64.encodeToString(certBytes, Base64.NO_WRAP)
+            chain = listOf(cert, cert)
+        }
+        val proof = b64(sign(pair.private, "ANIVORTEX-INSTALL-REGISTER-V1\n$challengeId\n${b64(sha(challengeBytes))}"))
+        val registered = postRegistration("/api/v1/install/register", JSONObject().put("challenge_id", challengeId)
+            .put("certificate_chain", org.json.JSONArray(chain)).put("proof_signature", proof), timeout)
+        val installationId = registered.getString("installation_id")
+        val keyId = registered.getString("key_id")
+        require(installationId.isNotBlank() && keyId.isNotBlank()) { "AniVortex registration response missing IDs" }
+        val offset = runCatching {
+            val utc = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            (requireNotNull(utc.parse(registered.getString("server_time").take(19))).time - System.currentTimeMillis()) / 1000L
+        }.getOrDefault(0L)
+        prefs().edit().putString("installation_id", installationId).putString("key_id", keyId)
+            .putBoolean("use_keystore", hardware).putLong("clock_offset", offset)
+            .putString("private_key", if (hardware) "" else Base64.encodeToString(pair.private.encoded, Base64.NO_WRAP)).apply()
+        return Credentials(installationId, keyId, pair.private, offset)
+    }
+
+    private suspend fun credentials(timeout: Long): Credentials {
+        lock.lock()
+        try {
+            check(System.currentTimeMillis() >= retryAt) { "AniVortex is cooling down; retry in ${((retryAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(1L)} seconds" }
+            savedCredentials()?.let { return it }
+            try {
+                return performRegistration(false, timeout)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: RateLimited) { throw e
+            } catch (_: Exception) {
+                // Same order as resolveCredentials: software, then attested registration.
+                try { return performRegistration(true, timeout)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                } catch (e: RateLimited) { throw e
+                } catch (e: Exception) {
+                    retryAt = maxOf(retryAt, System.currentTimeMillis() + 60_000L)
+                    throw IllegalStateException("AniVortex software and hardware registration failed", e)
+                }
+            }
+        } finally { lock.unlock() }
+    }
+
+    private suspend fun invalidate(installationId: String) {
+        lock.lock()
+        try {
+            val p = prefs()
+            // A stale 401 must not delete credentials another request just refreshed.
+            if (p.getString("installation_id", "") != installationId) return
+            p.edit().remove("installation_id").remove("key_id").remove("private_key").remove("use_keystore").apply()
+            runCatching { val store = keyStore(); if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS) }
+        } finally { lock.unlock() }
+    }
+
+    suspend fun get(path: String, params: Map<String, String> = emptyMap(), timeout: Long = 15, retryAuth: Boolean = true): JSONObject {
+        require(path.startsWith("/api/v1/") && !path.contains('?') && !path.contains('#'))
+        val auth = credentials(timeout)
+        val query = params.entries.map { encode(it.key) to encode(it.value) }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
+        val ts = (System.currentTimeMillis() / 1000L + auth.clockOffset).toString()
+        val rid = java.util.UUID.randomUUID().toString()
+        val canonical = listOf("ANIVORTEX-SIGNED-REQUEST-V1", auth.installationId, auth.keyId, ts, rid, "GET", path, query, hex(sha(byteArrayOf()))).joinToString("\n")
+        val headers = mapOf("User-Agent" to "Dart/3.10 (dart:io)", "Accept" to "application/json",
+            "x-anivortex-installation-id" to auth.installationId, "x-anivortex-key-id" to auth.keyId, "x-anivortex-timestamp" to ts,
+            "x-anivortex-request-id" to rid, "x-anivortex-signature" to b64(sign(auth.privateKey, canonical)))
+        val result = app.get("$BASE$path${if (query.isEmpty()) "" else "?$query"}", headers = headers, timeout = timeout, allowRedirects = false)
+        if (result.code == 429) throw rateLimit(result.headers["Retry-After"] ?: result.headers["retry-after"])
+        if (result.code == 401) {
+            invalidate(auth.installationId)
+            if (retryAuth) return get(path, params, timeout, retryAuth = false)
+        }
+        check(result.code in 200..299) { "AniVortex HTTP ${result.code}" }
+        return JSONObject(result.text)
+    }
+}
+
+// Mobile protocol reconstructed from the user-supplied MovieBoxProvider.smali.
+internal object MovieFoxMovieBoxApi {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private val hosts = listOf("https://api3.aoneroom.com", "https://apig.inmoviebox.com", "https://apii.inmoviebox.com", "https://api7.aoneroom.com", "https://api6.aoneroom.com")
+    @Volatile private var activeHost = hosts.first()
+    @Volatile private var token = ""
+    @Volatile private var expiresAt = 0L
+    private val deviceId: String by lazy {
+        val prefs = extContext()?.getSharedPreferences("moviefox_moviebox_api_v1", Context.MODE_PRIVATE)
+        prefs?.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").take(16).also {
+            prefs?.edit()?.putString("device_id", it)?.apply()
+        }
+    }
+    private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+    private fun md5(value: ByteArray) = MessageDigest.getInstance("MD5").digest(value).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private suspend fun request(host: String, path: String, params: Map<String, String>, body: String?, timeout: Long, alt: Boolean): JSONObject {
+        require(host in hosts && path.startsWith("/wefeed-mobile-bff/"))
+        val query = params.toSortedMap().entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }
+        val route = path + if (query.isBlank()) "" else "?$query"
+        val timestamp = System.currentTimeMillis().toString()
+        val bytes = body?.toByteArray(Charsets.UTF_8)
+        val contentType = if (body == null || path.endsWith("visitor-login")) "application/json" else "application/json; charset=utf-8"
+        val canonical = listOf(if (body == null) "GET" else "POST", "application/json", contentType,
+            bytes?.size?.toString().orEmpty(), timestamp, bytes?.let { md5(it.take(102400).toByteArray()) }.orEmpty(), route).joinToString("\n")
+        val encodedSecret = if (alt) "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ==" else "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
+        val secret = Base64.decode(String(Base64.decode(encodedSecret, Base64.DEFAULT), Charsets.UTF_8), Base64.DEFAULT)
+        val mac = javax.crypto.Mac.getInstance("HmacMD5").apply { init(SecretKeySpec(secret, "HmacMD5")) }
+        val client = JSONObject().put("package_name", "com.community.oneroom").put("version_name", "4.0.04.1112.03")
+            .put("version_code", 50020134).put("os", "android").put("os_version", "14").put("device_id", deviceId)
+            .put("install_store", "official").put("brand", "Google").put("model", "Pixel 8").put("system_language", "en")
+            .put("net", "NETWORK_WIFI").put("region", "IN").put("timezone", "Asia/Calcutta").put("sp_code", "")
+        val headers = mutableMapOf("User-Agent" to "com.community.oneroom/50020134 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)",
+            "Accept" to "application/json", "Content-Type" to contentType,
+            "x-tr-signature" to "$timestamp|2|${Base64.encodeToString(mac.doFinal(canonical.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)}",
+            "x-client-token" to "$timestamp,${md5(timestamp.reversed().toByteArray(Charsets.UTF_8))}",
+            "x-client-info" to client.toString(), "x-client-status" to "0", "x-play-mode" to "2",
+            "x-client-build" to "1793366173719104383.d7a1fb415ac995ca890664b0f01e4099-1793366048368718383.dbf44f9f0efa9b445e4f194092a71f01")
+        if (token.isNotBlank() && !path.endsWith("visitor-login")) headers["Authorization"] = "Bearer $token"
+        val response = if (body == null) app.get("$host$route", headers = headers, timeout = timeout, allowRedirects = false)
+            else app.post("$host$route", headers = headers, requestBody = body.toRequestBody(contentType.toMediaType()), timeout = timeout, allowRedirects = false)
+        if (response.code == 401) return JSONObject().put("code", 401)
+        check(response.code in 200..299) { "MovieBox HTTP ${response.code}" }
+        return JSONObject(response.text)
+    }
+
+    private suspend fun login(timeout: Long) {
+        lock.lock()
+        try {
+            if (token.isNotBlank() && System.currentTimeMillis() < expiresAt) return
+            token = ""
+            var lastError: Exception? = null
+            for (host in (listOf(activeHost) + hosts).distinct()) {
+                try {
+                    val result = request(host, "/wefeed-mobile-bff/user-api/visitor-login", emptyMap(), "{}", timeout, false)
+                    val newToken = result.optJSONObject("data")?.optString("token").orEmpty()
+                    check(newToken.isNotBlank()) { "MovieBox visitor login rejected" }
+                    token = newToken; activeHost = host
+                    expiresAt = runCatching {
+                        JSONObject(String(Base64.decode(newToken.split('.')[1], Base64.URL_SAFE), Charsets.UTF_8)).getLong("exp") * 1000L - 60_000L
+                    }.getOrDefault(System.currentTimeMillis() + 3_600_000L)
+                    return
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                } catch (e: Exception) { lastError = e }
+            }
+            throw lastError ?: IllegalStateException("MovieBox has no available API host")
+        } finally { lock.unlock() }
+    }
+
+    suspend fun call(path: String, params: Map<String, String> = emptyMap(), body: JSONObject? = null, timeout: Long = 10, alt: Boolean = false): JSONObject {
+        login(timeout)
+        var result = request(activeHost, path, params, body?.toString(), timeout, alt)
+        if (result.optInt("code") == 401) {
+            expiresAt = 0L; login(timeout)
+            result = request(activeHost, path, params, body?.toString(), timeout, alt)
+        }
+        check(result.optInt("code", 0) == 0) { "MovieBox API rejected request: ${result.optInt("code")}" }
+        return result.optJSONObject("data") ?: JSONObject()
+    }
+}
+
+// Recover the manifest permitted by the signed cookie, as in extractPolicyResource.
+// Only the cookie's existing policy is decoded; its signature is never modified.
+internal fun movieFoxMovieBoxPolicyUrl(cookie: String): String? {
+    fun valid(url: String): String? = url.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val edge = Regex("""Edge-Cache-Cookie=urlprefix=([^:;\s]+)""").find(cookie)?.groupValues?.get(1)
+    if (edge != null) {
+        val prefix = runCatching { String(Base64.decode(edge, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull()
+        if (prefix != null) return valid(prefix.trimEnd('/') + "/index.mpd")
+    }
+    val policy = Regex("CloudFront-Policy=([^;]+)").find(cookie)?.groupValues?.get(1) ?: return null
+    val encodings = listOf(policy.replace('-', '+').replace('_', '=').replace('~', '/'), policy.replace('-', '+').replace('_', '/'))
+    for (encoded in encodings) {
+        val resource = runCatching {
+            JSONObject(String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8))
+                .getJSONArray("Statement").getJSONObject(0).getString("Resource").trimEnd('*', '/')
+        }.getOrNull() ?: continue
+        return valid(if (resource.endsWith(".mpd", true)) resource else "$resource/index.mpd")
+    }
+    return null
+}
+
+class MovieFoxVideoSeed : ExtractorApi() {
+    override val name = "UHDMovies VideoSeed"
+    override val mainUrl = "https://video-seed.xyz"
+    override val requiresReferer = false
+    override suspend fun getUrl(url: String, referer: String?, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) {
+        if (!isExtractorAllowed("uhd_drive")) return
+        val token = android.net.Uri.parse(url).getQueryParameter("url")?.takeIf { it.isNotBlank() } ?: return
+        val response = app.post("$mainUrl/api", data = mapOf("keys" to token), referer = url,
+            headers = mapOf("x-token" to "video-seed.xyz", "User-Agent" to CS_EXT_UA), timeout = 15L)
+        val json = runCatching { JSONObject(response.text) }.getOrNull()
+        val target = (json?.optString("url").orEmpty().ifBlank { json?.optJSONObject("data")?.optString("url").orEmpty() }).trim()
+        if (target.startsWith("https://") || target.startsWith("http://")) callback(newExtractorLink(name, name, target, type = ExtractorLinkType.VIDEO) {
+            this.referer = url; this.headers = buildExtractorHeaders(target, url)
+        })
+    }
+}
+
+class MovieFoxDriveleechNet : Driveleech() {
+    override val mainUrl = "https://driveleech.net"
+}
+class MovieFoxDriveleechPro : Driveleech() {
+    override val mainUrl = "https://driveleech.pro"
+}
+class MovieFoxHubstreamDad : VidStack() {
+    override var mainUrl = "https://hubstream.dad"
+}
+class MovieFoxHubCloudMov : KatHubCloudExtractor() {
+    override val mainUrl = "https://hubcloud.mov"
+}
+
+// Bounded UHD landing-form resolver, based on the _wp_http2/?go= protocol.
+internal suspend fun movieFoxUnwrapUhd(start: String, timeout: Long): String {
+    var current = start
+    val seen = mutableSetOf<String>()
+    val cookieJar = mutableMapOf<String, MutableMap<String, String>>()
+    fun webUrl(raw: String, base: String): String? = runCatching {
+        val uri = URI(base).resolve(raw.trim())
+        uri.toString().takeIf { uri.scheme in setOf("https", "http") && !uri.host.isNullOrBlank() && uri.rawUserInfo == null }
+    }.getOrNull()
+    fun cookies(url: String) = cookieJar.getOrPut(URI(url).host.orEmpty()) { mutableMapOf() }
+    repeat(7) {
+        if (!seen.add(current)) return current
+        val uri = URI(current)
+        if (uri.host == "href.li" && !uri.rawQuery.isNullOrBlank()) {
+            // href.li embeds the destination verbatim, including its signed query.
+            val raw = uri.rawQuery
+            val embedded = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else URLDecoder.decode(raw, "UTF-8")
+            webUrl(embedded, current)?.let { current = it }
+            return@repeat
+        }
+        if (listOf("driveleech.", "driveseed.", "video-seed.", "hubcloud.", "vcloud.").any { uri.host.orEmpty().startsWith(it) }) return current
+        var response = app.get(current, headers = buildExtractorHeaders(current, start), cookies = cookies(current), timeout = timeout, allowRedirects = false)
+        cookies(response.url).putAll(response.cookies)
+        var lastFields: Map<String, String> = emptyMap()
+        // Two successive landing forms are used by the UHD wrapper.
+        for (step in 0..1) {
+            val form = response.document.selectFirst("form#landing, form:has(input[name=_wp]), form:has(input[name=_lp])") ?: break
+            val action = webUrl(form.attr("action").ifBlank { response.url }, response.url) ?: return response.url
+            lastFields = form.select("input[name]").associate { it.attr("name") to it.attr("value") }
+            response = app.post(action, data = lastFields, referer = response.url, cookies = cookies(action), timeout = timeout, allowRedirects = false)
+            cookies(response.url).putAll(response.cookies)
+        }
+        val token = Regex("""\?go=([a-zA-Z0-9_-]+)""").find(response.text)?.groupValues?.get(1)
+        val cookieValue = lastFields["_wp_http2"]
+        if (token != null && !cookieValue.isNullOrBlank()) {
+            val goUrl = URI(response.url).let { "${it.scheme}://${it.rawAuthority}/?go=$token" }
+            cookies(goUrl)[token] = cookieValue
+            response = app.get(goUrl, referer = response.url, cookies = cookies(goUrl), timeout = timeout, allowRedirects = false)
+            cookies(response.url).putAll(response.cookies)
+        }
+        val doc = response.document
+        val refresh = doc.selectFirst("meta[http-equiv=refresh]")?.attr("content")
+            ?.let { Regex("""(?i)url\s*=\s*['"]?(.+?)['"]?$""").find(it)?.groupValues?.get(1) }
+        val next = response.headers["Location"] ?: response.headers["location"] ?: refresh
+            ?: doc.selectFirst("a#link[href], a[href*=driveleech], a[href*=driveseed], a[href*=video-seed], a[href*=hubcloud]")?.absUrl("href")
+            ?: Regex("""(?:location\.href|location\.replace|window\.location)\s*(?:=|\()\s*["']([^"']+)["']""").find(response.text)?.groupValues?.get(1)
+        if (next.isNullOrBlank() || next == "/404") return response.url
+        current = webUrl(next, response.url) ?: return response.url
+    }
+    return current
+}
+
+
+internal object MovieFoxMirrorDomains {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var checkedAt = 0L
+    @Volatile private var cache: Map<String, String> = emptyMap()
+    suspend fun get(key: String): String? {
+        if (System.currentTimeMillis() - checkedAt > 900_000L) {
+            lock.lock()
+            try {
+                if (System.currentTimeMillis() - checkedAt > 900_000L) {
+                    for (url in listOf("https://raw.githubusercontent.com/phisher98/Utils/main/domains.json", "https://cdn.jsdelivr.net/gh/phisher98/Utils@main/domains.json")) {
+                        try {
+                            val response = app.get(url, timeout = 4L)
+                            check(response.code == 200)
+                            val json = JSONObject(response.text)
+                            val updated = mutableMapOf<String, String>()
+                            for (name in listOf("4khdhub", "uhdmovies", "cinevood")) {
+                                val field = json.keys().asSequence().firstOrNull { it.equals(name, true) } ?: continue
+                                val value = json.optString(field).trim().trimEnd('/')
+                                val uri = URI(value)
+                                if (uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.query == null && uri.fragment == null && uri.path.orEmpty().isEmpty()) updated[name] = value
+                            }
+                            if (updated.isNotEmpty()) { cache = updated; break }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                        } catch (_: Exception) { /* Keep last known domains when registry is unavailable. */ }
+                    }
+                    checkedAt = System.currentTimeMillis()
+                }
+            } finally { lock.unlock() }
+        }
+        return cache[key.lowercase()]
+    }
+}
+
+// YouTube/NewPipe may return a video URL plus separate audioTracks. Keep the
+// extractor link intact; the player needs those tracks and their own headers.
+internal fun movieFoxYoutubeVideoId(raw: String): String? {
+    val input = raw.trim()
+    val id = Regex("^[A-Za-z0-9_-]{11}$")
+    if (id.matches(input)) return input
+    return runCatching {
+        val uri = URI(input)
+        val host = uri.host.orEmpty().lowercase().removePrefix("www.")
+        val candidate = when (host) {
+            "youtu.be" -> uri.path.trim('/').substringBefore('/')
+            "youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com" -> {
+                val queryId = uri.rawQuery.orEmpty().split('&').firstOrNull { it.substringBefore('=') == "v" }
+                    ?.substringAfter('=')?.let { URLDecoder.decode(it, "UTF-8") }
+                queryId ?: uri.path.split('/').filter { it.isNotBlank() }.let { parts ->
+                    if (parts.size >= 2 && parts[0] in setOf("embed", "shorts", "live", "v")) parts[1] else ""
+                }
+            }
+            else -> ""
+        }
+        candidate.takeIf { id.matches(it) }
+    }.getOrNull()
+}
+
+internal fun movieFoxYoutubeCanPlayWithAudio(link: ExtractorLink, isCasting: Boolean): Boolean {
+    if (!link.url.startsWith("https://") && !link.url.startsWith("http://")) return false
+    val pairedAudio = link.audioTracks.any { it.url.startsWith("https://") || it.url.startsWith("http://") }
+    // Casting cannot assume the receiver merges Cloudstream's external audio list.
+    if (pairedAudio) return !isCasting
+    if (link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH) return true
+    if (link.type != ExtractorLinkType.VIDEO) return false
+    val itag = Regex("""[?&]itag=(\d+)(?:&|$)""").find(link.url)?.groupValues?.get(1)?.toIntOrNull()
+    // Positive identification of combined A/V; unknown adaptive itags are not
+    // evidence of audio. Do not maintain a never-complete video-only blacklist.
+    return itag in setOf(18, 22, 37, 38) && !link.url.contains("acodec=none", true)
+}
+
+internal fun movieFoxYoutubeMuxedFormat(mime: String, audioChannels: Int, audioQuality: String, itag: Int): Boolean {
+    if (!mime.startsWith("video/", true)) return false
+    val audioCodec = Regex("""(?i)\b(mp4a|opus|vorbis|aac)(?:[.\s,";]|$)""").containsMatchIn(mime)
+    return audioCodec || audioChannels > 0 || audioQuality.startsWith("AUDIO_QUALITY_") || itag in setOf(18, 22, 37, 38)
 }
 
