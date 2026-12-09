@@ -124,6 +124,8 @@ object GokuHdSettings {
         SourceSpec("animedubhindi", "AnimeDubHindi (HubCloud/GDFlix)") { animeDubHindiUrl },
         SourceSpec("streamindia_extract", "StreamIndia Extract API") { "https://anime.streamindia.co.in/api/home" },
         SourceSpec("anilist", "AniList Fallback") { "https://graphql.anilist.co" },
+        SourceSpec("hubcloud", "HubCloud Extractor") { "https://hubcloud.ink" },
+        SourceSpec("gdflix", "GDFlix Extractor") { "https://gdflix.dev" },
         SourceSpec("ravok", "Ravok Extractor") { toonPlayMainUrl },
         SourceSpec("abyss", "AbyssPlayer Extractor") { toonPlayMainUrl },
         SourceSpec("flixcloud", "FlixCloud Extractor") { toonPlayMainUrl }
@@ -136,7 +138,7 @@ object GokuHdSettings {
     )
 
     fun defaultHomeSections(): List<HomeSectionItem> = listOf(
-        // GokuHD Core
+        // GokuHD Core Categories
         HomeSectionItem("goku:/", "Home / Latest"),
         HomeSectionItem("goku:/series/", "Series"),
         HomeSectionItem("goku:/series/hindi-dubbed-series/", "Hindi Dubbed Series"),
@@ -149,34 +151,32 @@ object GokuHdSettings {
         HomeSectionItem("goku:/ongoing-series/", "Ongoing Series"),
         HomeSectionItem("goku:/trending/", "Trending"),
 
-        // Integrated Multi-Site Sections (Animesalt, AnimeDekho, AnimeDubHindi)
-        HomeSectionItem("salt:category/status/ongoing", "Animesalt: On-Air Shows"),
-        HomeSectionItem("salt:category/type/anime/?type=series", "Animesalt: New Anime Series"),
-        HomeSectionItem("salt:category/type/anime/?type=movies", "Animesalt: Latest Anime Movies"),
-        HomeSectionItem("dekho:/browse/?sort=latest", "AnimeDekho: Recently Added"),
-        HomeSectionItem("dekho:/browse/?sort=popular", "AnimeDekho: Popular"),
-        HomeSectionItem("dekho:/category/hindi-dub/", "AnimeDekho: Hindi Dubbed"),
-        HomeSectionItem("dubhindi:", "AnimeDubHindi: Latest"),
-        HomeSectionItem("dubhindi:category/series", "AnimeDubHindi: Series"),
-        HomeSectionItem("dubhindi:category/movie", "AnimeDubHindi: Movies"),
+        // Unique Categories Missing in GokuHD (Zero Duplicates, Clean Titles)
+        HomeSectionItem("salt:category/type/cartoon/?type=series", "Cartoon Series"),
+        HomeSectionItem("salt:category/type/cartoon/?type=movies", "Cartoon Movies"),
+        HomeSectionItem("dekho:/browse/?genre=cartoon&sort=popular", "Popular Cartoons"),
+        HomeSectionItem("dekho:/browse/?genre=anime&sort=rating", "Top Rated Anime"),
+        HomeSectionItem("salt:category/network/crunchyroll", "Crunchyroll"),
+        HomeSectionItem("salt:category/network/netflix", "Netflix"),
+        HomeSectionItem("salt:category/network/prime-video", "Prime Video"),
 
-        // ToonPlay Spotlight
+        // Spotlight Categories (No Duplicates)
         HomeSectionItem("toon:global_latest_releases", "Global Latest Releases"),
         HomeSectionItem("toon:popular_series", "Most Popular TV Series"),
         HomeSectionItem("toon:popular_movies", "Blockbuster Anime Movies"),
         HomeSectionItem("toon:hero", "Featured Spotlight"),
 
-        // Languages
+        // Languages (No Duplicates — Real Tamil & Telugu Feeds)
         HomeSectionItem("goku:/language/hindi/", "Language: Hindi"),
         HomeSectionItem("goku:/language/english/", "Language: English"),
         HomeSectionItem("goku:/language/japanese/", "Language: Japanese"),
-        HomeSectionItem("toon:lang:tel", "Language: Telugu"),
-        HomeSectionItem("toon:lang:tam", "Language: Tamil"),
+        HomeSectionItem("dekho:/category/telugu/", "Language: Telugu"),
+        HomeSectionItem("dekho:/category/tamil/", "Language: Tamil"),
         HomeSectionItem("toon:lang:mal", "Language: Malayalam"),
         HomeSectionItem("toon:lang:kan", "Language: Kannada"),
         HomeSectionItem("toon:lang:ben", "Language: Bengali"),
 
-        // Genres
+        // Genres (All Unique + Thriller Added)
         HomeSectionItem("goku:/genres/action/", "Genre: Action"),
         HomeSectionItem("goku:/genres/adventure/", "Genre: Adventure"),
         HomeSectionItem("goku:/genres/comedy/", "Genre: Comedy"),
@@ -193,7 +193,8 @@ object GokuHdSettings {
         HomeSectionItem("goku:/genres/psychological/", "Genre: Psychological"),
         HomeSectionItem("goku:/genres/romance/", "Genre: Romance"),
         HomeSectionItem("goku:/genres/school/", "Genre: School"),
-        HomeSectionItem("goku:/genres/sci-fi/", "Genre: Sci-Fi")
+        HomeSectionItem("goku:/genres/sci-fi/", "Genre: Sci-Fi"),
+        HomeSectionItem("dubhindi:category/thriller", "Genre: Thriller")
     )
 
     val resolutions = listOf("Any", "480p", "720p", "1080p", "2160p")
