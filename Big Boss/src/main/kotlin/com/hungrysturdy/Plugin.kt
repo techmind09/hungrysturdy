@@ -5,27 +5,67 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class Plugin : Plugin() {
+class HungrySturdyPlugin : Plugin() {
     override fun load(context: Context) {
         DlhdLocalProxy.appContext = context.applicationContext
 
-        // Main Provider
+        // Main Providers
         registerMainAPI(FlixtendedProvider())
+        // registerMainAPI(BingrProvider()) // BingrProvider.kt add karne ke baad uncomment karein
 
-        // Settings Dialog Hook (Extensions Gear Icon)
-        openSettings = { ctx ->
-            FlixtendedSettingsDialog(ctx).show()
-        }
+        // JWP & Streaming Host Extractors
+        registerExtractorAPI(VidPrimeExtractor())
+        registerExtractorAPI(NitroxExtractor())
+        registerExtractorAPI(NxStreamHubExtractor())
+        registerExtractorAPI(VibuxerExtractor())
+        registerExtractorAPI(LuluVidExtractor())
+        registerExtractorAPI(LuluStreamAltExtractor())
+        registerExtractorAPI(LuluVdoExtractor())
+        registerExtractorAPI(VidaraExtractor())
+        registerExtractorAPI(VidaraAltExtractor())
+        registerExtractorAPI(RabbitstreamExtractor())
+        registerExtractorAPI(UpCloudExtractor())
+        registerExtractorAPI(MegaCloudExtractor())
+        registerExtractorAPI(MegaCloudClubExtractor())
+        registerExtractorAPI(StreamWishExtractor())
+        registerExtractorAPI(FilemoonExtractor())
+        registerExtractorAPI(EarnVidsExtractor())
+        registerExtractorAPI(EarnVidsProExtractor())
+        registerExtractorAPI(UpBoltExtractor())
+        registerExtractorAPI(UpBoltTvExtractor())
+        registerExtractorAPI(AbyssExtractor())
+        registerExtractorAPI(AbyssCdnExtractor())
+        registerExtractorAPI(ShortIcuExtractor())
+        registerExtractorAPI(LPlayGoExtractor())
+        registerExtractorAPI(VidMolyExtractor())
+        registerExtractorAPI(SwVidMolyExtractor())
+        registerExtractorAPI(VidMolyToExtractor())
+        registerExtractorAPI(FlixCloud())
+        registerExtractorAPI(RavokBuzz())
 
-        // Cloud & Direct Extractors
+        // StreamTape Mirrors
+        registerExtractorAPI(StreamTapeExtractor())
+        registerExtractorAPI(StreamTapeToExtractor())
+        registerExtractorAPI(StreamTapeNetExtractor())
+        registerExtractorAPI(StreamTapeXyzExtractor())
+        registerExtractorAPI(ShaveTapeExtractor())
+        registerExtractorAPI(StrCloudExtractor())
+        registerExtractorAPI(StrTapeTechExtractor())
+        registerExtractorAPI(StapeFunExtractor())
+
+        // Voe Mirrors
+        registerExtractorAPI(VoeExtractor())
+        registerExtractorAPI(VoeToExtractor())
+        registerExtractorAPI(VoeCoExtractor())
+
+        // Direct & Cloud Hosts
+        registerExtractorAPI(GDriveExtractor())
+        registerExtractorAPI(PixeldrainExtractor())
+        registerExtractorAPI(PixeldrainDevExtractor())
+        registerExtractorAPI(KatPixelDrainExtractor())
         registerExtractorAPI(MCloudExtractor())
         registerExtractorAPI(VegaDriveExtractor())
         registerExtractorAPI(DotflixExtractor())
-        registerExtractorAPI(GDriveExtractor())
-        registerExtractorAPI(KMCloudExtractor())
-        registerExtractorAPI(SendNowExtractor())
-        registerExtractorAPI(VikingFileExtractor())
-        registerExtractorAPI(BuzzheavierExtractor())
         registerExtractorAPI(KatFastDlServer())
         registerExtractorAPI(KatHBPlayExtractor())
         registerExtractorAPI(KatFuckingFastExtractor())
@@ -66,55 +106,11 @@ class Plugin : Plugin() {
         registerExtractorAPI(SkyDlInstantExtractor())
         registerExtractorAPI(SkyHowBlogsExtractor())
 
-        // StreamTape Mirrors
-        registerExtractorAPI(StreamTapeExtractor())
-        registerExtractorAPI(StreamTapeToExtractor())
-        registerExtractorAPI(StreamTapeNetExtractor())
-        registerExtractorAPI(StreamTapeXyzExtractor())
-        registerExtractorAPI(ShaveTapeExtractor())
-        registerExtractorAPI(StrCloudExtractor())
-        registerExtractorAPI(StrTapeTechExtractor())
-        registerExtractorAPI(StapeFunExtractor())
-
-        // Voe Mirrors
-        registerExtractorAPI(VoeExtractor())
-        registerExtractorAPI(VoeToExtractor())
-        registerExtractorAPI(VoeCoExtractor())
-
-        // Pixeldrain Mirrors
-        registerExtractorAPI(PixeldrainExtractor())
-        registerExtractorAPI(PixeldrainDevExtractor())
-        registerExtractorAPI(KatPixelDrainExtractor())
-
-        // JWP & Streaming Host Extractors
-        registerExtractorAPI(FlixCloud())
-        registerExtractorAPI(RavokBuzz())
-        registerExtractorAPI(VidPrimeExtractor())
-        registerExtractorAPI(NitroxExtractor())
-        registerExtractorAPI(NxStreamHubExtractor())
-        registerExtractorAPI(VibuxerExtractor())
-        registerExtractorAPI(LuluVidExtractor())
-        registerExtractorAPI(LuluStreamAltExtractor())
-        registerExtractorAPI(LuluVdoExtractor())
-        registerExtractorAPI(VidaraExtractor())
-        registerExtractorAPI(VidaraAltExtractor())
-        registerExtractorAPI(RabbitstreamExtractor())
-        registerExtractorAPI(UpCloudExtractor())
-        registerExtractorAPI(MegaCloudExtractor())
-        registerExtractorAPI(MegaCloudClubExtractor())
-        registerExtractorAPI(StreamWishExtractor())
-        registerExtractorAPI(FilemoonExtractor())
-        registerExtractorAPI(EarnVidsExtractor())
-        registerExtractorAPI(EarnVidsProExtractor())
-        registerExtractorAPI(UpBoltExtractor())
-        registerExtractorAPI(UpBoltTvExtractor())
-        registerExtractorAPI(AbyssExtractor())
-        registerExtractorAPI(AbyssCdnExtractor())
-        registerExtractorAPI(ShortIcuExtractor())
-        registerExtractorAPI(LPlayGoExtractor())
-        registerExtractorAPI(VidMolyExtractor())
-        registerExtractorAPI(SwVidMolyExtractor())
-        registerExtractorAPI(VidMolyToExtractor())
+        // KMCloud & File Hosts
+        registerExtractorAPI(KMCloudExtractor())
+        registerExtractorAPI(SendNowExtractor())
+        registerExtractorAPI(VikingFileExtractor())
+        registerExtractorAPI(BuzzheavierExtractor())
     }
 }
 
