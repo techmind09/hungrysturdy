@@ -8,6 +8,10 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class HungrySturdyPlugin : Plugin() {
     override fun load(context: Context) {
         DlhdLocalProxy.appContext = context.applicationContext
+        FlixtendedSettingsStore.initialize(context)
+        openSettings = { settingsContext ->
+            FlixtendedSettingsDialog(settingsContext).show()
+        }
 
         // Main Providers
         registerMainAPI(FlixtendedProvider())
@@ -113,4 +117,5 @@ class HungrySturdyPlugin : Plugin() {
         registerExtractorAPI(BuzzheavierExtractor())
     }
 }
+
 
