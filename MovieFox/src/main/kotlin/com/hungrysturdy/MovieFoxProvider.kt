@@ -1870,7 +1870,7 @@ class MovieFoxProvider : MainAPI() {
         hostLower.contains("gdlink") -> "gdlink"
         hostLower.contains("fastdl") || hostLower.contains("hubcdn") -> "fastdl"
         hostLower.contains("vcloud") -> "vcloud"
-        hostLower.contains("hubcloud") -> "hubcloud"
+        hostLower.contains("hubcloud") || hostLower.contains("mcloud") || hostLower.contains("vicloud") || hostLower.contains("hubstream") -> "hubcloud"
         hostLower.contains("gamerxyt") || hostLower.contains("hubdrive") -> "gamerxyt"
         hostLower.contains("pixeldrain") -> "pixeldrain"
         hostLower.contains("xcloud") -> "xcloud"
@@ -1880,6 +1880,8 @@ class MovieFoxProvider : MainAPI() {
         hostLower.contains("gofile") -> "gofile"
         hostLower.contains("streamtape") || hostLower.contains("stape.") || hostLower.contains("strtape") || hostLower.contains("shavetape") -> "streamtape"
         hostLower.contains("voe.") -> "voe"
+        hostLower.contains("linksmod") || hostLower.contains("howblogs") -> "link_wrappers"
+        hostLower.contains("vikingfile") || hostLower.contains("buzzheavier") || hostLower.startsWith("transfer.") -> "file_hosts"
         hostLower.contains("fuckingfast") || hostLower.contains("hbplay.pages.dev") || hostLower.contains("goflix.sbs") -> "buzz_hb_go"
         hostLower.contains("nxstreamhub") || hostLower.contains("itsnitrox") || hostLower.contains("vibuxer") || hostLower.contains("vidprime") -> "basejwp"
         hostLower.contains("luluvid") || hostLower.contains("lulustream") || hostLower.contains("luluvdo") ||
@@ -1900,6 +1902,11 @@ class MovieFoxProvider : MainAPI() {
         val h = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
         if (h.isBlank() || !isUrlAllowedBySubServer(url)) return null
         return when {
+            MovieFoxMaster.family(url, "linksmod", "hubdrive", "howblogs", "fastdl", "fastdlserver", "mcloud", "vicloud") -> MovieFoxMasterHost()
+            MovieFoxMaster.family(url, "gofile") -> Gofile()
+            MovieFoxMaster.family(url, "fibwatch") -> MovieFoxFibwatchExtractor()
+            MovieFoxMaster.family(url, "xpass") -> MovieFoxXpassExtractor()
+            MovieFoxMaster.family(url, "ctgmovies") -> MovieFoxCtgExtractor()
             h == "video-seed.xyz" && isExtOn("uhd_drive") -> MovieFoxVideoSeed()
             h.startsWith("driveleech.") && isExtOn("uhd_drive") -> Driveleech()
             h.startsWith("driveseed.") && isExtOn("uhd_drive") -> Driveseed()
@@ -2043,7 +2050,7 @@ class MovieFoxProvider : MainAPI() {
             return
         }
 
-        if (targetUrl.contains(".m3u8", true) || targetUrl.contains(".mp4", true) || targetUrl.contains(".mpd", true)) {
+        if (MovieFoxMaster.media(targetUrl)) {
             if (!lc.seenUrls.add(targetUrl)) return
             val linkType = when {
                 targetUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
@@ -2156,6 +2163,8 @@ class MovieFoxProvider : MainAPI() {
             val stdHdrs = hints?.optJSONObject("headers")
 
             val hdrs = mutableMapOf<String, String>()
+            stdHdrs?.keys()?.forEach { hdrs[it] = stdHdrs.optString(it) }
+            proxyReq?.keys()?.forEach { hdrs[it] = proxyReq.optString(it) }
             val ref = proxyReq?.optString("Referer").orEmpty()
                 .ifBlank { stdHdrs?.optString("Referer").orEmpty() }
                 .ifBlank { stdHdrs?.optString("referer").orEmpty() }
@@ -2176,7 +2185,11 @@ class MovieFoxProvider : MainAPI() {
                 mediaUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
                 else -> ExtractorLinkType.VIDEO
             }
-            if (lc.seenUrls.add(mediaUrl)) {
+            if (!MovieFoxMaster.media(mediaUrl) &&
+                (pickCustomExtractor(mediaUrl) != null || isIntermediateWrapperHost(mediaUrl) ||
+                    MovieFoxMaster.family(mediaUrl, "vikingfile", "buzzheavier", "transfer"))) {
+                resolveIntermediateHostPage(srv.name, sTitle, mediaUrl, ref, lc, emitSub, emitLink)
+            } else if (lc.seenUrls.add(mediaUrl)) {
                 emitLink(
                     newExtractorLink(
                         source = srv.name,
@@ -4057,8 +4070,24 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun fetchFromCsHexa(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         val tmdb = lc.candidateIds.firstOrNull()?.toIntOrNull() ?: return
-        val tokenJson = safeGetText("$csMultiDecryptApi/enc-hexa", timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hexa").orEmpty()
-        val token = runCatching { JSONObject(tokenJson).optJSONObject("result")?.optString("token") }.getOrNull().orEmpty()
+        val challengeHeaders = mapOf("User-Agent" to effectiveUa, "Origin" to "https://hexa.su", "Referer" to "https://hexa.su/")
+        val challengeBase = "https://cap.hexa.su/15d2cf0395"
+        val token = try {
+            suspend fun postJson(url: String, body: String): JSONObject {
+                val response = app.post(url, requestBody = body.toRequestBody("application/json".toMediaTypeOrNull()),
+                    headers = challengeHeaders, timeout = lc.reqTimeoutSec.coerceAtMost(10L))
+                if (!response.isSuccessful) throw IllegalStateException("Hexa endpoint HTTP ${response.code}")
+                return JSONObject(response.text)
+            }
+            val challenge = postJson("$challengeBase/challenge", "{}")
+            val solved = postJson("$csMultiDecryptApi/enc-hexa", JSONObject().put("challenge_data", challenge).toString())
+            val solution = solved.optJSONObject("result") ?: return
+            postJson("$challengeBase/redeem", solution.toString()).optString("token")
+        } catch (e: CancellationException) { throw e
+        } catch (e: Exception) {
+            MovieFoxSettingsDialog.logParsing("Hexa", challengeBase, "TOKEN_PROTOCOL", e)
+            return
+        }
         if (token.isBlank()) return
 
         val keyBytes = ByteArray(32).also { random.nextBytes(it) }
@@ -4355,6 +4384,194 @@ class MovieFoxProvider : MainAPI() {
         })
     }
 
+    // Additional sources from the supplied master-list protocols.
+    private suspend fun masterDocument(url: String, lc: LinkContext, ref: String = ""): Document? {
+        val html = safeGetText(url, mapOf("Referer" to ref), timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
+            retries = 1, sourceTag = "Master", useCloudflareBypass = true).orEmpty()
+        return html.takeIf { it.isNotBlank() }?.let { Jsoup.parse(it, url) }
+    }
+    private val masterUrlsMutex = kotlinx.coroutines.sync.Mutex()
+    private var masterUrls = JSONObject()
+    private var masterUrlsCheckedAt = 0L
+    private suspend fun masterBase(key: String): String {
+        val configured = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), key, emptyList()).firstOrNull().orEmpty()
+        val builtIn = MovieFoxSettingsDialog.BASE_SERVERS.firstOrNull { it.key == key }?.probeUrl?.trimEnd('/')
+        if (configured.isNotBlank() && configured.trimEnd('/') != builtIn) return configured.trimEnd('/')
+        masterUrlsMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (now - masterUrlsCheckedAt > 10 * 60 * 1000L) {
+                masterUrlsCheckedAt = now
+                val raw = safeGetText("https://raw.githubusercontent.com/Faisal0786/test/main/urls.json", timeoutSec = 8L, retries = 1, sourceTag = "MasterRegistry")
+                runCatching { JSONObject(raw.orEmpty()) }.getOrNull()?.let { masterUrls = it }
+            }
+        }
+        return masterUrls.optString(key).takeIf(MovieFoxMaster::http)?.trimEnd('/') ?: configured.trimEnd('/')
+    }
+    private fun masterEpisodeMatches(text: String, lc: LinkContext, requireEpisode: Boolean = true): Boolean {
+        if (!lc.isTv) return true
+        val season = Regex("""(?i)\b(?:season\s*|s)0*(\d+)\b|\bs0*(\d+)e\d+""").find(text)
+            ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+        val episode = Regex("""(?i)(?:\bs\d+e|\bepisode\s*[-:#]?\s*|\bep\s*[-:#]?\s*|\be)0*(\d+)\b""")
+            .find(text)?.groupValues?.get(1)?.toIntOrNull()
+        return (season == null || season == lc.season) && (episode == lc.episode || (!requireEpisode && episode == null))
+    }
+    private suspend fun fetchFromMasterSite(key: String, lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
+        val source = mapOf("hindmoviez" to "HindMoviez", "skymovies" to "SkyMovies", "mlsbd" to "Mlsbd",
+            "zinkmovies" to "ZinkMovies", "zeefliz4k" to "ZeeFliz4k")[key] ?: return
+        val base = masterBase(key)
+        if (!MovieFoxMaster.http(base)) return
+        val query = safeEncode(lc.searchQueryTitle)
+        val searchUrl = if (key == "skymovies") "$base/search.php?search=$query&cat=All" else "$base/?s=$query"
+        val search = masterDocument(searchUrl, lc, "$base/") ?: return
+        val cards = search.select("h2.entry-title a, h3.entry-title a, div.L a, div.result-item div.title a, article h2 a, article h3 a, .post-title a")
+        val hits = cards.filter { titleMatchesCandidate(it.text(), lc.pageTitle) && masterEpisodeMatches(it.text(), lc, false) }
+            .mapNotNull { MovieFoxMaster.absolute(searchUrl, it.attr("href")) }.distinct().take(3)
+        for (post in hits) {
+            val doc = masterDocument(post, lc, searchUrl) ?: continue
+            when (key) {
+                "hindmoviez" -> {
+                    for (button in doc.select("a.maxbutton[href]").take(12)) {
+                        val context = button.parent()?.parent()?.previousElementSibling()?.text().orEmpty() + " " + button.text()
+                        if (!masterEpisodeMatches(context, lc, false)) continue
+                        if (lc.isTv && !Regex("""(?i)\b(?:season\s*|s)0*${lc.season}\b""").containsMatchIn(context)) continue
+                        val bridgeUrl = MovieFoxMaster.absolute(post, button.attr("href")) ?: continue
+                        val bridge = masterDocument(bridgeUrl, lc, post) ?: continue
+                        val links = if (lc.isTv) bridge.select("h3 > a[href]").filter { masterEpisodeMatches(it.text(), lc) }
+                            else bridge.select("a.get-link-btn[href]")
+                        for (item in links.take(6)) {
+                            val raw = MovieFoxMaster.absolute(bridgeUrl, item.attr("href")) ?: continue
+                            val id = MovieFoxMaster.query(raw, "id") ?: continue
+                            val origin = URI(raw).let { "${it.scheme}://${it.host}" }
+                            val signed = MovieFoxMaster.hindmoviezsignHShare(id, origin)
+                            val page = masterDocument(signed, lc, bridgeUrl) ?: continue
+                            val filename = page.select("div.container p:contains(Name:)").text()
+                            val download = page.selectFirst("a.btn-info[href]")?.attr("href")?.let { MovieFoxMaster.absolute(signed, it) } ?: continue
+                            val finalDoc = masterDocument(download, lc, signed) ?: continue
+                            for (a in finalDoc.select("a.button[href]")) {
+                                val target = MovieFoxMaster.absolute(download, a.attr("href")) ?: continue
+                                if (MovieFoxMaster.family(target, "hubcloud", "gdflix", "gofile", "hubdrive"))
+                                    dispatchEmbedOrDirect(source, a.text().ifBlank { "Direct" }, target, download, lc, emitSub, emitLink)
+                                else emitApiVideo(source, a.text().ifBlank { "Direct" }, target, "video", filename, mapOf("Referer" to download), lc, emitLink)
+                            }
+                        }
+                    }
+                }
+                "mlsbd" -> {
+                    if (doc.selectFirst(".post-section-title.download") == null) continue
+                    for (a in doc.select(".post-content p > a[href]").take(8)) {
+                        val pageUrl = MovieFoxMaster.absolute(post, a.attr("href")) ?: continue
+                        val page = masterDocument(pageUrl, lc, post) ?: continue
+                        for (leaf in page.select("li > a[href]")) {
+                            val label = leaf.text()
+                            if (Regex("(?i)\\b(zip|batch)\\b").containsMatchIn(label) || !masterEpisodeMatches(label, lc)) continue
+                            val target = MovieFoxMaster.absolute(pageUrl, leaf.attr("href")) ?: continue
+                            resolveGeminiLink(source, label, target, pageUrl, lc.copy(isTv = false), emitSub, emitLink)
+                        }
+                    }
+                }
+                "skymovies" -> {
+                    val selectedPost = masterEpisodeMatches(doc.title(), lc)
+                    for (a in doc.select("div.Bolly > a[href]")) {
+                        if (Regex("(?i)\\b(zip|batch)\\b").containsMatchIn(a.text())) continue
+                        if (!selectedPost && !masterEpisodeMatches(a.text(), lc)) continue
+                        val target = MovieFoxMaster.absolute(post, a.attr("href")) ?: continue
+                        resolveGeminiLink(source, a.text(), target, post, lc.copy(isTv = false), emitSub, emitLink)
+                    }
+                }
+                else -> {
+                    val links = geminiDownloadLinks(doc, post, lc)
+                    for ((label, target) in links.take(10)) resolveMasterDownload(source, target, post,
+                        if (masterEpisodeMatches(label, lc)) lc.copy(isTv = false) else lc, emitSub, emitLink)
+                }
+            }
+        }
+    }
+    private suspend fun resolveMasterDownload(source: String, url: String, referer: String, lc: LinkContext,
+        emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit, depth: Int = 0, visited: MutableSet<String> = mutableSetOf()) {
+        if (depth > 5 || !visited.add(url) || !MovieFoxMaster.http(url)) return
+        if (MovieFoxMaster.family(url, "zee4k") && URI(url).path.startsWith("/drive/")) {
+            val target = "https://hubcloud.dad/drive/" + URI(url).rawPath.substringAfter("/drive/") + (URI(url).rawQuery?.let { "?$it" } ?: "")
+            dispatchEmbedOrDirect(source, "HubCloud", target, referer, lc, emitSub, emitLink); return
+        }
+        if (isDirectOrExtractorHost(url)) { dispatchEmbedOrDirect(source, "Mirror", url, referer, lc, emitSub, emitLink); return }
+        val doc = masterDocument(url, lc, referer) ?: return
+        val html = doc.html()
+        val randomId = Regex("""generateDownloadLink\(['"]([^'"]+)""").find(html)?.groupValues?.get(1)
+        val endpoint = Regex("""https?://[^"'\s<>]+ajax_generate_token\.php""").find(html)?.value
+        val downloadBase = Regex("""https?://[^"'\s<>]+/dl/""").find(html)?.value
+        if (randomId != null && endpoint != null && downloadBase != null) {
+            val response = app.post(endpoint, data = mapOf("random_id" to randomId), headers = mapOf("X-Requested-With" to "XMLHttpRequest"), referer = url, timeout = 10L).text
+            val token = runCatching { JSONObject(response).optString("token") }.getOrNull().orEmpty()
+            if (token.isNotBlank()) resolveMasterDownload(source, downloadBase + safeEncode(token), url, lc, emitSub, emitLink, depth + 1, visited)
+        }
+        for ((label, target) in geminiDownloadLinks(doc, url, lc).take(10)) {
+            resolveMasterDownload(source, target, url, if (masterEpisodeMatches(label, lc)) lc.copy(isTv = false) else lc,
+                emitSub, emitLink, depth + 1, visited)
+        }
+    }
+    private suspend fun fetchFromFibwatch(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
+        val base = masterBase("fibwatch")
+        if (!MovieFoxMaster.http(base)) return
+        val searchUrl = "$base/search?keyword=${safeEncode(lc.searchQueryTitle)}&page_id=1"
+        val search = masterDocument(searchUrl, lc, "$base/") ?: return
+        val card = search.select("div.video-thumb").firstOrNull {
+            titleMatchesCandidate(it.selectFirst("p.hptag")?.text().orEmpty().ifBlank { it.selectFirst("img")?.attr("alt").orEmpty() }, lc.pageTitle)
+        } ?: return
+        var page = card.selectFirst("a[href]")?.attr("href")?.let { MovieFoxMaster.absolute(searchUrl, it) } ?: return
+        var doc = masterDocument(page, lc, searchUrl) ?: return
+        var id = doc.selectFirst("input#video-id")?.attr("value")?.takeIf { it.isNotBlank() } ?: return
+        if (lc.isTv) {
+            val raw = safeGetText("$base/ajax/episodes.php?video_id=${safeEncode(id)}", mapOf("Referer" to "$base/"), timeoutSec = 10L, retries = 1, sourceTag = "fibwatch").orEmpty()
+            val episodes = runCatching { JSONObject(raw).optJSONArray("episodes") }.getOrNull() ?: return
+            val episode = jsonObjects(episodes).firstOrNull { masterEpisodeMatches(it.optString("title"), lc) } ?: return
+            page = MovieFoxMaster.absolute(base, episode.optString("url")) ?: return
+            doc = masterDocument(page, lc, "$base/") ?: return
+            id = doc.selectFirst("input#video-id")?.attr("value")?.takeIf { it.isNotBlank() } ?: return
+        }
+        val raw = safeGetText("$base/ajax/resolution_switcher.php?video_id=${safeEncode(id)}", mapOf("Referer" to "$base/"), timeoutSec = 10L, retries = 1, sourceTag = "fibwatch").orEmpty()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val candidates = (jsonObjects(json.optJSONArray("current")) + jsonObjects(json.optJSONArray("popup"))).distinctBy { it.optString("url") }
+        for (item in candidates.take(10)) {
+            val target = MovieFoxMaster.absolute(base, item.optString("url")) ?: continue
+            MovieFoxFibwatchExtractor().getUrl(target, page, emitSub) { link -> if (lc.seenUrls.add(link.url)) emitLink(link) }
+        }
+    }
+    private suspend fun fetchFromMasterEncrypted(key: String, lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
+        val id = lc.candidateIds.firstOrNull { it.toIntOrNull() != null } ?: return
+        val base = masterBase(key)
+        if (!MovieFoxMaster.http(base)) return
+        val origin = if (key == "peachify") "https://peachify.top" else base
+        val headers = mapOf("User-Agent" to effectiveUa, "Referer" to "$origin/", "Origin" to origin)
+        val type = if (lc.isTv) "tv" else "movie"
+        if (key == "vidrock") {
+            val path = if (lc.isTv) "${id}_${lc.season}_${lc.episode}" else id
+            val raw = safeGetText("$base/api/$type/$path/", headers, timeoutSec = 10L, retries = 1, sourceTag = key).orEmpty()
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            for (server in json.keys()) {
+                val encrypted = json.optJSONObject(server)?.optString("url") ?: continue
+                val url = MovieFoxMaster.decryptVidrockUrl(encrypted)?.takeIf(MovieFoxMaster::http) ?: continue
+                emitApiVideo("Vidrock", server, url, "", "", headers, lc, emitLink)
+            }
+        } else {
+            for (server in listOf("multi", "hr", "holly", "air", "moviebox")) {
+                val path = if (lc.isTv) "$id/${lc.season}/${lc.episode}" else id
+                val raw = safeGetText("$base/$server/$type/$path", headers, timeoutSec = 8L, retries = 1, sourceTag = key).orEmpty()
+                val encrypted = runCatching { JSONObject(raw).optString("data") }.getOrNull() ?: continue
+                val clear = MovieFoxMaster.peachifyDecrypt(encrypted) ?: continue
+                val payload = runCatching { JSONObject(clear) }.getOrNull() ?: continue
+                for (item in jsonObjects(payload.optJSONArray("sources"))) {
+                    val url = item.optString("url").takeIf(MovieFoxMaster::http) ?: continue
+                    val custom = item.optJSONObject("headers")
+                    val requestHeaders = headers.toMutableMap()
+                    custom?.keys()?.forEach { requestHeaders[it] = custom.optString(it) }
+                    // Keep proxy URLs intact; their query may carry signed URLs and headers.
+                    emitApiVideo("Peachify", payload.optString("providerName", server) + " " + item.optString("dub"), url,
+                        item.optString("type"), item.optString("quality"), requestHeaders, lc, emitLink)
+                }
+            }
+        }
+    }
+
     private suspend fun fetchFromAniVortex(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         try {
             val timeout = lc.reqTimeoutSec.coerceAtMost(10L)
@@ -4498,6 +4715,7 @@ class MovieFoxProvider : MainAPI() {
             if (node.tagName() != "a") { heading = node.text(); continue }
             val container = node.parents().firstOrNull {
                 it.hasClass("episode-item") || it.hasClass("download-item") || it.hasClass("mfx-download-group") ||
+                    it.hasClass("download-links-div") || it.hasClass("downloads-btns-div") ||
                     (it.text().length < 500 && episodePattern.findAll(it.text()).map { match -> match.groupValues[1] }.distinct().count() == 1)
             }
             val seasonContainer = node.parents().firstOrNull { it.hasClass("season-item") }
@@ -4510,7 +4728,9 @@ class MovieFoxProvider : MainAPI() {
                 val seasonHeading = seasonContainer?.selectFirst("h2, h3, h4, .season-title, .season-header")?.text().orEmpty()
                 val season = seasonPattern.find("$seasonHeading $context")?.groupValues?.get(1)?.toIntOrNull()
                     ?: Regex("""(?i)\bs0*(\d+)\s*e\d+""").find(context)?.groupValues?.get(1)?.toIntOrNull()
-                val episode = episodePattern.find(context)?.groupValues?.get(1)?.toIntOrNull()
+                val episodeNumbers = episodePattern.findAll(context).mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
+                if (episodeNumbers.size > 1) continue
+                val episode = episodeNumbers.singleOrNull()
                 if (season != null && season != lc.season) continue
                 if (episode != null && episode != lc.episode) continue
                 if (episode == null && isDirectOrExtractorHost(url)) continue
@@ -4536,6 +4756,11 @@ class MovieFoxProvider : MainAPI() {
         }
         val html = safeGetText(url, mapOf("Referer" to referer), timeoutSec = lc.reqTimeoutSec.coerceAtMost(8L), retries = 1, sourceTag = source, useCloudflareBypass = true).orEmpty()
         if (html.isBlank()) return
+        MovieFoxMaster.redirectPayload(html)?.let { payload ->
+            val handshake = payload.handshake?.let { safeGetText(it, timeoutSec = 8L, retries = 1, sourceTag = source) }
+            val target = payload.target ?: handshake?.let { Jsoup.parse(it).body().text().trim().takeIf(MovieFoxMaster::http) }
+            if (target != null) { resolveGeminiLink(source, label, target, url, lc, emitSub, emitLink, depth + 1, visited); return }
+        }
         val encoded = Regex("""const\s+encoded\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)
         val decoded = encoded?.let { runCatching { String(Base64.decode(it.replace("\\", ""), Base64.DEFAULT), Charsets.UTF_8) }.getOrNull() }
         val doc = Jsoup.parse(decoded ?: html, url)
@@ -4588,7 +4813,8 @@ class MovieFoxProvider : MainAPI() {
     // =========================================================================
     private fun isDirectOrExtractorHost(url: String): Boolean {
         val low = url.lowercase()
-        return low.contains("video-seed.xyz") || low.contains("driveleech.") || low.contains("driveseed.") ||
+        return MovieFoxMaster.media(url) || MovieFoxMaster.family(url,
+            "mcloud", "vicloud", "fastdl", "linksmod", "howblogs", "hubdrive", "vikingfile", "transfer", "buzzheavier", "fibwatch", "xpass", "ctgmovies") || low.contains("video-seed.xyz") || low.contains("driveleech.") || low.contains("driveseed.") ||
             low.contains("hubstream.") || low.contains("googleusercontent.com") || low.contains(".r2.dev/") || low.contains(".r2.cloudflarestorage.com/") ||
             low.contains(".m3u8") || low.contains(".mp4") || low.contains(".mpd") ||
             low.contains("hubcloud") || low.contains("vcloud") || low.contains("gamerxyt") ||
@@ -4601,7 +4827,8 @@ class MovieFoxProvider : MainAPI() {
 
     private fun isIntermediateWrapperHost(url: String): Boolean {
         val low = url.lowercase()
-        return low.contains("cinevood.") || low.contains("1cinevood.") || low.contains("justpaste.it/") || low.contains("href.li/") ||
+        return MovieFoxMaster.family(url, "thenaukriadda", "zinkmovies", "zeefliz4k", "zee4k", "hindmovie", "hindmoviez") ||
+            low.contains("/file-dl/") || low.contains("/drive/") || low.contains("cinevood.") || low.contains("1cinevood.") || low.contains("justpaste.it/") || low.contains("href.li/") ||
             low.contains("mdrive.") || low.contains("modpro.") || low.contains("modrefer.") ||
             low.contains("modlist.") || low.contains("gadgetsweb.") || low.contains("hblinks.") ||
             low.contains("hubdrive.") || low.contains("driveseed.") || low.contains("driveleech.") ||
@@ -4666,6 +4893,13 @@ class MovieFoxProvider : MainAPI() {
         ).orEmpty()
         if (html.isBlank()) return
 
+        MovieFoxMaster.redirectPayload(html)?.let { payload ->
+            val body = payload.handshake?.let { safeGetText(it, timeoutSec = 8L, retries = 1, sourceTag = sourceTag) }
+            val target = payload.target ?: body?.let { Jsoup.parse(it).body().text().trim().takeIf(MovieFoxMaster::http) }
+            if (target != null && target != targetUrl) {
+                resolveIntermediateHostPage(sourceTag, label, target, targetUrl, lc, emitSub, emitLink, depth + 1); return
+            }
+        }
         val baseOrigin = runCatching { URI(targetUrl).let { "${it.scheme}://${it.host}" } }.getOrDefault(targetUrl)
 
         // 1. Follow JS / Meta redirects (DriveSeed, DriveLeech, GadgetsWeb, ModRefer!)
@@ -4879,7 +5113,7 @@ class MovieFoxProvider : MainAPI() {
         val queries = searchTitleVariants(lc)
         if (queries.isEmpty()) return
         val sStart = System.currentTimeMillis()
-        val geminiSite = key in setOf("4khdhub", "uhdmovies", "cinevood")
+        val geminiSite = key in setOf("4khdhub", "uhdmovies", "cinevood", "movies4u")
         val synced = if (geminiSite) MovieFoxMirrorDomains.get(key) else null
         val csDom = getCsDynamicUrl(key, "").substringBefore("?").removeSuffix("/").takeIf { it.startsWith("http") }
         val fbDom = getFirebaseDomain(key)?.removeSuffix("/")
@@ -5655,6 +5889,9 @@ class MovieFoxProvider : MainAPI() {
                                     "cinejoy" -> fetchFromCsCinejoy(lc, emitSub, trackedEmitLink)
                                     "showbox" -> fetchFromShowbox(lc, emitSub, trackedEmitLink)
                                     "vidsrc" -> fetchFromVidsrc(lc, emitSub, trackedEmitLink)
+                                    "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k" -> fetchFromMasterSite(lowKey, lc, emitSub, trackedEmitLink)
+                                    "fibwatch" -> fetchFromFibwatch(lc, emitSub, trackedEmitLink)
+                                    "vidrock", "peachify" -> fetchFromMasterEncrypted(lowKey, lc, emitSub, trackedEmitLink)
                                     "anivortex" -> fetchFromAniVortex(lc, emitSub, trackedEmitLink)
                                     "cinevood" -> fetchFromCineVood(lc, emitSub, trackedEmitLink)
                                     "moviebox" -> fetchFromCsMoviebox(lc, emitSub, trackedEmitLink)
