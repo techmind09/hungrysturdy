@@ -2775,6 +2775,91 @@ class MovieFoxCtgExtractor : ExtractorApi() {
     }
 }
 
+// Shared, testable rules for website domain routing. API/manifest URLs are excluded
+// by the settings adapter; paths and signed query bytes are never reconstructed.
+internal object MovieFoxMirrorPolicy {
+    fun origin(value: String): String? = runCatching {
+        val u = URI(value)
+        require(u.scheme in listOf("https", "http") && !u.host.isNullOrBlank() && u.userInfo == null)
+        "${u.scheme}://${u.host.lowercase()}" + if (u.port >= 0) ":${u.port}" else ""
+    }.getOrNull()
+    fun root(value: String): String? = runCatching {
+        val u = URI(value)
+        require(u.rawQuery == null && u.rawFragment == null && u.path.orEmpty() in listOf("", "/"))
+        origin(value)
+    }.getOrNull()
+    fun rewrite(url: String, from: String, to: String): String? = runCatching {
+        require(origin(url) == origin(from))
+        val target = root(to) ?: return null
+        val u = URI(url)
+        target + u.rawPath.orEmpty() + (u.rawQuery?.let { "?$it" } ?: "") + (u.rawFragment?.let { "#$it" } ?: "")
+    }.getOrNull()
+    fun challenge(body: String): Boolean {
+        val low = body.take(65536).lowercase()
+        return (low.contains("<html") || low.contains("<!doctype html")) &&
+            listOf("cf-chl-", "challenge-platform", "just a moment", "verify you are human", "checking your browser").any { it in low }
+    }
+    fun classify(code: Int, body: String, brand: String): String {
+        val low = body.take(65536).lowercase()
+        return when {
+            code == 429 -> "RATE LIMITED"
+            challenge(body) || code == 403 -> "NEEDS VERIFICATION"
+            code == -2 -> "TIMEOUT"
+            code <= 0 -> "NETWORK ERROR"
+            code !in 200..299 -> "HTTP $code"
+            listOf("domain is for sale", "buy this domain", "domain has expired", "sedoparking", "domain is parked").any { it in low } -> "PARKED DOMAIN"
+            !low.contains("<html") && !low.contains("<!doctype html") -> "UNVERIFIED PAGE"
+            !low.replace(Regex("[^a-z0-9]"), "").contains(brand.lowercase().replace(Regex("[^a-z0-9]"), "")) -> "SITE MISMATCH"
+            else -> "SITE REACHABLE"
+        }
+    }
+    fun retryable(code: Int, url: String): Boolean = code in setOf(-1, -2, 403, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524) ||
+        (code == 404 && runCatching { URI(url).path.orEmpty() in listOf("", "/") }.getOrDefault(false))
+    fun mirrorHeaders(headers: Map<String, String>, from: String, to: String): Map<String, String> {
+        val safe = setOf("user-agent", "accept", "accept-language", "cache-control", "range", "content-type")
+        val targetOrigin = origin(to) ?: return emptyMap()
+        return headers.mapNotNull { (k, v) -> when {
+            k.lowercase() in safe -> k to v
+            k.equals("Referer", true) -> rewrite(v, from, targetOrigin)?.let { k to it }
+            k.equals("Origin", true) && origin(v) == origin(from) -> origin(to)?.let { k to it }
+            else -> null
+        } }.toMap()
+    }
+}
+
+internal class MovieFoxMirrorRouter(private val clock: () -> Long = { System.currentTimeMillis() }) {
+    data class Probe(val url: String, val status: String, val latency: Long = 0, val code: Int = 0)
+    data class Choice(val url: String?, val status: String, val checkedAt: Long, val latency: Long = 0, val code: Int = 0)
+    private val states = java.util.concurrent.ConcurrentHashMap<String, Choice>()
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+    fun state(key: String): Choice? = states[key]
+    fun restore(key: String, choice: Choice) { states[key] = choice }
+    suspend fun choose(key: String, candidates: List<String>, excluded: Set<String> = emptySet(), force: Boolean = false,
+        probe: suspend (String) -> Probe): Choice {
+        val mutex = locks.getOrPut(key) { kotlinx.coroutines.sync.Mutex() }
+        mutex.lock()
+        try {
+            val old = states[key]
+            val age = old?.let { clock() - it.checkedAt } ?: Long.MAX_VALUE
+            if (!force && old != null && age in 0 until (if (old.url == null) 120_000L else 600_000L) &&
+                (old.url == null || (old.url !in excluded && old.url in candidates))) return old
+            var last = Probe("", "NO AVAILABLE MIRROR")
+            for (candidate in candidates.mapNotNull(MovieFoxMirrorPolicy::root).distinct().filterNot { it in excluded }.take(3)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActiveMirror()
+                last = probe(candidate)
+                if (last.status == "SITE REACHABLE") {
+                    val result = Choice(MovieFoxMirrorPolicy.root(last.url), last.status, clock(), last.latency, last.code)
+                    if (result.url != null) { states[key] = result; return result }
+                }
+            }
+            return Choice(null, last.status, clock(), last.latency, last.code).also { states[key] = it }
+        } finally { mutex.unlock() }
+    }
+    private fun kotlin.coroutines.CoroutineContext.ensureActiveMirror() {
+        this[kotlinx.coroutines.Job]?.let { if (!it.isActive) throw kotlinx.coroutines.CancellationException("Mirror check cancelled") }
+    }
+}
+
 // YouTube/NewPipe may return a video URL plus separate audioTracks. Keep the
 // extractor link intact; the player needs those tracks and their own headers.
 internal fun movieFoxYoutubeVideoId(raw: String): String? {
