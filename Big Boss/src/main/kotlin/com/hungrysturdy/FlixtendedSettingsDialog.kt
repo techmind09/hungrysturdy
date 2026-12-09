@@ -108,7 +108,7 @@ data class FlixtendedSettings(
     val hideLiveTvSections: Boolean = false,
     val enableTmdbEnrichment: Boolean = true,
     val posterQuality: String = "w500", // w342, w500, w780, original
-    val customScraperUrl: String = "https://scraper.flix.quest",
+    val customScraperUrl: String = FlixtendedSettingsStore.DEFAULT_SCRAPER_URL,
     val homeSections: MutableList<FlixtendedHomeSection> = FlixtendedRegistry.defaultHomeSections(),
 
     // Smart Loading / Speed
@@ -201,6 +201,9 @@ object FlixtendedRegistry {
 // 2. Persistent Store + Link Filtering, Formatting & Smart Loading Helpers
 // =========================================================================
 object FlixtendedSettingsStore {
+    const val DEFAULT_SCRAPER_URL = "https://scraper.flix.quest"
+    const val DEFAULT_POSTER_BASE = "https://image.tmdb.org/t/p/w500"
+
     private const val PREFS_NAME = "flixtended_settings_prefs_v1"
     private const val KEY_SETTINGS_JSON = "settings_json"
     private const val KEY_STATS_JSON = "provider_stats_json"
@@ -308,7 +311,7 @@ object FlixtendedSettingsStore {
                 hideLiveTvSections = obj.optBoolean("hideLiveTvSections", false),
                 enableTmdbEnrichment = obj.optBoolean("enableTmdbEnrichment", true),
                 posterQuality = obj.optString("posterQuality", "w500"),
-                customScraperUrl = obj.optString("customScraperUrl", "https://scraper.flix.quest").ifBlank { "https://scraper.flix.quest" },
+                customScraperUrl = obj.optString("customScraperUrl", DEFAULT_SCRAPER_URL).ifBlank { DEFAULT_SCRAPER_URL },
                 homeSections = if (savedSections.isEmpty()) FlixtendedRegistry.defaultHomeSections() else savedSections,
                 pauseFailingProviders = obj.optBoolean("pauseFailingProviders", true),
                 providersAtOnce = obj.optInt("providersAtOnce", 12).coerceIn(1, 25),
@@ -459,6 +462,9 @@ object FlixtendedSettingsStore {
         }
         return settings.homeSections.firstOrNull { it.title.equals(sectionTitle, ignoreCase = true) }?.enabled ?: true
     }
+
+    fun getScraperBaseUrl(settings: FlixtendedSettings = load()): String =
+        settings.customScraperUrl.trim().takeIf { it.isNotBlank() } ?: DEFAULT_SCRAPER_URL
 
     fun getPosterBaseUrl(settings: FlixtendedSettings = load()): String {
         val size = settings.posterQuality.takeIf { it in listOf("w342", "w500", "w780", "original") } ?: "w500"
@@ -680,7 +686,7 @@ class FlixtendedSettingsDialog(
         showBack: Boolean,
         onBack: () -> Unit = { showMainScreen() },
         builder: LinearLayout.() -> Unit
-    ): Unit {
+    ) {
         isSubScreen = showBack
         val ctx = hostContext
         val wrapper = LinearLayout(ctx).apply {
@@ -753,7 +759,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 1: Main Dashboard
     // ---------------------------------------------------------------------
-    private fun showMainScreen(): Unit {
+    private fun showMainScreen() {
         renderScreen("Flixtended Settings", showBack = false) {
             val total = FlixtendedRegistry.allProviders.size
             val enabled = total - settings.disabledProviders.count { id ->
@@ -853,7 +859,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 2: Provider Toggles + Live Ping Tester
     // ---------------------------------------------------------------------
-    private fun showProvidersScreen(): Unit {
+    private fun showProvidersScreen() {
         renderScreen("Provider Toggles", showBack = true) {
             val statusViews = mutableMapOf<String, TextView>()
 
@@ -941,7 +947,7 @@ class FlixtendedSettingsDialog(
         }
     }
 
-    private fun runProviderTest(provider: FlixtendedProviderInfo, badge: TextView): Unit {
+    private fun runProviderTest(provider: FlixtendedProviderInfo, badge: TextView) {
         badge.visibility = View.VISIBLE
         badge.text = "TESTING..."
         badge.setTextColor(Color.WHITE)
@@ -979,7 +985,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 3: Link Filters
     // ---------------------------------------------------------------------
-    private fun showLinkFiltersScreen(): Unit {
+    private fun showLinkFiltersScreen() {
         renderScreen("Link Filters", showBack = true) {
             addSectionTitle("Quality & Size")
             addSwitchCard(
@@ -1078,7 +1084,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 4: Link Appearance (Live 3-Link Preview)
     // ---------------------------------------------------------------------
-    private fun showLinkAppearanceScreen(): Unit {
+    private fun showLinkAppearanceScreen() {
         renderScreen("Link Appearance", showBack = true) {
             val sample1 = TextView(hostContext).apply { textSize = 13f; setTextColor(textPrimary); setPadding(0, dp(4), 0, dp(4)) }
             val sample2 = TextView(hostContext).apply { textSize = 13f; setTextColor(textPrimary); setPadding(0, dp(4), 0, dp(4)) }
@@ -1204,7 +1210,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 5: Posters, Metadata & Tools
     // ---------------------------------------------------------------------
-    private fun showContentMetaScreen(): Unit {
+    private fun showContentMetaScreen() {
         renderScreen("Posters & Metadata", showBack = true) {
             addSectionTitle("Display & TMDB")
             addSwitchCard(
@@ -1237,7 +1243,7 @@ class FlixtendedSettingsDialog(
                     setTextColor(textPrimary)
                 })
                 addView(TextView(hostContext).apply {
-                    text = "Default: https://scraper.flix.quest"
+                    text = "Default: ${FlixtendedSettingsStore.DEFAULT_SCRAPER_URL}"
                     textSize = 11f
                     setTextColor(textSecondary)
                     setPadding(0, dp(2), 0, dp(8))
@@ -1251,7 +1257,7 @@ class FlixtendedSettingsDialog(
                 }
                 addView(input)
                 addView(createPillButton("Update URL", accentPurple, textPrimary) {
-                    val url = input.text.toString().trim().ifBlank { "https://scraper.flix.quest" }
+                    val url = input.text.toString().trim().ifBlank { FlixtendedSettingsStore.DEFAULT_SCRAPER_URL }
                     settings = settings.copy(customScraperUrl = url)
                     Toast.makeText(hostContext, "Scraper URL updated", Toast.LENGTH_SHORT).show()
                 }.apply {
@@ -1288,9 +1294,9 @@ class FlixtendedSettingsDialog(
     }
 
     // ---------------------------------------------------------------------
-    // Screen 6: Home Sections (Synced with all 52 FlixtendedProvider mainPage rows)
+    // Screen 6: Home Sections
     // ---------------------------------------------------------------------
-    private fun showHomeSectionsScreen(): Unit {
+    private fun showHomeSectionsScreen() {
         renderScreen("Home Sections", showBack = true) {
             val bar = LinearLayout(hostContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1359,7 +1365,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 7: Backup & Restore (JSON Copy / Paste)
     // ---------------------------------------------------------------------
-    private fun showBackupRestoreScreen(): Unit {
+    private fun showBackupRestoreScreen() {
         renderScreen("Backup & Restore", showBack = true) {
             addView(createCard {
                 addView(TextView(hostContext).apply {
@@ -1430,7 +1436,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 8: Speed & Smart Loading
     // ---------------------------------------------------------------------
-    private fun showSpeedScreen(): Unit {
+    private fun showSpeedScreen() {
         renderScreen("Speed", showBack = true) {
             addSwitchCard(
                 "Pause failing providers",
@@ -1470,7 +1476,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 9: Provider Insights
     // ---------------------------------------------------------------------
-    private fun showInsightsScreen(): Unit {
+    private fun showInsightsScreen() {
         renderScreen("Provider Insights", showBack = true) {
             val tabs = listOf("Best", "Most links", "Fastest", "Problems")
             val hScroll = HorizontalScrollView(hostContext).apply {
@@ -1582,7 +1588,7 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 10: Recent Link Searches
     // ---------------------------------------------------------------------
-    private fun showRecentSearchesScreen(): Unit {
+    private fun showRecentSearchesScreen() {
         renderScreen("Recent Link Searches", showBack = true) {
             val recent = FlixtendedSettingsStore.loadRecentSearches(hostContext)
             if (recent.isEmpty()) {
@@ -1838,3 +1844,4 @@ class FlixtendedSettingsDialog(
         })
     }
 }
+
