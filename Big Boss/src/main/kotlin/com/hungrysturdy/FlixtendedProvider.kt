@@ -1,94 +1,109 @@
 package com.hungrysturdy
 
 import android.net.Uri
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.util.Log
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.DataStore.getKey
-import com.lagradost.cloudstream3.utils.DataStore.setKey
 import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.io.ByteArrayInputStream
-import java.math.BigInteger
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.security.KeyFactory
-import java.security.KeyPair
-import java.security.KeyPairGenerator
-import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.Signature
-import java.security.cert.CertificateFactory
-import java.security.interfaces.ECPublicKey
-import java.security.spec.ECGenParameterSpec
-import java.security.spec.PKCS8EncodedKeySpec
-import java.text.SimpleDateFormat
-import java.util.Arrays
-import java.util.Collections
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+// ============================================================
+// SETTINGS STORE — FlixtendedSettingsStore
+// ============================================================
+object FlixtendedSettingsStore {
+    private const val KEY_POSTER_BASE = "flixtended_poster_base"
+    private const val KEY_SCRAPER_URL = "flixtended_scraper_url"
+
+    const val DEFAULT_SCRAPER_URL = "https://scraper.flix.quest"
+    const val DEFAULT_POSTER_BASE = "https://image.tmdb.org/t/p/w500"
+
+    fun load(): FlixtendedSettings {
+        return FlixtendedSettings(
+            customScraperUrl = getKey<String>(KEY_SCRAPER_URL)?.trim().orEmpty(),
+            posterBaseUrl = getKey<String>(KEY_POSTER_BASE)?.trim()
+                ?.takeIf { it.isNotBlank() } ?: DEFAULT_POSTER_BASE
+        )
+    }
+
+    fun save(settings: FlixtendedSettings) {
+        setKey(KEY_SCRAPER_URL, settings.customScraperUrl.trim())
+        setKey(
+            KEY_POSTER_BASE,
+            settings.posterBaseUrl.trim().ifBlank { DEFAULT_POSTER_BASE }
+        )
+    }
+
+    fun getScraperBaseUrl(): String =
+        getKey<String>(KEY_SCRAPER_URL)?.trim()
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_SCRAPER_URL
+
+    fun getPosterBaseUrl(): String =
+        getKey<String>(KEY_POSTER_BASE)?.trim()
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_POSTER_BASE
+}
+
+data class FlixtendedSettings(
+    val customScraperUrl: String = "",
+    val posterBaseUrl: String = FlixtendedSettingsStore.DEFAULT_POSTER_BASE
+)
+
+// ============================================================
+// MAIN PROVIDER — FlixtendedProvider
+// ============================================================
 class FlixtendedProvider : MainAPI() {
     private val tmdbBase = "https://api.themoviedb.org/3"
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
+
     private val imgBase: String
-        get() = FlixtendedSettingsStore.getPosterBaseUrl()
+        get() = FlixtendedSettingsStore.getPosterBaseUrl().trimEnd('/')
 
     private val scraperBaseUrl: String
-        get() = FlixtendedSettingsStore.load().customScraperUrl.trim().ifBlank { "https://scraper.flix.quest" }
-    private val anivortexBaseUrl = "https://api.anivortex.in"
-    private val flixCfKiller = CloudflareKiller()
+        get() = FlixtendedSettingsStore.getScraperBaseUrl().trimEnd('/')
 
     private val sflixMain = "https://sflix.film"
     private val sflixPlayerDomain = "https://mzfi.me"
     private val sflixTokenBootstrapUrl =
         "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
     private val sflixSecretB64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
+
     @Volatile
     private var sflixBearerToken: String? = null
 
     private val sflixWebUa =
         "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
     private val sflixUserCookies =
-        "sflix_i18n_lang=en; _ga=GA1.1.622965780.1794742147; " +
+        "sflix_i18n_lang=en; sflix_i18n_region=US; sflix_i18n_country=US; _ga=GA1.1.622965780.1794742147; " +
             "sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; " +
             "vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; " +
             "dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724"
@@ -307,6 +322,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     override var mainUrl = "https://www.themoviedb.org"
     override var name = "Flixtended"
     override val hasMainPage = true
+    override val hasQuickSearch = true
+    override val hasDownloadSupport = true
     override var lang = "en"
     override val supportedTypes = setOf(
         TvType.Movie,
@@ -314,6 +331,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         TvType.AsianDrama,
         TvType.Anime,
         TvType.AnimeMovie,
+        TvType.OVA,
         TvType.Live
     )
 
@@ -322,7 +340,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private val deviceId: String = ByteArray(16).apply { random.nextBytes(this) }
         .joinToString("") { String.format("%02x", it) }
 
-    private val defaultMainPage = mainPageOf(
+    override val mainPage = mainPageOf(
         "iptv://indian" to "Live TV · Indian",
         "iptv://international" to "Live TV · International",
         "$sflixMain/" to "Featured",
@@ -333,8 +351,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
         "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
         "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc" to "Popular TV Series",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action Movies",
         "$sflixMain/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Popular Movies",
         "$sflixMain/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Hollywood",
         "$sflixMain/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Bollywood",
@@ -344,12 +360,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$sflixMain/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "K-Drama",
         "$sflixMain/ranking-list?id=8624142774394406504&page_from=more_SUBJECTS_MOVIE" to "C-Drama",
         "$sflixMain/ranking-list?id=8434602210994128512&page_from=more_SUBJECTS_MOVIE" to "Top Anime",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=first_air_date.desc&with_genres=16&with_original_language=ja" to "Latest Anime",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=vote_average.desc&vote_count.gte=150&with_genres=16&with_original_language=ja" to "Top Rated Anime",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,10759&with_original_language=ja" to "Action Anime",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,10749&with_original_language=ja" to "Romance Anime",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16,35&with_original_language=ja" to "Comedy Anime",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=16&with_original_language=ja" to "Anime Movies",
         "$sflixMain/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Turkish Drama",
         "$sflixMain/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Western TV",
         "$sflixMain/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Hot Short TV",
@@ -362,11 +372,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
         "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=122&watch_region=IN" to "SonyLiv",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=232&watch_region=IN" to "Zee5",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=237&watch_region=IN" to "MX Player",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=1899&watch_region=ZA" to "Showmax",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=539&watch_region=IN" to "Aha",
         "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
         "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
         "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
@@ -376,29 +381,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
         "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
-
-    override val mainPage: List<MainPageData>
-        get() {
-            val settings = FlixtendedSettingsStore.load()
-            val byName = defaultMainPage.associateBy { it.name.lowercase(Locale.ROOT) }
-            val ordered = mutableListOf<MainPageData>()
-            val seen = mutableSetOf<String>()
-            for (section in settings.homeSections) {
-                val key = section.title.lowercase(Locale.ROOT)
-                val item = byName[key] ?: continue
-                seen.add(key)
-                if (section.enabled && FlixtendedSettingsStore.isHomeSectionEnabled(item.name, settings)) {
-                    ordered.add(item)
-                }
-            }
-            for (item in defaultMainPage) {
-                val key = item.name.lowercase(Locale.ROOT)
-                if (seen.add(key) && FlixtendedSettingsStore.isHomeSectionEnabled(item.name, settings)) {
-                    ordered.add(item)
-                }
-            }
-            return ordered.ifEmpty { defaultMainPage }
-        }
 
     private data class StreamPayload(
         val mediaType: String,
@@ -417,9 +399,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val playerUrl: String? = null,
         val sflixSubjectId: String? = null,
         val sflixDetailPath: String? = null,
-        val sflixDubsJson: String? = null,
-        val anivortexTitleId: Int? = null,
-        val anivortexEpisodeId: Int? = null
+        val sflixDubsJson: String? = null
     ) {
         fun encode(): String {
             val json = JSONObject().apply {
@@ -440,8 +420,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 sflixSubjectId?.let { put("sflixSubjectId", it) }
                 sflixDetailPath?.let { put("sflixDetailPath", it) }
                 sflixDubsJson?.let { put("sflixDubsJson", it) }
-                anivortexTitleId?.let { put("anivortexTitleId", it) }
-                anivortexEpisodeId?.let { put("anivortexEpisodeId", it) }
             }.toString()
             return "flixtended://" + Base64.encodeToString(
                 json.toByteArray(Charsets.UTF_8),
@@ -453,6 +431,20 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             fun decode(raw: String): StreamPayload? {
                 return try {
                     val trimmed = raw.trim()
+                    if (trimmed.startsWith("tmdb:", ignoreCase = true)) {
+                        val parts = trimmed.split(":")
+                        if (parts.size >= 3) {
+                            val type = if (parts[1].equals("tv", true)) "tv" else "movie"
+                            val id = parts[2].toIntOrNull() ?: return null
+                            return StreamPayload(
+                                mediaType = type,
+                                tmdbId = id,
+                                title = "TMDB $id",
+                                season = parts.getOrNull(3)?.toIntOrNull(),
+                                episode = parts.getOrNull(4)?.toIntOrNull()
+                            )
+                        }
+                    }
                     val jsonStr = when {
                         trimmed.contains("flixtended://") -> {
                             val b64 = trimmed.substringAfter("flixtended://")
@@ -493,9 +485,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         playerUrl = obj.optString("playerUrl", "").takeIf { it.isNotBlank() },
                         sflixSubjectId = obj.optString("sflixSubjectId", "").takeIf { it.isNotBlank() },
                         sflixDetailPath = obj.optString("sflixDetailPath", "").takeIf { it.isNotBlank() },
-                        sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() },
-                        anivortexTitleId = obj.optInt("anivortexTitleId", -1).takeIf { it > 0 },
-                        anivortexEpisodeId = obj.optInt("anivortexEpisodeId", -1).takeIf { it > 0 }
+                        sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() }
                     ).takeIf { it.title.isNotBlank() }
                 } catch (_: Exception) {
                     null
@@ -515,11 +505,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         @JsonProperty("title") val title: String? = null,
         @JsonProperty("name") val name: String? = null,
         @JsonProperty("poster_path") val posterPath: String? = null,
+        @JsonProperty("backdrop_path") val backdropPath: String? = null,
         @JsonProperty("overview") val overview: String? = null,
         @JsonProperty("release_date") val releaseDate: String? = null,
         @JsonProperty("first_air_date") val firstAirDate: String? = null,
         @JsonProperty("media_type") val mediaType: String? = null,
         @JsonProperty("runtime") val runtime: Int? = null,
+        @JsonProperty("vote_average") val voteAverage: Double? = null,
         @JsonProperty("seasons") val seasons: List<TmdbSeason>? = null,
         @JsonProperty("genres") val genres: List<TmdbNamedItem>? = null,
         @JsonProperty("production_countries") val productionCountries: List<TmdbNamedItem>? = null,
@@ -533,6 +525,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
     data class TmdbEpisode(
         @JsonProperty("name") val name: String? = null,
+        @JsonProperty("overview") val overview: String? = null,
         @JsonProperty("episode_number") val episodeNumber: Int? = null,
         @JsonProperty("season_number") val seasonNumber: Int? = null,
         @JsonProperty("still_path") val stillPath: String? = null
@@ -546,19 +539,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         @JsonProperty("results") val results: List<TmdbItem>? = null
     )
 
-    data class EnrichedTmdbData(
-        val tmdbId: Int? = null,
-        val imdbId: String? = null,
-        val logoUrl: String? = null,
-        val backdropUrl: String? = null,
-        val posterUrl: String? = null,
-        val overview: String? = null,
-        val rating: Double? = null,
-        val genres: List<String>? = null,
-        val actors: List<Actor>? = null,
-        val trailerUrl: String? = null
-    )
-
     private fun TmdbItem.toSearchResponse(forceType: TvType? = null): SearchResponse? {
         val itemId = id ?: return null
         val itemTitle = (title ?: name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -566,714 +546,20 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val isTv = forceType == TvType.TvSeries ||
             mediaType == "tv" ||
             (forceType == null && firstAirDate != null && title == null)
+        val itemYear = (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull()
 
         val url = if (isTv) "$tmdbBase/tv/$itemId" else "$tmdbBase/movie/$itemId"
         return if (isTv) {
             newTvSeriesSearchResponse(itemTitle, url, TvType.TvSeries) {
                 posterUrl = poster
+                year = itemYear
             }
         } else {
             newMovieSearchResponse(itemTitle, url, TvType.Movie) {
                 posterUrl = poster
+                year = itemYear
             }
         }
-    }
-
-    // =================================================================
-    // AniVortex Auth, Registration & Metadata Helper
-    // =================================================================
-    private object FlixAniVortexAuth {
-        private const val EMPTY_BODY_SHA256 =
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        private const val BASE_URL = "https://api.anivortex.in"
-        private const val KEY_ALIAS_DER_CN = "Android Keystore Key"
-        private const val REGISTER_PREFIX = "ANIVORTEX-INSTALL-REGISTER-V1"
-        private const val KEYSTORE_ALIAS = "anivortex_install_signing_v1"
-
-        private val revokedInstallIds = mutableSetOf(
-            "bb318836-f481-4ff9-89ff-8e6f980263b1",
-            "b0e13a35-06d9-48ea-a5f2-d86477c79514"
-        )
-        private val regHeaders = mapOf(
-            "user-agent" to "Dart/3.10 (dart:io)",
-            "content-type" to "application/json",
-            "accept" to "application/json"
-        )
-        private val mutex = Mutex()
-        private val pushSyncMutex = Mutex()
-
-        @Volatile
-        private var cachedKeyB64: String? = null
-
-        @Volatile
-        private var cachedPrivateKey: PrivateKey? = null
-
-        @Volatile
-        private var lastAttemptMs: Long = 0L
-
-        @Volatile
-        private var rateLimitUntilMs: Long = 0L
-
-        @Volatile
-        var lastFailure: String? = null
-            private set
-
-        private val ECDSA_WITH_SHA256 = byteArrayOf(
-            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x04, 0x03, 0x02
-        )
-        private val ID_EC_PUBLIC_KEY = byteArrayOf(
-            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x02, 0x01
-        )
-        private val PRIME256V1 = byteArrayOf(
-            0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x03, 0x01, 0x07
-        )
-
-        private enum class RegOutcome {
-            SUCCESS, FAILED, RATE_LIMITED, SERVER_REJECTED
-        }
-
-        private fun readStringPref(key: String): String? {
-            return try {
-                val ctx = CloudStreamApp.context ?: return null
-                with(DataStore) {
-                    ctx.getKey<String>(key)?.takeIf { it.isNotBlank() }
-                }
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun readBooleanPref(key: String): Boolean {
-            return try {
-                val ctx = CloudStreamApp.context ?: return false
-                with(DataStore) {
-                    ctx.getKey<Boolean>(key) ?: false
-                }
-            } catch (_: Throwable) {
-                false
-            }
-        }
-
-        private fun readLongPref(key: String): Long {
-            return try {
-                val ctx = CloudStreamApp.context ?: return 0L
-                with(DataStore) {
-                    ctx.getKey<Long>(key) ?: 0L
-                }
-            } catch (_: Throwable) {
-                0L
-            }
-        }
-
-        private fun <T : Any> writePref(key: String, value: T) {
-            try {
-                val ctx = CloudStreamApp.context ?: return
-                with(DataStore) {
-                    ctx.setKey(key, value)
-                }
-            } catch (_: Throwable) {
-            }
-        }
-
-        val installationId: String
-            get() = readStringPref("ANIVORTEX_INSTALL_ID")?.takeUnless { it in revokedInstallIds } ?: ""
-
-        val keyId: String
-            get() = readStringPref("ANIVORTEX_KEY_ID") ?: ""
-
-        private val privateKeyB64: String
-            get() = readStringPref("ANIVORTEX_PRIVATE_KEY") ?: ""
-
-        fun hasValidCredentials(): Boolean {
-            return installationId.isNotBlank() &&
-                keyId.isNotBlank() &&
-                (getKeystorePrivateKey() != null || privateKeyB64.isNotBlank())
-        }
-
-        fun invalidateCache() {
-            cachedKeyB64 = null
-            cachedPrivateKey = null
-        }
-
-        fun markCurrentCredentialsInvalid() {
-            readStringPref("ANIVORTEX_INSTALL_ID")?.let { revokedInstallIds.add(it) }
-            writePref("ANIVORTEX_INSTALL_ID", "")
-            writePref("ANIVORTEX_KEY_ID", "")
-            writePref("ANIVORTEX_PRIVATE_KEY", "")
-            writePref("ANIVORTEX_USE_KEYSTORE", false)
-            invalidateCache()
-        }
-
-        fun clearKeystoreKey() {
-            try {
-                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                if (ks.containsAlias(KEYSTORE_ALIAS)) ks.deleteEntry(KEYSTORE_ALIAS)
-                if (ks.containsAlias("anivortex_cs3_v1")) ks.deleteEntry("anivortex_cs3_v1")
-            } catch (_: Throwable) {
-            }
-        }
-
-        fun getKeystorePrivateKey(): PrivateKey? {
-            return try {
-                if (!readBooleanPref("ANIVORTEX_USE_KEYSTORE")) return null
-                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                if (!ks.containsAlias(KEYSTORE_ALIAS)) return null
-                ks.getKey(KEYSTORE_ALIAS, null) as? PrivateKey
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun getPrivateKey(): PrivateKey {
-            getKeystorePrivateKey()?.let { return it }
-            val currentB64 = privateKeyB64
-            if (currentB64.isBlank()) {
-                throw IllegalStateException("AniVortex credentials missing")
-            }
-            if (cachedKeyB64 == currentB64 && cachedPrivateKey != null) {
-                return cachedPrivateKey!!
-            }
-            val keyBytes = Base64.decode(currentB64, Base64.DEFAULT)
-            val spec = PKCS8EncodedKeySpec(keyBytes)
-            val key = KeyFactory.getInstance("EC").generatePrivate(spec)
-            cachedKeyB64 = currentB64
-            cachedPrivateKey = key
-            return key
-        }
-
-        fun buildHeaders(
-            method: String = "GET",
-            path: String,
-            queryParams: Map<String, String> = emptyMap(),
-            body: ByteArray? = null
-        ): Pair<String, Map<String, String>> {
-            val sortedQuery = if (queryParams.isNotEmpty()) {
-                queryParams.entries
-                    .sortedBy { it.key }
-                    .joinToString("&") { (k, v) ->
-                        val encodedVal = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
-                        "$k=$encodedVal"
-                    }
-            } else {
-                ""
-            }
-
-            val currentInstallId = installationId
-            val currentKeyId = keyId
-            if (currentInstallId.isBlank() || currentKeyId.isBlank()) {
-                throw IllegalStateException("AniVortex install/key id missing")
-            }
-
-            val requestId = UUID.randomUUID().toString()
-            val timestamp = (System.currentTimeMillis() / 1000L).toString()
-            val bodySha256 = if (body != null && body.isNotEmpty()) {
-                sha256Hex(body)
-            } else {
-                EMPTY_BODY_SHA256
-            }
-
-            val canonicalMessage = listOf(
-                "ANIVORTEX-SIGNED-REQUEST-V1",
-                currentInstallId,
-                currentKeyId,
-                requestId,
-                timestamp,
-                method.uppercase(Locale.ROOT),
-                path,
-                sortedQuery,
-                bodySha256
-            ).joinToString("\n")
-
-            val signer = Signature.getInstance("SHA256withECDSA")
-            signer.initSign(getPrivateKey())
-            signer.update(canonicalMessage.toByteArray(Charsets.UTF_8))
-            val signature = Base64.encodeToString(
-                signer.sign(),
-                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-            ).trimEnd('=')
-
-            val headers = mapOf(
-                "user-agent" to "Dart/3.10 (dart:io)",
-                "x-anivortex-installation-id" to currentInstallId,
-                "x-anivortex-key-id" to currentKeyId,
-                "x-anivortex-request-id" to requestId,
-                "x-anivortex-timestamp" to timestamp,
-                "x-anivortex-signature" to signature
-            )
-            return sortedQuery to headers
-        }
-
-        suspend fun ensureRegistered(): Boolean {
-            if (hasValidCredentials()) return true
-            mutex.withLock {
-                if (hasValidCredentials()) return true
-                val now = System.currentTimeMillis()
-                if (now - lastAttemptMs < 5000L) return false
-                lastAttemptMs = now
-                return resolveCredentials()
-            }
-        }
-
-        suspend fun reRegister(): Boolean {
-            mutex.withLock {
-                lastAttemptMs = 0L
-                rateLimitUntilMs = 0L
-                markCurrentCredentialsInvalid()
-                return resolveCredentials()
-            }
-        }
-
-        private suspend fun resolveCredentials(): Boolean {
-            lastFailure = null
-            val now = System.currentTimeMillis()
-            if (now < rateLimitUntilMs) return false
-            var outcome = performRegistration(attested = false)
-            if (outcome == RegOutcome.FAILED) {
-                outcome = performRegistration(attested = true)
-            }
-            return outcome == RegOutcome.SUCCESS
-        }
-
-        private fun generateAttestedKey(challengeBytes: ByteArray, strongbox: Boolean): KeyPair {
-            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (ks.containsAlias(KEYSTORE_ALIAS)) {
-                try {
-                    ks.deleteEntry(KEYSTORE_ALIAS)
-                } catch (_: Throwable) {
-                }
-            }
-            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
-            val specBuilder = KeyGenParameterSpec.Builder(KEYSTORE_ALIAS, KeyProperties.PURPOSE_SIGN)
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setUserAuthenticationRequired(false)
-                .setAttestationChallenge(challengeBytes)
-            if (strongbox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                specBuilder.setIsStrongBoxBacked(true)
-            }
-            kpg.initialize(specBuilder.build())
-            return kpg.generateKeyPair()
-        }
-
-        private suspend fun performRegistration(attested: Boolean): RegOutcome {
-            return try {
-                val challengeBody =
-                    """{"platform":"android","package_name":"app.anivortex.mobile","version_name":"5.0.1","version_code":503}"""
-                val challengeResp = app.post(
-                    url = "$BASE_URL/api/v1/install/challenge",
-                    headers = regHeaders,
-                    json = challengeBody
-                )
-                if (challengeResp.code == 429) {
-                    val retryAfter = challengeResp.headers["retry-after"]?.toLongOrNull() ?: 60L
-                    rateLimitUntilMs = System.currentTimeMillis() + (1000L * retryAfter)
-                    lastFailure = "Challenge rate-limited"
-                    return RegOutcome.RATE_LIMITED
-                }
-                if (!challengeResp.isSuccessful) {
-                    lastFailure = "Challenge failed: ${challengeResp.code}"
-                    return RegOutcome.SERVER_REJECTED
-                }
-
-                val cObj = JSONObject(challengeResp.text)
-                val challengeId = cObj.optString("challenge_id", "")
-                val challengeStr = cObj.optString("challenge", "")
-                if (challengeId.isBlank() || challengeStr.isBlank()) {
-                    lastFailure = "Invalid challenge"
-                    return RegOutcome.FAILED
-                }
-
-                val challengeBytes = Base64.decode(
-                    challengeStr,
-                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-                )
-
-                val privateKey: PrivateKey
-                val chainB64: List<String>
-
-                if (attested) {
-                    val keyPair = try {
-                        generateAttestedKey(challengeBytes, strongbox = true)
-                    } catch (_: Throwable) {
-                        generateAttestedKey(challengeBytes, strongbox = false)
-                    }
-                    privateKey = keyPair.private
-                    val ks2 = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                    val chain = ks2.getCertificateChain(KEYSTORE_ALIAS)
-                    if (chain == null || chain.isEmpty()) {
-                        lastFailure = "No attestation chain"
-                        return RegOutcome.FAILED
-                    }
-                    chainB64 = chain.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
-                } else {
-                    val kpg = KeyPairGenerator.getInstance("EC")
-                    kpg.initialize(ECGenParameterSpec("secp256r1"))
-                    val keyPair = kpg.generateKeyPair()
-                    privateKey = keyPair.private
-                    val publicKey = keyPair.public as? ECPublicKey ?: run {
-                        lastFailure = "Software key is not EC"
-                        return RegOutcome.FAILED
-                    }
-                    val leafDer = buildLeafCertificate(privateKey, publicKey)
-                    CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(leafDer))
-                    val leafB64 = Base64.encodeToString(leafDer, Base64.NO_WRAP)
-                    chainB64 = listOf(leafB64, leafB64)
-                }
-
-                val canonical = "$REGISTER_PREFIX\n$challengeId\n${b64UrlNoPad(sha256(challengeBytes))}"
-                val signer = Signature.getInstance("SHA256withECDSA")
-                signer.initSign(privateKey)
-                signer.update(canonical.toByteArray(Charsets.UTF_8))
-                val proofSig = b64UrlNoPad(signer.sign())
-
-                val chainJson = chainB64.joinToString(",") { "\"$it\"" }
-                val registerBody =
-                    """{"challenge_id":"$challengeId","certificate_chain":[$chainJson],"proof_signature":"$proofSig"}"""
-
-                val registerResp = app.post(
-                    url = "$BASE_URL/api/v1/install/register",
-                    headers = regHeaders,
-                    json = registerBody
-                )
-                if (registerResp.code == 429) {
-                    val retryAfter = registerResp.headers["retry-after"]?.toLongOrNull() ?: 60L
-                    rateLimitUntilMs = System.currentTimeMillis() + (1000L * retryAfter)
-                    lastFailure = "Register rate-limited"
-                    return RegOutcome.RATE_LIMITED
-                }
-                if (!registerResp.isSuccessful) {
-                    lastFailure = "Register rejected: ${registerResp.code}"
-                    return RegOutcome.SERVER_REJECTED
-                }
-
-                val rObj = JSONObject(registerResp.text)
-                val installId = rObj.optString("installation_id", "")
-                val kId = rObj.optString("key_id", "")
-                if (installId.isBlank() || kId.isBlank()) {
-                    lastFailure = "Missing registration fields"
-                    return RegOutcome.FAILED
-                }
-
-                writePref("ANIVORTEX_INSTALL_ID", installId)
-                writePref("ANIVORTEX_KEY_ID", kId)
-                if (attested) {
-                    writePref("ANIVORTEX_USE_KEYSTORE", true)
-                    writePref("ANIVORTEX_PRIVATE_KEY", "")
-                } else {
-                    writePref("ANIVORTEX_USE_KEYSTORE", false)
-                    writePref("ANIVORTEX_PRIVATE_KEY", Base64.encodeToString(privateKey.encoded, Base64.NO_WRAP))
-                    clearKeystoreKey()
-                }
-                invalidateCache()
-                lastFailure = null
-
-                try {
-                    syncInstallationPush(force = false)
-                } catch (_: Throwable) {
-                }
-
-                RegOutcome.SUCCESS
-            } catch (e: Throwable) {
-                lastFailure = e.message
-                Log.w("FlixtendedAV", "Registration error: ${e.message}")
-                RegOutcome.FAILED
-            }
-        }
-
-        suspend fun syncInstallationPush(force: Boolean = false): Boolean {
-            if (!hasValidCredentials()) return false
-            pushSyncMutex.withLock {
-                val now = System.currentTimeMillis()
-                val lastSync = readLongPref("ANIVORTEX_LAST_PUSH_SYNC")
-                if (!force && now - lastSync < 10_000L) return false
-                return try {
-                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("UTC")
-                    }
-                    val isoTime = sdf.format(Date())
-                    val jsonBody =
-                        """{"environment":"prod","platform":"android","version_code":503,"notification_status":"authorized","movie_series_subscribed":true,"anime_subscribed":false,"synchronized_at":"$isoTime"}"""
-                    val (_, headers) = buildHeaders(
-                        method = "PUT",
-                        path = "/api/v1/push/installation",
-                        body = jsonBody.toByteArray(Charsets.UTF_8)
-                    )
-                    val resp = app.put(
-                        url = "$BASE_URL/api/v1/push/installation",
-                        headers = headers,
-                        json = jsonBody
-                    )
-                    if (resp.isSuccessful) {
-                        writePref("ANIVORTEX_LAST_PUSH_SYNC", System.currentTimeMillis())
-                        true
-                    } else {
-                        false
-                    }
-                } catch (_: Throwable) {
-                    false
-                }
-            }
-        }
-
-        suspend fun apiGet(url: String): NiceResponse {
-            val (query, headers) = buildHeadersFromFullUrl(url)
-            val targetUrl = if (query.isNotEmpty()) {
-                "${url.substringBefore("?")}?$query"
-            } else {
-                url.substringBefore("?")
-            }
-            val resp = app.get(targetUrl, headers = headers)
-            if (resp.code == 401 && reRegister()) {
-                val (freshQuery, freshHeaders) = buildHeadersFromFullUrl(url)
-                val freshUrl = if (freshQuery.isNotEmpty()) {
-                    "${url.substringBefore("?")}?$freshQuery"
-                } else {
-                    url.substringBefore("?")
-                }
-                return app.get(freshUrl, headers = freshHeaders)
-            }
-            return resp
-        }
-
-        private fun buildHeadersFromFullUrl(url: String): Pair<String, Map<String, String>> {
-            val path = url.substringAfter(BASE_URL).substringBefore("?")
-            val queryStr = if (url.contains("?")) url.substringAfter("?") else ""
-            val queryMap = if (queryStr.isNotEmpty()) {
-                queryStr.split("&").mapNotNull { part ->
-                    val kv = part.split("=", limit = 2)
-                    if (kv.size == 2) kv[0] to URLDecoder.decode(kv[1], "UTF-8") else null
-                }.toMap()
-            } else {
-                emptyMap()
-            }
-            return buildHeaders(method = "GET", path = path, queryParams = queryMap)
-        }
-
-        private fun buildLeafCertificate(privateKey: PrivateKey, publicKey: ECPublicKey): ByteArray {
-            val tbs = buildTbsCertificate(publicKey)
-            val signer = Signature.getInstance("SHA256withECDSA")
-            signer.initSign(privateKey)
-            signer.update(tbs)
-            val certSig = signer.sign()
-            val sigAlg = derSequence(derOid(ECDSA_WITH_SHA256))
-            return derSequence(tbs, sigAlg, derBitString(certSig))
-        }
-
-        private fun buildTbsCertificate(publicKey: ECPublicKey): ByteArray {
-            val point = ByteArray(65)
-            point[0] = 0x04
-            toFixedLengthBytes(publicKey.w.affineX, point, 1, 32)
-            toFixedLengthBytes(publicKey.w.affineY, point, 33, 32)
-
-            val serial = BigInteger(159, SecureRandom()).abs().add(BigInteger.ONE)
-            val version = derExplicitContextZero(derInteger(BigInteger.valueOf(2L)))
-            val serialDer = derInteger(serial)
-            val sigAlg = derSequence(derOid(ECDSA_WITH_SHA256))
-            val issuer = derCnName()
-            val nowMs = System.currentTimeMillis()
-            val validity = derSequence(
-                derUtcTime(getUtcTime(nowMs - 86_400_000L)),
-                derUtcTime(getUtcTime(nowMs + 31_536_000_000L))
-            )
-            val subject = derCnName()
-            val spki = derSequence(
-                derSequence(derOid(ID_EC_PUBLIC_KEY), derOid(PRIME256V1)),
-                derBitString(point)
-            )
-            return derSequence(version, serialDer, sigAlg, issuer, validity, subject, spki)
-        }
-
-        private fun derCnName(): ByteArray {
-            val cnOid = byteArrayOf(0x06, 0x03, 0x55, 0x04, 0x03)
-            val atv = derSequence(cnOid, derUtf8String(KEY_ALIAS_DER_CN))
-            return derSequence(derSet(atv))
-        }
-
-        private fun derLength(len: Int): ByteArray {
-            if (len < 0x80) return byteArrayOf(len.toByte())
-            var body = BigInteger.valueOf(len.toLong()).toByteArray()
-            if (body.size > 1 && body[0] == 0.toByte()) {
-                body = body.copyOfRange(1, body.size)
-            }
-            return byteArrayOf((0x80 or body.size).toByte()) + body
-        }
-
-        private fun derTagged(tag: Byte, content: ByteArray, primitive: Boolean = false): ByteArray {
-            val constructed = if (primitive) 0 else 0x20
-            val outTag = (tag.toInt() or constructed).toByte()
-            return byteArrayOf(outTag) + derLength(content.size) + content
-        }
-
-        private fun derSequence(vararg parts: ByteArray): ByteArray {
-            val combined = parts.fold(ByteArray(0)) { acc, b -> acc + b }
-            return derTagged(0x30, combined, primitive = false)
-        }
-
-        private fun derSet(content: ByteArray): ByteArray = derTagged(0x31, content, primitive = false)
-        private fun derExplicitContextZero(content: ByteArray): ByteArray =
-            derTagged(0xa0.toByte(), content, primitive = false)
-
-        private fun derInteger(value: BigInteger): ByteArray {
-            var bytes = value.toByteArray()
-            if (bytes.isEmpty()) bytes = byteArrayOf(0)
-            if ((bytes[0].toInt() and 0x80) != 0) bytes = byteArrayOf(0) + bytes
-            return derTagged(0x02, bytes, primitive = true)
-        }
-
-        private fun derOid(oidBytes: ByteArray): ByteArray = derTagged(0x06, oidBytes, primitive = true)
-        private fun derUtf8String(value: String): ByteArray =
-            derTagged(0x0c, value.toByteArray(Charsets.UTF_8), primitive = true)
-
-        private fun getUtcTime(epochMs: Long): String {
-            val sdf = SimpleDateFormat("yyMMddHHmmss'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-            return sdf.format(Date(epochMs))
-        }
-
-        private fun derUtcTime(value: String): ByteArray =
-            derTagged(0x17, value.toByteArray(Charsets.US_ASCII), primitive = true)
-
-        private fun derBitString(content: ByteArray): ByteArray =
-            derTagged(0x03, byteArrayOf(0) + content, primitive = true)
-
-        private fun toFixedLengthBytes(value: BigInteger, out: ByteArray, offset: Int, length: Int) {
-            val raw = value.toByteArray()
-            val rawNoSign = if (raw.size > 1 && raw[0] == 0.toByte()) raw.copyOfRange(1, raw.size) else raw
-            Arrays.fill(out, offset, offset + length, 0.toByte())
-            if (rawNoSign.size <= length) {
-                System.arraycopy(rawNoSign, 0, out, offset + (length - rawNoSign.size), rawNoSign.size)
-            } else {
-                System.arraycopy(rawNoSign, rawNoSign.size - length, out, offset, length)
-            }
-        }
-
-        private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
-        private fun sha256Hex(data: ByteArray): String =
-            sha256(data).joinToString("") { String.format("%02x", it) }
-
-        private fun b64UrlNoPad(data: ByteArray): String =
-            Base64.encodeToString(data, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    }
-
-    private fun extractLogoFromTmdbImages(imagesObj: JSONObject?): String? {
-        val logos = imagesObj?.optJSONArray("logos") ?: return null
-        if (logos.length() == 0) return null
-
-        fun pathOf(o: JSONObject): String = o.optString("file_path")
-        fun isSvg(o: JSONObject): Boolean = pathOf(o).endsWith(".svg", ignoreCase = true)
-        fun urlOf(o: JSONObject): String = "https://image.tmdb.org/t/p/w500${pathOf(o)}"
-
-        for (i in 0 until logos.length()) {
-            val logo = logos.optJSONObject(i) ?: continue
-            val p = pathOf(logo)
-            if (p.isBlank() || isSvg(logo)) continue
-            val lang = logo.optString("iso_639_1").trim().lowercase(Locale.ROOT)
-            if (lang == "en") return urlOf(logo)
-        }
-        for (i in 0 until logos.length()) {
-            val logo = logos.optJSONObject(i) ?: continue
-            val p = pathOf(logo)
-            if (p.isBlank()) continue
-            val lang = logo.optString("iso_639_1").trim().lowercase(Locale.ROOT)
-            if (lang == "en") return urlOf(logo)
-        }
-        for (i in 0 until logos.length()) {
-            val logo = logos.optJSONObject(i) ?: continue
-            val p = pathOf(logo)
-            if (p.isBlank() || isSvg(logo)) continue
-            return urlOf(logo)
-        }
-        val first = logos.optJSONObject(0) ?: return null
-        val p = pathOf(first)
-        return if (p.isNotBlank()) urlOf(first) else null
-    }
-
-    private suspend fun fetchEnrichedTmdbMetadata(
-        title: String,
-        year: Int? = null,
-        isMovie: Boolean = false,
-        explicitTmdbId: Int? = null
-    ): EnrichedTmdbData? {
-        val tmdbType = if (isMovie) "movie" else "tv"
-        val resolvedId = explicitTmdbId?.takeIf { it > 0 } ?: run {
-            val clean = title
-                .replace(Regex("\\((?:19|20)\\d{2}\\)"), "")
-                .replace(Regex("(?i)\\b(?:season|s)\\s*\\d+.*"), "")
-                .replace(Regex("\\[.*?]|\\(.*?\\)|\\{.*?\\}"), "")
-                .trim()
-            if (clean.isBlank()) return null
-            val qUrl = "$tmdbBase/search/$tmdbType?api_key=$tmdbApiKey&query=${urlEncode(clean)}&include_adult=false"
-            val arr = runCatching { JSONObject(app.get(qUrl).text).optJSONArray("results") }.getOrNull()
-            arr?.optJSONObject(0)?.optInt("id", 0)?.takeIf { it > 0 }
-        } ?: return null
-
-        val detailUrl =
-            "$tmdbBase/$tmdbType/$resolvedId?api_key=$tmdbApiKey&append_to_response=images,credits,external_ids,videos&include_image_language=en,hi,ja,null"
-        val text = runCatching { app.get(detailUrl).text }.getOrNull() ?: return null
-        val json = JSONObject(text)
-
-        val backdropPath = json.optString("backdrop_path").takeIf { it.isNotBlank() }
-        val backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" }
-        val posterPath = json.optString("poster_path").takeIf { it.isNotBlank() }
-        val posterUrl = posterPath?.let { "$imgBase$it" }
-        val logoUrl = extractLogoFromTmdbImages(json.optJSONObject("images"))
-        val imdbId = json.optJSONObject("external_ids")?.optString("imdb_id")?.takeIf { it.isNotBlank() }
-        val overview = json.optString("overview").takeIf { it.isNotBlank() }
-        val rating = json.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-
-        val genres = json.optJSONArray("genres")?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
-            }
-        }
-
-        val actors = json.optJSONObject("credits")?.optJSONArray("cast")?.let { arr ->
-            (0 until minOf(arr.length(), 15)).mapNotNull { idx ->
-                val actorObj = arr.optJSONObject(idx) ?: return@mapNotNull null
-                val name = actorObj.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val profilePath = actorObj.optString("profile_path").takeIf { it.isNotBlank() }
-                val profileUrl = profilePath?.let { "https://image.tmdb.org/t/p/w500$it" }
-                Actor(name = name, image = profileUrl)
-            }
-        }
-
-        val trailerUrl = json.optJSONObject("videos")?.optJSONArray("results")?.let { arr ->
-            var key: String? = null
-            for (i in 0 until arr.length()) {
-                val vid = arr.optJSONObject(i) ?: continue
-                if (vid.optString("site").equals("YouTube", true) &&
-                    vid.optString("type").equals("Trailer", true) &&
-                    vid.optString("key").isNotBlank()
-                ) {
-                    key = vid.optString("key")
-                    break
-                }
-            }
-            if (key == null) {
-                for (i in 0 until arr.length()) {
-                    val vid = arr.optJSONObject(i) ?: continue
-                    if (vid.optString("site").equals("YouTube", true) && vid.optString("key").isNotBlank()) {
-                        key = vid.optString("key")
-                        break
-                    }
-                }
-            }
-            key?.let { "https://www.youtube.com/watch?v=$it" }
-        }
-
-        return EnrichedTmdbData(
-            tmdbId = resolvedId,
-            imdbId = imdbId,
-            logoUrl = logoUrl,
-            backdropUrl = backdropUrl,
-            posterUrl = posterUrl,
-            overview = overview,
-            rating = rating,
-            genres = genres,
-            actors = actors,
-            trailerUrl = trailerUrl
-        )
     }
 
     private fun normalizeSflixPoster(raw: String?): String? {
@@ -1394,10 +680,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val settings = FlixtendedSettingsStore.load()
-        if (!FlixtendedSettingsStore.isHomeSectionEnabled(request.name, settings)) {
-            return newHomePageResponse(request.name, emptyList(), hasNext = false)
-        }
         if (request.data == "iptv://indian") {
             val channels = fetchIptvChannels(mode = "indian")
             return newHomePageResponse(
@@ -1460,26 +742,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val tvShows = app.get(tvUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
             .mapNotNull { it.toSearchResponse(TvType.TvSeries) }
 
-        val sflixMatches = runCatching {
-            val doc = fetchSflixDocument("$sflixMain/search-result?keyword=$encoded")
-            val posters = doc?.let { extractSflixNuxtPosterMap(it) }.orEmpty()
-            doc?.select("a.video-item, a[href*='/detail/']")
-                ?.mapNotNull { it.toSflixSearchResult(posters) }
-                ?.distinctBy { it.url }
-                .orEmpty()
-        }.getOrDefault(emptyList())
-
-        return liveMatches + sflixMatches + movies + tvShows
+        return liveMatches + movies + tvShows
     }
 
     override suspend fun load(url: String): LoadResponse? {
         if (url.contains("flixtended://")) {
             val payload = StreamPayload.decode(url) ?: return null
-            if (payload.mediaType == "live") {
-                return newLiveStreamLoadResponse(payload.title, url, payload.encode()) {
-                    posterUrl = payload.poster
-                    plot = "Live TV Channel · ${payload.title}"
-                }
+            return newLiveStreamLoadResponse(payload.title, url, payload.encode()) {
+                posterUrl = payload.poster
+                plot = "Live TV Channel · ${payload.title}"
             }
         }
 
@@ -1487,39 +758,60 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return loadSflixDetail(url)
         }
 
-        val isTv = url.contains("/tv/")
-        val detailsUrl = "$url?api_key=$tmdbApiKey&language=en-US"
-        val details = app.get(detailsUrl).parsedSafe<TmdbItem>() ?: return null
+        val normalizedTmdbUrl = if (url.startsWith("tmdb:", ignoreCase = true)) {
+            val parts = url.split(":")
+            if (parts.size < 3) return null
+            val type = if (parts[1].equals("tv", true)) "tv" else "movie"
+            val id = parts[2].toIntOrNull() ?: return null
+            "$tmdbBase/$type/$id"
+        } else {
+            url
+        }
+
+        val isTv = normalizedTmdbUrl.contains("/tv/")
+        val detailsUrl = "$normalizedTmdbUrl?api_key=$tmdbApiKey&language=en-US&append_to_response=external_ids,credits,videos,recommendations"
+        val rawText = runCatching { app.get(detailsUrl).text }.getOrNull() ?: return null
+        val rootNode = runCatching { mapper.readTree(rawText) }.getOrNull() ?: return null
+        val details = runCatching { mapper.treeToValue(rootNode, TmdbItem::class.java) }.getOrNull() ?: return null
         val tmdbId = details.id ?: return null
 
         val itemTitle = (details.title ?: details.name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val basePoster = details.posterPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
+        val poster = details.posterPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
+        val backdrop = details.backdropPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
         val dateStr = details.releaseDate ?: details.firstAirDate
         val year = dateStr?.take(4)?.toIntOrNull()
+        val imdbId = rootNode.path("external_ids").path("imdb_id").asText("").takeIf { it.isNotBlank() }
+        val trailerKey = rootNode.path("videos").path("results")
+            .firstOrNull { it.path("site").asText("").equals("YouTube", true) }
+            ?.path("key")?.asText("")?.takeIf { it.isNotBlank() }
+        val trailerUrl = trailerKey?.let { "https://www.youtube.com/watch?v=$it" }
 
-        val settings = FlixtendedSettingsStore.load()
-        val enriched = if (settings.enableTmdbEnrichment) {
-            runCatching {
-                fetchEnrichedTmdbMetadata(
-                    title = itemTitle,
-                    year = year,
-                    isMovie = !isTv,
-                    explicitTmdbId = tmdbId
-                )
-            }.getOrNull()
-        } else {
-            null
+        val actors = rootNode.path("credits").path("cast").take(12).mapNotNull { actor ->
+            val actorName = actor.path("name").asText("").trim()
+            if (actorName.isBlank()) return@mapNotNull null
+            val profile = actor.path("profile_path").asText("").takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
+            Actor(actorName, profile)
         }
 
-        val poster = basePoster ?: enriched?.posterUrl
-        val backdrop = enriched?.backdropUrl ?: poster
-        val plot = details.overview?.takeIf { it.isNotBlank() } ?: enriched?.overview
+        val recommendations = rootNode.path("recommendations").path("results").mapNotNull { rec ->
+            val recId = rec.path("id").asInt(0)
+            if (recId <= 0) return@mapNotNull null
+            val recIsTv = rec.path("media_type").asText(if (isTv) "tv" else "movie") == "tv"
+            val recTitle = rec.path(if (recIsTv) "name" else "title").asText("").trim()
+            if (recTitle.isBlank()) return@mapNotNull null
+            val recPoster = rec.path("poster_path").asText("").takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
+            val recUrl = if (recIsTv) "$tmdbBase/tv/$recId" else "$tmdbBase/movie/$recId"
+            if (recIsTv) {
+                newTvSeriesSearchResponse(recTitle, recUrl, TvType.TvSeries) { posterUrl = recPoster }
+            } else {
+                newMovieSearchResponse(recTitle, recUrl, TvType.Movie) { posterUrl = recPoster }
+            }
+        }
 
         val countries = details.productionCountries.orEmpty().mapNotNull {
             it.name?.takeIf { s -> s.isNotBlank() } ?: it.isoCountry
         }
         val genres = details.genres.orEmpty().mapNotNull { it.name?.takeIf { s -> s.isNotBlank() } }
-            .ifEmpty { enriched?.genres.orEmpty() }
         val languages = details.spokenLanguages.orEmpty().mapNotNull {
             it.name?.takeIf { s -> s.isNotBlank() } ?: it.isoLang
         }
@@ -1530,7 +822,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             for (season in validSeasons) {
                 val sNum = season.seasonNumber ?: continue
-                val seasonUrl = "$url/season/$sNum?api_key=$tmdbApiKey&language=en-US"
+                val seasonUrl = "$normalizedTmdbUrl/season/$sNum?api_key=$tmdbApiKey&language=en-US"
                 val seasonData = runCatching { app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
                 val epList = seasonData?.episodes.orEmpty()
 
@@ -1554,6 +846,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                                 name = ep.name?.takeIf { it.isNotBlank() } ?: "Episode $epNum"
                                 this.season = sNum
                                 this.episode = epNum
+                                this.description = ep.overview?.takeIf { it.isNotBlank() }
                                 posterUrl = ep.stillPath?.takeIf { it.isNotBlank() }?.let { "$imgBase$it" }
                             }
                         )
@@ -1608,18 +901,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             newTvSeriesLoadResponse(itemTitle, url, TvType.TvSeries, episodes) {
                 posterUrl = poster
                 backgroundPosterUrl = backdrop
-                try {
-                    logoUrl = enriched?.logoUrl
-                } catch (_: Throwable) {
-                }
-                this.plot = plot
+                plot = details.overview
                 this.year = year
                 this.tags = genres
-                enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
-                enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
-                enriched?.trailerUrl?.let { addTrailer(it) }
-                enriched?.imdbId?.let { addImdbId(it) }
+                this.score = details.voteAverage?.let { Score.from10(it) }
+                this.recommendations = recommendations
+                if (actors.isNotEmpty()) addActors(actors.map { it.name })
+                addImdbId(imdbId)
                 addTMDbId(tmdbId.toString())
+                addTrailer(trailerUrl)
             }
         } else {
             val payloadData = StreamPayload(
@@ -1636,18 +926,16 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             newMovieLoadResponse(itemTitle, url, TvType.Movie, payloadData) {
                 posterUrl = poster
                 backgroundPosterUrl = backdrop
-                try {
-                    logoUrl = enriched?.logoUrl
-                } catch (_: Throwable) {
-                }
-                this.plot = plot
+                plot = details.overview
                 this.year = year
+                this.duration = details.runtime
                 this.tags = genres
-                enriched?.rating?.let { score = Score.from10(String.format(Locale.US, "%.1f", it)) }
-                enriched?.actors?.takeIf { it.isNotEmpty() }?.let { addActors(it) }
-                enriched?.trailerUrl?.let { addTrailer(it) }
-                enriched?.imdbId?.let { addImdbId(it) }
+                this.score = details.voteAverage?.let { Score.from10(it) }
+                this.recommendations = recommendations
+                if (actors.isNotEmpty()) addActors(actors.map { it.name })
+                addImdbId(imdbId)
                 addTMDbId(tmdbId.toString())
+                addTrailer(trailerUrl)
             }
         }
     }
@@ -1670,7 +958,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     bestId = item.id ?: 0
                 }
             }
-            if (bestScore >= 20.0) bestId else 0
+            if (bestScore >= 35.0) bestId else 0
         }.getOrDefault(0)
     }
 
@@ -1829,6 +1117,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 this.tags = genres
                 this.score = Score.from10(ratingStr)
                 this.recommendations = recommendations
+                if (resolvedTmdbId > 0) addTMDbId(resolvedTmdbId.toString())
                 addActors(actors)
                 addTrailer(trailerUrl)
             }
@@ -1851,6 +1140,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 this.tags = genres
                 this.score = Score.from10(ratingStr)
                 this.recommendations = recommendations
+                if (resolvedTmdbId > 0) addTMDbId(resolvedTmdbId.toString())
                 addActors(actors)
                 addTrailer(trailerUrl)
             }
@@ -1919,162 +1209,68 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             return liveFound
         }
 
-        val settings = FlixtendedSettingsStore.load()
-        val semaphore = Semaphore(settings.providersAtOnce.coerceAtLeast(1))
         val foundAny = AtomicBoolean(false)
-        val startAllMs = System.currentTimeMillis()
-        val firstLinkMs = AtomicLong(0L)
-        val totalLinksCount = AtomicInteger(0)
-        val workingSources = Collections.synchronizedSet(linkedSetOf<String>())
-        val perSourceCount = ConcurrentHashMap<String, AtomicInteger>()
-
-        fun makeProviderCallback(providerCounter: AtomicInteger): (ExtractorLink) -> Unit = { link ->
-            if (FlixtendedSettingsStore.shouldEmitLink(link.name, link.url, link.quality, settings)) {
-                val limit = settings.linksPerSource
-                val curCount = perSourceCount
-                    .getOrPut(link.source) { AtomicInteger(0) }
-                    .incrementAndGet()
-                if (limit == 0 || curCount <= limit) {
-                    if (firstLinkMs.get() == 0L) {
-                        firstLinkMs.compareAndSet(0L, System.currentTimeMillis() - startAllMs)
-                    }
-                    providerCounter.incrementAndGet()
-                    totalLinksCount.incrementAndGet()
-                    workingSources.add(link.source)
-                    foundAny.set(true)
-                    callback(link)
-                }
-            }
-        }
-
-        suspend fun runProvider(
-            providerId: String,
-            block: suspend ((ExtractorLink) -> Unit) -> Boolean
-        ) {
-            if (!FlixtendedSettingsStore.isProviderEnabled(providerId, settings)) return
-            semaphore.withPermit {
-                val t0 = System.currentTimeMillis()
-                val counter = AtomicInteger(0)
-                val pCallback = makeProviderCallback(counter)
-                val timeoutMs = FlixtendedSettingsStore.getProviderTimeoutMs(providerId, settings)
-                val ok = withTimeoutOrNull(timeoutMs) {
-                    runCatching { block(pCallback) }.getOrDefault(false)
-                } == true
-                val emittedCount = counter.get()
-                if (ok || emittedCount > 0) foundAny.set(true)
-                FlixtendedSettingsStore.recordProviderRun(
-                    providerId = providerId,
-                    linksFound = emittedCount,
-                    elapsedMs = System.currentTimeMillis() - t0
-                )
-            }
-        }
-
         coroutineScope {
             launch {
-                runProvider("scraper") { cb ->
-                    resolveScraperApi(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(25_000L) {
+                    resolveScraperApi(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("anivortex") { cb ->
-                    resolveAniVortex(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveCastle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("castle") { cb ->
-                    resolveCastle(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveNetMirror(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("netmirror") { cb ->
-                    resolveNetMirror(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveMxPlayer(payload, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("mxplayer") { cb ->
-                    resolveMxPlayer(payload, cb)
-                }
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveDramacool(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("dramacool") { cb ->
-                    resolveDramacool(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(15_000L) {
+                    resolveVixSrc(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("vixsrc") { cb ->
-                    resolveVixSrc(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveRKMoviesByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("rkmovies") { cb ->
-                    resolveRKMoviesByTitle(payload, subtitleCallback, cb)
-                }
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolveSflixByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             launch {
-                runProvider("sflix_api") { cb ->
-                    resolveSflixByTitle(payload, subtitleCallback, cb)
-                }
-            }
-            launch {
-                runProvider("sflix_direct") { cb ->
-                    resolveSflixDirect(payload, subtitleCallback, cb)
-                }
-            }
-            launch {
-                runProvider("prmovies") { cb ->
-                    resolvePrmoviesByTitle(payload, subtitleCallback, cb)
-                }
-            }
-            launch {
-                runProvider("india4movies") { cb ->
-                    resolveSiteByTitle(
-                        sourceLabel = "India4Movies",
-                        domains = listOf("https://india4movies.com", "https://india4movies.in", "https://india4movies.lol"),
-                        payload = payload,
-                        subtitleCallback = subtitleCallback,
-                        callback = cb
-                    )
-                }
-            }
-            launch {
-                runProvider("olamovies") { cb ->
-                    resolveSiteByTitle(
-                        sourceLabel = "Olamovies",
-                        domains = listOf("https://olamovies.mov", "https://olamovies.ws", "https://olamovies.icu"),
-                        payload = payload,
-                        subtitleCallback = subtitleCallback,
-                        callback = cb
-                    )
-                }
-            }
-            launch {
-                runProvider("kmmovies") { cb ->
-                    resolveSiteByTitle(
-                        sourceLabel = "KMMovies",
-                        domains = listOf("https://kmmovies.icu", "https://kmmovies.in", "https://kmmovies.lol"),
-                        payload = payload,
-                        subtitleCallback = subtitleCallback,
-                        callback = cb
-                    )
-                }
-            }
-            launch {
-                runProvider("skymovieshd") { cb ->
-                    resolveSiteByTitle(
-                        sourceLabel = "SkymoviesHD",
-                        domains = listOf("https://skymovieshd.mov", "https://skymovieshd.icu", "https://skymovieshd.in"),
-                        payload = payload,
-                        subtitleCallback = subtitleCallback,
-                        callback = cb
-                    )
-                }
+                val ok = withTimeoutOrNull(18_000L) {
+                    resolvePrmoviesByTitle(payload, subtitleCallback, callback)
+                } == true
+                if (ok) foundAny.set(true)
             }
             if (payload.mediaType == "movie") {
                 launch {
-                    runProvider("youtube") { cb ->
-                        resolveYouTube(payload, subtitleCallback, cb)
-                    }
+                    val ok = withTimeoutOrNull(15_000L) {
+                        resolveYouTube(payload, subtitleCallback, callback)
+                    } == true
+                    if (ok) foundAny.set(true)
                 }
             }
             launch {
@@ -2084,169 +1280,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
         }
 
-        FlixtendedSettingsStore.recordRecentSearch(
-            FlixtendedRecentSearch(
-                title = payload.title,
-                mediaType = payload.mediaType,
-                firstLinkMs = firstLinkMs.get(),
-                totalLinks = totalLinksCount.get(),
-                sources = synchronized(workingSources) { workingSources.toList() }
-            )
-        )
-
         return foundAny.get()
-    }
-
-    private suspend fun resolveSflixDirect(
-        payload: StreamPayload,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        return try {
-            val doc = fetchSflixDocument("$sflixMain/search-result?keyword=${urlEncode(payload.title)}") ?: return false
-            val best = doc.select("a.video-item, a[href*='/detail/']")
-                .mapNotNull { el ->
-                    val href = el.attr("href").trim()
-                    if (!href.contains("/detail/")) return@mapNotNull null
-                    val t = el.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
-                        .orEmpty()
-                    if (t.isBlank()) return@mapNotNull null
-                    val full = if (href.startsWith("http")) href else "$sflixMain${if (href.startsWith("/")) "" else "/"}$href"
-                    Triple(t, full, matchTitleScore(payload.title, t))
-                }
-                .filter { it.third >= 20.0 }
-                .maxByOrNull { it.third }
-                ?: return false
-
-            val detailDoc = fetchSflixDocument(best.second) ?: return false
-            var found = false
-            detailDoc.select("iframe[src], a[href*='m3u8'], a[href*='mp4']").forEach { el ->
-                val raw = el.attr("src").ifBlank { el.attr("href") }.trim()
-                val fixed = resolveAbsoluteHttpUrl(raw, best.second) ?: return@forEach
-                if (fixed.contains(".m3u8", true) || fixed.contains(".mp4", true)) {
-                    if (emitLink(
-                            callback = callback,
-                            sourceName = "Sflix",
-                            streamName = shortServerTitle("Sflix", "MULTI", "720p"),
-                            url = fixed,
-                            isM3u8 = fixed.contains(".m3u8", true),
-                            headers = sflixReqHeaders,
-                            quality = Qualities.P720.value
-                        )
-                    ) {
-                        found = true
-                    }
-                } else if (!fixed.contains("sflix.film", true)) {
-                    runCatching {
-                        loadExtractor(fixed, best.second, subtitleCallback, callback)
-                        found = true
-                    }
-                }
-            }
-            found
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private suspend fun resolveSiteByTitle(
-        sourceLabel: String,
-        domains: List<String>,
-        payload: StreamPayload,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        val encoded = urlEncode(payload.title.trim())
-        var itemDoc: Document? = null
-        var itemUrl: String? = null
-
-        for (base in domains) {
-            val searchDoc = runCatching {
-                app.get("$base/?s=$encoded", headers = prHeaders, interceptor = flixCfKiller).document
-            }.getOrNull() ?: continue
-
-            val candidates = searchDoc.select("article a[href], .ml-item a[href], .result-item a[href], h2 a[href], h3 a[href], a[href]")
-                .mapNotNull { a ->
-                    val href = resolveAbsoluteHttpUrl(a.attr("href"), base) ?: return@mapNotNull null
-                    if (href == "$base/" || href.contains("/category/") || href.contains("/tag/") || href.contains("/page/")) {
-                        return@mapNotNull null
-                    }
-                    val t = a.attr("title").ifBlank {
-                        a.attr("oldtitle").ifBlank {
-                            a.parent()?.selectFirst("h2, h3, .mli-info h2")?.text().orEmpty().ifBlank { a.text() }
-                        }
-                    }.trim()
-                    if (t.length < 2) return@mapNotNull null
-                    var sc = matchTitleScore(payload.title, t)
-                    if (payload.releaseYear != null && t.contains(payload.releaseYear.toString())) sc += 15.0
-                    Triple(t, href, sc)
-                }
-                .filter { it.third >= 20.0 }
-                .sortedByDescending { it.third }
-
-            val best = candidates.firstOrNull() ?: continue
-            val fetched = runCatching {
-                app.get(best.second, referer = "$base/", headers = prHeaders, interceptor = flixCfKiller).document
-            }.getOrNull()
-            if (fetched != null) {
-                itemDoc = fetched
-                itemUrl = best.second
-                break
-            }
-        }
-
-        val doc = itemDoc ?: return false
-        val refUrl = itemUrl ?: domains.first()
-        var found = false
-        val seen = mutableSetOf<String>()
-
-        doc.select("a[href]").forEach { a ->
-            val href = resolveAbsoluteHttpUrl(a.attr("href"), refUrl) ?: return@forEach
-            if (!seen.add(href)) return@forEach
-            val lower = href.lowercase(Locale.ROOT)
-            val txt = a.text().trim()
-
-            when {
-                lower.contains("hubcloud") || lower.contains("gamerxyt") || lower.contains("gdflix") ||
-                    lower.contains("gdlink") || lower.contains("multicloud") || lower.contains("dlinstant") ||
-                    lower.contains("howblogs") || lower.contains("kmcloud") || lower.contains("skydrop") ||
-                    lower.contains("send.now") || lower.contains("vikingfile") || lower.contains("gofile") ||
-                    lower.contains("buzzheavier") || lower.contains("bzzhr") || lower.contains("pixeldrain") ||
-                    lower.contains("streamtape") || lower.contains("voe.") || lower.contains("filemoon") ||
-                    lower.contains("streamwish") || lower.contains("megacloud") || lower.contains("vidmoly") -> {
-                    runCatching {
-                        loadExtractor(href, refUrl, subtitleCallback, callback)
-                        found = true
-                    }
-                }
-                lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.contains(".m3u8") -> {
-                    val qLabel = normalizeQualityLabel("$txt $href")
-                    if (emitLink(
-                            callback = callback,
-                            sourceName = sourceLabel,
-                            streamName = shortServerTitle(sourceLabel, "HI", qLabel),
-                            url = href,
-                            isM3u8 = lower.contains(".m3u8"),
-                            headers = mapOf("Referer" to refUrl, "User-Agent" to prUa),
-                            quality = parseQuality(qLabel)
-                        )
-                    ) {
-                        found = true
-                    }
-                }
-            }
-        }
-
-        doc.select("iframe[src]").forEach { ifr ->
-            val src = resolveAbsoluteHttpUrl(ifr.attr("src"), refUrl) ?: return@forEach
-            if (!seen.add(src)) return@forEach
-            runCatching {
-                loadExtractor(src, refUrl, subtitleCallback, callback)
-                found = true
-            }
-        }
-
-        return found
     }
 
     private suspend fun emitLink(
@@ -2260,28 +1294,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         quality: Int = Qualities.Unknown.value
     ): Boolean {
         if (url.isBlank()) return false
-        val settings = FlixtendedSettingsStore.load()
-        val isHls = isM3u8 || url.contains(".m3u8", ignoreCase = true)
-        val resolvedQuality = if (
-            quality == Qualities.Unknown.value &&
-            isHls &&
-            settings.detectUnknownHlsQuality &&
-            Regex("""(2160|4k|1080|720|480|360)""", RegexOption.IGNORE_CASE).containsMatchIn("$streamName $url")
-        ) {
-            parseQuality("$streamName $url")
-        } else {
-            quality
-        }
-
-        if (!sourceName.equals("Live", ignoreCase = true) &&
-            !FlixtendedSettingsStore.shouldEmitLink(streamName, url, resolvedQuality, settings)
-        ) {
-            return false
-        }
-
         val linkType = when {
             isDash || url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
-            isHls -> ExtractorLinkType.M3U8
+            isM3u8 || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
             else -> ExtractorLinkType.VIDEO
         }
         callback.invoke(
@@ -2293,7 +1308,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             ) {
                 this.referer = headers["Referer"] ?: headers["referer"] ?: mainUrl
                 this.headers = headers
-                this.quality = resolvedQuality
+                this.quality = quality
             }
         )
         return true
@@ -2302,15 +1317,15 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun shortServerTitle(server: String, rawLang: String? = null, rawQuality: String? = null): String {
         val langTag = shortLangTag(rawLang)
         val qTag = normalizeQualityLabel(rawQuality)
-        return FlixtendedSettingsStore.formatLinkName(
-            sourceName = server.trim(),
-            langTag = langTag,
-            qualityLabel = qTag
-        )
+        return buildString {
+            append(server.trim())
+            if (langTag.isNotEmpty()) append(" [$langTag]")
+            if (qTag.isNotEmpty()) append(" $qTag")
+        }
     }
 
     private fun shortLangTag(raw: String?): String {
-        val v = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val v = raw?.trim()?.lowercase().orEmpty()
         if (v.isEmpty() || v == "original" || v == "audio" || v == "unknown") return ""
         return when {
             v.contains("hindi") || v == "hi" || v == "hin" -> "HI"
@@ -2326,13 +1341,13 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             v.contains("spanish") || v == "es" -> "ES"
             v.contains("french") || v == "fr" -> "FR"
             v.contains("multi") || v.contains("dual") -> "MULTI"
-            v.length <= 4 -> v.uppercase(Locale.ROOT)
-            else -> v.take(3).uppercase(Locale.ROOT)
+            v.length <= 4 -> v.uppercase()
+            else -> v.take(3).uppercase()
         }
     }
 
     private fun normalizeQualityLabel(raw: String?): String {
-        val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val clean = raw?.trim()?.lowercase().orEmpty()
         return when {
             clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
             clean.contains("1080") || clean.contains("fhd") -> "1080p"
@@ -2438,7 +1453,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         val matched = bestSubject ?: return false
-        if (bestScore < 20.0) return false
+        if (bestScore < 35.0) return false
         val detailPath = matched.detailPath?.takeIf { it.isNotBlank() } ?: return false
 
         val detailRes = runCatching {
@@ -2675,7 +1690,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             if (hits.isEmpty()) {
                 val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
-                if (!nuxtRaw.isNullOrEmpty()) {
+                if (!nuxtRaw.isNullOrBlank()) {
                     runCatching {
                         val arr = JSONArray(nuxtRaw)
                         for (i in 0 until arr.length()) {
@@ -2696,14 +1711,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
 
             val bestHit = hits.maxByOrNull { matchTitleScore(payload.title, it.title) } ?: return false
-            if (matchTitleScore(payload.title, bestHit.title) < 20.0) return false
+            if (matchTitleScore(payload.title, bestHit.title) < 35.0) return false
 
             val detailDoc = fetchSflixDocument(bestHit.url) ?: return false
             subjectId = bestHit.subjectId
             detailPath = bestHit.detailPath
 
             val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data()
-            if (!nuxtRaw.isNullOrEmpty()) {
+            if (!nuxtRaw.isNullOrBlank()) {
                 runCatching {
                     val nuxtArr = JSONArray(nuxtRaw)
                     var rootObj: JSONObject? = null
@@ -2963,7 +1978,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }
 
         val itemUrl = bestUrl ?: return false
-        if (bestScore < 20.0) return false
+        if (bestScore < 35.0) return false
         val itemHtml = prGetPage(itemUrl)?.text ?: return false
         val itemDoc = Jsoup.parse(itemHtml)
 
@@ -3007,7 +2022,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 }
                 else -> {
                     runCatching {
-                        loadExtractor(src, targetPageUrl, subtitleCallback, callback)
+                        smartLoadExtractor(src, targetPageUrl, subtitleCallback, callback)
                         found = true
                     }
                 }
@@ -3086,171 +2101,6 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 quality = Qualities.P720.value
             )
         } catch (_: Exception) {
-            false
-        }
-    }
-
-    // =================================================================
-    // Direct 7: AniVortex Signed API Resolver
-    // =================================================================
-    private suspend fun resolveAniVortex(
-        payload: StreamPayload,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        return try {
-            if (!FlixAniVortexAuth.ensureRegistered()) return false
-
-            var titleId = payload.anivortexTitleId ?: 0
-            if (titleId <= 0) {
-                val searchUrl = "$anivortexBaseUrl/api/v1/search?q=${urlEncode(payload.title)}"
-                val searchResp = FlixAniVortexAuth.apiGet(searchUrl)
-                val items = JSONObject(searchResp.text).optJSONArray("items") ?: return false
-                var bestId = 0
-                var bestScore = 0.0
-                for (i in 0 until items.length()) {
-                    val it = items.optJSONObject(i) ?: continue
-                    val candTitle = it.optString("title", "").trim()
-                    if (candTitle.isBlank()) continue
-                    var score = matchTitleScore(payload.title, candTitle)
-                    val cYear = it.optInt("releaseYear", -1).takeIf { y -> y > 0 }
-                    if (payload.releaseYear != null && cYear != null && payload.releaseYear == cYear) score += 15.0
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestId = it.optInt("id", 0)
-                    }
-                }
-                if (bestScore < 20.0 || bestId <= 0) return false
-                titleId = bestId
-            }
-
-            var episodeId = payload.anivortexEpisodeId
-            if (payload.mediaType == "tv" && episodeId == null) {
-                val targetSeason = payload.season ?: 1
-                val targetEp = payload.episode ?: 1
-                val watchUrl = "$anivortexBaseUrl/api/v1/titles/$titleId/watch?include_adult=false"
-                val watchJson = JSONObject(FlixAniVortexAuth.apiGet(watchUrl).text)
-                val seasons = watchJson.optJSONArray("seasons")
-                if (seasons != null) {
-                    for (s in 0 until seasons.length()) {
-                        val sObj = seasons.optJSONObject(s) ?: continue
-                        val sNum = sObj.optInt("seasonNumber", -1)
-                        val sId = sObj.optInt("id", 0)
-                        if (sId > 0 && (sNum == targetSeason || seasons.length() == 1)) {
-                            val epUrl = "$anivortexBaseUrl/api/v1/seasons/$sId/episodes?include_adult=false"
-                            val epJson = JSONObject(FlixAniVortexAuth.apiGet(epUrl).text)
-                            val eps = epJson.optJSONArray("episodes")
-                            if (eps != null) {
-                                for (e in 0 until eps.length()) {
-                                    val eObj = eps.optJSONObject(e) ?: continue
-                                    if (eObj.optInt("episodeNumber", -1) == targetEp) {
-                                        episodeId = eObj.optInt("id", 0).takeIf { it > 0 }
-                                        break
-                                    }
-                                }
-                            }
-                            if (episodeId != null) break
-                        }
-                    }
-                }
-            }
-
-            val queryParts = mutableListOf("include_adult=false")
-            if (payload.mediaType == "tv" && episodeId != null && episodeId > 0) {
-                queryParts.add("episode_id=$episodeId")
-            }
-            val playbackUrl = "$anivortexBaseUrl/api/v1/titles/$titleId/playback?${queryParts.joinToString("&")}"
-            val playbackResp = FlixAniVortexAuth.apiGet(playbackUrl)
-            val playbackJson = JSONObject(playbackResp.text)
-            val serverObj = playbackJson.optJSONObject("server") ?: return false
-            val serverName = serverObj.optString("name", "AniVortex").ifBlank { "AniVortex" }
-
-            var emitted = false
-            val seenUrls = mutableSetOf<String>()
-
-            val langs = serverObj.optJSONArray("languages")
-            if (langs != null) {
-                for (l in 0 until langs.length()) {
-                    val langObj = langs.optJSONObject(l) ?: continue
-                    val langLabel = langObj.optString("name", "").ifBlank { langObj.optString("code", "MULTI") }
-
-                    val qualities = langObj.optJSONObject("playback")?.optJSONArray("qualities")
-                    if (qualities != null) {
-                        for (q in 0 until qualities.length()) {
-                            val st = qualities.optJSONObject(q) ?: continue
-                            val sUrl = st.optString("url", "").trim()
-                            if (sUrl.isBlank() || !seenUrls.add(sUrl)) continue
-                            val qLabel = normalizeQualityLabel(st.optString("quality", "720p"))
-                            val hMap = mutableMapOf<String, String>()
-                            st.optJSONObject("headers")?.let { ho ->
-                                val keys = ho.keys()
-                                while (keys.hasNext()) {
-                                    val k = keys.next()
-                                    val v = ho.optString(k, "")
-                                    if (v.isNotBlank()) hMap[k] = v
-                                }
-                            }
-                            if (emitLink(
-                                    callback = callback,
-                                    sourceName = serverName,
-                                    streamName = shortServerTitle(serverName, langLabel, qLabel),
-                                    url = sUrl,
-                                    isM3u8 = sUrl.contains(".m3u8", ignoreCase = true),
-                                    headers = hMap,
-                                    quality = parseQuality(qLabel)
-                                )
-                            ) {
-                                emitted = true
-                            }
-                        }
-                    }
-
-                    val downloads = langObj.optJSONArray("downloadOptions")
-                    if (downloads != null) {
-                        for (d in 0 until downloads.length()) {
-                            val dl = downloads.optJSONObject(d) ?: continue
-                            val dUrl = dl.optString("url", "").trim()
-                            if (dUrl.isBlank() || !seenUrls.add(dUrl)) continue
-                            val qLabel = normalizeQualityLabel(dl.optString("quality", "720p"))
-                            val hMap = mutableMapOf<String, String>()
-                            dl.optJSONObject("headers")?.let { ho ->
-                                val keys = ho.keys()
-                                while (keys.hasNext()) {
-                                    val k = keys.next()
-                                    val v = ho.optString(k, "")
-                                    if (v.isNotBlank()) hMap[k] = v
-                                }
-                            }
-                            if (emitLink(
-                                    callback = callback,
-                                    sourceName = serverName,
-                                    streamName = shortServerTitle(serverName, langLabel, qLabel),
-                                    url = dUrl,
-                                    isM3u8 = dUrl.contains(".m3u8", ignoreCase = true),
-                                    headers = hMap,
-                                    quality = parseQuality(qLabel)
-                                )
-                            ) {
-                                emitted = true
-                            }
-                        }
-                    }
-                }
-            }
-
-            val subs = serverObj.optJSONArray("subtitles")
-            if (subs != null) {
-                for (s in 0 until subs.length()) {
-                    val subObj = subs.optJSONObject(s) ?: continue
-                    val subUrl = subObj.optString("url", "").trim()
-                    if (subUrl.isBlank()) continue
-                    val label = subObj.optString("label", "").ifBlank { subObj.optString("language", "Subtitle") }
-                    subtitleCallback.invoke(newSubtitleFile(label, subUrl))
-                }
-            }
-
-            emitted
-        } catch (_: Throwable) {
             false
         }
     }
@@ -4587,7 +3437,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     }
                 } else {
                     try {
-                        loadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
+                        smartLoadExtractor(resolvedServer, embedUrl, subtitleCallback, callback)
                         emittedAny = true
                     } catch (_: Exception) {
                     }
@@ -4881,7 +3731,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
         if (urlMatch == null || tokenMatch == null || expiresMatch == null) {
             return try {
-                loadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
+                smartLoadExtractor(pageUrl, baseUrl, subtitleCallback, callback)
                 true
             } catch (_: Exception) {
                 false
@@ -4954,3 +3804,4 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
+
