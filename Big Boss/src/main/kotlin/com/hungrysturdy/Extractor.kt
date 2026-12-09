@@ -1,6 +1,7 @@
 package com.hungrysturdy
 
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import com.fasterxml.jackson.databind.JsonNode
 import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
@@ -15,6 +16,15 @@ import org.jsoup.nodes.Document
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Calendar
+
+// Do not turn coroutine cancellation/timeouts into an ordinary failed fallback.
+internal inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    Result.failure(error)
+}
 
 // ============================================================
 // MASTER EXTRACTOR REGISTRY
@@ -215,6 +225,8 @@ private val katBrowserHeaders = mapOf(
 private fun katGetBaseUrl(url: String): String {
     return try {
         URI(url).let { "${it.scheme}://${it.host}" }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         url
     }
@@ -245,6 +257,8 @@ private suspend fun katGetLatestBaseUrl(baseUrl: String, source: String): String
             if (mappedUrl.isNotBlank()) return mappedUrl
         }
         baseUrl
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         baseUrl
     }
@@ -276,6 +290,8 @@ open class BaseJWPExtractor : ExtractorApi() {
         return try {
             val uri = URI(targetUrl)
             "${uri.scheme}://${uri.host}"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             mainUrl
         }
@@ -344,6 +360,8 @@ open class BaseJWPExtractor : ExtractorApi() {
                 if (decoded.contains("http")) {
                     combinedBuilder.append("\n").append(decoded)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
             }
         }
@@ -458,7 +476,7 @@ open class MCloudExtractor : ExtractorApi() {
             when {
                 lowerHref.contains("pixeldrain") || lowerLabel.contains("pixelserver") -> {
                     if (emitted.add(href)) {
-                        smartLoadExtractor(href, currentUrl, subtitleCallback, callback)
+                        loadExtractor(href, currentUrl, subtitleCallback, callback)
                     }
                 }
                 lowerHref.contains("hubcloud") || lowerLabel.contains("10gbps") || lowerLabel.contains("server") -> {
@@ -498,6 +516,8 @@ open class VegaDriveExtractor : ExtractorApi() {
         return try {
             val uri = URI(targetUrl)
             "${uri.scheme}://${uri.host}"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             mainUrl
         }
@@ -519,7 +539,7 @@ open class VegaDriveExtractor : ExtractorApi() {
 
         val fileId = Regex("""/api/file/([A-Za-z0-9_-]+)""").find(html)?.groupValues?.get(1)
         if (!fileId.isNullOrBlank()) {
-            runCatching {
+            runCatchingCancellable {
                 val apiText = app.get("$origin/api/file/$fileId", referer = currentUrl, headers = browserHeaders).text.trim()
                 if (apiText.startsWith("{")) {
                     val obj = JSONObject(apiText)
@@ -581,7 +601,7 @@ open class VegaDriveExtractor : ExtractorApi() {
                 if (matched.first == "gofile" || lowerHref.contains("gofile.io") ||
                     matched.first == "buzzheavier" || matched.first == "vikingfile"
                 ) {
-                    smartLoadExtractor(resolvedHref, currentUrl, subtitleCallback, callback)
+                    loadExtractor(resolvedHref, currentUrl, subtitleCallback, callback)
                 } else {
                     callback.invoke(
                         newExtractorLink(
@@ -617,6 +637,8 @@ open class DotflixExtractor : ExtractorApi() {
         return try {
             val uri = URI(targetUrl)
             "${uri.scheme}://${uri.host}"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             mainUrl
         }
@@ -663,7 +685,7 @@ open class DotflixExtractor : ExtractorApi() {
                 "Origin" to origin
             )
 
-            runCatching {
+            runCatchingCancellable {
                 val apiText = app.post(
                     url = endpoint,
                     headers = apiHeaders,
@@ -683,7 +705,7 @@ open class DotflixExtractor : ExtractorApi() {
                         val resolved = if (direct.startsWith("http")) direct else "$origin${if (direct.startsWith("/")) "" else "/"}$direct"
                         if (emitted.add(resolved)) {
                             if (resolved.contains("pixeldrain")) {
-                                smartLoadExtractor(resolved, currentUrl, subtitleCallback, callback)
+                                loadExtractor(resolved, currentUrl, subtitleCallback, callback)
                             } else {
                                 callback.invoke(
                                     newExtractorLink(
@@ -874,7 +896,7 @@ open class VoeExtractor : BaseJWPExtractor() {
         val mp4B64 = Regex("""['"]mp4['"]\s*:\s*['"]([A-Za-z0-9+/=]+)['"]""").find(html)?.groupValues?.get(1)
 
         if (!hlsB64.isNullOrBlank()) {
-            runCatching {
+            runCatchingCancellable {
                 val decoded = String(Base64.decode(hlsB64, Base64.DEFAULT)).trim()
                 if (decoded.startsWith("http")) {
                     callback.invoke(
@@ -890,7 +912,7 @@ open class VoeExtractor : BaseJWPExtractor() {
         }
 
         if (!mp4B64.isNullOrBlank()) {
-            runCatching {
+            runCatchingCancellable {
                 val decoded = String(Base64.decode(mp4B64, Base64.DEFAULT)).trim()
                 if (decoded.startsWith("http")) {
                     callback.invoke(
@@ -1044,7 +1066,7 @@ class RavokBuzz : ExtractorApi() {
                 )
             ).text.replace("\\/", "/")
 
-            val json = runCatching { parseJson<JsonNode>(postRes) }.getOrNull()
+            val json = runCatchingCancellable { parseJson<JsonNode>(postRes) }.getOrNull()
             if (json != null) {
                 for (key in listOf("videoSource", "securedLink", "file", "url", "hls")) {
                     val v = json.path(key).asText("")
@@ -1132,13 +1154,15 @@ open class KatFastDlServer : ExtractorApi() {
             val unwrapped = if (location.contains("url=")) {
                 try {
                     URLDecoder.decode(location.substringAfter("url=").substringBefore("&"), "UTF-8")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     location.substringAfter("url=").substringBefore("&")
                 }
             } else {
                 location
             }
-            smartLoadExtractor(unwrapped, "", subtitleCallback, callback)
+            loadExtractor(unwrapped, "", subtitleCallback, callback)
         }
     }
 }
@@ -1199,7 +1223,7 @@ open class HubCloudExtractor : ExtractorApi() {
                     .find(raw)?.groupValues?.getOrNull(1)
             }
         if (!generateLink.isNullOrBlank() && !basePageUrl.contains("gamerxyt", true)) {
-            val genResp = runCatching {
+            val genResp = runCatchingCancellable {
                 app.get(
                     resolveUrl(generateLink, basePageUrl),
                     referer = basePageUrl,
@@ -1308,7 +1332,7 @@ open class HubCloudExtractor : ExtractorApi() {
                 fullHref.contains("fuckingfast.net", ignoreCase = true) -> {
                     val serverName: String = btnText.ifBlank { "Buzz Server" }
                     if (seenUrls.add(fullHref)) {
-                        smartLoadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                         if (results.none { it.url == fullHref }) {
@@ -1320,7 +1344,7 @@ open class HubCloudExtractor : ExtractorApi() {
                 fullHref.contains("pixeldrain.dev", ignoreCase = true) ||
                     fullHref.contains("pixeldrain.com", ignoreCase = true) -> {
                     if (seenUrls.add(fullHref)) {
-                        smartLoadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
+                        loadExtractor(fullHref, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                     }
@@ -1347,7 +1371,7 @@ open class HubCloudExtractor : ExtractorApi() {
         if (pxlRaw.isNotBlank()) {
             val fixedPxl: String = resolveUrl(pxlRaw, basePageUrl)
             if (seenUrls.add(fixedPxl)) {
-                smartLoadExtractor(fixedPxl, basePageUrl, subtitleCallback) { extLink ->
+                loadExtractor(fixedPxl, basePageUrl, subtitleCallback) { extLink ->
                     results.add(extLink)
                 }
             }
@@ -1378,6 +1402,8 @@ open class HubCloudExtractor : ExtractorApi() {
         val out = mutableListOf<ExtractorLink>()
         val doc = try {
             app.get(serverUrl, referer = refererUrl, headers = hubHeaders, cookies = hubCookies).document
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return out
         }
@@ -1454,6 +1480,8 @@ open class HubCloudExtractor : ExtractorApi() {
             val bytes = Base64.decode(decodedParam, Base64.DEFAULT)
             val decodedStr: String = String(bytes, Charsets.UTF_8).trim()
             if (decodedStr.startsWith("http", ignoreCase = true)) decodedStr else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         }
@@ -1599,7 +1627,7 @@ open class GDFlixExtractor : ExtractorApi() {
 
                 else -> {
                     if (seenUrls.add(targetUrl)) {
-                        smartLoadExtractor(targetUrl, basePageUrl, subtitleCallback) { extLink ->
+                        loadExtractor(targetUrl, basePageUrl, subtitleCallback) { extLink ->
                             results.add(extLink)
                         }
                     }
@@ -1619,6 +1647,8 @@ open class GDFlixExtractor : ExtractorApi() {
         val out = mutableListOf<ExtractorLink>()
         val cloudDoc = try {
             app.get(cloudUrl, referer = refererUrl).document
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return out
         }
@@ -1661,7 +1691,7 @@ open class GDFlixExtractor : ExtractorApi() {
                     }
                 )
             } else if (!link.contains("gdflix", ignoreCase = true)) {
-                smartLoadExtractor(link, cloudUrl, subtitleCallback) { extLink ->
+                loadExtractor(link, cloudUrl, subtitleCallback) { extLink ->
                     out.add(extLink)
                 }
             }
@@ -1731,7 +1761,7 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val doc = runCatching { app.get(viewUrl).document }.getOrNull() ?: return
+        val doc = runCatchingCancellable { app.get(viewUrl).document }.getOrNull() ?: return
         val fileName = doc.selectFirst("div.file-icon-name")?.text()?.trim().orEmpty()
         val quality = extractQuality(fileName)
 
@@ -1764,7 +1794,7 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
                     if (href != viewUrl) extractView(href, subtitleCallback, callback)
                 }
                 else -> {
-                    smartLoadExtractor(href, viewUrl, subtitleCallback, callback)
+                    loadExtractor(href, viewUrl, subtitleCallback, callback)
                 }
             }
         }
@@ -1775,7 +1805,7 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit,
         fallbackQuality: Int = Qualities.Unknown.value
     ) {
-        val html = runCatching { app.get(watchUrl).text }.getOrNull() ?: return
+        val html = runCatchingCancellable { app.get(watchUrl).text }.getOrNull() ?: return
         val title = Regex("""<title>(.*?)</title>""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1).orEmpty()
         val quality = if (fallbackQuality != Qualities.Unknown.value) {
@@ -1834,7 +1864,7 @@ open class DlInstantExtractor : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val res = runCatching { app.get(url, allowRedirects = true) }.getOrNull() ?: return
+        val res = runCatchingCancellable { app.get(url, allowRedirects = true) }.getOrNull() ?: return
         val html = res.text
         val finalUrl = res.url
         val baseHost = Regex("""^(https?://[^/]+)""").find(finalUrl)?.groupValues?.get(1)
@@ -1845,7 +1875,7 @@ open class DlInstantExtractor : ExtractorApi() {
             val apiPath = Regex(""""api"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1) ?: "/api.php"
             val apiUrl = "$baseHost$apiPath?a=prepare&t=$token"
 
-            val apiText = runCatching {
+            val apiText = runCatchingCancellable {
                 app.get(apiUrl, referer = finalUrl).text
             }.getOrNull().orEmpty()
 
@@ -1986,6 +2016,8 @@ object KatServerLogic {
             cleaned = cleaned.substringAfter("url=").substringBefore("&")
             try {
                 cleaned = URLDecoder.decode(cleaned, "UTF-8")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {}
         }
         return cleaned
@@ -2058,6 +2090,8 @@ object KatServerLogic {
                 }
             }
             return extracted
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return false
         }
@@ -2154,10 +2188,14 @@ object KatServerLogic {
                         resolvedTarget.contains("gdflix") -> extractGdFlixServers("GDFlix", resolvedTarget, currentUrl, subtitleCallback, callback)
                         resolvedTarget.contains("pixeldrain") -> extractPixelDrain(resolvedTarget, quality, callback)
                         resolvedTarget.contains("fuckingfast") -> extractFuckingFast(resolvedTarget, quality, callback)
-                        resolvedTarget != target -> smartLoadExtractor(resolvedTarget, currentUrl, subtitleCallback, callback)
+                        resolvedTarget != target -> loadExtractor(resolvedTarget, currentUrl, subtitleCallback, callback)
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {}
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("MultiCloud", e.toString())
         }
@@ -2219,9 +2257,13 @@ object KatServerLogic {
                                 return
                             }
                         }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (_: Exception) {}
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("DLInstant", e.toString())
         }
@@ -2279,9 +2321,11 @@ object KatServerLogic {
                         extractPixelDrain(nextUrl, getQualityFromName(nextUrl), callback)
                     nextUrl.contains("fuckingfast") ->
                         extractFuckingFast(nextUrl, getQualityFromName(nextUrl), callback)
-                    else -> smartLoadExtractor(nextUrl, currentUrl, subtitleCallback, callback)
+                    else -> loadExtractor(nextUrl, currentUrl, subtitleCallback, callback)
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("HowBlogs", e.toString())
         }
@@ -2338,6 +2382,8 @@ object KatServerLogic {
                     }
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("10Gbps", e.toString())
         }
@@ -2414,6 +2460,8 @@ object KatServerLogic {
                     extractFuckingFast(buzzUrl, detectedQuality, callback)
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -2506,6 +2554,8 @@ object KatServerLogic {
                                         val source = btn.attr("href")
                                         emitGdLink(source, " [CF]")
                                     }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (e: Exception) {
                                 Log.d("GD Index", e.toString())
                             }
@@ -2529,6 +2579,8 @@ object KatServerLogic {
                             } else {
                                 extractGdFlixCloudSubpage(resolvedLink, newUrl, detectedQuality, callback)
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (e: Exception) {
                             Log.d("FAST CLOUD", e.toString())
                         }
@@ -2552,6 +2604,8 @@ object KatServerLogic {
                                 if (instantLoc.contains("url=")) {
                                     try {
                                         URLDecoder.decode(instantLoc.substringAfter("url=").substringBefore("&"), "UTF-8")
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
                                     } catch (_: Exception) {
                                         instantLoc.substringAfter("url=").substringBefore("&")
                                     }
@@ -2567,6 +2621,8 @@ object KatServerLogic {
                             } else {
                                 resolveInstantDl(resolvedLink, newUrl, detectedQuality, callback)
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (e: Exception) {
                             Log.d("Instant DL", e.toString())
                         }
@@ -2578,9 +2634,11 @@ object KatServerLogic {
                                 .select(".row .row a").amap { gofileAnchor ->
                                     val gLink = cleanUrl(gofileAnchor.attr("href"))
                                     if (gLink.contains("gofile", true)) {
-                                        smartLoadExtractor(gLink, "", subtitleCallback, callback)
+                                        loadExtractor(gLink, "", subtitleCallback, callback)
                                     }
                                 }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (e: Exception) {
                             Log.d("Gofile", e.toString())
                         }
@@ -2591,6 +2649,8 @@ object KatServerLogic {
                     }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -2633,6 +2693,8 @@ object KatServerLogic {
                     }
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -2657,6 +2719,8 @@ object KatServerLogic {
                         resp = app.get(cloudUrl, headers = katBrowserHeaders, referer = refererUrl, interceptor = katCfKiller)
                         respText = resp.text.trim()
                         if (parseJsonResponse(respText, quality, callback)) return
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (_: Exception) {}
                 }
             }
@@ -2690,6 +2754,8 @@ object KatServerLogic {
                     }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {}
     }
 
@@ -2714,6 +2780,8 @@ object KatServerLogic {
             try {
                 val decodedBytes = try {
                     Base64.decode(encodedU, Base64.DEFAULT)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     Base64.decode(encodedU, Base64.URL_SAFE)
                 }
@@ -2727,6 +2795,8 @@ object KatServerLogic {
                         }
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {}
         }
     }
@@ -2748,6 +2818,8 @@ object KatServerLogic {
                     }
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {}
     }
 
@@ -2766,10 +2838,12 @@ object KatServerLogic {
                     when {
                         href.contains("pixeldrain") -> extractPixelDrain(href, quality, callback)
                         href.contains("fuckingfast") -> extractFuckingFast(href, quality, callback)
-                        else -> smartLoadExtractor(href, cleaned, subtitleCallback, callback)
+                        else -> loadExtractor(href, cleaned, subtitleCallback, callback)
                     }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {}
     }
 }
@@ -2884,7 +2958,7 @@ private object KMUtils {
     }
 
     fun fixRelative(baseUrl: String, path: String): String {
-        return runCatching { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
+        return runCatchingCancellable { URI(baseUrl).resolve(path).toString() }.getOrDefault(path)
     }
 }
 
@@ -2909,7 +2983,7 @@ open class KMCloudExtractor : ExtractorApi() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val baseHost = runCatching {
+        val baseHost = runCatchingCancellable {
             val u = URI(url)
             "${u.scheme}://${u.host}"
         }.getOrDefault(mainUrl)
@@ -2922,7 +2996,7 @@ open class KMCloudExtractor : ExtractorApi() {
         val suffix = tagLabel.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
 
         doc.selectFirst("a#start-download[href]")?.attr("href")?.let { startHref ->
-            runCatching {
+            runCatchingCancellable {
                 resolveSkydrop(
                     startUrl = KMUtils.fixRelative(finalPageUrl, startHref),
                     referer = finalPageUrl,
@@ -2980,7 +3054,7 @@ open class KMCloudExtractor : ExtractorApi() {
         }
 
         filteredLinks.amap { link ->
-            runCatching {
+            runCatchingCancellable {
                 when {
                     (link.contains("kmcloud", true) || link.contains("skydrop", true)) &&
                         (link.contains("/go/", true) || link.contains("/d/", true) || link.contains("download.php", true)) ->
@@ -3025,7 +3099,7 @@ open class KMCloudExtractor : ExtractorApi() {
             .distinct()
 
         links.amap { target ->
-            runCatching {
+            runCatchingCancellable {
                 when {
                     target.contains("kmcloud", true) || target.contains("skydrop", true) ->
                         extractWithLabel(target, url, tagLabel, subtitleCallback, callback)
@@ -3269,7 +3343,7 @@ open class KMCloudExtractor : ExtractorApi() {
                 KMUtils.emitDirectLink("KMMovies · Direct$suffix", targetUrl, referer, quality, callback = callback)
 
             else -> {
-                smartLoadExtractor(targetUrl, referer, subtitleCallback, callback)
+                loadExtractor(targetUrl, referer, subtitleCallback, callback)
             }
         }
     }
@@ -3454,4 +3528,5 @@ class BuzzheavierExtractor : ExtractorApi() {
         )
     }
 }
+
 
