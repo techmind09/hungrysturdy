@@ -56,6 +56,77 @@ class GokuHDProvider : MainAPI() {
             add(infoApiBase)
         }.distinct()
 
+    companion object {
+        /**
+         * Master category setup for GokuHDProvider (also used by GokuHdSettingsDialog).
+         * Order: Home -> Trending -> Ongoing -> Popular -> Most Popular -> Global ->
+         * Blockbuster -> Featured -> Top Rated -> Series/Movies -> Cartoon/Networks ->
+         * Genres -> Languages.
+         */
+        val defaultHomeSections: List<GokuHdSettings.HomeSectionItem> = listOf(
+            // 1. Home, Trending, Ongoing
+            GokuHdSettings.HomeSectionItem("goku:/", "Home / Latest"),
+            GokuHdSettings.HomeSectionItem("goku:/trending/", "Trending"),
+            GokuHdSettings.HomeSectionItem("goku:/ongoing-series/", "Ongoing Series"),
+
+            // 2. Popular, Most Popular, Global, Blockbuster, Featured, Top Rated
+            GokuHdSettings.HomeSectionItem("dekho:/browse/?sort=popular", "Popular"),
+            GokuHdSettings.HomeSectionItem("toon:popular_series", "Most Popular TV Series"),
+            GokuHdSettings.HomeSectionItem("toon:global_latest_releases", "Global Latest Releases"),
+            GokuHdSettings.HomeSectionItem("toon:popular_movies", "Blockbuster Anime Movies"),
+            GokuHdSettings.HomeSectionItem("toon:hero", "Featured Spotlight"),
+            GokuHdSettings.HomeSectionItem("dekho:/browse/?genre=anime&sort=rating", "Top Rated Anime"),
+
+            // 3. Series & Movies
+            GokuHdSettings.HomeSectionItem("goku:/series/", "Series"),
+            GokuHdSettings.HomeSectionItem("goku:/series/hindi-dubbed-series/", "Hindi Dubbed Series"),
+            GokuHdSettings.HomeSectionItem("goku:/series/english-dubbed-subbed-series/", "English Dubbed & Subbed"),
+            GokuHdSettings.HomeSectionItem("goku:/series/hindi-subbed-series/", "Hindi Subbed Series"),
+            GokuHdSettings.HomeSectionItem("goku:/movies/", "Movies"),
+            GokuHdSettings.HomeSectionItem("goku:/movies/hindi-dubbed-movies/", "Hindi Dubbed Movies"),
+            GokuHdSettings.HomeSectionItem("goku:/movies/english-dubbed-subbed-movies/", "English Dubbed & Subbed Movies"),
+            GokuHdSettings.HomeSectionItem("goku:/movies/hindi-subbed-movies/", "Hindi Subbed Movies"),
+
+            // 4. Cartoon & OTT Networks
+            GokuHdSettings.HomeSectionItem("salt:category/type/cartoon/?type=series", "Cartoon Series"),
+            GokuHdSettings.HomeSectionItem("salt:category/type/cartoon/?type=movies", "Cartoon Movies"),
+            GokuHdSettings.HomeSectionItem("dekho:/browse/?genre=cartoon&sort=popular", "Popular Cartoons"),
+            GokuHdSettings.HomeSectionItem("salt:category/network/crunchyroll", "Crunchyroll"),
+            GokuHdSettings.HomeSectionItem("salt:category/network/netflix", "Netflix"),
+            GokuHdSettings.HomeSectionItem("salt:category/network/prime-video", "Prime Video"),
+
+            // 5. Genres
+            GokuHdSettings.HomeSectionItem("goku:/genres/action/", "Genre: Action"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/adventure/", "Genre: Adventure"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/comedy/", "Genre: Comedy"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/dark-fantasy/", "Genre: Dark Fantasy"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/drama/", "Genre: Drama"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/ecchi/", "Genre: Ecchi"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/fantasy/", "Genre: Fantasy"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/harem/", "Genre: Harem"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/historical/", "Genre: Historical"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/horror/", "Genre: Horror"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/isekai/", "Genre: Isekai"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/magic/", "Genre: Magic"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/mystery/", "Genre: Mystery"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/psychological/", "Genre: Psychological"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/romance/", "Genre: Romance"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/school/", "Genre: School"),
+            GokuHdSettings.HomeSectionItem("goku:/genres/sci-fi/", "Genre: Sci-Fi"),
+            GokuHdSettings.HomeSectionItem("dubhindi:category/thriller", "Genre: Thriller"),
+
+            // 6. Languages
+            GokuHdSettings.HomeSectionItem("goku:/language/hindi/", "Language: Hindi"),
+            GokuHdSettings.HomeSectionItem("goku:/language/english/", "Language: English"),
+            GokuHdSettings.HomeSectionItem("goku:/language/japanese/", "Language: Japanese"),
+            GokuHdSettings.HomeSectionItem("dekho:/category/telugu/", "Language: Telugu"),
+            GokuHdSettings.HomeSectionItem("dekho:/category/tamil/", "Language: Tamil"),
+            GokuHdSettings.HomeSectionItem("toon:lang:mal", "Language: Malayalam"),
+            GokuHdSettings.HomeSectionItem("toon:lang:kan", "Language: Kannada"),
+            GokuHdSettings.HomeSectionItem("toon:lang:ben", "Language: Bengali")
+        )
+    }
+
     override val mainPage: List<MainPageData>
         get() = mainPageOf(*GokuHdSettings.getEnabledMainPagePairs().toTypedArray())
 
@@ -338,11 +409,13 @@ class GokuHDProvider : MainAPI() {
                     }
                 }
             }
-            if ((rawPath.contains("/tamil") || rawPath.contains("/telugu")) &&
+            if ((rawPath.contains("/tamil") || rawPath.contains("/telugu") ||
+                    rawPath.contains("sort=popular") || rawPath.contains("sort=rating")) &&
                 GokuHdSettings.anilistFallback &&
                 GokuHdSettings.isSourceEnabled("anilist")
             ) {
-                val fb = fetchAniListFallback("popular_series", page)
+                val fbKey = if (rawPath.contains("sort=rating")) "top_rated" else "popular_series"
+                val fb = fetchAniListFallback(fbKey, page)
                 return newHomePageResponse(request.name, fb, hasNext = fb.isNotEmpty())
             }
             return newHomePageResponse(request.name, emptyList(), hasNext = false)
@@ -511,6 +584,7 @@ class GokuHDProvider : MainAPI() {
         val sort = when (section) {
             "trending", "hero" -> "TRENDING_DESC"
             "latest_releases", "global_latest_releases" -> "UPDATED_AT_DESC"
+            "top_rated" -> "SCORE_DESC"
             else -> "POPULARITY_DESC"
         }
         val format = if (section == "popular_movies") "MOVIE" else "TV"
