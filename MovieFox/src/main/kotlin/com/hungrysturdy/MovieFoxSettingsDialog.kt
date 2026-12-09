@@ -401,6 +401,7 @@ object MovieFoxSettingsDialog {
 
     // Individual Sub-Servers (File Hosts & Embed Resolvers) — toggle GDFlix or any host independently!
     val EXTRACTORS = listOf(
+        ExtractorItem("uhd_drive", "UHDMovies Drive & VideoSeed", "driveleech.net/pro • driveseed • video-seed.xyz", "DRIVE"),
         ExtractorItem("hubcloud", "HubCloud", "hubcloud.pw • hubcloud.dad • hubcloud.one • hubcloud.club", "FAST", "https://hubcloud.one/", true, "Primary 10Gbps Indian host"),
         ExtractorItem("vcloud", "V-Cloud", "vcloud.lol • vcloud.zip • vcloud.dad", "FAST", "https://vcloud.lol/", true, "VegaMovies & Mirror direct host"),
         ExtractorItem("pixeldrain", "Pixeldrain", "pixeldrain.com • pixeldrain.dev", "FAST", "https://pixeldrain.com/", true, "Direct fast MP4/MKV host"),
@@ -418,7 +419,7 @@ object MovieFoxSettingsDialog {
         ExtractorItem("buzz_hb_go", "FuckingFast / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR", "https://fuckingfast.net/", true, "Fast secondary mirrors"),
         ExtractorItem("basejwp", "Nitrox / NxStream / VidPrime", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER", "https://itsnitrox.tech/", true, "JWP worker embeds"),
         ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds"),
-        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • newpipe", "TRAILER", "https://www.youtube.com/", true, "NewPipe YouTube stream + audio resolver for trailers")
+        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • newpipe", "TRAILER", "https://www.youtube.com/", true, "YouTube video + audio tracks • HLS / combined-video fallback")
     )
 
     val SUB_SERVERS: List<ExtractorItem> get() = EXTRACTORS
@@ -429,8 +430,11 @@ object MovieFoxSettingsDialog {
     fun isSubServerEnabled(ctx: Context, key: String): Boolean = isExtractorEnabled(ctx, key)
     fun setSubServerEnabled(ctx: Context, key: String, enabled: Boolean) = setExtractorEnabled(ctx, key, enabled)
 
-    // All 30 real, working servers with live moved/clone fallback domains & accurate Cloudflare flags.
+    // Source availability depends on the upstream service and saved domain/cookie settings.
     val BASE_SERVERS = listOf(
+        ServerItem("anivortex", "AniVortex", "ANIME/OTT", "https://api.anivortex.in", "#818CF8", false, true, "Anime", "API", requiresCf = false),
+        ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
+            mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
         // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
         ServerItem("mf_1", "CNCVerse", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "CNC", requiresCf = false),
         ServerItem("mf_2", "PenguStream", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "PNG", requiresCf = false),
@@ -493,7 +497,7 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://movis4u.shop/", "https://new10.movies4u.garden/", "https://movies4u.courses/", "https://movies4u.foo/")
         ),
         ServerItem(
-            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.fyi/", "#818CF8",
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.ceo/", "#818CF8",
             false, true, "Movies", "⚡ MF", requiresCf = true,
             mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.tube/", "https://uhdmovies.rip/")
         ),
@@ -835,6 +839,24 @@ object MovieFoxSettingsDialog {
     // Tests primary domain AND automatically falls back to moved/clone mirror domains!
     private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
         val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(8, 15) * 1000
+        // The AniVortex root may return 404; probe the signed API instead.
+        if (srv.key == "anivortex") {
+            val started = System.currentTimeMillis()
+            var healthy = false
+            var detail = "Signed API did not respond"
+            try {
+                kotlinx.coroutines.withTimeout(tMs.toLong()) {
+                    MovieFoxAniApi.get("/api/v1/search", mapOf("q" to "test", "include_adult" to "false", "limit" to "1"), (tMs / 1000).toLong())
+                }
+                healthy = true; detail = "Signed API responded"
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) { detail = "Signed API probe timed out"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { detail = e.message ?: "Registration or API error" }
+            val info = ServerHealthInfo(srv.key, if (healthy) "LIVE" else "API ERROR", healthy, if (healthy) 200 else 0,
+                System.currentTimeMillis() - started, detail, nowTs())
+            serverHealthMap[srv.key] = info
+            return@withContext info
+        }
         val candidates = getAllCandidateDomains(appContext, srv.key).ifEmpty { listOf(srv.probeUrl) }
 
         var lastInfo: ServerHealthInfo? = null
@@ -3467,4 +3489,5 @@ object MovieFoxSettingsDialog {
         }
     }
 }
+
 
