@@ -85,7 +85,6 @@ class GokuHDProvider : MainAPI() {
             GokuHdSettings.HomeSectionItem("goku:/movies/", "Movies"),
             GokuHdSettings.HomeSectionItem("goku:/movies/hindi-dubbed-movies/", "Hindi Dubbed Movies"),
             GokuHdSettings.HomeSectionItem("goku:/movies/english-dubbed-subbed-movies/", "English Dubbed & Subbed Movies"),
-            GokuHdSettings.HomeSectionItem("goku:/movies/hindi-subbed-movies/", "Hindi Subbed Movies"),
 
             // 4. Cartoon & OTT Networks
             GokuHdSettings.HomeSectionItem("salt:category/type/cartoon/?type=series", "Cartoon Series"),
@@ -101,17 +100,12 @@ class GokuHDProvider : MainAPI() {
             GokuHdSettings.HomeSectionItem("goku:/genres/comedy/", "Genre: Comedy"),
             GokuHdSettings.HomeSectionItem("goku:/genres/dark-fantasy/", "Genre: Dark Fantasy"),
             GokuHdSettings.HomeSectionItem("goku:/genres/drama/", "Genre: Drama"),
-            GokuHdSettings.HomeSectionItem("goku:/genres/ecchi/", "Genre: Ecchi"),
             GokuHdSettings.HomeSectionItem("goku:/genres/fantasy/", "Genre: Fantasy"),
-            GokuHdSettings.HomeSectionItem("goku:/genres/harem/", "Genre: Harem"),
             GokuHdSettings.HomeSectionItem("goku:/genres/historical/", "Genre: Historical"),
             GokuHdSettings.HomeSectionItem("goku:/genres/horror/", "Genre: Horror"),
             GokuHdSettings.HomeSectionItem("goku:/genres/isekai/", "Genre: Isekai"),
-            GokuHdSettings.HomeSectionItem("goku:/genres/magic/", "Genre: Magic"),
             GokuHdSettings.HomeSectionItem("goku:/genres/mystery/", "Genre: Mystery"),
-            GokuHdSettings.HomeSectionItem("goku:/genres/psychological/", "Genre: Psychological"),
             GokuHdSettings.HomeSectionItem("goku:/genres/romance/", "Genre: Romance"),
-            GokuHdSettings.HomeSectionItem("goku:/genres/school/", "Genre: School"),
             GokuHdSettings.HomeSectionItem("goku:/genres/sci-fi/", "Genre: Sci-Fi"),
             GokuHdSettings.HomeSectionItem("dubhindi:category/thriller", "Genre: Thriller"),
 
