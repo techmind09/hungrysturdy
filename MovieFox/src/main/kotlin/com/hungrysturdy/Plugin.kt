@@ -21,6 +21,10 @@ class MovieFoxPlugin : Plugin() {
 
         // Main MovieFox Provider (All Core + CineStream + Nuvio Manifest Servers)
         registerMainAPI(MovieFoxProvider())
+        registerExtractorAPI(MovieFoxMasterHost())
+        registerExtractorAPI(MovieFoxFibwatchExtractor())
+        registerExtractorAPI(MovieFoxXpassExtractor())
+        registerExtractorAPI(MovieFoxCtgExtractor())
 
         // Base & Google Drive / Gofile / Driveleech Extractors
         registerExtractorAPI(BaseJWPExtractor())
@@ -132,5 +136,6 @@ class MovieFoxPlugin : Plugin() {
         registerExtractorAPI(Iqsmartgames())
     }
 }
+
 
 
