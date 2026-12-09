@@ -18,6 +18,8 @@ class Plugin : Plugin() {
 
         // Extractors
         registerExtractorAPI(GokuHDExtractor())
+        registerExtractorAPI(HubCloudExtractor())
+        registerExtractorAPI(GDFlixExtractor())
         registerExtractorAPI(RavokExtractor())
         registerExtractorAPI(AbyssPlayerExtractor())
         registerExtractorAPI(FlixCloudExtractor())
