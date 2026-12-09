@@ -753,12 +753,32 @@ class MovieFoxProvider : MainAPI() {
     }
 
     private suspend fun safeGetText(
+        url: String, extraHeaders: Map<String, String> = emptyMap(), timeoutSec: Long = currentTimeoutSec(25L),
+        retries: Int = 1, sourceTag: String = "HTTP", useCloudflareBypass: Boolean = false
+    ): String? {
+        val current = MovieFoxSettingsDialog.automaticRequestUrl(sourceTag, url)
+        val currentHeaders = if (MovieFoxMirrorPolicy.origin(current) != MovieFoxMirrorPolicy.origin(url))
+            MovieFoxMirrorPolicy.mirrorHeaders(extraHeaders, url, current) else extraHeaders
+        var failureCode = 0
+        val managed = MovieFoxSettingsDialog.canRecoverWebsite(sourceTag, current)
+        val body = if (managed) withTimeoutOrNull(6_000L) {
+            fetchTextOnce(current, currentHeaders, timeoutSec.coerceAtMost(6L), 1, sourceTag, useCloudflareBypass) { failureCode = it }
+        } else fetchTextOnce(current, currentHeaders, timeoutSec, retries, sourceTag, useCloudflareBypass) { failureCode = it }
+        if (managed && body == null && failureCode == 0) failureCode = -2
+        if (body != null || !MovieFoxMirrorPolicy.retryable(failureCode, current)) return body
+        val alternate = MovieFoxSettingsDialog.recoverWebsiteRequest(sourceTag, current) ?: return null
+        return fetchTextOnce(alternate, MovieFoxMirrorPolicy.mirrorHeaders(currentHeaders, current, alternate),
+            timeoutSec, 1, sourceTag, useCloudflareBypass)
+    }
+
+    private suspend fun fetchTextOnce(
         url: String,
         extraHeaders: Map<String, String> = emptyMap(),
         timeoutSec: Long = currentTimeoutSec(25L),
         retries: Int = 1,
         sourceTag: String = "HTTP",
-        useCloudflareBypass: Boolean = false
+        useCloudflareBypass: Boolean = false,
+        failure: (Int) -> Unit = {}
     ): String? {
         val headers = directHeaders(url, extraHeaders)
         val allowCfBypass = useCloudflareBypass && (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
@@ -775,12 +795,14 @@ class MovieFoxProvider : MainAPI() {
                 val ms = System.currentTimeMillis() - start
                 if (res.code in 200..299) {
                     val body = res.text
-                    MovieFoxSettingsDialog.reportServerStatus(sourceTag, "LIVE", true, res.code, ms, url)
+                    if (MovieFoxMirrorPolicy.challenge(body)) { failure(403); return null }
+                    MovieFoxSettingsDialog.reportServerStatus(sourceTag, "RESPONSE OK", true, res.code, ms, url)
                     return body
                 }
                 if (attempt >= retries.coerceAtLeast(1) - 1) {
                     val statusTag = if (res.code in listOf(403, 503)) "CF ${res.code}" else "HTTP ${res.code}"
                     MovieFoxSettingsDialog.reportServerStatus(sourceTag, statusTag, false, res.code, ms, url)
+                    failure(res.code)
                     return null
                 }
             } catch (e: CancellationException) {
@@ -798,6 +820,7 @@ class MovieFoxProvider : MainAPI() {
                     } else {
                         logError(sourceTag, url, e, "attempt=${attempt + 1}")
                     }
+                    failure(if (isTimeout) -2 else -1)
                     return null
                 }
                 delay(200L)
@@ -4394,18 +4417,8 @@ class MovieFoxProvider : MainAPI() {
     private var masterUrls = JSONObject()
     private var masterUrlsCheckedAt = 0L
     private suspend fun masterBase(key: String): String {
-        val configured = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), key, emptyList()).firstOrNull().orEmpty()
-        val builtIn = MovieFoxSettingsDialog.BASE_SERVERS.firstOrNull { it.key == key }?.probeUrl?.trimEnd('/')
-        if (configured.isNotBlank() && configured.trimEnd('/') != builtIn) return configured.trimEnd('/')
-        masterUrlsMutex.withLock {
-            val now = System.currentTimeMillis()
-            if (now - masterUrlsCheckedAt > 10 * 60 * 1000L) {
-                masterUrlsCheckedAt = now
-                val raw = safeGetText("https://raw.githubusercontent.com/Faisal0786/test/main/urls.json", timeoutSec = 8L, retries = 1, sourceTag = "MasterRegistry")
-                runCatching { JSONObject(raw.orEmpty()) }.getOrNull()?.let { masterUrls = it }
-            }
-        }
-        return masterUrls.optString(key).takeIf(MovieFoxMaster::http)?.trimEnd('/') ?: configured.trimEnd('/')
+        val fallback = MovieFoxSettingsDialog.BASE_SERVERS.firstOrNull { it.key == key }?.probeUrl.orEmpty()
+        return MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), key, fallback).trimEnd('/')
     }
     private fun masterEpisodeMatches(text: String, lc: LinkContext, requireEpisode: Boolean = true): Boolean {
         if (!lc.isTv) return true
