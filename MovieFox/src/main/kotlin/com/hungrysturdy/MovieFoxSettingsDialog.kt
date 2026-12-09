@@ -390,10 +390,187 @@ object MovieFoxSettingsDialog {
     @Volatile
     private var cs3Loaded = false
 
+    private const val KEY_AUTO_MIRRORS = "mf_auto_mirrors_v1"
+    private const val KEY_MIRROR_STATE = "mf_mirror_state_v1"
+    private const val KEY_PINNED_DOMAINS = "mf_pinned_domains_v1"
+    private const val KEY_DISCOVERED_DOMAINS = "mf_discovered_domains_v1"
+    private val activeMirrorCache = ConcurrentHashMap<String, String>()
+    private val discoveredMirrorCache = ConcurrentHashMap<String, String>()
+    private val pinnedMirrorKeys = ConcurrentHashMap.newKeySet<String>()
+    private val mirrorRouter = MovieFoxMirrorRouter()
+    private val registryMutex = kotlinx.coroutines.sync.Mutex()
+    private val mirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val automaticRefreshRunning = AtomicBoolean(false)
+    @Volatile private var registryCheckedAt = 0L
+    private val autoWebsiteKeys = setOf("hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
+        "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "play4u", "hindidrama", "dramaverse", "katdrama", "kisskh",
+        "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch")
+
+    fun isAutoMirrors(ctx: Context?): Boolean = (ctx ?: appContext)?.let { prefs(it).getBoolean(KEY_AUTO_MIRRORS, true) } ?: true
+    fun isDomainPinned(key: String): Boolean = key.lowercase() in pinnedMirrorKeys
+    private fun startAutomaticMirrorRefresh() {
+        if (!isAutoMirrors(appContext) || !automaticRefreshRunning.compareAndSet(false, true)) return
+        mirrorScope.launch {
+            try {
+                refreshMirrorRegistry()
+                val slots = kotlinx.coroutines.sync.Semaphore(4)
+                supervisorScope { SERVERS.filter { it.key in autoWebsiteKeys && !isDomainPinned(it.key) &&
+                    (appContext?.let { ctx -> isServerEnabled(ctx, it.key) } ?: true) }.map { srv -> async {
+                    slots.acquire()
+                    try { if (isAutoMirrors(appContext)) checkWebsiteMirrors(srv) } finally { slots.release() }
+                } }.awaitAll() }
+            } finally { automaticRefreshRunning.set(false) }
+        }
+    }
+    @Synchronized private fun saveMirrorState(ctx: Context?) {
+        val c = ctx ?: appContext ?: return
+        val states = JSONObject()
+        autoWebsiteKeys.forEach { key ->
+            val check = mirrorRouter.state(key)
+            states.put(key, JSONObject().put("active", activeMirrorCache[key].orEmpty()).put("status", check?.status.orEmpty())
+                .put("checked", check?.checkedAt ?: 0L).put("verified", check?.url.orEmpty()).put("latency", check?.latency ?: 0L).put("code", check?.code ?: 0))
+        }
+        val discovered = JSONObject(); discoveredMirrorCache.forEach { (k, v) -> discovered.put(k, v) }
+        val overrides = JSONObject(); domainOverrideCache.forEach { (k, v) -> overrides.put(k, v) }
+        prefs(c).edit().putString(KEY_MIRROR_STATE, states.toString()).putString(KEY_DISCOVERED_DOMAINS, discovered.toString())
+            .putString(KEY_DOMAIN_OVERRIDES, overrides.toString()).putStringSet(KEY_PINNED_DOMAINS, pinnedMirrorKeys.toSet()).apply()
+    }
+    private fun loadMirrorState(p: SharedPreferences) {
+        pinnedMirrorKeys.clear(); pinnedMirrorKeys.addAll(p.getStringSet(KEY_PINNED_DOMAINS, emptySet()).orEmpty())
+        runCatching {
+            val states = JSONObject(p.getString(KEY_MIRROR_STATE, "{}").orEmpty())
+            states.keys().forEach { key ->
+                if (key in autoWebsiteKeys) states.optJSONObject(key)?.let { state ->
+                    MovieFoxMirrorPolicy.root(state.optString("active"))?.let { activeMirrorCache[key] = it }
+                    if (state.optLong("checked") > 0) mirrorRouter.restore(key, MovieFoxMirrorRouter.Choice(
+                        MovieFoxMirrorPolicy.root(state.optString("verified")), state.optString("status"), state.optLong("checked"), state.optLong("latency"), state.optInt("code")))
+                }
+            }
+            val domains = JSONObject(p.getString(KEY_DISCOVERED_DOMAINS, "{}").orEmpty())
+            domains.keys().forEach { key -> if (key in autoWebsiteKeys) MovieFoxMirrorPolicy.root(domains.optString(key))?.let { discoveredMirrorCache[key] = it } }
+        }
+    }
+    fun pinDomain(ctx: Context, key: String, url: String) {
+        val root = MovieFoxMirrorPolicy.root(url) ?: return
+        domainOverrideCache[key.lowercase()] = root
+        pinnedMirrorKeys.add(key.lowercase())
+        saveMirrorState(ctx)
+    }
+    fun useAutomaticDomain(ctx: Context, key: String) {
+        pinnedMirrorKeys.remove(key.lowercase())
+        prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, true).apply()
+        saveMirrorState(ctx)
+    }
+    fun mirrorStatusLine(key: String): String {
+        val state = mirrorRouter.state(key.lowercase()) ?: return "Not checked yet"
+        val minutes = ((System.currentTimeMillis() - state.checkedAt).coerceAtLeast(0L) / 60_000L)
+        val age = if (minutes == 0L) "just now" else if (minutes < 60) "${minutes}m ago" else "${minutes / 60}h ago"
+        return "${state.status} · $age" + if (state.url != null) " · ${state.latency} ms" else ""
+    }
+    suspend fun refreshMirrorRegistry(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!isAutoMirrors(appContext)) return@withContext
+        registryMutex.lock()
+        try {
+            if (!force && System.currentTimeMillis() - registryCheckedAt < 6 * 60 * 60 * 1000L) return@withContext
+            val sources = listOf("https://raw.githubusercontent.com/Faisal0786/test/main/urls.json", "https://raw.githubusercontent.com/phisher98/Utils/main/domains.json")
+            var any = false
+            val responses = supervisorScope { sources.map { source -> async {
+                try {
+                    kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                        val response = com.lagradost.cloudstream3.app.get(source, timeout = 4L)
+                        if (response.code == 200) JSONObject(response.text) else null
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            } }.awaitAll() }
+            // The supplied ApiKt registry has priority; fallback supplements missing keys.
+            val seen = mutableSetOf<String>()
+            for (obj in responses) obj?.keys()?.forEach { rawKey ->
+                val key = rawKey.lowercase()
+                if (key in autoWebsiteKeys && key !in seen) MovieFoxMirrorPolicy.root(obj.optString(rawKey))?.takeIf { it.startsWith("https://") }?.let {
+                    discoveredMirrorCache[key] = it; seen.add(key); any = true
+                }
+            }
+            registryCheckedAt = System.currentTimeMillis() - if (any) 0L else (6 * 60 * 60 * 1000L - 5 * 60 * 1000L)
+            saveMirrorState(appContext)
+        } finally { registryMutex.unlock() }
+    }
+    private suspend fun probeWebsite(srv: ServerItem, candidate: String): MovieFoxMirrorRouter.Probe = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        var current = candidate
+        val visited = mutableSetOf<String>()
+        try {
+            repeat(4) {
+                kotlinx.coroutines.currentCoroutineContext().let { c -> if (c[kotlinx.coroutines.Job]?.isActive == false) throw kotlinx.coroutines.CancellationException() }
+                if (!visited.add(current)) return@withContext MovieFoxMirrorRouter.Probe(candidate, "REDIRECT LOOP")
+                val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 3000; readTimeout = 3000; instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", CF_BYPASS_UA)
+                    getCookieForDomain(appContext, current)?.let { setRequestProperty("Cookie", it) }
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val target = conn.getHeaderField("Location")?.let { java.net.URI(current).resolve(it).toString() }
+                        if (target == null || MovieFoxMirrorPolicy.origin(target) == null || !target.startsWith("https://"))
+                            return@withContext MovieFoxMirrorRouter.Probe(candidate, "INVALID REDIRECT", code = code)
+                        current = target
+                    } else {
+                        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { input ->
+                            val buffer = ByteArray(32768); var size = 0
+                            while (size < buffer.size) { val n = input.read(buffer, size, buffer.size - size); if (n < 0) break; size += n }
+                            String(buffer, 0, size, Charsets.UTF_8)
+                        }.orEmpty()
+                        val status = MovieFoxMirrorPolicy.classify(code, body, srv.name)
+                        return@withContext MovieFoxMirrorRouter.Probe(MovieFoxMirrorPolicy.origin(current) ?: candidate, status, System.currentTimeMillis() - start, code)
+                    }
+                } finally { conn.disconnect() }
+            }
+            MovieFoxMirrorRouter.Probe(candidate, "TOO MANY REDIRECTS")
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) { MovieFoxMirrorRouter.Probe(candidate, if (e is java.net.SocketTimeoutException) "TIMEOUT" else "NETWORK ERROR", System.currentTimeMillis() - start) }
+    }
+    private suspend fun checkWebsiteMirrors(srv: ServerItem, excluded: Set<String> = emptySet(), force: Boolean = false): ServerHealthInfo {
+        refreshMirrorRegistry()
+        val choice = mirrorRouter.choose(srv.key, getAllCandidateDomains(appContext, srv.key), excluded, force) { probeWebsite(srv, it) }
+        if (choice.url != null && isAutoMirrors(appContext) && !isDomainPinned(srv.key)) updateActiveDomain(appContext, srv.key, choice.url)
+        val info = ServerHealthInfo(srv.key, choice.status, choice.url != null, choice.code, choice.latency,
+            choice.url ?: "No verified alternate; current domain retained", nowTs())
+        serverHealthMap[srv.key] = info
+        saveMirrorState(appContext)
+        return info
+    }
+    private fun websiteKeyForRequest(source: String, url: String, forRecovery: Boolean = true): String? {
+        if (forRecovery && !isAutoMirrors(appContext)) return null
+        val key = SERVERS.firstOrNull { it.key.equals(source, true) || it.name.equals(source, true) }?.key
+            ?: if (source == "Master") SERVERS.firstOrNull { srv -> srv.key in autoWebsiteKeys &&
+                (getAllCandidateDomains(appContext, srv.key) + srv.probeUrl + srv.mirrorUrls).any { MovieFoxMirrorPolicy.origin(it) == MovieFoxMirrorPolicy.origin(url) } }?.key else null
+        if (key == null || key !in autoWebsiteKeys || (forRecovery && isDomainPinned(key))) return null
+        val origin = MovieFoxMirrorPolicy.origin(url) ?: return null
+        val srv = SERVERS.firstOrNull { it.key == key } ?: return null
+        val known = getAllCandidateDomains(appContext, key) + srv.probeUrl + srv.mirrorUrls
+        return key.takeIf { known.any { MovieFoxMirrorPolicy.origin(it) == origin } }
+    }
+    fun automaticRequestUrl(source: String, url: String): String {
+        val key = websiteKeyForRequest(source, url, false) ?: return url
+        val active = if (isDomainPinned(key)) domainOverrideCache[key] else activeMirrorCache[key]
+        if (active == null) return url
+        return MovieFoxMirrorPolicy.rewrite(url, url, active) ?: url
+    }
+    fun canRecoverWebsite(source: String, url: String): Boolean = websiteKeyForRequest(source, url) != null
+    suspend fun recoverWebsiteRequest(source: String, failedUrl: String): String? {
+        val key = websiteKeyForRequest(source, failedUrl) ?: return null
+        val srv = SERVERS.firstOrNull { it.key == key } ?: return null
+        checkWebsiteMirrors(srv, setOfNotNull(MovieFoxMirrorPolicy.origin(failedUrl)))
+        if (!isAutoMirrors(appContext) || isDomainPinned(key)) return null
+        val selected = mirrorRouter.state(key)?.url ?: return null
+        return MovieFoxMirrorPolicy.rewrite(failedUrl, failedUrl, selected)?.takeIf { it != failedUrl }
+    }
+
     fun bindContext(ctx: Context?) {
         if (ctx != null) {
             appContext = ctx.applicationContext
             prefs(ctx.applicationContext)
+            startAutomaticMirrorRefresh()
         }
     }
 
@@ -635,13 +812,16 @@ object MovieFoxSettingsDialog {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-        return override ?: srv.probeUrl
+        if (isDomainPinned(srv.key)) return override ?: srv.probeUrl
+        return activeMirrorCache[srv.key.lowercase()] ?: override ?: srv.probeUrl
     }
 
     fun getEffectiveDomainByKey(ctx: Context?, key: String, fallback: String): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val override = domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
+        if (isDomainPinned(key) && !override.isNullOrBlank()) return override.trimEnd('/')
+        activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
         if (!override.isNullOrBlank()) return override.trimEnd('/')
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
         return (srv?.probeUrl ?: fallback).trimEnd('/')
@@ -651,7 +831,11 @@ object MovieFoxSettingsDialog {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
+        if (srv != null && key.lowercase() in autoWebsiteKeys && (isDomainPinned(key) || !isAutoMirrors(c)))
+            return listOf(getEffectiveDomain(c, srv).trimEnd('/'))
         val out = linkedSetOf<String>()
+        activeMirrorCache[key.lowercase()]?.let { out.add(it) }
+        discoveredMirrorCache[key.lowercase()]?.let { out.add(it) }
         domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
             ?.let { out.add(it.trimEnd('/')) }
         srv?.probeUrl?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
@@ -669,6 +853,15 @@ object MovieFoxSettingsDialog {
         val clean = newUrl.trim().trimEnd('/')
         if (!clean.startsWith("http") || isBlockedRepoUrl(clean)) return
         val k = key.lowercase()
+        if (k in autoWebsiteKeys) {
+            if (isDomainPinned(k) || !isAutoMirrors(ctx)) return
+            val root = MovieFoxMirrorPolicy.root(clean) ?: return
+            val checked = mirrorRouter.state(k)
+            if (checked?.url != null && root != checked.url && System.currentTimeMillis() - checked.checkedAt < 600_000L) return
+            activeMirrorCache[k] = root
+            saveMirrorState(ctx)
+            return
+        }
         val finalUrl = if (clean.endsWith(".json", true)) clean else "$clean/"
         if (domainOverrideCache[k] == finalUrl) return
         domainOverrideCache[k] = finalUrl
@@ -848,6 +1041,7 @@ object MovieFoxSettingsDialog {
 
     // Tests primary domain AND automatically falls back to moved/clone mirror domains!
     private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+        if (srv.key in autoWebsiteKeys) return@withContext checkWebsiteMirrors(srv, force = true)
         val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(8, 15) * 1000
         // The AniVortex root may return 404; probe the signed API instead.
         if (srv.key == "anivortex") {
@@ -920,7 +1114,7 @@ object MovieFoxSettingsDialog {
     private suspend fun probeSubServerLive(ext: ExtractorItem): ServerHealthInfo = withContext(Dispatchers.IO) {
         val url = ext.probeUrl.trim()
         if (!url.startsWith("http")) {
-            return@withContext ServerHealthInfo(ext.key, "READY", true, 200, 0L, ext.hosts, nowTs())
+            return@withContext ServerHealthInfo(ext.key, "NEEDS URL", false, 0, 0L, "Add a concrete host URL to test", nowTs())
         }
         val (code, ms, detailStr) = probeSingleUrl(url, 9000)
         val ok = code in 200..405
@@ -1221,6 +1415,7 @@ object MovieFoxSettingsDialog {
                         p.edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).putBoolean(KEY_HOME_CLEAN_V7, true).apply()
                     }
                     loadDomainOverridesInternal(p)
+                    loadMirrorState(p)
                     cachedCs3Servers.clear()
                     cachedCs3Servers.addAll(loadCs3ServersInternal(p))
                 }
@@ -2080,6 +2275,7 @@ object MovieFoxSettingsDialog {
         private val busyProviders = mutableSetOf<String>()
         private val probeSlots = kotlinx.coroutines.sync.Semaphore(6)
         private var screen = "home"
+        private var mirrorUiRefreshJob: kotlinx.coroutines.Job? = null
         private var providerQuery = ""
         private var logFilter = "ALL"
         private var healthSort = "Name"
@@ -2576,13 +2772,16 @@ object MovieFoxSettingsDialog {
 
         private fun editMovedDomainDialog(srv: ServerItem) {
             val box = popupBox("${srv.name} Domain")
-            note(box, "Edit domain if site moved to a new mirror. Available clones: ${srv.mirrorUrls.size}")
+            note(box, if (isDomainPinned(srv.key)) "PINNED · This domain stays fixed until you choose Auto mode."
+                else "AUTO · A failed website can switch to a verified mirror. API and manifest addresses stay separate.")
+            note(box, "Active: ${runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault("")}\n${mirrorStatusLine(srv.key)}")
             val domInput = input("https://new-domain.com/", getEffectiveDomain(ctx, srv))
             domInput.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             box.addView(domInput)
-            if (srv.mirrorUrls.isNotEmpty()) {
+            val candidateDomains = getAllCandidateDomains(ctx, srv.key) + srv.mirrorUrls
+            if (candidateDomains.isNotEmpty()) {
                 val mirrorRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                srv.mirrorUrls.forEach { mUrl ->
+                candidateDomains.distinct().forEach { mUrl ->
                     val host = runCatching { URL(mUrl).host }.getOrDefault(mUrl)
                     mirrorRow.addView(action(host) { domInput.setText(mUrl) }.apply {
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply { marginEnd = dp(ctx, 6) }
@@ -2595,14 +2794,19 @@ object MovieFoxSettingsDialog {
                 })
             }
             lateinit var popup: AlertDialog
-            box.addView(action("Save domain", tintHex = accentHex) {
+            if (srv.key in autoWebsiteKeys) box.addView(action("Use automatic mirrors", tintHex = "#0F766E") {
+                useAutomaticDomain(ctx, srv.key)
+                popup.dismiss()
+                scope.launch { runProbe(srv); if (dialog.isShowing) navigate("providers") }
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
+            box.addView(action("Save & pin domain", tintHex = accentHex) {
                 val raw = domInput.text.toString().trim()
                 val fixed = if (raw.startsWith("http")) raw else "https://$raw"
-                if (isBlockedRepoUrl(fixed) || runCatching { URL(fixed).host }.getOrNull().isNullOrBlank()) {
-                    domInput.error = "Enter a valid website domain (not GitHub)"
+                if (isBlockedRepoUrl(fixed) || MovieFoxMirrorPolicy.root(fixed) == null) {
+                    domInput.error = "Enter a website origin, e.g. https://example.com (no path/query)"
                 } else {
-                    updateActiveDomain(ctx, srv.key, fixed)
-                    safeToast(ctx, "${srv.name} domain updated")
+                    pinDomain(ctx, srv.key, fixed)
+                    safeToast(ctx, "${srv.name} pinned — Auto will not replace it")
                     popup.dismiss()
                     navigate(screen)
                 }
@@ -2773,12 +2977,32 @@ object MovieFoxSettingsDialog {
         }
 
         private fun providers() {
+            mirrorUiRefreshJob?.cancel()
+            mirrorUiRefreshJob = scope.launch {
+                while (dialog.isShowing && screen == "providers") {
+                    kotlinx.coroutines.delay(2_000L)
+                    if (dialog.isShowing && screen == "providers") refreshProviderRows()
+                }
+            }
             val list = ListView(ctx).apply {
                 divider = ColorDrawable(Color.TRANSPARENT); dividerHeight = dp(ctx, 6)
                 isVerticalScrollBarEnabled = false
                 setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 14)); clipToPadding = false
             }
             val header = column()
+            val automationCard = column().apply {
+                background = bg("#102B35", 18)
+                setPadding(dp(ctx, 14), dp(ctx, 14), dp(ctx, 14), dp(ctx, 10))
+            }
+            automationCard.addView(label("SMART MIRRORS", 11f, safeColor("#5EEAD4"), true))
+            automationCard.addView(label("Keep your providers connected", 18f, fg, true))
+            toggle(automationCard, "Automatic domain recovery", "Refresh domain lists and try a verified alternate when a website fails.", isAutoMirrors(ctx)) {
+                prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, it).apply()
+                if (it) startAutomaticMirrorRefresh()
+                refreshProviderRows()
+            }
+            note(automationCard, "Pinned domains stay fixed. Site reachable means the website responded; playback is checked separately.")
+            header.addView(automationCard)
             enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
             val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
@@ -2798,7 +3022,7 @@ object MovieFoxSettingsDialog {
                 setTextColor(safeColor("#FCA5A5"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
             })
-            testAllButton = action(if (testingAll) "Testing…" else "Test all", tintHex = accentHex) { testAll() }.apply {
+            testAllButton = action(if (testingAll) "Testing…" else "Refresh & check", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) }
             }
             actions.addView(testAllButton)
@@ -2820,7 +3044,7 @@ object MovieFoxSettingsDialog {
                     val srv = getItem(position)
                     val holder = (convertView?.tag as? ProviderRow) ?: run {
                         val row = card().apply {
-                            setPadding(dp(ctx, 8), dp(ctx, 7), dp(ctx, 8), dp(ctx, 7))
+                            setPadding(dp(ctx, 10), dp(ctx, 12), dp(ctx, 10), dp(ctx, 12))
                             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         }
                         val cb = check(false, "") {}
@@ -2831,7 +3055,7 @@ object MovieFoxSettingsDialog {
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                             addView(name); addView(hostTv); addView(status)
                         }
-                        val domainBtn = action("URL") {}.apply {
+                        val domainBtn = action("MIRRORS") {}.apply {
                             textSize = 10f
                             setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
                             background = bg("#1A1F33", 10)
@@ -2856,14 +3080,17 @@ object MovieFoxSettingsDialog {
                     val cfTag = if (srv.requiresCf) " • CF" else ""
                     val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
                     holder.name.text = "${srv.name}  [${srv.tag}]$cfTag"
-                    holder.host.text = "$hostName$mirrorTag"
+                    val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else if (isAutoMirrors(ctx)) "AUTO" else "AUTO OFF"
+                    holder.host.text = "$mode · $hostName$mirrorTag"
 
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
-                    holder.status.visibility = if (busy || h != null) View.VISIBLE else View.GONE
-                    holder.status.text = if (busy) "PROBING MIRRORS…" else h?.let { "${it.status} · ${it.latencyMs} ms" }.orEmpty()
-                    holder.status.setTextColor(safeColor(if (busy) "#FBBF24" else if (h?.isHealthy == true) "#34D399" else "#F87171"))
+                    holder.status.visibility = View.VISIBLE
+                    holder.status.text = if (busy) "Checking alternate domains…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
+                        else h?.let { "${it.status} · ${it.latencyMs} ms · ${it.updatedAt}" } ?: "Not checked yet"
+                    holder.status.setTextColor(safeColor(if (busy) "#FBBF24" else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"))
 
+                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS" else "DOMAIN"
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
@@ -2912,11 +3139,11 @@ object MovieFoxSettingsDialog {
             testAllButton?.text = "Testing…"
             val targets = if (screen == "providers") visibleProviders() else SERVERS.toList()
             scope.launch {
-                try { supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
+                try { refreshMirrorRegistry(force = true); supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
                 finally {
                     testingAll = false
                     if (dialog.isShowing) {
-                        testAllButton?.text = "Test all"
+                        testAllButton?.text = "Refresh & check"
                         if (screen == "health") navigate("health")
                     }
                 }
