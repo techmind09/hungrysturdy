@@ -9,6 +9,11 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.WindowManager
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -29,6 +34,12 @@ import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.DataStore
 import com.lagradost.cloudstream3.utils.DataStore.setKey
+import com.lagradost.cloudstream3.utils.DataStore.getKey
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.net.URI
 import com.lagradost.cloudstream3.utils.Qualities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +75,8 @@ data class FlixtendedProviderStat(
     var totalLinks: Int = 0,
     var totalTimeMs: Long = 0L,
     var consecutiveFailures: Int = 0,
-    var lastTimeMs: Long = 0L
+    var lastTimeMs: Long = 0L,
+    var lastRunAtMs: Long = 0L
 ) {
     val avgTimeMs: Long
         get() = if (runs > 0) totalTimeMs / runs else 0L
@@ -121,7 +133,6 @@ data class FlixtendedSettings(
 object FlixtendedRegistry {
     val allProviders: List<FlixtendedProviderInfo> = listOf(
         FlixtendedProviderInfo("scraper", "Scraper API (Multi)", "Zeila, Abyssinia, Gura, Karamara, AnimeKai & more", "https://scraper.flix.quest/api/v2/providers"),
-        FlixtendedProviderInfo("anivortex", "AniVortex", "Signed API · Anime, Movies & Multi-Audio", "https://api.anivortex.in"),
         FlixtendedProviderInfo("castle", "Hampi (Castle)", "Multi-audio Hindi/EN/Regional 1080p", "https://api.fstcy.com/v0.1/system/getSecurityKey/1?channel=IndiaA&clientType=1&lang=en-US"),
         FlixtendedProviderInfo("netmirror", "Nalanda (NetMirror)", "TMDB Direct · Multi-audio + Captions", "https://net27.cc/api/embed-tmdb/857598"),
         FlixtendedProviderInfo("mxplayer", "MX Player", "Indian Movies & Shows HLS", "https://www.mxplayer.in"),
@@ -129,12 +140,7 @@ object FlixtendedRegistry {
         FlixtendedProviderInfo("vixsrc", "VixSrc", "Direct TMDB 1080p HLS", "https://vixsrc.to"),
         FlixtendedProviderInfo("rkmovies", "RK (MovieBox)", "Multi-dubbed & Hindi prioritized streams", "https://h5-api.aoneroom.com"),
         FlixtendedProviderInfo("sflix_api", "Flixtended (Sflix API)", "DASH/HLS/MP4 + External Captions", "https://sflix.film"),
-        FlixtendedProviderInfo("sflix_direct", "Sflix Direct", "Direct iframe & HTML stream fallback", "https://sflix.film"),
         FlixtendedProviderInfo("prmovies", "PR (Prmovies)", "Hindi/Bollywood & Web Series embeds", "https://prmovies.com.cv"),
-        FlixtendedProviderInfo("india4movies", "India4Movies", "HubCloud, GDFlix & Direct mirrors", "https://india4movies.com"),
-        FlixtendedProviderInfo("olamovies", "Olamovies", "High-bitrate & Cloud mirrors", "https://olamovies.mov"),
-        FlixtendedProviderInfo("kmmovies", "KMMovies", "KMCloud, SkyDrop & Pixeldrain links", "https://kmmovies.icu"),
-        FlixtendedProviderInfo("skymovieshd", "SkymoviesHD", "MultiCloud, DLInstant & HowBlogs", "https://skymovieshd.mov"),
         FlixtendedProviderInfo("youtube", "YT (YouTube)", "Official full-length movies", "https://www.youtube.com")
     )
 
@@ -215,11 +221,28 @@ object FlixtendedSettingsStore {
     private val tenBitRegex = Regex("""\b(10[\s._-]?bit|12[\s._-]?bit|hi10p|hi10)\b""", RegexOption.IGNORE_CASE)
     private val fileSizeRegex = Regex("""(\d+(?:\.\d+)?)\s*(gb|mb)\b""", RegexOption.IGNORE_CASE)
 
+    @Volatile private var appContext: Context? = null
+
+    fun initialize(context: Context) {
+        appContext = context.applicationContext
+    }
+
     private fun getPrefs(context: Context? = null) =
-        (context ?: CloudStreamApp.context)?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        (context ?: appContext ?: CloudStreamApp.context)
+            ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun load(context: Context? = null): FlixtendedSettings {
-        val raw = getPrefs(context)?.getString(KEY_SETTINGS_JSON, null) ?: return FlixtendedSettings()
+        val raw = getPrefs(context)?.getString(KEY_SETTINGS_JSON, null) ?: run {
+            val ctx = context ?: appContext ?: CloudStreamApp.context ?: return FlixtendedSettings()
+            val legacyUrl = ctx.getKey<String>("flixtended_scraper_url")
+            val legacyPoster = ctx.getKey<String>("flixtended_poster_base")?.substringAfterLast('/')
+            val migrated = FlixtendedSettings(
+                customScraperUrl = normalizeScraperUrl(legacyUrl.orEmpty()) ?: DEFAULT_SCRAPER_URL,
+                posterQuality = legacyPoster?.takeIf { it in listOf("w342", "w500", "w780", "original") } ?: "w500"
+            )
+            save(migrated, ctx)
+            return migrated
+        }
         return fromJson(raw) ?: FlixtendedSettings()
     }
 
@@ -297,10 +320,10 @@ object FlixtendedSettingsStore {
                 hideCam = obj.optBoolean("hideCam", false),
                 minResolution = obj.optString("minResolution", "Any"),
                 maxResolution = obj.optString("maxResolution", "Any"),
-                maxFileSizeGb = obj.optInt("maxFileSizeGb", 0),
+                maxFileSizeGb = obj.optInt("maxFileSizeGb", 0).coerceIn(0, 1000),
                 preferredLanguage = obj.optString("preferredLanguage", "None"),
                 hideOtherLanguages = obj.optBoolean("hideOtherLanguages", false),
-                linksPerSource = obj.optInt("linksPerSource", 0),
+                linksPerSource = obj.optInt("linksPerSource", 0).coerceIn(0, 100),
                 hideDolbyVision = obj.optBoolean("hideDolbyVision", false),
                 hideAv1 = obj.optBoolean("hideAv1", false),
                 hide10Bit = obj.optBoolean("hide10Bit", false),
@@ -311,7 +334,7 @@ object FlixtendedSettingsStore {
                 hideLiveTvSections = obj.optBoolean("hideLiveTvSections", false),
                 enableTmdbEnrichment = obj.optBoolean("enableTmdbEnrichment", true),
                 posterQuality = obj.optString("posterQuality", "w500"),
-                customScraperUrl = obj.optString("customScraperUrl", DEFAULT_SCRAPER_URL).ifBlank { DEFAULT_SCRAPER_URL },
+                customScraperUrl = normalizeScraperUrl(obj.optString("customScraperUrl", DEFAULT_SCRAPER_URL)) ?: return null,
                 homeSections = if (savedSections.isEmpty()) FlixtendedRegistry.defaultHomeSections() else savedSections,
                 pauseFailingProviders = obj.optBoolean("pauseFailingProviders", true),
                 providersAtOnce = obj.optInt("providersAtOnce", 12).coerceIn(1, 25),
@@ -340,7 +363,8 @@ object FlixtendedSettingsStore {
                     totalLinks = s.optInt("totalLinks", 0),
                     totalTimeMs = s.optLong("totalTimeMs", 0L),
                     consecutiveFailures = s.optInt("consecutiveFailures", 0),
-                    lastTimeMs = s.optLong("lastTimeMs", 0L)
+                    lastTimeMs = s.optLong("lastTimeMs", 0L),
+                    lastRunAtMs = s.optLong("lastRunAtMs", 0L)
                 )
             }
         }
@@ -357,15 +381,18 @@ object FlixtendedSettingsStore {
                 put("totalTimeMs", s.totalTimeMs)
                 put("consecutiveFailures", s.consecutiveFailures)
                 put("lastTimeMs", s.lastTimeMs)
+                put("lastRunAtMs", s.lastRunAtMs)
             })
         }
         getPrefs(context)?.edit()?.putString(KEY_STATS_JSON, obj.toString())?.apply()
     }
 
+    @Synchronized
     fun recordProviderRun(providerId: String, linksFound: Int, elapsedMs: Long, context: Context? = null) {
         val stats = loadStats(context)
         val cur = stats.getOrPut(providerId) { FlixtendedProviderStat(providerId) }
         cur.runs += 1
+        cur.lastRunAtMs = System.currentTimeMillis()
         cur.totalTimeMs += elapsedMs.coerceAtLeast(0L)
         cur.lastTimeMs = elapsedMs.coerceAtLeast(0L)
         if (linksFound > 0) {
@@ -378,6 +405,7 @@ object FlixtendedSettingsStore {
         saveStats(stats, context)
     }
 
+    @Synchronized
     fun clearStats(context: Context? = null) {
         getPrefs(context)?.edit()?.remove(KEY_STATS_JSON)?.apply()
     }
@@ -411,6 +439,7 @@ object FlixtendedSettingsStore {
         return list
     }
 
+    @Synchronized
     fun recordRecentSearch(entry: FlixtendedRecentSearch, context: Context? = null) {
         val list = loadRecentSearches(context)
         list.add(0, entry)
@@ -429,6 +458,7 @@ object FlixtendedSettingsStore {
         getPrefs(context)?.edit()?.putString(KEY_RECENT_JSON, arr.toString())?.apply()
     }
 
+    @Synchronized
     fun clearRecentSearches(context: Context? = null) {
         getPrefs(context)?.edit()?.remove(KEY_RECENT_JSON)?.apply()
     }
@@ -444,15 +474,17 @@ object FlixtendedSettingsStore {
         if (settings.disabledProviders.contains(providerId)) return false
         if (settings.pauseFailingProviders) {
             val stat = loadStats()[providerId]
-            if (stat != null && stat.consecutiveFailures >= 5) return false
+            if (stat != null && stat.consecutiveFailures >= 5 &&
+                System.currentTimeMillis() - stat.lastRunAtMs in 0 until 5 * 60_000L
+            ) return false
         }
         return true
     }
 
     fun getProviderTimeoutMs(providerId: String, settings: FlixtendedSettings = load()): Long {
         val stat = loadStats()[providerId]
-        val isStruggling = stat != null && stat.consecutiveFailures >= 2
-        val sec = if (isStruggling) settings.strugglingTimeoutSec else settings.perProviderTimeoutSec
+        val isStruggling = settings.pauseFailingProviders && stat != null && stat.consecutiveFailures >= 2
+        val sec = if (isStruggling) minOf(settings.strugglingTimeoutSec, settings.perProviderTimeoutSec) else settings.perProviderTimeoutSec
         return sec.coerceAtLeast(3) * 1000L
     }
 
@@ -463,8 +495,20 @@ object FlixtendedSettingsStore {
         return settings.homeSections.firstOrNull { it.title.equals(sectionTitle, ignoreCase = true) }?.enabled ?: true
     }
 
+    fun normalizeScraperUrl(raw: String): String? {
+        val value = raw.trim().ifBlank { DEFAULT_SCRAPER_URL }.trimEnd('/')
+        return try {
+            val uri = URI(value)
+            value.takeIf {
+                uri.scheme?.lowercase(Locale.ROOT) in listOf("http", "https") &&
+                    !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
+                    uri.rawQuery == null && uri.rawFragment == null
+            }
+        } catch (_: Exception) { null }
+    }
+
     fun getScraperBaseUrl(settings: FlixtendedSettings = load()): String =
-        settings.customScraperUrl.trim().takeIf { it.isNotBlank() } ?: DEFAULT_SCRAPER_URL
+        normalizeScraperUrl(settings.customScraperUrl) ?: DEFAULT_SCRAPER_URL
 
     fun getPosterBaseUrl(settings: FlixtendedSettings = load()): String {
         val size = settings.posterQuality.takeIf { it in listOf("w342", "w500", "w780", "original") } ?: "w500"
@@ -486,7 +530,8 @@ object FlixtendedSettingsStore {
         quality: Int,
         settings: FlixtendedSettings = load()
     ): Boolean {
-        val combined = "$streamName $url"
+        val mediaPath = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+        val combined = "$streamName ${mediaPath.substringAfterLast('/').substringBeforeLast('.', "")}".replace('_', ' ')
 
         if (settings.hideCam && camRegex.containsMatchIn(combined)) return false
         if (settings.hideDolbyVision && dvRegex.containsMatchIn(combined)) return false
@@ -549,8 +594,8 @@ object FlixtendedSettingsStore {
         extraTag: String = "",
         settings: FlixtendedSettings = load()
     ): String {
-        val cleanLang = langTag.trim().ifBlank { "MULTI" }
-        val cleanQ = qualityLabel.trim().ifBlank { "720p" }
+        val cleanLang = langTag.trim()
+        val cleanQ = qualityLabel.trim()
         val extra = extraTag.trim()
 
         val formatted = when (settings.appearanceFormat) {
@@ -569,7 +614,7 @@ object FlixtendedSettingsStore {
                 if (cleanQ.isNotEmpty()) append(" [$cleanQ]")
                 if (extra.isNotEmpty()) append(" [$extra]")
             }
-            "Compact" -> "$sourceName · $cleanLang · $cleanQ"
+            "Compact" -> listOf(sourceName, cleanLang, cleanQ).filter { it.isNotBlank() }.joinToString(" · ")
             "Custom" -> settings.customFormatTemplate
                 .replace("{source}", sourceName)
                 .replace("{lang}", cleanLang)
@@ -613,22 +658,30 @@ object FlixtendedSettingsStore {
 // =========================================================================
 class FlixtendedSettingsDialog(
     private val hostContext: Context
-) : Dialog(hostContext, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+) : Dialog(hostContext, android.R.style.Theme_Material_NoActionBar) {
 
     private lateinit var settings: FlixtendedSettings
     private lateinit var rootContainer: FrameLayout
     private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var currentInsightTab = "Best"
     private var isSubScreen = false
+    private var backAction: () -> Unit = { closeWithChanges() }
+    private var originalJson = ""
+    private var commitEdits: (() -> Boolean)? = null
+    private var activeScroll: ScrollView? = null
+    private var activeTitle = ""
+    private val scrollPositions = mutableMapOf<String, Int>()
+    private val testJobs = mutableMapOf<String, Job>()
+    private val testPermits = Semaphore(4)
 
     // Dark Material-3 Palette
-    private val bgDark = Color.parseColor("#101016")
-    private val cardDark = Color.parseColor("#1B1B25")
-    private val nestedCardDark = Color.parseColor("#232332")
-    private val accentPurple = Color.parseColor("#7C6CF6")
+    private val bgDark = Color.parseColor("#0E111A")
+    private val cardDark = Color.parseColor("#191E2C")
+    private val nestedCardDark = Color.parseColor("#232B3D")
+    private val accentPurple = Color.parseColor("#A496FF")
     private val accentSoftBg = Color.parseColor("#252342")
     private val textPrimary = Color.WHITE
-    private val textSecondary = Color.parseColor("#9CA3AF")
+    private val textSecondary = Color.parseColor("#B1BACD")
     private val greenText = Color.parseColor("#4ADE80")
     private val greenBg = Color.parseColor("#143322")
     private val redText = Color.parseColor("#F87171")
@@ -638,7 +691,12 @@ class FlixtendedSettingsDialog(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
+        FlixtendedSettingsStore.initialize(hostContext)
         settings = FlixtendedSettingsStore.load(hostContext)
+        originalJson = FlixtendedSettingsStore.toJson(settings)
+        savedInstanceState?.getString("flixtended_draft")?.let { draft ->
+            FlixtendedSettingsStore.fromJson(draft)?.let { settings = it }
+        }
 
         rootContainer = FrameLayout(hostContext).apply {
             setBackgroundColor(bgDark)
@@ -647,7 +705,11 @@ class FlixtendedSettingsDialog(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+        rootContainer.fitsSystemWindows = true
         setContentView(rootContainer)
+        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window?.statusBarColor = bgDark
+        window?.navigationBarColor = bgDark
         window?.setLayout(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -658,10 +720,63 @@ class FlixtendedSettingsDialog(
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (isSubScreen) {
-            showMainScreen()
-        } else {
-            super.onBackPressed()
+        backAction()
+    }
+
+    override fun onSaveInstanceState(): Bundle {
+        return super.onSaveInstanceState().apply {
+            commitEdits?.invoke()
+            putString("flixtended_draft", FlixtendedSettingsStore.toJson(settings))
+        }
+    }
+
+    private fun saveAndClose() {
+        if (commitEdits?.invoke() == false) return
+        val min = FlixtendedSettingsStore.resolutionToInt(settings.minResolution)
+        val max = FlixtendedSettingsStore.resolutionToInt(settings.maxResolution)
+        if (min > 0 && max > 0 && min > max) {
+            Toast.makeText(hostContext, "Lowest resolution must not exceed highest resolution", Toast.LENGTH_LONG).show()
+            showLinkFiltersScreen()
+            return
+        }
+        FlixtendedSettingsStore.save(settings, hostContext)
+        Toast.makeText(hostContext, "Settings saved. Reload Home to update its rows.", Toast.LENGTH_SHORT).show()
+        dismiss()
+    }
+
+    private fun closeWithChanges() {
+        val inputValid = commitEdits?.invoke() != false
+        if (inputValid && FlixtendedSettingsStore.toJson(settings) == originalJson) {
+            dismiss()
+            return
+        }
+        AlertDialog.Builder(this@FlixtendedSettingsDialog.context)
+            .setTitle("Save your changes?")
+            .setMessage("Your updated preferences have not been saved yet.")
+            .setPositiveButton("Save") { _, _ -> saveAndClose() }
+            .setNegativeButton("Discard") { _, _ -> dismiss() }
+            .setNeutralButton("Keep editing", null)
+            .show()
+    }
+
+    private fun interactiveBackground(color: Int, radius: Int = 16) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), roundedBg(accentSoftBg, radius, accentPurple))
+        addState(intArrayOf(android.R.attr.state_focused), roundedBg(accentSoftBg, radius, accentPurple))
+        addState(intArrayOf(), roundedBg(color, radius, Color.parseColor("#30384C")))
+    }
+
+    private fun prepareControls(view: View) {
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) prepareControls(view.getChildAt(i))
+        }
+        if (view.isClickable) {
+            view.minimumHeight = dp(48)
+            view.minimumWidth = dp(48)
+            view.isFocusable = true
+            if (view is TextView && view !is EditText && view !is CheckBox && view !is Switch) {
+                if (view.background == null) view.background = interactiveBackground(cardDark)
+                view.gravity = Gravity.CENTER
+            }
         }
     }
 
@@ -687,73 +802,81 @@ class FlixtendedSettingsDialog(
         onBack: () -> Unit = { showMainScreen() },
         builder: LinearLayout.() -> Unit
     ) {
+        if (commitEdits?.invoke() == false) return
+        commitEdits = null
+        activeScroll?.let { scrollPositions[activeTitle] = it.scrollY }
+        if (activeTitle != title) {
+            testJobs.values.forEach { it.cancel() }
+            testJobs.clear()
+        }
+        activeTitle = title
         isSubScreen = showBack
+        backAction = if (showBack) onBack else ({ closeWithChanges() })
         val ctx = hostContext
         val wrapper = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgDark)
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setPadding(dp(20), dp(8), dp(20), dp(12))
+            layoutParams = FrameLayout.LayoutParams(
+                minOf(hostContext.resources.displayMetrics.widthPixels, dp(720)),
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL
+            )
         }
-
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(14))
+            setPadding(0, dp(4), 0, dp(16))
         }
-
-        if (showBack) {
-            topBar.addView(TextView(ctx).apply {
-                text = "‹"
-                textSize = 26f
+        topBar.addView(createPillButton(if (showBack) "‹" else "×", nestedCardDark, textPrimary) {
+            backAction()
+        }.apply {
+            textSize = 24f
+            contentDescription = if (showBack) "Back" else "Close settings"
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(14) }
+        })
+        topBar.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(ctx).apply {
+                text = if (showBack) "FLIXTENDED" else "MAKE IT YOURS"
+                textSize = 10f
+                letterSpacing = 0.12f
+                setTextColor(accentPurple)
+                setTypeface(null, Typeface.BOLD)
+            })
+            addView(TextView(ctx).apply {
+                text = if (showBack) title else "Flixtended"
+                textSize = 23f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(textPrimary)
-                setPadding(dp(4), 0, dp(14), 0)
-                setOnClickListener { onBack() }
             })
-        }
-
-        topBar.addView(TextView(ctx).apply {
-            text = title
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-
-        topBar.addView(TextView(ctx).apply {
-            text = "✓ Save"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textPrimary)
-            background = roundedBg(accentPurple, 24)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setOnClickListener {
-                FlixtendedSettingsStore.save(settings, ctx)
-                Toast.makeText(ctx, "Flixtended settings saved", Toast.LENGTH_SHORT).show()
-                dismiss()
-            }
-        })
-
         wrapper.addView(topBar)
-
         val scroll = ScrollView(ctx).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
+            isFillViewport = true
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(24))
+            setPadding(0, 0, 0, dp(20))
             builder()
         }
         scroll.addView(content)
         wrapper.addView(scroll)
-
+        wrapper.addView(createPillButton("Save changes", accentPurple, bgDark) { saveAndClose() }.apply {
+            textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                topMargin = dp(12)
+            }
+        })
+        prepareControls(wrapper)
         rootContainer.removeAllViews()
         rootContainer.addView(wrapper)
+        activeScroll = scroll
+        val position = scrollPositions[title] ?: 0
+        scroll.post { scroll.scrollTo(0, position) }
     }
 
     // ---------------------------------------------------------------------
@@ -788,7 +911,7 @@ class FlixtendedSettingsDialog(
                 })
                 row.addView(TextView(hostContext).apply {
                     text = if (settings.pauseFailingProviders) "Smart Load ON" else "Smart Load OFF"
-                    textSize = 11f
+                    textSize = 12f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(if (settings.pauseFailingProviders) greenText else textSecondary)
                     background = roundedBg(if (settings.pauseFailingProviders) greenBg else nestedCardDark, 16)
@@ -830,7 +953,7 @@ class FlixtendedSettingsDialog(
 
             // Section: Content & Tools
             addSectionTitle("Content & Tools")
-            addNavCard("🖼️", "Posters & Metadata", "TMDB ${settings.posterQuality} · Scraper URL · AniVortex") {
+            addNavCard("🖼️", "Posters & Metadata", "TMDB ${settings.posterQuality} · Scraper URL") {
                 showContentMetaScreen()
             }
             val enabledRows = settings.homeSections.count { it.enabled }
@@ -885,8 +1008,17 @@ class FlixtendedSettingsDialog(
                     statusViews[prov.id]?.let { badge -> runProviderTest(prov, badge) }
                 }
             })
-            addView(actionBar)
+            addView(HorizontalScrollView(hostContext).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(actionBar)
+            })
 
+            addView(TextView(hostContext).apply {
+                text = "Tests check endpoint reachability, not video playback."
+                textSize = 12f
+                setTextColor(textSecondary)
+                setPadding(dp(4), dp(2), dp(4), dp(14))
+            })
             FlixtendedRegistry.allProviders.forEach { provider ->
                 addView(createCard(horizontal = true) {
                     val cb = CheckBox(hostContext).apply {
@@ -912,7 +1044,7 @@ class FlixtendedSettingsDialog(
                     })
                     infoCol.addView(TextView(hostContext).apply {
                         text = provider.subtitle
-                        textSize = 11f
+                        textSize = 12f
                         setTextColor(textSecondary)
                     })
 
@@ -931,7 +1063,7 @@ class FlixtendedSettingsDialog(
 
                     val testBtn = TextView(hostContext).apply {
                         text = "TEST"
-                        textSize = 11f
+                        textSize = 12f
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(greenText)
                         background = roundedBg(nestedCardDark, 12, Color.parseColor("#2E3A35"))
@@ -939,6 +1071,10 @@ class FlixtendedSettingsDialog(
                         setOnClickListener { runProviderTest(provider, statusBadge) }
                     }
 
+                    cb.contentDescription = "Enable ${provider.displayName}"
+                    infoCol.setOnClickListener { cb.isChecked = !cb.isChecked }
+                    testBtn.contentDescription = "Test ${provider.displayName} endpoint"
+                    testBtn.background = interactiveBackground(nestedCardDark, 12)
                     addView(cb)
                     addView(infoCol)
                     addView(testBtn)
@@ -948,36 +1084,42 @@ class FlixtendedSettingsDialog(
     }
 
     private fun runProviderTest(provider: FlixtendedProviderInfo, badge: TextView) {
+        testJobs.remove(provider.id)?.cancel()
         badge.visibility = View.VISIBLE
-        badge.text = "TESTING..."
-        badge.setTextColor(Color.WHITE)
-        badge.background = roundedBg(orangeBg, 10)
-
+        badge.text = "Queued…"
+        badge.setTextColor(textSecondary)
+        badge.background = roundedBg(nestedCardDark, 10)
         val targetUrl = if (provider.id == "scraper") {
-            val base = settings.customScraperUrl.trim().trimEnd('/')
+            val base = FlixtendedSettingsStore.getScraperBaseUrl(settings).trimEnd('/')
             if (base.endsWith("/api/v2")) "$base/providers" else "$base/api/v2/providers"
-        } else {
-            provider.testUrl
-        }
-
-        uiScope.launch {
-            val start = System.currentTimeMillis()
-            val code = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(8_000L) {
-                    runCatching { app.get(targetUrl, timeout = 7).code }.getOrDefault(-1)
-                } ?: -1
-            }
-            val elapsed = System.currentTimeMillis() - start
-            if (!isShowing) return@launch
-
-            if (code in 200..399 || code == 403 || code == 401) {
-                badge.text = "• ONLINE (${elapsed}ms)"
-                badge.setTextColor(greenText)
-                badge.background = roundedBg(greenBg, 10)
-            } else {
-                badge.text = "• OFFLINE"
-                badge.setTextColor(redText)
-                badge.background = roundedBg(redBg, 10)
+        } else provider.testUrl
+        testJobs[provider.id] = uiScope.launch {
+            testPermits.withPermit {
+                badge.text = "Testing…"
+                val start = SystemClock.elapsedRealtime()
+                val code = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(8_000L) {
+                        try {
+                            app.get(targetUrl, timeout = 7).code
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            -1
+                        }
+                    } ?: -1
+                }
+                if (!isShowing || !badge.isAttachedToWindow) return@withPermit
+                val elapsed = SystemClock.elapsedRealtime() - start
+                val reachable = code in 200..399
+                badge.text = when {
+                    reachable -> "Reachable · ${elapsed}ms"
+                    code == 401 || code == 403 -> "Restricted · HTTP $code"
+                    code == 429 -> "Rate limited · Try later"
+                    code < 0 -> "No response · Retry"
+                    else -> "HTTP $code · Retry"
+                }
+                badge.setTextColor(if (reachable) greenText else textSecondary)
+                badge.background = roundedBg(if (reachable) greenBg else nestedCardDark, 10)
             }
         }
     }
@@ -1043,9 +1185,6 @@ class FlixtendedSettingsDialog(
             }
             addSwitchCard("Hide 10bit and 12bit", "Includes Hi10P encodes", settings.hide10Bit) {
                 settings = settings.copy(hide10Bit = it)
-            }
-            addSwitchCard("Detect unknown HLS quality", "Inspect quality tags on m3u8 playlists", settings.detectUnknownHlsQuality) {
-                settings = settings.copy(detectUnknownHlsQuality = it)
             }
 
             addView(TextView(hostContext).apply {
@@ -1191,6 +1330,14 @@ class FlixtendedSettingsDialog(
                         background = roundedBg(nestedCardDark, 10)
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
+                    edit.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                            settings = settings.copy(customFormatTemplate = s?.toString().orEmpty())
+                            refreshPreview()
+                        }
+                        override fun afterTextChanged(s: Editable?) {}
+                    })
                     addView(edit)
                     addView(createPillButton("Apply Template", accentPurple, textPrimary) {
                         settings = settings.copy(customFormatTemplate = edit.text.toString().trim())
@@ -1244,22 +1391,34 @@ class FlixtendedSettingsDialog(
                 })
                 addView(TextView(hostContext).apply {
                     text = "Default: ${FlixtendedSettingsStore.DEFAULT_SCRAPER_URL}"
-                    textSize = 11f
+                    textSize = 12f
                     setTextColor(textSecondary)
                     setPadding(0, dp(2), 0, dp(8))
                 })
                 val input = EditText(hostContext).apply {
                     setText(settings.customScraperUrl)
                     setTextColor(textPrimary)
-                    inputType = InputType.TYPE_TEXT_VARIATION_URI
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                    setSingleLine(true)
                     background = roundedBg(nestedCardDark, 10)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                 }
                 addView(input)
-                addView(createPillButton("Update URL", accentPurple, textPrimary) {
-                    val url = input.text.toString().trim().ifBlank { FlixtendedSettingsStore.DEFAULT_SCRAPER_URL }
-                    settings = settings.copy(customScraperUrl = url)
-                    Toast.makeText(hostContext, "Scraper URL updated", Toast.LENGTH_SHORT).show()
+                commitEdits = {
+                    val url = FlixtendedSettingsStore.normalizeScraperUrl(input.text.toString())
+                    if (url == null) {
+                        input.error = "Enter an HTTP(S) base URL without query or fragment"
+                        input.requestFocus()
+                        false
+                    } else {
+                        settings = settings.copy(customScraperUrl = url)
+                        true
+                    }
+                }
+                addView(createPillButton("Use URL", accentPurple, textPrimary) {
+                    if (commitEdits?.invoke() == true) {
+                        Toast.makeText(hostContext, "URL ready. Save changes to apply.", Toast.LENGTH_SHORT).show()
+                    }
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1268,28 +1427,6 @@ class FlixtendedSettingsDialog(
                 })
             })
 
-            addView(createCard(horizontal = true) {
-                val col = LinearLayout(hostContext).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                col.addView(TextView(hostContext).apply {
-                    text = "Reset AniVortex Session"
-                    textSize = 15f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(textPrimary)
-                })
-                col.addView(TextView(hostContext).apply {
-                    text = "Clears cached install ID & forces fresh registration on next play"
-                    textSize = 12f
-                    setTextColor(textSecondary)
-                })
-                addView(col)
-                addView(createPillButton("RESET", redBg, redText) {
-                    FlixtendedSettingsStore.resetAniVortexCredentials(hostContext)
-                    Toast.makeText(hostContext, "AniVortex credentials cleared", Toast.LENGTH_SHORT).show()
-                })
-            })
         }
     }
 
@@ -1315,7 +1452,10 @@ class FlixtendedSettingsDialog(
                 Toast.makeText(hostContext, "Home sections reset", Toast.LENGTH_SHORT).show()
                 showHomeSectionsScreen()
             })
-            addView(bar)
+            addView(HorizontalScrollView(hostContext).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(bar)
+            })
 
             settings.homeSections.forEachIndexed { idx, section ->
                 addView(createCard(horizontal = true) {
@@ -1333,6 +1473,8 @@ class FlixtendedSettingsDialog(
                     })
                     addView(TextView(hostContext).apply {
                         text = "▲"
+                        contentDescription = "Move ${section.title} up"
+                        isEnabled = idx > 0
                         textSize = 15f
                         setTextColor(if (idx > 0) accentPurple else Color.parseColor("#3F3F52"))
                         setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -1346,6 +1488,8 @@ class FlixtendedSettingsDialog(
                     })
                     addView(TextView(hostContext).apply {
                         text = "▼"
+                        contentDescription = "Move ${section.title} down"
+                        isEnabled = idx < settings.homeSections.lastIndex
                         textSize = 15f
                         setTextColor(if (idx < settings.homeSections.lastIndex) accentPurple else Color.parseColor("#3F3F52"))
                         setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -1417,8 +1561,7 @@ class FlixtendedSettingsDialog(
                     val parsed = FlixtendedSettingsStore.fromJson(raw)
                     if (parsed != null) {
                         settings = parsed
-                        FlixtendedSettingsStore.save(settings, hostContext)
-                        Toast.makeText(hostContext, "Settings restored successfully", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(hostContext, "Backup loaded. Save changes to apply.", Toast.LENGTH_SHORT).show()
                         showMainScreen()
                     } else {
                         Toast.makeText(hostContext, "Invalid JSON format", Toast.LENGTH_LONG).show()
@@ -1440,7 +1583,7 @@ class FlixtendedSettingsDialog(
         renderScreen("Speed", showBack = true) {
             addSwitchCard(
                 "Pause failing providers",
-                "Auto-skip providers after 5 consecutive errors or timeouts",
+                "Pause after 5 empty results; retry after 5 minutes",
                 settings.pauseFailingProviders
             ) { settings = settings.copy(pauseFailingProviders = it) }
 
@@ -1549,7 +1692,7 @@ class FlixtendedSettingsDialog(
                         })
                         col.addView(TextView(hostContext).apply {
                             text = "${stat.totalLinks} links · ${stat.avgTimeMs}ms avg · ${stat.runs} runs"
-                            textSize = 11f
+                            textSize = 12f
                             setTextColor(textSecondary)
                         })
                         addView(col)
@@ -1562,7 +1705,7 @@ class FlixtendedSettingsDialog(
                         val isBad = stat.consecutiveFailures >= 3
                         addView(TextView(hostContext).apply {
                             text = badgeText
-                            textSize = 11f
+                            textSize = 12f
                             setTypeface(null, Typeface.BOLD)
                             setTextColor(if (isBad) redText else greenText)
                             background = roundedBg(if (isBad) redBg else greenBg, 10)
@@ -1623,7 +1766,7 @@ class FlixtendedSettingsDialog(
                         topRow.addView(TextView(hostContext).apply {
                             val sec = String.format(Locale.US, "%.1fs", item.firstLinkMs / 1000.0)
                             text = "$sec · ${item.totalLinks} links"
-                            textSize = 11f
+                            textSize = 12f
                             setTypeface(null, Typeface.BOLD)
                             setTextColor(greenText)
                             background = roundedBg(greenBg, 10)
@@ -1634,7 +1777,7 @@ class FlixtendedSettingsDialog(
                         addView(TextView(hostContext).apply {
                             val srcStr = item.sources.take(5).joinToString(", ").ifBlank { "None" }
                             text = "${item.mediaType.uppercase(Locale.ROOT)} · Sources: $srcStr"
-                            textSize = 11f
+                            textSize = 12f
                             setTextColor(textSecondary)
                             setPadding(0, dp(5), 0, 0)
                         })
@@ -1677,13 +1820,14 @@ class FlixtendedSettingsDialog(
         return LinearLayout(hostContext).apply {
             orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = if (horizontal) Gravity.CENTER_VERTICAL else Gravity.START
-            background = roundedBg(bgColor, 16, strokeColor)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundedBg(bgColor, 20, strokeColor ?: Color.parseColor("#30384C"))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(10) }
             block()
+            if (isClickable) background = interactiveBackground(bgColor, 20)
         }
     }
 
@@ -1692,8 +1836,11 @@ class FlixtendedSettingsDialog(
             text = label
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(txtColor)
-            background = roundedBg(bgColor, 18)
+            setTextColor(if (bgColor == accentPurple) bgDark else txtColor)
+            background = interactiveBackground(bgColor, 16)
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            isFocusable = true
             setPadding(dp(14), dp(8), dp(14), dp(8))
             setOnClickListener { onClick() }
         }
@@ -1749,13 +1896,20 @@ class FlixtendedSettingsDialog(
                 text = title; textSize = 14f; setTypeface(null, Typeface.BOLD); setTextColor(textPrimary)
             })
             col.addView(TextView(hostContext).apply {
-                text = subtitle; textSize = 11f; setTextColor(textSecondary)
+                text = subtitle; textSize = 12f; setTextColor(textSecondary)
             })
             addView(col)
-            addView(Switch(hostContext).apply {
+            val toggle = Switch(hostContext).apply {
                 isChecked = initial
+                contentDescription = title
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accentPurple, textSecondary)
+                )
                 setOnCheckedChangeListener { _, checked -> onChange(checked) }
-            })
+            }
+            addView(toggle)
+            setOnClickListener { toggle.isChecked = !toggle.isChecked }
         })
     }
 
@@ -1767,9 +1921,13 @@ class FlixtendedSettingsDialog(
     ) {
         addView(createCard(horizontal = true) {
             setOnClickListener {
-                AlertDialog.Builder(hostContext)
+                AlertDialog.Builder(this@FlixtendedSettingsDialog.context)
                     .setTitle(title)
-                    .setItems(options.toTypedArray()) { _, which -> onSelect(options[which]) }
+                    .setSingleChoiceItems(options.toTypedArray(), options.indexOf(currentValue)) { dialog, which ->
+                        dialog.dismiss()
+                        onSelect(options[which])
+                    }
+                    .setNegativeButton("Cancel", null)
                     .show()
             }
             val col = LinearLayout(hostContext).apply {
@@ -1821,7 +1979,7 @@ class FlixtendedSettingsDialog(
 
             addView(TextView(hostContext).apply {
                 text = subtitle
-                textSize = 11f
+                textSize = 12f
                 setTextColor(textSecondary)
                 setPadding(0, dp(2), 0, dp(8))
             })
@@ -1844,4 +2002,5 @@ class FlixtendedSettingsDialog(
         })
     }
 }
+
 
