@@ -87,6 +87,9 @@ object MovieFoxSettingsDialog {
     private const val KEY_LINK_STYLE = "mf_link_appearance_style"
     private const val KEY_POSTER_PROVIDER = "mf_poster_provider"
     private const val KEY_POSTER_QUALITY = "mf_poster_quality"
+    private const val KEY_TOP_POSTERS = "mf_top_posters_key"
+    private const val KEY_RPDB = "mf_rpdb_key"
+    private const val KEY_OMDB = "mf_omdb_key"
     private const val KEY_SKIP_SDH = "mf_skip_sdh_subs"
     private const val KEY_SUB_CACHE = "mf_sub_session_cache"
     private const val KEY_Q_4K = "mf_q_4k_1440p"
@@ -274,6 +277,9 @@ object MovieFoxSettingsDialog {
     )
 
     val POSTER_PROVIDERS = listOf(
+        "TOP Posters",
+        "RPDB",
+        "OMDb",
         "TMDB",
         "Cinemeta",
         "Stremio"
@@ -1742,6 +1748,13 @@ object MovieFoxSettingsDialog {
         prefs(ctx).getString(KEY_POSTER_PROVIDER, POSTER_PROVIDERS.first()) ?: POSTER_PROVIDERS.first()
     fun setPosterProvider(ctx: Context, prov: String) =
         prefs(ctx).edit().putString(KEY_POSTER_PROVIDER, prov).apply()
+
+    fun getTopPostersKey(ctx: Context): String = prefs(ctx).getString(KEY_TOP_POSTERS, "").orEmpty()
+    fun setTopPostersKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_TOP_POSTERS, value.trim()).apply()
+    fun getRpdbKey(ctx: Context): String = prefs(ctx).getString(KEY_RPDB, "").orEmpty()
+    fun setRpdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_RPDB, value.trim()).apply()
+    fun getOmdbKey(ctx: Context): String = prefs(ctx).getString(KEY_OMDB, "").orEmpty()
+    fun setOmdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_OMDB, value.trim()).apply()
 
     fun getPosterQuality(ctx: Context): String =
         prefs(ctx).getString(KEY_POSTER_QUALITY, POSTER_QUALITIES[2]) ?: POSTER_QUALITIES[2]
@@ -3771,16 +3784,25 @@ object MovieFoxSettingsDialog {
             val titleIn = input("Unique poster headline", getUiPosterTitle(ctx))
             val subIn = input("Unique poster tagline", getUiPosterSubtitle(ctx))
             val urlIn = input("Custom poster URL (Direct image / Google Photos / Drive)", getCustomBannerThumbnailUrl(ctx))
+            val topKeyIn = input("TOP Posters API key (TP-...)", getTopPostersKey(ctx))
+            val rpdbKeyIn = input("RPDB API key (t0-free-rpdb or your key)", getRpdbKey(ctx))
+            val omdbKeyIn = input("OMDb API key", getOmdbKey(ctx))
             p.addView(badgeIn)
             p.addView(titleIn)
             p.addView(subIn)
             p.addView(urlIn)
+            p.addView(topKeyIn)
+            p.addView(rpdbKeyIn)
+            p.addView(omdbKeyIn)
             val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(action("Apply Unique Poster", tintHex = accentHex) {
                 setUiPosterBadge(ctx, badgeIn.text.toString())
                 setUiPosterTitle(ctx, titleIn.text.toString())
                 setUiPosterSubtitle(ctx, subIn.text.toString())
                 setCustomBannerThumbnailUrl(ctx, urlIn.text.toString())
+                setTopPostersKey(ctx, topKeyIn.text.toString())
+                setRpdbKey(ctx, rpdbKeyIn.text.toString())
+                setOmdbKey(ctx, omdbKeyIn.text.toString())
                 safeToast(ctx, "Unique poster updated")
                 navigate("posters")
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1.3f).apply { marginEnd = dp(ctx, 8) } })
@@ -3789,6 +3811,9 @@ object MovieFoxSettingsDialog {
                 setUiPosterTitle(ctx, DEFAULT_POSTER_TITLE)
                 setUiPosterSubtitle(ctx, DEFAULT_POSTER_SUBTITLE)
                 setCustomBannerThumbnailUrl(ctx, "")
+                setTopPostersKey(ctx, "")
+                setRpdbKey(ctx, "")
+                setOmdbKey(ctx, "")
                 navigate("posters")
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 0.7f) })
             p.addView(btnRow)
