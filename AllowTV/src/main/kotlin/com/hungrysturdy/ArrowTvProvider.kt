@@ -11,7 +11,11 @@ import org.jsoup.nodes.Element
 class ArrowTvProvider : MainAPI() {
 
     companion object {
+        // Updated domains - added active mirrors and kept old ones as fallback
         private val SSR_DOMAINS = listOf(
+            "https://netmirror.center",
+            "https://netmirror.fyi",
+            "https://netmirrors.pro",
             "https://netmirror.live",
             "https://netmirror.ltd"
         )
@@ -104,7 +108,6 @@ class ArrowTvProvider : MainAPI() {
         TvType.AsianDrama
     )
 
-    // Cloudflare bypass interceptor (Note: Custom User-Agent override mat lagayein)
     private val cfInterceptor = CloudflareKiller()
 
     override val mainPage = mainPageOf(
@@ -121,6 +124,7 @@ class ArrowTvProvider : MainAPI() {
                     interceptor = cfInterceptor,
                     timeout = 12L
                 )
+                // Check for valid response and ensure it's the actual site, not a parked page
                 if (res.code in 200..399 &&
                     res.text.contains("NetMirror", ignoreCase = true) &&
                     !res.text.contains("loadingSkeleton")
@@ -130,8 +134,10 @@ class ArrowTvProvider : MainAPI() {
                     return domain
                 }
             } catch (_: Exception) {
+                // Ignore and try next domain
             }
         }
+        // If all fail, return the first one to let the specific fetch function handle the error
         return SSR_DOMAINS.first()
     }
 
@@ -196,6 +202,7 @@ class ArrowTvProvider : MainAPI() {
                     timeout = 15L
                 )
 
+                // Important: Check if the page is actually valid and not a 404 page
                 if (response.code in 200..399 && !response.text.contains("loadingSkeleton")) {
                     cachedSsrDomain = base
                     mainUrl = base
@@ -664,4 +671,3 @@ class ArrowTvProvider : MainAPI() {
         return uniqueEmbeds.isNotEmpty()
     }
 }
-
