@@ -4,19 +4,109 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 
 class ArrowTvProvider : MainAPI() {
+
+    companion object {
+        private val NETMIRROR_DOMAINS = listOf(
+            "https://netmirror.live",
+            "https://netmirror.ltd",
+            "https://netmirror.show"
+        )
+
+        @Volatile
+        private var cachedNetMirrorUrl: String? = null
+
+        private val ARROWTV_CATEGORIES = listOf(
+            "" to "Home",
+            "/4k" to "Stream in 4K",
+            "/movies" to "Movies",
+            "/tv" to "TV Shows",
+            "/anime" to "Anime",
+            "/kdrama" to "K-Drama",
+            "/api/platform?platform=netflix&type=movie" to "Netflix Movies",
+            "/api/platform?platform=netflix&type=tv" to "Netflix Series",
+            "/api/platform?platform=prime&type=movie" to "Prime Video Movies",
+            "/api/platform?platform=prime&type=tv" to "Prime Video Series",
+            "/api/platform?platform=disney&type=movie" to "Disney+ Movies",
+            "/api/platform?platform=disney&type=tv" to "Disney+ Series",
+            "/api/platform?platform=apple&type=movie" to "Apple TV+ Movies",
+            "/api/platform?platform=apple&type=tv" to "Apple TV+ Series",
+            "/api/platform?platform=hbo&type=movie" to "HBO Max Movies",
+            "/api/platform?platform=hbo&type=tv" to "HBO Max Series",
+            "/api/platform?platform=hulu&type=movie" to "Hulu Movies",
+            "/api/platform?platform=hulu&type=tv" to "Hulu Series",
+            "/api/platform?platform=paramount&type=movie" to "Paramount+ Movies",
+            "/api/platform?platform=paramount&type=tv" to "Paramount+ Series",
+            "/api/platform?platform=crunchyroll&type=tv" to "Crunchyroll Anime",
+            "/api/platform?platform=peacock&type=movie" to "Peacock Movies",
+            "/api/platform?platform=starz&type=movie" to "Starz Movies",
+            "/api/platform?platform=amc&type=tv" to "AMC+ Series"
+        )
+
+        private val NETMIRROR_CATEGORIES = listOf(
+            // Core & Trending
+            "nm:/browse/hindi-movies/" to "Hindi Movies",
+            "nm:/browse/hindi-web-series/" to "Hindi Web Series",
+            "nm:/browse/trending/" to "Trending Now",
+            "nm:/browse/latest-movies/" to "Latest Movies",
+            "nm:/browse/latest-series/" to "Latest Web Series",
+
+            // Dubbed International & Regional Hits
+            "nm:/browse/south-indian-movies-in-hindi/" to "South Indian Movies (Hindi)",
+            "nm:/browse/hollywood-movies-in-hindi/" to "Hollywood Movies (Hindi)",
+            "nm:/browse/hollywood-web-series-in-hindi/" to "Hollywood Series (Hindi)",
+            "nm:/browse/korean-dramas-in-hindi/" to "K-Dramas (Hindi)",
+            "nm:/browse/turkish-dramas-in-hindi/" to "Turkish Dramas (Hindi)",
+            "nm:/browse/chinese-dramas-in-hindi/" to "Chinese Dramas (Hindi)",
+            "nm:/browse/anime/" to "Anime (NetMirror)",
+
+            // English & Original Language
+            "nm:/browse/english-movies/" to "English Movies",
+            "nm:/browse/english-web-series/" to "English Web Series",
+            "nm:/browse/pakistani-dramas/" to "Pakistani Dramas",
+
+            // Indian Regional Languages
+            "nm:/browse/punjabi-movies/" to "Punjabi Movies",
+            "nm:/browse/tamil-movies/" to "Tamil Movies",
+            "nm:/browse/telugu-movies/" to "Telugu Movies",
+            "nm:/browse/malayalam-movies/" to "Malayalam Movies",
+            "nm:/browse/kannada-movies/" to "Kannada Movies",
+            "nm:/browse/marathi-movies/" to "Marathi Movies",
+            "nm:/browse/bengali-movies/" to "Bengali Movies",
+            "nm:/browse/gujarati-movies/" to "Gujarati Movies",
+            "nm:/browse/bhojpuri-movies/" to "Bhojpuri Movies",
+
+            // Genre-Based Categories
+            "nm:/browse/action-movies/" to "Action",
+            "nm:/browse/thriller-movies/" to "Thriller & Suspense",
+            "nm:/browse/horror-movies/" to "Horror",
+            "nm:/browse/comedy-movies/" to "Comedy",
+            "nm:/browse/romance-movies/" to "Romance",
+            "nm:/browse/sci-fi-movies/" to "Sci-Fi & Fantasy",
+            "nm:/browse/crime-web-series/" to "Crime & Mystery",
+            "nm:/browse/kids-movies/" to "Kids & Family",
+            "nm:/browse/documentaries/" to "Documentaries"
+        )
+
+        private val ALL_CATEGORIES = (ARROWTV_CATEGORIES + NETMIRROR_CATEGORIES)
+            .distinctBy { (path, _) -> path.trim().lowercase().trimEnd('/') }
+            .distinctBy { (_, title) -> title.trim().lowercase() }
+    }
+
     override var mainUrl = "https://arrowtv.net"
     override var name = "ArrowTV"
     override val hasMainPage = true
-    override var lang = "en"
+    override var lang = "hi"
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(
         TvType.Movie,
         TvType.TvSeries,
-        TvType.Anime
+        TvType.Anime,
+        TvType.AsianDrama
     )
 
     private val punkflixBase = "https://punkflix.net"
@@ -29,36 +119,103 @@ class ArrowTvProvider : MainAPI() {
     private val tmdbStillBase = "https://image.tmdb.org/t/p/w342"
 
     override val mainPage = mainPageOf(
-        "" to "Home",
-        "/4k" to "Stream in 4K",
-        "/movies" to "Movies",
-        "/tv" to "TV Shows",
-        "/anime" to "Anime",
-        "/kdrama" to "K-Drama",
-        "/api/platform?platform=netflix&type=movie" to "Netflix Movies",
-        "/api/platform?platform=netflix&type=tv" to "Netflix Series",
-        "/api/platform?platform=prime&type=movie" to "Prime Video Movies",
-        "/api/platform?platform=prime&type=tv" to "Prime Video Series",
-        "/api/platform?platform=disney&type=movie" to "Disney+ Movies",
-        "/api/platform?platform=disney&type=tv" to "Disney+ Series",
-        "/api/platform?platform=apple&type=movie" to "Apple TV+ Movies",
-        "/api/platform?platform=apple&type=tv" to "Apple TV+ Series",
-        "/api/platform?platform=hbo&type=movie" to "HBO Max Movies",
-        "/api/platform?platform=hbo&type=tv" to "HBO Max Series",
-        "/api/platform?platform=hulu&type=movie" to "Hulu Movies",
-        "/api/platform?platform=hulu&type=tv" to "Hulu Series",
-        "/api/platform?platform=paramount&type=movie" to "Paramount+ Movies",
-        "/api/platform?platform=paramount&type=tv" to "Paramount+ Series",
-        "/api/platform?platform=crunchyroll&type=tv" to "Crunchyroll Anime",
-        "/api/platform?platform=peacock&type=movie" to "Peacock Movies",
-        "/api/platform?platform=starz&type=movie" to "Starz Movies",
-        "/api/platform?platform=amc&type=tv" to "AMC+ Series"
+        *ALL_CATEGORIES.toTypedArray()
     )
+
+    // ==================== NETMIRROR DOMAIN MIRROR HELPERS ====================
+
+    private suspend fun getWorkingNetMirrorDomain(): String {
+        cachedNetMirrorUrl?.let { return it }
+
+        for (domain in NETMIRROR_DOMAINS) {
+            try {
+                val res = app.get(domain, timeout = 8L)
+                if (res.code in 200..399 && res.text.contains("NetMirror", ignoreCase = true)) {
+                    cachedNetMirrorUrl = domain
+                    return domain
+                }
+            } catch (_: Exception) {
+                // Next mirror try karein
+            }
+        }
+        return NETMIRROR_DOMAINS.first()
+    }
+
+    private fun resolveUrl(baseUrl: String, path: String): String {
+        return when {
+            path.startsWith("http://") || path.startsWith("https://") -> path
+            path.startsWith("//") -> "https:$path"
+            path.startsWith("/") -> "$baseUrl$path"
+            else -> "$baseUrl/$path"
+        }
+    }
+
+    private fun isNetMirrorUrl(url: String): Boolean {
+        return NETMIRROR_DOMAINS.any { domain ->
+            val host = domain.substringAfter("://")
+            url.contains(host, ignoreCase = true)
+        } || url.contains("netmirror.", ignoreCase = true) || url.contains("/play/", ignoreCase = true)
+    }
+
+    private suspend fun fetchNetMirrorWithFallback(pathOrUrl: String): Pair<String, Document> {
+        val activeBase = getWorkingNetMirrorDomain()
+        val orderedBases = listOf(activeBase) + NETMIRROR_DOMAINS.filter { it != activeBase }
+
+        var lastError: Exception? = null
+        for (base in orderedBases) {
+            try {
+                val targetUrl = if (pathOrUrl.startsWith("http")) {
+                    val uriPath = pathOrUrl.substringAfter("://").substringAfter("/", "")
+                    "$base/$uriPath"
+                } else {
+                    resolveUrl(base, pathOrUrl)
+                }
+
+                val response = app.get(
+                    targetUrl,
+                    headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Referer" to "$base/"
+                    ),
+                    timeout = 10L
+                )
+
+                if (response.code in 200..399) {
+                    cachedNetMirrorUrl = base
+                    return base to response.document
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: ErrorLoadingException("Saare NetMirror domains unreachable hain.")
+    }
+
+    // ==================== MAIN PAGE ====================
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        // 1. NetMirror Categories (Mirror Domain Fallback ke saath)
+        if (request.data.startsWith("nm:")) {
+            val path = request.data.removePrefix("nm:")
+            val pageSuffix = if (page > 1) "?page=$page" else ""
+            val (baseUrl, doc) = fetchNetMirrorWithFallback("$path$pageSuffix")
+
+            val items = doc.select("a.js-card").mapNotNull { card ->
+                card.toNetMirrorSearchResponse(baseUrl)
+            }.distinctBy {
+                it.url.substringAfter("://").substringAfter("/").trimEnd('/')
+            }
+
+            return newHomePageResponse(
+                list = HomePageList(request.name, items, isHorizontalImages = true),
+                hasNext = items.size >= 12
+            )
+        }
+
+        // 2. ArrowTV Platform JSON API Categories
         if (request.data.startsWith("/api/")) {
             val apiUrl = "$mainUrl${request.data}&page=$page"
             val defaultType = if (request.data.contains("type=tv")) "tv" else "movie"
@@ -71,6 +228,7 @@ class ArrowTvProvider : MainAPI() {
             )
         }
 
+        // 3. ArrowTV SSR HTML Pages (Home, /4k, /movies, /tv, /anime, /kdrama)
         val url = when {
             request.data.isEmpty() -> mainUrl
             page > 1 -> "$mainUrl${request.data}?page=$page"
@@ -88,7 +246,7 @@ class ArrowTvProvider : MainAPI() {
                 val sectionTitle = section.selectFirst("h2.a-sec-title")?.text()?.trim()
                     ?: return@forEach
 
-                val items = section.select("a.a-card").mapNotNull { it.toSearchResponse() }
+                val items = section.select("a.a-card").mapNotNull { it.toArrowSearchResponse() }
                 if (items.isNotEmpty()) {
                     homePageLists.add(
                         HomePageList(
@@ -102,7 +260,7 @@ class ArrowTvProvider : MainAPI() {
         }
 
         if (homePageLists.isEmpty()) {
-            val items = document.select("a.a-card").mapNotNull { it.toSearchResponse() }
+            val items = document.select("a.a-card").mapNotNull { it.toArrowSearchResponse() }
             if (items.isNotEmpty()) {
                 homePageLists.add(HomePageList(request.name, items))
             }
@@ -113,6 +271,33 @@ class ArrowTvProvider : MainAPI() {
 
         return newHomePageResponse(homePageLists, hasNext = hasNext)
     }
+
+    // ==================== SEARCH (ARROWTV + NETMIRROR) ====================
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val results = mutableListOf<SearchResponse>()
+
+        // ArrowTV Search
+        runCatching {
+            val doc = app.get("$mainUrl/search?q=$encoded").document
+            results.addAll(doc.select("a.a-card").mapNotNull { it.toArrowSearchResponse() })
+        }
+
+        // NetMirror Search (with Domain Mirror Fallback)
+        runCatching {
+            val (baseUrl, doc) = fetchNetMirrorWithFallback("/search?q=$encoded")
+            results.addAll(
+                doc.select("a.js-card, a.ts").mapNotNull { it.toNetMirrorSearchResponse(baseUrl) }
+            )
+        }
+
+        return results.distinctBy {
+            it.url.substringAfter("://").trimEnd('/')
+        }
+    }
+
+    // ==================== PARSERS ====================
 
     private fun parseTmdbJsonList(
         jsonText: String,
@@ -168,7 +353,7 @@ class ArrowTvProvider : MainAPI() {
         return list to hasNext
     }
 
-    private fun Element.toSearchResponse(): SearchResponse? {
+    private fun Element.toArrowSearchResponse(): SearchResponse? {
         if (selectFirst(".a-soon") != null) return null
 
         val href = fixUrlNull(attr("href")) ?: return null
@@ -195,13 +380,165 @@ class ArrowTvProvider : MainAPI() {
         }
     }
 
-    override suspend fun search(query: String): List<SearchResponse> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val document = app.get("$mainUrl/search?q=$encoded").document
-        return document.select("a.a-card").mapNotNull { it.toSearchResponse() }
+    private fun Element.toNetMirrorSearchResponse(baseUrl: String): SearchResponse? {
+        val href = attr("href").takeIf { it.isNotBlank() } ?: return null
+        val fullUrl = resolveUrl(baseUrl, href)
+
+        val title = attr("data-title").takeIf { it.isNotBlank() }
+            ?: selectFirst(".c-title, .ts-t, .title")?.text()?.trim()
+            ?: return null
+
+        val poster = attr("data-poster").takeIf { it.isNotBlank() }
+            ?: selectFirst("img")?.let { it.attr("data-src").ifBlank { it.attr("src") } }
+
+        val typeAttr = attr("data-type").lowercase()
+        val year = attr("data-year").toIntOrNull()
+        val rating = attr("data-rating").toDoubleOrNull()
+
+        val isSeries = typeAttr == "tv" ||
+            href.contains("/tv/", ignoreCase = true) ||
+            title.contains(Regex("S\\d+", RegexOption.IGNORE_CASE))
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(title, fullUrl, TvType.TvSeries) {
+                this.posterUrl = poster
+                this.year = year
+                this.score = rating?.let { Score.from10(it) }
+            }
+        } else {
+            newMovieSearchResponse(title, fullUrl, TvType.Movie) {
+                this.posterUrl = poster
+                this.year = year
+                this.score = rating?.let { Score.from10(it) }
+            }
+        }
     }
 
+    // ==================== LOAD (ARROWTV + NETMIRROR) ====================
+
     override suspend fun load(url: String): LoadResponse? {
+        return if (isNetMirrorUrl(url)) {
+            loadNetMirror(url)
+        } else {
+            loadArrowTv(url)
+        }
+    }
+
+    private suspend fun loadNetMirror(url: String): LoadResponse? {
+        val (baseUrl, doc) = fetchNetMirrorWithFallback(url)
+
+        val playHref = doc.selectFirst("a.hero-play, a.td-play, a.btn-play, a[href^='/play/']")
+            ?.attr("href")
+
+        val (_, playerDoc) = if (!url.contains("/play/") && !playHref.isNullOrBlank()) {
+            fetchNetMirrorWithFallback(playHref)
+        } else {
+            baseUrl to doc
+        }
+
+        val configEl = playerDoc.selectFirst("#player-config")
+
+        val title = configEl?.attr("data-title")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("h1.td-name, h1.nmw-info-title, .title, h1")?.text()?.trim()
+            ?: return null
+
+        val tmdbId = configEl?.attr("data-tmdbid").orEmpty()
+        val typeAttr = configEl?.attr("data-type")?.lowercase()
+            ?: if (url.contains("/tv/") || doc.select("#season-select").isNotEmpty()) "tv" else "movie"
+
+        val poster = configEl?.attr("data-poster")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[property='og:image']")?.attr("content")
+
+        val backdrop = configEl?.attr("data-backdrop")?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst(".td-bg img, .hero-img")?.attr("src")
+
+        val year = configEl?.attr("data-year")?.toIntOrNull()
+        val plot = doc.selectFirst(".td-desc, .nmw-info-ov, .description")?.text()?.trim()
+        val embedsJson = configEl?.attr("data-embeds").orEmpty()
+
+        val recommendations = doc.select(".td-grid a.js-card, .mlt a.js-card").mapNotNull {
+            it.toNetMirrorSearchResponse(baseUrl)
+        }.distinctBy {
+            it.url.substringAfter("://").substringAfter("/").trimEnd('/')
+        }
+
+        if (typeAttr == "tv") {
+            val episodes = mutableListOf<Episode>()
+            val seasonsJson = configEl?.attr("data-seasons").orEmpty()
+
+            if (seasonsJson.isNotBlank()) {
+                runCatching {
+                    val seasonsArr = JSONArray(seasonsJson)
+                    for (i in 0 until seasonsArr.length()) {
+                        val sObj = seasonsArr.getJSONObject(i)
+                        val seNum = sObj.optInt("se", 1)
+                        val epCount = sObj.optInt("ep", 1)
+
+                        for (epNum in 1..epCount) {
+                            val epPayload = buildPayload(tmdbId, "tv", seNum, epNum, embedsJson)
+                            episodes.add(
+                                newEpisode(epPayload) {
+                                    this.name = "Episode $epNum"
+                                    this.season = seNum
+                                    this.episode = epNum
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (episodes.isEmpty()) {
+                playerDoc.select("#episode-grid .ep-btn").forEach { btn ->
+                    val seNum = btn.attr("data-se").toIntOrNull() ?: 1
+                    val epNum = btn.attr("data-ep").toIntOrNull() ?: 1
+                    val epTitle = btn.selectFirst(".nmw-ep-t")?.text()?.trim() ?: "Episode $epNum"
+                    val epThumb = btn.selectFirst("img")?.attr("src")
+                    val epDesc = btn.selectFirst(".nmw-ep-ov")?.text()?.trim()
+
+                    val epPayload = buildPayload(tmdbId, "tv", seNum, epNum, embedsJson)
+                    episodes.add(
+                        newEpisode(epPayload) {
+                            this.name = epTitle
+                            this.season = seNum
+                            this.episode = epNum
+                            this.posterUrl = epThumb
+                            this.description = epDesc
+                        }
+                    )
+                }
+            }
+
+            // Agar NetMirror page par episodes nahi mile lekin tmdbId hai, toh ArrowTV API se fetch kar lo
+            if (episodes.isEmpty() && tmdbId.isNotBlank()) {
+                episodes.addAll(fetchAllTvEpisodes(tmdbId, null, embedsJson))
+            }
+
+            return newTvSeriesLoadResponse(
+                title,
+                url,
+                TvType.TvSeries,
+                episodes.distinctBy { "${it.season}-${it.episode}" }
+            ) {
+                this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
+                this.year = year
+                this.plot = plot
+                this.recommendations = recommendations
+            }
+        } else {
+            val moviePayload = buildPayload(tmdbId, "movie", 1, 1, embedsJson)
+            return newMovieLoadResponse(title, url, TvType.Movie, moviePayload) {
+                this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
+                this.year = year
+                this.plot = plot
+                this.recommendations = recommendations
+            }
+        }
+    }
+
+    private suspend fun loadArrowTv(url: String): LoadResponse? {
         val isTv = url.contains("/tv/")
         val type = if (isTv) "tv" else "movie"
         val tmdbId = Regex("/(?:watch/)?(?:movie|tv)/(\\d+)").find(url)?.groupValues?.get(1)
@@ -255,9 +592,9 @@ class ArrowTvProvider : MainAPI() {
         }
 
         return if (isTv) {
-            val episodes = fetchAllTvEpisodes(tmdbId, dataObj).ifEmpty {
+            val episodes = fetchAllTvEpisodes(tmdbId, dataObj, "").ifEmpty {
                 listOf(
-                    newEpisode("tv|$tmdbId|1|1") {
+                    newEpisode(buildPayload(tmdbId, "tv", 1, 1, "")) {
                         this.name = "Season 1 Episode 1"
                         this.season = 1
                         this.episode = 1
@@ -274,7 +611,8 @@ class ArrowTvProvider : MainAPI() {
             }
         } else {
             val duration = dataObj?.optInt("runtime", 0)?.takeIf { it > 0 }
-            newMovieLoadResponse(title, pageUrl, TvType.Movie, "movie|$tmdbId") {
+            val moviePayload = buildPayload(tmdbId, "movie", 1, 1, "")
+            newMovieLoadResponse(title, pageUrl, TvType.Movie, moviePayload) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.plot = plot
@@ -285,9 +623,26 @@ class ArrowTvProvider : MainAPI() {
         }
     }
 
+    private fun buildPayload(
+        tmdbId: String,
+        type: String,
+        se: Int,
+        ep: Int,
+        embedsJson: String
+    ): String {
+        return JSONObject().apply {
+            put("tmdb", tmdbId)
+            put("type", type)
+            put("se", se)
+            put("ep", ep)
+            if (embedsJson.isNotBlank()) put("embeds", embedsJson)
+        }.toString()
+    }
+
     private suspend fun fetchAllTvEpisodes(
         tmdbId: String,
-        mediaInfoObj: JSONObject?
+        mediaInfoObj: JSONObject?,
+        embedsJson: String
     ): List<Episode> {
         val seasonNumbers = mutableListOf<Int>()
 
@@ -321,11 +676,15 @@ class ArrowTvProvider : MainAPI() {
         if (seasonNumbers.isEmpty()) seasonNumbers.add(1)
 
         return seasonNumbers.distinct().sorted().amap { seasonNum ->
-            fetchSeasonEpisodes(tmdbId, seasonNum)
+            fetchSeasonEpisodes(tmdbId, seasonNum, embedsJson)
         }.flatten()
     }
 
-    private suspend fun fetchSeasonEpisodes(tmdbId: String, seasonNum: Int): List<Episode> {
+    private suspend fun fetchSeasonEpisodes(
+        tmdbId: String,
+        seasonNum: Int,
+        embedsJson: String
+    ): List<Episode> {
         val raw = runCatching {
             app.get(
                 "$mainUrl/api/tv-episodes?id=$tmdbId&season=$seasonNum",
@@ -363,7 +722,7 @@ class ArrowTvProvider : MainAPI() {
             val runtime = epObj.optInt("runtime", 0).takeIf { it > 0 }
 
             list.add(
-                newEpisode("tv|$tmdbId|$seasonNum|$epNum") {
+                newEpisode(buildPayload(tmdbId, "tv", seasonNum, epNum, embedsJson)) {
                     this.name = epName
                     this.season = seasonNum
                     this.episode = epNum
@@ -381,31 +740,40 @@ class ArrowTvProvider : MainAPI() {
         return if (path.startsWith("http")) path else "$base$path"
     }
 
+    // ==================== LOAD LINKS (CINEZO + NETMIRROR SERVERS) ====================
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // Cloudstream newEpisode() me mainUrl prefix add kar deta hai, use strip karo
-        val cleanData = data.substringAfterLast("/")
-        val parts = cleanData.split("|")
-        val type = parts.firstOrNull()
-
-        val punkflixUrl: String
-        val subtitleApiUrl: String
-
-        when {
-            type == "movie" && parts.size >= 2 -> {
-                punkflixUrl = "$punkflixBase/movie/${parts[1]}.json"
-                subtitleApiUrl = "$subtitleApiBase/movie/${parts[1]}"
+        // Cloudstream newEpisode() me mainUrl prefix add ho sakta hai, isliye '{' se JSON extract karo
+        val jsonStart = data.indexOf('{')
+        val payload = if (jsonStart != -1) {
+            runCatching { JSONObject(data.substring(jsonStart)) }.getOrNull()
+        } else {
+            val clean = data.substringAfterLast("/")
+            val parts = clean.split("|")
+            if (parts.size >= 2) {
+                JSONObject().apply {
+                    put("type", parts[0])
+                    put("tmdb", parts[1])
+                    put("se", parts.getOrNull(2)?.toIntOrNull() ?: 1)
+                    put("ep", parts.getOrNull(3)?.toIntOrNull() ?: 1)
+                }
+            } else {
+                null
             }
-            type == "tv" && parts.size >= 4 -> {
-                punkflixUrl = "$punkflixBase/tv/${parts[1]}/${parts[2]}/${parts[3]}.json"
-                subtitleApiUrl = "$subtitleApiBase/tv/${parts[1]}/${parts[2]}/${parts[3]}"
-            }
-            else -> return false
-        }
+        } ?: return false
+
+        val tmdbId = payload.optString("tmdb")
+        if (tmdbId.isBlank()) return false
+
+        val type = payload.optString("type", "movie")
+        val se = payload.optInt("se", 1).toString()
+        val ep = payload.optInt("ep", 1).toString()
+        val embedsRaw = payload.optString("embeds")
 
         val headers = mapOf(
             "Referer" to playerReferer,
@@ -413,8 +781,90 @@ class ArrowTvProvider : MainAPI() {
             "User-Agent" to USER_AGENT
         )
 
+        var foundAny = false
+
+        // 1. Subtitles (Flikhub API)
+        val subtitleApiUrl = if (type == "tv") {
+            "$subtitleApiBase/tv/$tmdbId/$se/$ep"
+        } else {
+            "$subtitleApiBase/movie/$tmdbId"
+        }
         fetchSubtitles(subtitleApiUrl, headers, subtitleCallback)
 
+        // 2. Cinezo / Punkflix Direct JSON Server
+        val punkflixUrl = if (type == "tv") {
+            "$punkflixBase/tv/$tmdbId/$se/$ep.json"
+        } else {
+            "$punkflixBase/movie/$tmdbId.json"
+        }
+        if (loadPunkflixStreams(punkflixUrl, headers, subtitleCallback, callback)) {
+            foundAny = true
+        }
+
+        // 3. NetMirror Embed Servers (Page data-embeds + Fallback Servers)
+        val activeNetMirrorBase = getWorkingNetMirrorDomain()
+        val embedUrls = mutableListOf<String>()
+
+        if (embedsRaw.isNotBlank()) {
+            runCatching {
+                val arr = JSONArray(embedsRaw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    val template = if (type == "tv") item.optString("t") else item.optString("m")
+                    if (template.isNotBlank()) {
+                        embedUrls.add(
+                            template
+                                .replace("{tmdb}", tmdbId)
+                                .replace("{se}", se)
+                                .replace("{ep}", ep)
+                        )
+                    }
+                }
+            }
+        }
+
+        val fallbackTemplates = if (type == "tv") {
+            listOf(
+                "https://player.vidgold.net/embed/tv/$tmdbId/$se/$ep",
+                "https://player.moonflix.website/tv/$tmdbId/$se/$ep",
+                "https://vidbolt.xyz/tv/$tmdbId/$se/$ep?theme=E50914&autoPlay=true",
+                "https://embed.vidrift.net/embed/tv/$tmdbId/$se/$ep?brandColor=e50914",
+                "https://vidly.pro/tv/$tmdbId/$se/$ep?color=e50914",
+                "https://vidfast.pro/tv/$tmdbId/$se/$ep",
+                "https://vidcore.org/embed/tv/$tmdbId/$se/$ep?theme=e50914"
+            )
+        } else {
+            listOf(
+                "https://player.vidgold.net/embed/movie/$tmdbId",
+                "https://player.moonflix.website/movie/$tmdbId",
+                "https://vidbolt.xyz/movie/$tmdbId?theme=E50914&autoPlay=true",
+                "https://embed.vidrift.net/embed/movie/$tmdbId?brandColor=e50914",
+                "https://vidly.pro/movie/$tmdbId?color=e50914",
+                "https://vidfast.pro/movie/$tmdbId",
+                "https://vidcore.org/embed/movie/$tmdbId?theme=e50914"
+            )
+        }
+        embedUrls.addAll(fallbackTemplates)
+
+        val embedResults = embedUrls.distinct().amap { embedUrl ->
+            runCatching {
+                loadExtractor(embedUrl, "$activeNetMirrorBase/", subtitleCallback, callback)
+            }.getOrDefault(false)
+        }
+
+        if (embedResults.any { it }) {
+            foundAny = true
+        }
+
+        return foundAny
+    }
+
+    private suspend fun loadPunkflixStreams(
+        punkflixUrl: String,
+        headers: Map<String, String>,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
         val raw = runCatching {
             app.get(punkflixUrl, referer = playerReferer, headers = headers).text.trim()
         }.getOrNull() ?: return false
