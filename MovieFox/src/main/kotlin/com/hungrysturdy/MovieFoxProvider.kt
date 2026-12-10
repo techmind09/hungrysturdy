@@ -228,6 +228,11 @@ class MovieFoxProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val instantLinkLoading = true
 
+    /** Host UI can call this to preserve the original URL while opening MX/VLC. */
+    fun openPreferredPlayer(context: Context, url: String, headers: Map<String, String> = emptyMap()) {
+        MovieFoxPlayerRouter.launch(context, MovieFoxSettingsDialog.getPreferredPlayer(context), url, headers)
+    }
+
     init {
         runCatching {
             val dispatcher = app.baseClient.dispatcher
@@ -259,6 +264,12 @@ class MovieFoxProvider : MainAPI() {
 
     private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
     private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
+    private val cfServerKeys = setOf(
+        "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "cinevood",
+        "hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
+        "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "dramaverse", "katdrama",
+        "animeworld", "toonstream", "animesalt", "hindidrama", "sflix", "play4u"
+    )
 
     // Server 1: Prmovies Mirrors
     private val prmoviesMirrors = listOf(
@@ -542,11 +553,37 @@ class MovieFoxProvider : MainAPI() {
         return "https://image.tmdb.org/t/p/$sizeSlug"
     }
 
-    private fun resolvePosterAndBanner(tmdbPosterPath: String?, tmdbBackdropPath: String?, imdbId: String?): Pair<String?, String?> {
+    private fun resolvePosterAndBanner(
+        tmdbId: String?, isTv: Boolean, tmdbPosterPath: String?, tmdbBackdropPath: String?, imdbId: String?
+    ): Pair<String?, String?> {
         val provider = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterProvider(it) } ?: "TMDB"
         val cleanImdb = imdbId?.trim().orEmpty()
         val tmdbPoster = tmdbPosterPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbPosterBase()}$it" }
         val tmdbBackdrop = tmdbBackdropPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbBackdropBase()}$it" }
+
+        val ctx = ctxOrNull()
+        val idType = if (isTv) "series" else "movie"
+        val cleanTmdb = tmdbId?.trim()?.takeIf { it.toIntOrNull() != null }
+        val topKey = ctx?.let { MovieFoxSettingsDialog.getTopPostersKey(it) }.orEmpty()
+        val rpdbKey = ctx?.let { MovieFoxSettingsDialog.getRpdbKey(it) }.orEmpty()
+        val omdbKey = ctx?.let { MovieFoxSettingsDialog.getOmdbKey(it) }.orEmpty()
+        if (provider.equals("TOP Posters", true) && topKey.isNotBlank()) {
+            val poster = if (cleanImdb != null && cleanImdb.startsWith("tt"))
+                "https://api.top-posters.com/$topKey/imdb/poster/$cleanImdb.jpg"
+            else cleanTmdb?.let { "https://api.top-posters.com/$topKey/tmdb/poster/$idType-$it.jpg" }
+            val banner = cleanTmdb?.let { "https://api.top-posters.com/$topKey/tmdb/banner/$idType-$it.jpg" }
+            if (poster != null) return poster to (banner ?: tmdbBackdrop)
+        }
+        if (provider.equals("RPDB", true) && rpdbKey.isNotBlank() && cleanTmdb != null) {
+            val poster = "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$idType-$cleanTmdb.jpg"
+            return poster to (tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
+                "https://images.metahub.space/background/medium/$it/img"
+            })
+        }
+        if (provider.equals("OMDb", true) && omdbKey.isNotBlank() && cleanImdb.startsWith("tt")) {
+            val poster = "https://img.omdbapi.com/?apikey=$omdbKey&i=$cleanImdb"
+            return poster to (tmdbBackdrop ?: "https://images.metahub.space/background/medium/$cleanImdb/img")
+        }
 
         if ((provider.equals("Cinemeta", true) || provider.equals("Stremio", true)) && cleanImdb.startsWith("tt")) {
             val metahubPoster = "https://images.metahub.space/poster/medium/$cleanImdb/img"
@@ -739,6 +776,12 @@ class MovieFoxProvider : MainAPI() {
         return MovieFoxSettingsDialog.getTimeoutSeconds(ctx).toLong().coerceIn(10L, 60L)
     }
 
+    private fun serverTimeoutCap(key: String, timeoutSec: Long): Long {
+        val requested = timeoutSec * 1000L
+        return if (key.lowercase() in cfServerKeys) requested.coerceIn(20_000L, 45_000L)
+        else requested.coerceIn(15_000L, 32_000L)
+    }
+
     private fun directHeaders(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
         val ctx = ctxOrNull()
         val allowWebViewCookie = ctx?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true
@@ -781,13 +824,17 @@ class MovieFoxProvider : MainAPI() {
         failure: (Int) -> Unit = {}
     ): String? {
         val headers = directHeaders(url, extraHeaders)
-        val allowCfBypass = useCloudflareBypass && (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
         val maxAttempts = retries.coerceAtLeast(1) + 1
         for (attempt in 0 until maxAttempts) {
             val start = System.currentTimeMillis()
             try {
                 var res = app.get(url, headers = headers, timeout = timeoutSec)
-                if (allowCfBypass && res.code in listOf(403, 503)) {
+                // Retry a challenge response through CloudflareKiller. This is
+                // response-driven, so ordinary API requests never use the killer.
+                val cfMarkedSource = sourceTag.lowercase() in cfServerKeys || sourceTag.equals("master", true)
+                val allowCfBypass = (useCloudflareBypass || (cfMarkedSource && res.code in listOf(403, 503))) &&
+                    (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
+                if (allowCfBypass) {
                     res = mutexFor(url).withLock {
                         app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec)
                     }
@@ -1631,7 +1678,7 @@ class MovieFoxProvider : MainAPI() {
 
         val posterPath = tmdbObj?.safeStr("poster_path")?.takeIf { it.startsWith("/") } ?: htmlPosterPath
         val backdropPath = tmdbObj?.safeStr("backdrop_path")?.takeIf { it.startsWith("/") } ?: htmlBackdropPath
-        val (poster, banner) = resolvePosterAndBanner(posterPath, backdropPath, imdbId)
+        val (poster, banner) = resolvePosterAndBanner(tmdbId, isTv, posterPath, backdropPath, imdbId)
 
         val plot = tmdbObj?.safeStr("overview").orEmpty().ifBlank { htmlPlot }
         val dateStr = tmdbObj?.safeStr("release_date").orEmpty().ifBlank { tmdbObj?.safeStr("first_air_date").orEmpty() }
@@ -5688,7 +5735,6 @@ class MovieFoxProvider : MainAPI() {
             val useSubCache = ctx?.let { MovieFoxSettingsDialog.isSubSessionCache(it) } ?: true
             val lowBufferMode = ctx?.let { MovieFoxSettingsDialog.isLowBufferMode(it) } ?: true
             val reqTimeoutSec = currentTimeoutSec(25L)
-            val serverCapMs = (reqTimeoutSec * 1000L).coerceIn(12_000L, 30_000L)
 
             var rawPageUrl = data
             var pageTitle = ""
@@ -5895,8 +5941,9 @@ class MovieFoxProvider : MainAPI() {
                                 srvCount.incrementAndGet()
                                 emitLink(ex)
                             }
+                            val lowKey = key.lowercase()
+                            val serverCapMs = serverTimeoutCap(lowKey, reqTimeoutSec)
                             val completed = withTimeoutOrNull(serverCapMs) {
-                                val lowKey = key.lowercase()
                                 when (lowKey) {
                                     "hdhub4u" -> fetchFromHdhub4u(lc, emitSub, trackedEmitLink)
                                     "4khdhub" -> fetchFrom4kHdHub(lc, emitSub, trackedEmitLink)
