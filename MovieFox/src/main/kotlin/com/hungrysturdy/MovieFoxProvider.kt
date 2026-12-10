@@ -574,11 +574,15 @@ class MovieFoxProvider : MainAPI() {
             val banner = cleanTmdb?.let { "https://api.top-posters.com/$topKey/tmdb/banner/$idType-$it.jpg" }
             if (poster != null) return poster to (banner ?: tmdbBackdrop)
         }
-        if (provider.equals("RPDB", true) && rpdbKey.isNotBlank() && cleanTmdb != null) {
-            val poster = "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$idType-$cleanTmdb.jpg"
-            return poster to (tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
+        if (provider.equals("RPDB", true) && cleanTmdb != null) {
+            // Free public key works without signup; paid keys still override via settings
+            val key = rpdbKey.ifBlank { "t0-free-rpdb" }
+            // poster-default embeds IMDb/TMDB rating badge on the artwork itself
+            val poster = "https://api.ratingposterdb.com/$key/tmdb/poster-default/$idType-$cleanTmdb.jpg"
+            val banner = tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
                 "https://images.metahub.space/background/medium/$it/img"
-            })
+            }
+            return poster to banner
         }
         if (provider.equals("OMDb", true) && omdbKey.isNotBlank() && cleanImdb.startsWith("tt")) {
             val poster = "https://img.omdbapi.com/?apikey=$omdbKey&i=$cleanImdb"
@@ -1029,8 +1033,18 @@ class MovieFoxProvider : MainAPI() {
         val pPath = item.safeStr("poster_path")
         // Enforce valid premium poster artwork — never show blank or broken thumbnails!
         if (pPath.isBlank() || !pPath.startsWith("/") || pPath.length < 8) return null
-        val poster = "$posterBase$pPath"
+        val backdropPath = item.safeStr("backdrop_path").takeIf { it.startsWith("/") }
+        val imdbFromItem = item.optJSONObject("external_ids")?.safeStr("imdb_id")
+            ?.ifBlank { null }
+            ?: item.safeStr("imdb_id").ifBlank { null }
+        // Honor Poster provider setting (RPDB embeds rating on the thumbnail, OMDb/TOP/Metahub too)
+        val (resolvedPoster, _) = resolvePosterAndBanner(
+            id.toString(), itemIsTv, pPath, backdropPath, imdbFromItem
+        )
+        val poster = resolvedPoster?.takeIf { it.startsWith("http") } ?: "$posterBase$pPath"
         val popularity = item.optDouble("popularity", 0.0)
+        val voteAverage = item.optDouble("vote_average", 0.0)
+        val voteCount = item.optInt("vote_count", 0)
 
         val genreIds = mutableSetOf<Int>()
         item.optJSONArray("genre_ids")?.let { arr ->
@@ -1055,10 +1069,23 @@ class MovieFoxProvider : MainAPI() {
             itemIsTv -> TvType.TvSeries
             else -> TvType.Movie
         }
+        // Map strong TMDB scores to a quality badge so hosts that show corner quality also surface rating tier
+        val qualityBadge = when {
+            voteCount >= 50 && voteAverage >= 8.0 -> Qualities.P2160.value
+            voteCount >= 30 && voteAverage >= 7.0 -> Qualities.P1080.value
+            voteCount >= 10 && voteAverage >= 6.0 -> Qualities.P720.value
+            else -> Qualities.Unknown.value
+        }
         val resp = if (tvType != TvType.Movie) {
-            newTvSeriesSearchResponse(title, detailUrl, tvType) { this.posterUrl = poster }
+            newTvSeriesSearchResponse(title, detailUrl, tvType) {
+                this.posterUrl = poster
+                if (qualityBadge != Qualities.Unknown.value) this.quality = qualityBadge
+            }
         } else {
-            newMovieSearchResponse(title, detailUrl, TvType.Movie) { this.posterUrl = poster }
+            newMovieSearchResponse(title, detailUrl, TvType.Movie) {
+                this.posterUrl = poster
+                if (qualityBadge != Qualities.Unknown.value) this.quality = qualityBadge
+            }
         }
         val mediaKey = "${if (itemIsTv) "tv" else "mv"}_$id"
         val normTitle = normalizeTitleKey(title)
