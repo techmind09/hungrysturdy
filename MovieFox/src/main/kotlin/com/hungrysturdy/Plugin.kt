@@ -15,9 +15,12 @@ class MovieFoxPlugin : Plugin() {
 
     override fun load(context: Context) {
         MovieFoxSettingsDialog.bindContext(context)
+        MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
             MovieFoxSettingsDialog.show(ctx)
         }
+
+        MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
 
         // Main MovieFox Provider (All Core + CineStream + Nuvio Manifest Servers)
         registerMainAPI(MovieFoxProvider())
