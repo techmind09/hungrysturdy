@@ -1,6 +1,7 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,7 +11,6 @@ import org.jsoup.nodes.Element
 class ArrowTvProvider : MainAPI() {
 
     companion object {
-        // SSR Domains (netmirror.live, netmirror.ltd) + React SPA Domain (netmirror.show)
         private val SSR_DOMAINS = listOf(
             "https://netmirror.live",
             "https://netmirror.ltd"
@@ -23,9 +23,8 @@ class ArrowTvProvider : MainAPI() {
         @Volatile
         private var cachedSpaApiBase: String? = null
 
-        // Sabhi domains (SSR + SPA) ki unique categories (Zero Duplicates)
         private val ALL_UNIFIED_CATEGORIES = listOf(
-            // Core & Highlights (netmirror.live / .ltd)
+            // Core & Highlights
             "/new-releases/" to "New Releases",
             "/top-10/" to "Top 10",
             "/movies/" to "Movies",
@@ -39,7 +38,7 @@ class ArrowTvProvider : MainAPI() {
             "/browse/bollywood-horror-movies/" to "Bollywood Horror",
             "/browse/indian-crime-thriller-series/" to "Indian Crime Series",
 
-            // Hindi Dubbed (South, Hollywood, K-Drama, Anime)
+            // Hindi Dubbed
             "/browse/south-indian-movies-in-hindi/" to "South Movies in Hindi",
             "/browse/hollywood-movies-in-hindi/" to "Hollywood in Hindi",
             "/browse/hollywood-web-series-in-hindi/" to "Hollywood Series in Hindi",
@@ -76,7 +75,7 @@ class ArrowTvProvider : MainAPI() {
             "/browse/kids-movies/" to "Kids & Family",
             "/browse/documentaries/" to "Documentaries",
 
-            // netmirror.show Exclusive Collections & Countries (SPA + SSR Fallback)
+            // netmirror.show Exclusive Collections & Countries
             "spa:genre:SuperHero-Movies" to "SuperHero Movies",
             "spa:genre:Marvel-Studio-Movies" to "Marvel Studio Movies",
             "spa:genre:DC-Studio-Movies" to "DC Studio Movies",
@@ -94,7 +93,7 @@ class ArrowTvProvider : MainAPI() {
     }
 
     override var mainUrl = SSR_DOMAINS.first()
-    override var name = "AllowTV"
+    override var name = "ArrowTV"
     override val hasMainPage = true
     override var lang = "hi"
     override val hasDownloadSupport = true
@@ -105,17 +104,23 @@ class ArrowTvProvider : MainAPI() {
         TvType.AsianDrama
     )
 
+    // Cloudflare bypass interceptor (Note: Custom User-Agent override mat lagayein)
+    private val cfInterceptor = CloudflareKiller()
+
     override val mainPage = mainPageOf(
         *ALL_UNIFIED_CATEGORIES.toTypedArray()
     )
 
-    // 1. Active SSR Domain (netmirror.live / netmirror.ltd) resolver
     private suspend fun getWorkingSsrDomain(): String {
         cachedSsrDomain?.let { return it }
 
         for (domain in SSR_DOMAINS) {
             try {
-                val res = app.get(domain, timeout = 8L)
+                val res = app.get(
+                    domain,
+                    interceptor = cfInterceptor,
+                    timeout = 12L
+                )
                 if (res.code in 200..399 &&
                     res.text.contains("NetMirror", ignoreCase = true) &&
                     !res.text.contains("loadingSkeleton")
@@ -130,16 +135,14 @@ class ArrowTvProvider : MainAPI() {
         return SSR_DOMAINS.first()
     }
 
-    // 2. netmirror.show (React SPA) ke JS bundle se dynamic API endpoint extractor
     private suspend fun getSpaApiBase(): String? {
         cachedSpaApiBase?.let { return it }
         try {
-            val html = app.get(SPA_DOMAIN, timeout = 8L).text
+            val html = app.get(SPA_DOMAIN, interceptor = cfInterceptor, timeout = 10L).text
             val scriptPath = Regex("""src=["'](/assets/index-[^"']+\.js)["']""")
                 .find(html)?.groupValues?.getOrNull(1) ?: return null
 
-            val jsCode = app.get("$SPA_DOMAIN$scriptPath", timeout = 10L).text
-            // React bundle se backend API URL (https://.../api ya worker URL) nikalein
+            val jsCode = app.get("$SPA_DOMAIN$scriptPath", interceptor = cfInterceptor, timeout = 12L).text
             val apiMatch = Regex("""["'](https://[a-zA-Z0-9.-]+(?:/api|/v\d+)?)["']""")
                 .findAll(jsCode)
                 .map { it.groupValues[1] }
@@ -173,7 +176,7 @@ class ArrowTvProvider : MainAPI() {
         val activeBase = getWorkingSsrDomain()
         val orderedBases = listOf(activeBase) + SSR_DOMAINS.filter { it != activeBase }
 
-        var lastError: Exception? = null
+        var lastError: String? = null
         for (base in orderedBases) {
             try {
                 val targetUrl = if (pathOrUrl.startsWith("http")) {
@@ -185,26 +188,28 @@ class ArrowTvProvider : MainAPI() {
 
                 val response = app.get(
                     targetUrl,
+                    interceptor = cfInterceptor,
                     headers = mapOf(
-                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                         "Referer" to "$base/"
                     ),
-                    timeout = 10L
+                    timeout = 15L
                 )
 
                 if (response.code in 200..399 && !response.text.contains("loadingSkeleton")) {
                     cachedSsrDomain = base
                     mainUrl = base
                     return base to response.document
+                } else {
+                    lastError = "HTTP ${response.code} on $base"
                 }
             } catch (e: Exception) {
-                lastError = e
+                lastError = "${e.javaClass.simpleName}: ${e.message}"
             }
         }
-        throw lastError ?: ErrorLoadingException("Saare NetMirror domains unreachable hain.")
+        throw ErrorLoadingException("NetMirror unreachable ($lastError). CloudStream Settings me DNS-over-HTTPS (Cloudflare) ON karein.")
     }
 
-    // SPA JSON response ko CloudStream SearchResponse mein convert karein
     private fun parseSpaJsonList(jsonText: String, baseUrl: String): List<SearchResponse> {
         val results = mutableListOf<SearchResponse>()
         try {
@@ -256,7 +261,6 @@ class ArrowTvProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val route = request.data
 
-        // Agar category netmirror.show (SPA) ki hai toh pehle SPA API try karein, warna SSR search fallback
         if (route.startsWith("spa:")) {
             val parts = route.split(":")
             val filterKey = parts.getOrNull(1).orEmpty()
@@ -268,8 +272,9 @@ class ArrowTvProvider : MainAPI() {
                 try {
                     val apiRes = app.get(
                         "$spaApi/discover?$filterKey=$filterVal&page=$page",
+                        interceptor = cfInterceptor,
                         headers = mapOf("Referer" to "$SPA_DOMAIN/"),
-                        timeout = 8L
+                        timeout = 10L
                     )
                     if (apiRes.code == 200) {
                         val spaItems = parseSpaJsonList(apiRes.text, ssrBase).distinctBy { it.url }
@@ -284,7 +289,6 @@ class ArrowTvProvider : MainAPI() {
                 }
             }
 
-            // Fallback: SSR domain par clean keyword search se results load karein
             val queryTerm = filterVal.replace("-", " ")
             val encoded = java.net.URLEncoder.encode(queryTerm, "UTF-8")
             val (baseUrl, doc) = fetchSsrDocument("/search?q=$encoded&page=$page")
@@ -300,7 +304,6 @@ class ArrowTvProvider : MainAPI() {
             )
         }
 
-        // Standard SSR routes (netmirror.live & netmirror.ltd)
         val pageSuffix = if (page > 1) "?page=$page" else ""
         val (baseUrl, doc) = fetchSsrDocument("$route$pageSuffix")
 
@@ -325,14 +328,14 @@ class ArrowTvProvider : MainAPI() {
             doc.select("a.js-card, a.ts, .t10 a").mapNotNull { it.toSearchResponse(baseUrl) }
         )
 
-        // Saath mein netmirror.show SPA search results bhi merge karein (agar available hon)
         val spaApi = getSpaApiBase()
         if (!spaApi.isNullOrBlank()) {
             try {
                 val res = app.get(
                     "$spaApi/search?query=$encodedQuery",
+                    interceptor = cfInterceptor,
                     headers = mapOf("Referer" to "$SPA_DOMAIN/"),
-                    timeout = 6L
+                    timeout = 8L
                 )
                 if (res.code == 200) {
                     combined.addAll(parseSpaJsonList(res.text, baseUrl))
@@ -601,7 +604,6 @@ class ArrowTvProvider : MainAPI() {
 
         val embedUrls = mutableListOf<String>()
 
-        // 1. Page ke #player-config -> data-embeds se sabhi dynamic servers nikalein
         if (embedsRaw.isNotBlank()) {
             try {
                 val arr = JSONArray(embedsRaw)
@@ -620,7 +622,6 @@ class ArrowTvProvider : MainAPI() {
             }
         }
 
-        // 2. Fallback servers (Server 1 to 7 + Multi-Lang Server)
         if (tmdbId.isNotBlank()) {
             val defaultServers = if (type == "tv") {
                 listOf(
@@ -646,7 +647,6 @@ class ArrowTvProvider : MainAPI() {
             embedUrls.addAll(defaultServers)
         }
 
-        // 3. Streamrip download endpoint bhi add karein
         if (dlTemplate.isNotBlank() && tmdbId.isNotBlank()) {
             embedUrls.add(
                 dlTemplate
@@ -656,7 +656,6 @@ class ArrowTvProvider : MainAPI() {
             )
         }
 
-        // Sabhi unique embed URLs ko extract karein
         val uniqueEmbeds = embedUrls.distinct()
         uniqueEmbeds.forEach { embedUrl ->
             loadExtractor(embedUrl, "$activeBase/", subtitleCallback, callback)
