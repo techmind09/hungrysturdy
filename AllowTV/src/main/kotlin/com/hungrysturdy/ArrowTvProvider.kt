@@ -11,7 +11,7 @@ import org.jsoup.nodes.Element
 class ArrowTvProvider : MainAPI() {
 
     companion object {
-        // Updated domains - added active mirrors and kept old ones as fallback
+        // Updated active domains with fallbacks
         private val SSR_DOMAINS = listOf(
             "https://netmirror.center",
             "https://netmirror.fyi",
@@ -114,6 +114,11 @@ class ArrowTvProvider : MainAPI() {
         *ALL_UNIFIED_CATEGORIES.toTypedArray()
     )
 
+    private fun getReferer(): Map<String, String>? {
+        val active = getWorkingSsrDomain()
+        return if (active.isNotBlank()) mapOf("Referer" to "$active/") else null
+    }
+
     private suspend fun getWorkingSsrDomain(): String {
         cachedSsrDomain?.let { return it }
 
@@ -124,7 +129,6 @@ class ArrowTvProvider : MainAPI() {
                     interceptor = cfInterceptor,
                     timeout = 12L
                 )
-                // Check for valid response and ensure it's the actual site, not a parked page
                 if (res.code in 200..399 &&
                     res.text.contains("NetMirror", ignoreCase = true) &&
                     !res.text.contains("loadingSkeleton")
@@ -134,10 +138,8 @@ class ArrowTvProvider : MainAPI() {
                     return domain
                 }
             } catch (_: Exception) {
-                // Ignore and try next domain
             }
         }
-        // If all fail, return the first one to let the specific fetch function handle the error
         return SSR_DOMAINS.first()
     }
 
@@ -202,7 +204,6 @@ class ArrowTvProvider : MainAPI() {
                     timeout = 15L
                 )
 
-                // Important: Check if the page is actually valid and not a 404 page
                 if (response.code in 200..399 && !response.text.contains("loadingSkeleton")) {
                     cachedSsrDomain = base
                     mainUrl = base
@@ -225,6 +226,8 @@ class ArrowTvProvider : MainAPI() {
                 ?: root.optJSONArray("data")
                 ?: root.optJSONObject("data")?.optJSONArray("results")
                 ?: return emptyList()
+
+            val referer = getReferer()
 
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
@@ -249,6 +252,7 @@ class ArrowTvProvider : MainAPI() {
                         newTvSeriesSearchResponse(title, watchUrl, TvType.TvSeries) {
                             this.posterUrl = posterUrl
                             this.score = rating?.let { Score.from10(it) }
+                            this.posterHeaders = referer
                         }
                     )
                 } else {
@@ -256,6 +260,7 @@ class ArrowTvProvider : MainAPI() {
                         newMovieSearchResponse(title, watchUrl, TvType.Movie) {
                             this.posterUrl = posterUrl
                             this.score = rating?.let { Score.from10(it) }
+                            this.posterHeaders = referer
                         }
                     )
                 }
@@ -371,6 +376,7 @@ class ArrowTvProvider : MainAPI() {
         val typeAttr = attr("data-type").lowercase()
         val year = attr("data-year").toIntOrNull()
         val rating = attr("data-rating").toDoubleOrNull()
+        val referer = getReferer()
 
         val isSeries = typeAttr == "tv" ||
                 href.contains("/tv/", ignoreCase = true) ||
@@ -383,12 +389,14 @@ class ArrowTvProvider : MainAPI() {
                 this.posterUrl = poster
                 this.year = year
                 this.score = rating?.let { Score.from10(it) }
+                this.posterHeaders = referer
             }
         } else {
             newMovieSearchResponse(title, fullUrl, TvType.Movie) {
                 this.posterUrl = poster
                 this.year = year
                 this.score = rating?.let { Score.from10(it) }
+                this.posterHeaders = referer
             }
         }
     }
@@ -491,6 +499,8 @@ class ArrowTvProvider : MainAPI() {
             it.url.substringAfter("://").substringAfter("/").substringBefore("?").trimEnd('/')
         }
 
+        val referer = getReferer()
+
         if (typeAttr == "tv") {
             val episodes = mutableListOf<Episode>()
             val seasonsJson = configEl?.attr("data-seasons").orEmpty()
@@ -569,6 +579,7 @@ class ArrowTvProvider : MainAPI() {
                 this.score = ratingScore?.let { Score.from10(it) }
                 this.actors = actors
                 this.recommendations = recommendations
+                this.posterHeaders = referer
             }
         } else {
             val moviePayload = JSONObject().apply {
@@ -589,6 +600,7 @@ class ArrowTvProvider : MainAPI() {
                 this.score = ratingScore?.let { Score.from10(it) }
                 this.actors = actors
                 this.recommendations = recommendations
+                this.posterHeaders = referer
             }
         }
     }
