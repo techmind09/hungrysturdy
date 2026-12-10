@@ -114,7 +114,7 @@ class ArrowTvProvider : MainAPI() {
         *ALL_UNIFIED_CATEGORIES.toTypedArray()
     )
 
-    private fun getReferer(): Map<String, String>? {
+    private suspend fun getReferer(): Map<String, String>? {
         val active = getWorkingSsrDomain()
         return if (active.isNotBlank()) mapOf("Referer" to "$active/") else null
     }
@@ -218,7 +218,7 @@ class ArrowTvProvider : MainAPI() {
         throw ErrorLoadingException("NetMirror unreachable ($lastError). CloudStream Settings me DNS-over-HTTPS (Cloudflare) ON karein.")
     }
 
-    private fun parseSpaJsonList(jsonText: String, baseUrl: String): List<SearchResponse> {
+    private suspend fun parseSpaJsonList(jsonText: String, baseUrl: String): List<SearchResponse> {
         val results = mutableListOf<SearchResponse>()
         try {
             val root = JSONObject(jsonText)
@@ -361,7 +361,7 @@ class ArrowTvProvider : MainAPI() {
         }
     }
 
-    private fun Element.toSearchResponse(baseUrl: String): SearchResponse? {
+    private suspend fun Element.toSearchResponse(baseUrl: String): SearchResponse? {
         val href = attr("href").takeIf { it.isNotBlank() } ?: return null
         val fullUrl = resolveUrl(baseUrl, href)
 
