@@ -7,7 +7,7 @@ import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-class AllowTvProvider : MainAPI() {
+class ArrowTvProvider : MainAPI() {
 
     companion object {
         // SSR Domains (netmirror.live, netmirror.ltd) + React SPA Domain (netmirror.show)
