@@ -2131,6 +2131,9 @@ class MovieFoxProvider : MainAPI() {
                 }
             }
         }
+        if (!any) {
+            any = MovieFoxCs3Bridge.resolve(targetUrl, referer, emitSub, wrappedCb)
+        }
         if (!any && targetUrl.contains("gdflix", true) && isExtOn("gdflix")) {
             withTimeoutOrNull(12_000L) {
                 resolveGdflixDirectFallback(sourceTag, targetUrl, referer, lc, emitSub, emitLink, qualityHint)
@@ -5777,6 +5780,26 @@ class MovieFoxProvider : MainAPI() {
                 seenUrls = ConcurrentHashMap.newKeySet()
             )
 
+            val importedMetadataLock = kotlinx.coroutines.sync.Mutex()
+            var importedMetadata: JSONObject? = null
+            var enrichedRequest: MovieFoxCs3Bridge.Request? = null
+            suspend fun importedRequest(): MovieFoxCs3Bridge.Request {
+                importedMetadataLock.lock()
+                try {
+                    if (importedMetadata == null) {
+                        val id = candidateIds.firstOrNull { it.toIntOrNull() != null }
+                        val raw = if (id == null) null else safeGetText(
+                            "$tmdbBaseUrl/${if (isTv) "tv" else "movie"}/$id?api_key=$tmdbApiKey&append_to_response=external_ids",
+                            timeoutSec = 8L, retries = 0, sourceTag = "TMDB")
+                        importedMetadata = runCatching { JSONObject(raw.orEmpty()) }.getOrElse { JSONObject() }
+                    }
+                    if (enrichedRequest == null) enrichedRequest = MovieFoxCs3Bridge.enrich(
+                        MovieFoxCs3Bridge.Request.from(importedMetadata!!, pageTitle, candidateIds.firstOrNull()?.toIntOrNull(),
+                            imdbId, isTv, season, episode, rawPageUrl.contains("/anime", true)))
+                    return enrichedRequest!!
+                } finally { importedMetadataLock.unlock() }
+            }
+
             val emitLock = Any()
             val subLock = Any()
             val seenSubUrls = ConcurrentHashMap.newKeySet<String>()
@@ -5911,6 +5934,9 @@ class MovieFoxProvider : MainAPI() {
                                     else -> nuvioByKey[lowKey]?.let { fetchFromNuvioManifest(it, lc, emitSub, trackedEmitLink) }
                                 }
                                 true
+                            }
+                            if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(key)) {
+                                MovieFoxCs3Bridge.load(key, importedRequest(), emitSub, trackedEmitLink)
                             }
                             val srvMs = System.currentTimeMillis() - srvStart
                             if (completed == null) {
