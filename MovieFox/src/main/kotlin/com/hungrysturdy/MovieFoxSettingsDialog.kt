@@ -578,6 +578,173 @@ object MovieFoxSettingsDialog {
 
     // Individual Sub-Servers (File Hosts & Embed Resolvers) — toggle GDFlix or any host independently!
     val EXTRACTORS = listOf(
+        ExtractorItem("cs3ext_akirabox", "Akirabox (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_alions", "Alions (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_allanimeups", "Allanimeups (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_allinonedownloader", "AllinoneDownloader (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_animefever", "Animefever (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_animezia", "Animezia (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_asianload", "Asianload (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_bibiemb", "Bibiemb (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_bulbasaur", "bulbasaur (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_buzzheavier", "Buzzheavier (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_buzzheaviercom", "BuzzheavierCom (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_buzzserver", "BuzzServer (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_bysekoze", "Bysekoze (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_bysesx", "ByseSX (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_cdnstreame", "Cdnstreame (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_cinecloud", "CineCloud (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_comedyshow", "Comedyshow (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_dlions", "dlions (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_do0od", "do0od (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_doodre", "doodre (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_doodytextractor", "DoodYtExtractor (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_driveleech", "Driveleech (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_driveleechnet", "DriveleechNet (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_driveleechpro", "DriveleechPro (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_driveseed", "Driveseed (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_dwish", "dwish (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_embedload", "Embedload (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_embedrise", "Embedrise (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_embedwish", "Embedwish (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_embtaku", "Embtaku (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_fastdlserver", "fastdlserver (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filelion", "Filelion (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filelions", "Filelions (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filemoon", "FileMoon (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filemoonnl", "FilemoonNl (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filemoonv2", "FilemoonV2 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_filesdl", "Filesdl (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_flaswish", "Flaswish (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_flixcloud", "FlixCloud (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_fuckingfast", "FuckingFast (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_fuckingfastco", "FuckingFastCo (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_furher", "furher (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix", "GDFlix (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix1", "GdFlix1 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix2", "GdFlix2 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix3", "GDFlix3 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix4", "GDFlix4 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix5", "GDFlix5 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix6", "GDFlix6 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix7", "GDFlix7 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflix8", "GDFlix8 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflixapp", "GDFlixApp (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflixnet", "GDFlixNet (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdflixonlyapis", "GDFlixOnlyApis (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdlink", "GDLink (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdmirrorbot", "GDMirrorbot (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gdshine", "Gdshine (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_gofile", "Gofile (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_graceaddresscommunity", "Graceaddresscommunity (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hanerix", "Hanerix (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hblinks", "Hblinks (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hblinksdad", "HblinksDad (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hblinkswildcard", "HblinksWildcard (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hdm2", "HDm2 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hdstream4u", "HdStream4u (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_howblogs", "Howblogs (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubcdn", "HUBCDN (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubcloud", "HubCloud (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubcloudapex", "HubCloudApex (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubcloudone", "Hubcloudone (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubcloudwildcard", "HubCloudWildcard (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubdrive", "Hubdrive (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_hubstream", "Hubstream (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_iqsmartgames", "Iqsmartgames (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_iqsmartpro", "IqsmartPro (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_kmcloud", "Kmcloud (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_kmcloudsub", "KmcloudSub (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_krakenfiles", "Krakenfiles (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_kumiuns", "KumiUns (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_kwik", "Kwik (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_kwiksi", "KwikSi (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_linksmod", "Linksmod (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_luluvdo", "Luluvdo (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_m1xdrop", "m1xdrop (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_m4ufree", "M4ufree (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_m4uplay", "M4uplay (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_m4uplaywildcard", "M4uplayWildcard (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_magiclinks", "MagicLinks (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_magiclinkssub", "MagicLinksSub (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_maxfinishseveral", "Maxfinishseveral (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_megaplay", "MegaPlay (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_minochinos", "Minochinos (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mixdrop", "MixDrop (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mixdrop21", "mixdrop21 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mixdropps", "MixDropPs (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mixdropsi", "MixDropSi (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_modflix", "Modflix (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_modiplay", "Modiplay (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_molop", "Molop (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_movearnpre", "Movearnpre (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mp4upload", "Mp4Upload (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_multimovies", "Multimovies (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_multimoviesaio", "MultimoviesAIO (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_multimoviessb", "MultimoviesSB (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_mwish", "Mwish (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_neodrive", "Neodrive (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_netembed", "Netembed (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_ofile", "OFile (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_okruhttp", "OkRuHTTP (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_okrussl", "OkRuSSL (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_otakuhg", "Otakuhg (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_otakuvid", "Otakuvid (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_pahe", "Pahe (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_pixeldra", "Pixeldra (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_pixeldrain", "PixelDrain (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_pixeldraindev", "PixelDrainDev (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_pixelserver", "PixelServer (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_playdrive", "PlayDrive (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_playm4u", "Playm4u (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_playmogo", "Playmogo (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_ppzjyoutube", "PpzjYoutube (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_rapid", "Rapid (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_rapidplayers", "Rapidplayers (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_ridoo", "Ridoo (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_rubyvidhub", "Rubyvidhub (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_sendcm", "SendCm (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_sendnow", "SendNow (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_servertwo", "Servertwo (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_sethniceletter", "Sethniceletter (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_shikshakdaak", "Shikshakdaak (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_skydrop", "SkyDrop (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_skydropsub", "SkyDropSub (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_smoothpre", "smoothpre (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_snolaxstream", "Snolaxstream (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streameeeeee", "Streameeeeee (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamlare", "Streamlare (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamruby", "Streamruby (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamsb", "StreamSB (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamsb8", "StreamSB8 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamtape", "StreamTape (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamvid", "Streamvid (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamwishextractor", "StreamWishExtractor (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamwishhg", "StreamwishHG (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_streamwishto", "StreamwishTO (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_tellygossips", "Tellygossips (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_tvlogy", "Tvlogy (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_uploadever", "Uploadever (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_uqloadsxyz", "UqloadsXyz (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vcloud", "VCloud (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vcloudgdirect", "VCloudGDirect (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vibeplayer", "VibePlayer (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidaraa", "Vidaraa (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_videostr", "Videostr (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidhidepro6", "VidHidePro6 (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidmolyme", "Vidmolyme (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidora", "Vidora (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidstack", "VidStack (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidtube", "Vidtube (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vidwish", "Vidwish (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_vivibebe", "Vivibebe (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_voe", "Voe (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_wootly", "Wootly (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_xdmoviesextractor", "XdMoviesExtractor (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_yipsu", "Yipsu (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_zencloudextractor", "ZenCloudExtractor (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3ext_zokoanime", "ZokoAnime (CS3)", "Imported host implementation", "CS3", "", true, "Playback test needed; respects parent host-family toggle"),
+        ExtractorItem("cs3_hosts", "Imported CS3 sub-servers", "StreamPlay + StreamHubOne extractors", "CS3", "", true, "Original compiled handlers; playback validation required"),
         ExtractorItem("link_wrappers", "Linksmod / Howblogs", "linksmod.* • howblogs.*", "LINKS", "", true, "Resolve nested host links before playback"),
         ExtractorItem("file_hosts", "VikingFile / Buzzheavier / Transfer", "vikingfile • buzzheavier • transfer", "HOST APP", "https://vikingfile.com/", true, "Delegates to installed Cloudstream extractors; host support is required"),
         ExtractorItem("uhd_drive", "UHDMovies Drive & VideoSeed", "driveleech.net/pro • driveseed • video-seed.xyz", "DRIVE"),
@@ -611,6 +778,85 @@ object MovieFoxSettingsDialog {
 
     // Source availability depends on the upstream service and saved domain/cookie settings.
     val BASE_SERVERS = listOf(
+        ServerItem("cs3_hianime", "HiAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animetosho", "AnimeTosho", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_reanime", "Reanime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animex", "Animex", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_kickass", "KickAssAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animepahe", "AnimePahe", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anichi", "Anichi / AllAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anikage", "Anikage", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anilight", "Anilight", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anikoto", "Anikoto", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_tokyoinsider", "Tokyo Insider", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anizone", "Anizone", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_miruro", "Miruro", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anisuge", "AniSuge", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_aniwaves", "AniWaves", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_enma", "Enma", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animo", "Animo", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anidap", "Anidap", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anidao", "AniDao", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anichan", "AniChan", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_kyren", "Kyren", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anipm", "Ani.pm", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_topmovies", "Top Movies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_rogmovies", "RogMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_multimovies", "Multimovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_zshow", "ZShow", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_superstream", "SuperStream", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidsrcxyz", "VidSrcXyz", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_hdmovie2", "Hdmovie2", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidlink", "VidLink", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_dahmermovies", "DahmerMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_m4uhd", "M4uhd", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_mappletv", "MappleTV", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_subtitleapi", "SubtitleAPI (Subtitles)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_filmyfiy", "Filmyfiy (Movies Only)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_2embed", "2Embed", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_dudefilms", "Dudefilms", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_xdmovies", "XDMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_cinefreak", "Cinefreak", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_asiaflix", "Asiaflix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidy", "Vidy", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_atlantic", "Atlantic", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_xpass", "XPass", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vadapav", "Vadapav", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_lmscript", "LMScript", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_framextv", "FrameX TV (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidup", "VidUp", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_bingebang", "BingeBang", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidstuck", "Vidstuck", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_moviezwap", "MoviezWap", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_extraflix", "ExtraFlix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_mxplayer", "MX Player", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_cno", "Cno (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movenerds", "MoverNerds (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidcore", "Vidcore", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_primesrc", "PrimeSrc", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidrift", "Vidrift", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_bingr", "Bingr", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movy", "Movy", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_netmirror_pro", "NetMirror79", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_netmirror", "NetFlix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_primevideo", "Prime Video Mirror", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_disney_studio", "Disney Studio", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_net27", "NetMirror (Net27)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_allmovieland", "Allmovieland", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movieshunt", "MoviesHunt", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_sdmovies", "SDMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_kmmovies", "KMMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_rtally", "Rtally", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_tamiltvtoons", "TamilTvToons", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_onetouchtv", "Onetouchtv", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_anistream", "AniStream", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_justanime", "JustAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_just4anime", "Just4Anime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animekizz", "Animekizz", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animevilla", "AnimeVilla", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animedubhindi", "AnimeDubHindi", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_wyziesubs", "WYZIESubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_stremiosubs", "StremioSubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
         ServerItem("hindmoviez", "HindMoviez", "MASTER", "https://v5.hindmovie.im", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
         ServerItem("skymovies", "SkyMovies", "MASTER", "https://new6.skymovieshd.clinic", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
         ServerItem("mlsbd", "Mlsbd", "MASTER", "https://mlsbd.co", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
@@ -1041,6 +1287,12 @@ object MovieFoxSettingsDialog {
 
     // Tests primary domain AND automatically falls back to moved/clone mirror domains!
     private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+        if (srv.key.startsWith("cs3_")) {
+            val detail = MovieFoxCs3Bridge.status(srv.key)
+            val info = ServerHealthInfo(srv.key, "PLAYBACK TEST NEEDED", false, 0, -1L, detail, nowTs())
+            serverHealthMap[srv.key] = info
+            return@withContext info
+        }
         if (srv.key in autoWebsiteKeys) return@withContext checkWebsiteMirrors(srv, force = true)
         val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(8, 15) * 1000
         // The AniVortex root may return 404; probe the signed API instead.
@@ -1112,6 +1364,12 @@ object MovieFoxSettingsDialog {
     }
 
     private suspend fun probeSubServerLive(ext: ExtractorItem): ServerHealthInfo = withContext(Dispatchers.IO) {
+        if (ext.key.startsWith("cs3")) {
+            val info = ServerHealthInfo(ext.key, "PLAYBACK TEST NEEDED", false, 0, -1L,
+                "Imported resolver: test with a real file/embed URL; no homepage health claim", nowTs())
+            subServerHealthMap[ext.key] = info
+            return@withContext info
+        }
         val url = ext.probeUrl.trim()
         if (!url.startsWith("http")) {
             return@withContext ServerHealthInfo(ext.key, "NEEDS URL", false, 0, 0L, "Add a concrete host URL to test", nowTs())
@@ -2770,6 +3028,88 @@ object MovieFoxSettingsDialog {
             popup = presentPopup(box)
         }
 
+        private fun serverIssueDetails(srv: ServerItem) {
+            val health = getServerHealth(srv.key)
+            val check = mirrorRouter.state(srv.key)
+            val status = health?.status ?: check?.status ?: "NOT CHECKED"
+            val code = health?.httpCode ?: check?.code ?: 0
+            val state = status.uppercase()
+            val reason: String
+            val next: String
+            when {
+                code == 401 || state.contains("AUTH") || state.contains("API ERROR") -> {
+                    reason = "API authentication or registration may have failed. A homepage check cannot confirm a signed API works."
+                    next = "Check the API response in Logs. Token, signing or registration code may need an update; changing only the domain may not help."
+                }
+                code == 429 || state.contains("RATE LIMIT") -> {
+                    reason = "The website is limiting requests."
+                    next = "Wait before retrying. Avoid repeated checks; Auto mode can try an available alternate."
+                }
+                code == 403 || state.contains("VERIFICATION") || state.startsWith("CF ") -> {
+                    reason = "Access is blocked or browser verification is required. HTTP 403 alone does not prove Cloudflare is the cause."
+                    next = "Open Verify website. If it still denies access, try Auto mirrors or inspect Logs for the response."
+                }
+                code == 406 -> {
+                    reason = "The server rejected the request format or client headers."
+                    next = "Inspect the API response. The provider's request headers or protocol may need updating."
+                }
+                state.contains("PARKED") || state.contains("MISMATCH") || state.contains("REDIRECT") -> {
+                    reason = "This address did not verify as the expected provider website."
+                    next = "Use automatic mirrors or pin a confirmed provider domain. Do not mark this page as working."
+                }
+                code == 404 -> {
+                    reason = "The requested page or endpoint was not found. An API root can return 404 even when its real endpoints work."
+                    next = "Check the request path in Logs. A missing movie or episode alone does not mean the whole server is down."
+                }
+                code in 500..599 -> {
+                    reason = "The service or its upstream host returned a server error (HTTP $code)."
+                    next = "Try a verified mirror or retry later. An upstream outage cannot always be fixed inside MovieFox."
+                }
+                state.contains("TIMEOUT") || state.contains("NETWORK") || state == "DOWN" -> {
+                    reason = "The request could not reach the site or complete in time. This can be a network, DNS, ISP or remote-server problem."
+                    next = "Check connectivity and try Auto mirrors. Logs can help distinguish DNS errors from timeouts."
+                }
+                state.contains("NO LINK") || state.contains("EMPTY") || state.contains("NO RESULT") -> {
+                    reason = "No usable result or stream was returned for this request."
+                    next = "Try another title. If several titles fail, the search parser, API or extractor needs investigation."
+                }
+                health?.isHealthy == true || check?.url != null -> {
+                    reason = "A site or API response was received. This does not confirm video or audio playback."
+                    next = "If playback fails, open Logs after trying the movie. The embed extractor, signed stream URL, headers or audio tracks may be the problem."
+                }
+                health == null && check == null -> {
+                    reason = "No check has been recorded yet."
+                    next = "Tap Check again to inspect this provider. Then try a title to test playback separately."
+                }
+                else -> {
+                    reason = "The available status is not enough to identify the cause."
+                    next = "Open Logs after reproducing the failure; use the exact response instead of guessing a new domain."
+                }
+            }
+            val box = popupBox("${srv.name} · Problem & fix")
+            val domain = getEffectiveDomain(ctx, srv)
+            note(box, "${runCatching { URL(domain).host }.getOrDefault("")}\n$status${if (code > 0) " · HTTP $code" else ""}")
+            note(box, "Last check: ${health?.updatedAt?.takeIf { it.isNotBlank() } ?: mirrorStatusLine(srv.key)}")
+            box.addView(label("WHAT THIS MEANS", 11f, safeColor("#FBBF24"), true))
+            note(box, reason)
+            box.addView(label("WHAT TO TRY", 11f, safeColor("#5EEAD4"), true))
+            note(box, next)
+            lateinit var popup: AlertDialog
+            fun button(title: String, action: () -> Unit) {
+                box.addView(this.action(title) { popup.dismiss(); action() }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 6) }
+                })
+            }
+            button("Check again") { scope.launch { runProbe(srv); if (dialog.isShowing) serverIssueDetails(srv) } }
+            if (srv.key in autoWebsiteKeys) button("Mirrors & domain mode") { editMovedDomainDialog(srv) }
+            if (code == 403 || state.contains("VERIFICATION") || state.startsWith("CF ")) button("Verify website") {
+                openCfBypassWindow(ctx, srv.name, domain) { if (dialog.isShowing) refreshProviderRows() }
+            }
+            button("Open diagnostic logs") { navigate("logs") }
+            button("Close") { }
+            popup = presentPopup(box)
+        }
+
         private fun editMovedDomainDialog(srv: ServerItem) {
             val box = popupBox("${srv.name} Domain")
             note(box, if (isDomainPinned(srv.key)) "PINNED · This domain stays fixed until you choose Auto mode."
@@ -3085,6 +3425,8 @@ object MovieFoxSettingsDialog {
 
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
+                    holder.status.contentDescription = "Problem and fix for ${srv.name}"
+                    holder.status.setOnClickListener { serverIssueDetails(srv) }
                     holder.status.visibility = View.VISIBLE
                     holder.status.text = if (busy) "Checking alternate domains…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
                         else h?.let { "${it.status} · ${it.latencyMs} ms · ${it.updatedAt}" } ?: "Not checked yet"
@@ -3094,9 +3436,10 @@ object MovieFoxSettingsDialog {
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
-                    holder.test.contentDescription = "Test ${srv.name}"
+                    holder.test.text = "DETAILS"
+                    holder.test.contentDescription = "Show ${srv.name} problem and fix"
                     holder.test.isEnabled = !busy
-                    holder.test.setOnClickListener { testOne(srv) }
+                    holder.test.setOnClickListener { serverIssueDetails(srv) }
                     holder.root.setOnClickListener { holder.checked.isChecked = !holder.checked.isChecked }
                     return holder.root
                 }
