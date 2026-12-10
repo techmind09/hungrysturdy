@@ -1043,8 +1043,6 @@ class MovieFoxProvider : MainAPI() {
         )
         val poster = resolvedPoster?.takeIf { it.startsWith("http") } ?: "$posterBase$pPath"
         val popularity = item.optDouble("popularity", 0.0)
-        val voteAverage = item.optDouble("vote_average", 0.0)
-        val voteCount = item.optInt("vote_count", 0)
 
         val genreIds = mutableSetOf<Int>()
         item.optJSONArray("genre_ids")?.let { arr ->
@@ -1069,23 +1067,11 @@ class MovieFoxProvider : MainAPI() {
             itemIsTv -> TvType.TvSeries
             else -> TvType.Movie
         }
-        // Map strong TMDB scores to a quality badge so hosts that show corner quality also surface rating tier
-        val qualityBadge = when {
-            voteCount >= 50 && voteAverage >= 8.0 -> Qualities.P2160.value
-            voteCount >= 30 && voteAverage >= 7.0 -> Qualities.P1080.value
-            voteCount >= 10 && voteAverage >= 6.0 -> Qualities.P720.value
-            else -> Qualities.Unknown.value
-        }
+        // Rating badge comes from RPDB poster artwork (SearchResponse.quality is SearchQuality?, not Int)
         val resp = if (tvType != TvType.Movie) {
-            newTvSeriesSearchResponse(title, detailUrl, tvType) {
-                this.posterUrl = poster
-                if (qualityBadge != Qualities.Unknown.value) this.quality = qualityBadge
-            }
+            newTvSeriesSearchResponse(title, detailUrl, tvType) { this.posterUrl = poster }
         } else {
-            newMovieSearchResponse(title, detailUrl, TvType.Movie) {
-                this.posterUrl = poster
-                if (qualityBadge != Qualities.Unknown.value) this.quality = qualityBadge
-            }
+            newMovieSearchResponse(title, detailUrl, TvType.Movie) { this.posterUrl = poster }
         }
         val mediaKey = "${if (itemIsTv) "tv" else "mv"}_$id"
         val normTitle = normalizeTitleKey(title)
