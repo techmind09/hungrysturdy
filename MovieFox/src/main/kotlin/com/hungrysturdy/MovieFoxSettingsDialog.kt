@@ -277,8 +277,8 @@ object MovieFoxSettingsDialog {
     )
 
     val POSTER_PROVIDERS = listOf(
-        "TOP Posters",
         "RPDB",
+        "TOP Posters",
         "OMDb",
         "TMDB",
         "Cinemeta",
@@ -1751,7 +1751,7 @@ object MovieFoxSettingsDialog {
 
     fun getTopPostersKey(ctx: Context): String = prefs(ctx).getString(KEY_TOP_POSTERS, "").orEmpty()
     fun setTopPostersKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_TOP_POSTERS, value.trim()).apply()
-    fun getRpdbKey(ctx: Context): String = prefs(ctx).getString(KEY_RPDB, "").orEmpty()
+    fun getRpdbKey(ctx: Context): String = prefs(ctx).getString(KEY_RPDB, "").orEmpty().ifBlank { "t0-free-rpdb" }
     fun setRpdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_RPDB, value.trim()).apply()
     fun getOmdbKey(ctx: Context): String = prefs(ctx).getString(KEY_OMDB, "").orEmpty()
     fun setOmdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_OMDB, value.trim()).apply()
@@ -3299,7 +3299,7 @@ object MovieFoxSettingsDialog {
             nav(p, "Cloudflare Checks", "Verify only CF-protected websites (zero GitHub links)", "🛡", "#10B981", "$cfDone/${cfList.size}") { navigate("cloudflare") }
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
-            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Edit UI poster", "▣", "#F43F5E", "4K") { navigate("posters") }
+            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • ratings on home posters", "▣", "#F43F5E", "4K") { navigate("posters") }
             nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
             nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
@@ -3819,8 +3819,13 @@ object MovieFoxSettingsDialog {
             p.addView(btnRow)
 
             section(p, "Catalog Thumbnail Source", "#38BDF8")
+            note(p, "RPDB = rating badge baked into every home poster. TOP Posters / OMDb / TMDB = clean artwork only.")
             nav(p, "Poster provider", getPosterProvider(ctx), "▣", "#38BDF8") {
-                choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) { setPosterProvider(ctx, it) }
+                choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) {
+                    setPosterProvider(ctx, it)
+                    if (it.equals("RPDB", true) && getRpdbKey(ctx).isBlank()) setRpdbKey(ctx, "t0-free-rpdb")
+                    navigate("posters")
+                }
             }
             section(p, "Premium Thumbnail Resolution", "#10B981")
             POSTER_QUALITIES.forEach { quality ->
