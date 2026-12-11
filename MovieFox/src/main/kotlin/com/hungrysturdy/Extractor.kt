@@ -34,6 +34,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -2882,6 +2883,68 @@ internal fun movieFoxYoutubeVideoId(raw: String): String? {
         }
         candidate.takeIf { id.matches(it) }
     }.getOrNull()
+}
+
+/**
+ * Reads language metadata from YouTube adaptive audio formats. DASH/HLS links
+ * retain the metadata in the player, while this short summary is also shown in
+ * MovieFox's source picker on devices that hide track details.
+ */
+internal fun movieFoxYoutubeAudioLabels(streamingData: JSONObject?): List<String> {
+    if (streamingData == null) return emptyList()
+    val arrays = listOfNotNull(
+        streamingData.optJSONArray("adaptiveFormats"),
+        streamingData.optJSONArray("formats")
+    )
+    val labels = mutableListOf<String>()
+    arrays.forEach { formats ->
+        for (i in 0 until formats.length()) {
+            val format = formats.optJSONObject(i) ?: continue
+            val mime = format.optString("mimeType")
+            val audioTrack = format.optJSONObject("audioTrack")
+            val isAudio = mime.startsWith("audio/", true) ||
+                format.optInt("audioChannels", 0) > 0 || audioTrack != null
+            if (!isAudio) continue
+            val displayName = audioTrack?.optJSONObject("displayName")?.optString("simpleText").orEmpty()
+                .ifBlank {
+                    audioTrack?.optJSONObject("displayName")?.optJSONArray("runs")
+                        ?.optJSONObject(0)?.optString("text").orEmpty()
+                }
+            val raw = audioTrack?.optString("languageCode").orEmpty()
+                .ifBlank { format.optString("languageCode") }
+                .ifBlank { displayName }
+            movieFoxYoutubeLanguageCode(raw)?.let { labels += it }
+        }
+    }
+    return labels.distinct()
+}
+
+private fun movieFoxYoutubeLanguageCode(raw: String): String? {
+    val value = raw.trim().lowercase(java.util.Locale.US)
+    if (value.isBlank()) return null
+    return when {
+        value.matches(Regex(".*(hindi|^hi(?:[-_].*)?$|\\bhi\\b).*")) -> "HI"
+        value.matches(Regex(".*(english|^en(?:[-_].*)?$|\\ben\\b).*")) -> "EN"
+        value.matches(Regex(".*(tamil|^ta(?:[-_].*)?$|\\bta\\b).*")) -> "TA"
+        value.matches(Regex(".*(telugu|^te(?:[-_].*)?$|\\bte\\b).*")) -> "TE"
+        value.matches(Regex(".*(malayalam|^ml(?:[-_].*)?$|\\bml\\b).*")) -> "ML"
+        value.matches(Regex(".*(kannada|^kn(?:[-_].*)?$|\\bkn\\b).*")) -> "KN"
+        value.matches(Regex(".*(bengali|bangla|^bn(?:[-_].*)?$|\\bbn\\b).*")) -> "BN"
+        value.matches(Regex(".*(marathi|^mr(?:[-_].*)?$|\\bmr\\b).*")) -> "MR"
+        value.matches(Regex(".*(punjabi|^pa(?:[-_].*)?$|\\bpa\\b).*")) -> "PA"
+        value.matches(Regex(".*(gujarati|^gu(?:[-_].*)?$|\\bgu\\b).*")) -> "GU"
+        value.matches(Regex(".*(japanese|^ja(?:[-_].*)?$|\\bja\\b).*")) -> "JA"
+        value.matches(Regex(".*(korean|^ko(?:[-_].*)?$|\\bko\\b).*")) -> "KO"
+        value.matches(Regex(".*(chinese|mandarin|^zh(?:[-_].*)?$|\\bzh\\b).*")) -> "ZH"
+        value.matches(Regex(".*(spanish|^es(?:[-_].*)?$|\\bes\\b).*")) -> "ES"
+        value.matches(Regex(".*(french|^fr(?:[-_].*)?$|\\bfr\\b).*")) -> "FR"
+        value.matches(Regex(".*(german|^de(?:[-_].*)?$|\\bde\\b).*")) -> "DE"
+        value.matches(Regex(".*(arabic|^ar(?:[-_].*)?$|\\bar\\b).*")) -> "AR"
+        value.matches(Regex(".*(russian|^ru(?:[-_].*)?$|\\bru\\b).*")) -> "RU"
+        value.matches(Regex(".*(turkish|^tr(?:[-_].*)?$|\\btr\\b).*")) -> "TR"
+        value.matches(Regex(".*(portuguese|^pt(?:[-_].*)?$|\\bpt\\b).*")) -> "PT"
+        else -> null
+    }
 }
 
 internal fun movieFoxYoutubeCanPlayWithAudio(link: ExtractorLink, isCasting: Boolean): Boolean {
