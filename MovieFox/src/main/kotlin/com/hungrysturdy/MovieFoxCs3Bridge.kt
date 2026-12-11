@@ -156,7 +156,15 @@ internal object MovieFoxCs3Bridge {
     suspend fun load(key: String, request: Request, subtitle: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) = withContext(Dispatchers.IO) {
         for (entry in MovieFoxCs3Catalog.entries.filter { it.key == key.lowercase() }) {
             val count = AtomicInteger()
-            val emitted: (ExtractorLink) -> Unit = { link -> count.incrementAndGet(); callback(link) }
+            val emitted: (ExtractorLink) -> Unit = { link ->
+                // Count only candidates that can actually reach the player.  This
+                // lets the next provider/mirror run when the first one emits a
+                // challenge page, blob URL, or an explicitly HEVC-only file.
+                if (isUsablePlaybackCandidate(link)) {
+                    count.incrementAndGet()
+                    callback(link)
+                }
+            }
             val diagnosticKey = "${entry.module}/${entry.id}"
             try {
                 val completed = withTimeoutOrNull(25_000L) {
@@ -241,7 +249,15 @@ internal object MovieFoxCs3Bridge {
         var count = 0
         for (extractor in extractors()) {
             if (!matchesHost(host, extractor.mainUrl)) continue
-            extractor.getUrl(url, referer, subtitle) { count++; callback(it) }
+            extractor.getUrl(url, referer, subtitle) {
+                // A callback is not necessarily a playable link: several extractors
+                // emit placeholders, challenge pages, or HEVC-only files first.
+                // Do not stop the mirror chain until a usable candidate is emitted.
+                if (isUsablePlaybackCandidate(it)) {
+                    count++
+                    callback(it)
+                }
+            }
             if (count > 0) return true
         }
         return false
@@ -270,11 +286,48 @@ internal object MovieFoxCs3Bridge {
                 var count = 0
                 try {
                     withTimeoutOrNull(12_000L) {
-                        delegate.getUrl(url, referer, subtitleCallback) { link -> count++; callback(link) }
+                        delegate.getUrl(url, referer, subtitleCallback) { link ->
+                            if (isUsablePlaybackCandidate(link)) {
+                                count++
+                                callback(link)
+                            }
+                        }
                     }
                 } catch (e: Throwable) { report("host/${delegate.javaClass.name}", e) }
                 if (count > 0) return
             }
         }
     }
+
+    /**
+     * Keep the fallback chain alive when an extractor returns a non-playable
+     * placeholder.  Only an explicitly identified HEVC/H.265 stream is skipped;
+     * an AVC/x264 MKV remains valid and is passed through unchanged.
+     */
+    private fun isUsablePlaybackCandidate(link: ExtractorLink): Boolean {
+        val url = link.url.trim()
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
+        // Keep this adapter compatible with older CloudStream ExtractorLink
+        // stubs too; optional metadata is read reflectively.
+        val metadata = listOf("name", "source", "extractorData").mapNotNull { prop ->
+            runCatching {
+                val getter = link.javaClass.methods.firstOrNull {
+                    it.name.equals("get${prop.replaceFirstChar { c -> c.uppercase() }}", true) && it.parameterTypes.isEmpty()
+                }
+                getter?.invoke(link)?.toString()
+            }.getOrNull()
+        }.joinToString(" ")
+        val low = "$metadata $url".lowercase()
+        val explicitHevc = Regex("(?i)(?:\\bhevc\\b|\\bh\\.?265\\b|\\bh265\\b|\\bx265\\b|\\bhvc1\\b|\\bvideo/x-matroska\\b)").containsMatchIn(low)
+        if (explicitHevc && preferH264Enabled()) return false
+        return true
+    }
+
+    private fun preferH264Enabled(): Boolean = runCatching {
+        val cls = Class.forName("com.hungrysturdy.MovieFoxSettingsDialog")
+        val instance = cls.getField("INSTANCE").get(null)
+        val method = cls.methods.firstOrNull { it.name == "isPreferH264" && it.parameterTypes.size == 1 }
+        (method?.invoke(instance, context) as? Boolean) ?: true
+    }.getOrDefault(true)
 }
+
