@@ -100,6 +100,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_HINDI_ONLY = "mf_hindi_providers_only"
     private const val KEY_LOW_BUFFER = "mf_low_buffer_mode"
     private const val KEY_DOWNLOAD_ONLY = "mf_download_only_mode"
+    private const val KEY_PREFER_H264 = "mf_prefer_h264_avc"
     private const val KEY_AUTO_OFF_DEAD = "mf_auto_off_dead_servers"
     private const val KEY_BANNER_THUMB_URL = "mf_custom_banner_thumb_url"
     private const val KEY_UI_POSTER_TITLE = "mf_ui_poster_title"
@@ -1870,8 +1871,12 @@ object MovieFoxSettingsDialog {
     fun isUseWebViewCf(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_USE_WEBVIEW_CF, true)
     fun setUseWebViewCf(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_USE_WEBVIEW_CF, enabled).apply()
 
-    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, false)
+    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, true)
     fun setAutoOffDeadServers(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_OFF_DEAD, enabled).apply()
+
+    /** Avoid ExoPlayer decoder-init failures on HEVC/H.265 MKV links when an AVC fallback exists. */
+    fun isPreferH264(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PREFER_H264, true)
+    fun setPreferH264(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_PREFER_H264, enabled).apply()
 
     fun getCustomBannerThumbnailUrl(ctx: Context): String = prefs(ctx).getString(KEY_BANNER_THUMB_URL, "") ?: ""
     fun setCustomBannerThumbnailUrl(ctx: Context, url: String) = prefs(ctx).edit().putString(KEY_BANNER_THUMB_URL, url.trim()).apply()
@@ -3731,6 +3736,7 @@ object MovieFoxSettingsDialog {
             toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
             section(p, "Link type", "#A855F7")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
+            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 MKV links that crash ExoPlayer; MX/VLC can still be selected in Player", isPreferH264(ctx)) { setPreferH264(ctx, it) }
             section(p, "Provider health", "#10B981")
             toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
