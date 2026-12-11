@@ -70,6 +70,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_SRV_PREFIX = "mf_srv_"
     private const val KEY_EXT_PREFIX = "mf_ext_"
     private const val KEY_SRV_ORDER = "mf_srv_order_csv"
+    private const val KEY_PROVIDER_SORT = "mf_provider_sort"
     private const val KEY_CS3_REPOS = "mf_cs3_repos_json"
     private const val KEY_CS3_SERVERS = "mf_cs3_servers_json"
     private const val KEY_DOMAIN_OVERRIDES = "mf_domain_overrides_json"
@@ -112,7 +113,7 @@ object MovieFoxSettingsDialog {
 
     const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
     const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
-    const val DEFAULT_POSTER_SUBTITLE = "32 Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
+    const val DEFAULT_POSTER_SUBTITLE = "Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
 
     private val DEFAULT_POSTER_ICON_B64: String = buildString {
         append("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d")
@@ -277,8 +278,8 @@ object MovieFoxSettingsDialog {
     )
 
     val POSTER_PROVIDERS = listOf(
-        "RPDB",
         "TOP Posters",
+        "RPDB",
         "OMDb",
         "TMDB",
         "Cinemeta",
@@ -371,6 +372,16 @@ object MovieFoxSettingsDialog {
             return "[$timestamp] [$category] [$source]$msPart $message"
         }
     }
+
+    data class DiagnosticSummary(
+        val total: Int,
+        val linksReturned: Int,
+        val zeroLinkRuns: Int,
+        val parsingErrors: Int,
+        val timeouts: Int,
+        val cfErrors: Int,
+        val topIssues: List<Pair<String, Int>>
+    )
 
     @Volatile
     private var appContext: Context? = null
@@ -1170,9 +1181,11 @@ object MovieFoxSettingsDialog {
     }
 
     fun logParsing(source: String, url: String, stage: String, error: Throwable? = null, detail: String = "") {
+        val reason = error?.let { classifyDiagnosticError(it.javaClass.simpleName, it.message.orEmpty()) }.orEmpty()
         val err = error?.let { " -> ${it.javaClass.simpleName}: ${it.message.orEmpty()}" }.orEmpty()
         val extra = if (detail.isNotBlank()) " | $detail" else ""
-        appendDiagLog("PARSING", source, "[$stage] $url$extra$err")
+        val reasonTag = reason.takeIf { it.isNotBlank() }?.let { " | reason=$it" }.orEmpty()
+        appendDiagLog("PARSING", source, "[$stage] $url$extra$err$reasonTag")
     }
 
     fun logTimeout(source: String, url: String, timeoutSec: Long, stage: String = "HTTP") {
@@ -1251,6 +1264,70 @@ object MovieFoxSettingsDialog {
         appendDiagLog(category, source, msg)
         val statusLabel = if (category == "TIMEOUT") "TIMEOUT" else "ERROR"
         reportServerStatus(source, statusLabel, false, 0, -1L, extra.ifBlank { errMsg })
+    }
+
+    private fun classifyDiagnosticError(className: String, message: String): String {
+        val combined = "$className $message".lowercase(Locale.US)
+        return when {
+            "nosuchmethod" in combined || "noclassdeffound" in combined -> "BRIDGE_SCHEMA"
+            "mismatchedinput" in combined || "json" in combined || "jackson" in combined -> "JSON_SHAPE"
+            "nullpointer" in combined || "illegalstate" in combined -> "PROVIDER_DATA"
+            "403" in combined || "cloudflare" in combined || "challenge" in combined -> "CF_BLOCK"
+            "timeout" in combined || "sockettimeout" in combined -> "UPSTREAM_TIMEOUT"
+            "decrypt" in combined || "token" in combined || "signature" in combined -> "TOKEN_PROTOCOL"
+            else -> "PARSER_ERROR"
+        }
+    }
+
+    fun getDiagnosticSummary(): DiagnosticSummary {
+        val snapshot = diagLogs.toList()
+        val issueCounts = mutableMapOf<String, Int>()
+        var links = 0
+        var zero = 0
+        var parsing = 0
+        var timeouts = 0
+        var cf = 0
+        snapshot.forEach { entry ->
+            val msg = entry.message
+            if (entry.category == "LOADLINK") {
+                Regex("links=(\\d+)").find(msg)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                    if (it > 0) links += it else zero++
+                }
+            }
+            if (entry.category == "PARSING") parsing++
+            if (entry.category == "TIMEOUT") timeouts++
+            if (entry.category == "PARSING" || entry.category == "ERROR" || entry.category == "TIMEOUT") {
+                val key = Regex("reason=([A-Za-z][A-Za-z0-9_]+)").find(msg)?.groupValues?.get(1)
+                    ?: Regex(": ([A-Za-z][A-Za-z0-9_]*(?:Exception|Error))").find(msg)?.groupValues?.get(1)
+                    ?: Regex("-> ([A-Za-z][A-Za-z0-9_]+)").find(msg)?.groupValues?.get(1)
+                    ?: entry.category
+                issueCounts[key] = (issueCounts[key] ?: 0) + 1
+            }
+            if (msg.contains("CF", true) || msg.contains("403") || msg.contains("challenge", true)) cf++
+        }
+        return DiagnosticSummary(snapshot.size, links, zero, parsing, timeouts, cf,
+            issueCounts.entries.sortedByDescending { it.value }.take(8).map { it.key to it.value })
+    }
+
+    fun importDiagnosticText(raw: String): Int {
+        var imported = 0
+        raw.lineSequence().forEach { line ->
+            // Accept both normal lines and the first WhatsApp-copied line, which may
+            // lose its opening timestamp bracket during copy/paste.
+            val m = Regex("^\\[?([^]]+)] \\[([^]]+)] \\[([^]]+)](?: \\[([^]]+)])?\\s+(.*)$").find(line.trim()) ?: return@forEach
+            val category = m.groupValues[2].uppercase(Locale.US)
+            val source = m.groupValues[3]
+            val latency = m.groupValues[4].removeSuffix("ms").toLongOrNull() ?: -1L
+            appendDiagLog(category, source, m.groupValues[5], latency)
+            imported++
+        }
+        return imported
+    }
+
+    fun importClipboardDiagnostics(ctx: Context): Int {
+        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return 0
+        val raw = clip.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+        return importDiagnosticText(raw)
     }
 
     fun getDiagnosticLogs(categoryFilter: String = "ALL"): List<String> {
@@ -1751,7 +1828,7 @@ object MovieFoxSettingsDialog {
 
     fun getTopPostersKey(ctx: Context): String = prefs(ctx).getString(KEY_TOP_POSTERS, "").orEmpty()
     fun setTopPostersKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_TOP_POSTERS, value.trim()).apply()
-    fun getRpdbKey(ctx: Context): String = prefs(ctx).getString(KEY_RPDB, "").orEmpty().ifBlank { "t0-free-rpdb" }
+    fun getRpdbKey(ctx: Context): String = prefs(ctx).getString(KEY_RPDB, "").orEmpty()
     fun setRpdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_RPDB, value.trim()).apply()
     fun getOmdbKey(ctx: Context): String = prefs(ctx).getString(KEY_OMDB, "").orEmpty()
     fun setOmdbKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_OMDB, value.trim()).apply()
@@ -1772,7 +1849,11 @@ object MovieFoxSettingsDialog {
         prefs(ctx).edit().putString(KEY_UI_POSTER_TITLE, value.trim()).apply()
 
     fun getUiPosterSubtitle(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, DEFAULT_POSTER_SUBTITLE).orEmpty().ifBlank { DEFAULT_POSTER_SUBTITLE }
+        prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, "").orEmpty().let { saved ->
+            if (saved.isBlank() || saved.startsWith("32 Live Servers") || saved == DEFAULT_POSTER_SUBTITLE) {
+                "${SERVERS.size} Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
+            } else saved
+        }
     fun setUiPosterSubtitle(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_SUBTITLE, value.trim()).apply()
 
@@ -2297,6 +2378,13 @@ object MovieFoxSettingsDialog {
 
     fun saveServerOrder(ctx: Context, orderedKeys: List<String>) {
         prefs(ctx).edit().putString(KEY_SRV_ORDER, orderedKeys.joinToString(",")).apply()
+    }
+
+    val PROVIDER_SORT_OPTIONS = listOf("A-Z", "Healthy first", "Fastest", "Custom order")
+    fun getProviderSort(ctx: Context): String = prefs(ctx).getString(KEY_PROVIDER_SORT, "A-Z")
+        ?.takeIf { it in PROVIDER_SORT_OPTIONS } ?: "A-Z"
+    fun setProviderSort(ctx: Context, mode: String) {
+        prefs(ctx).edit().putString(KEY_PROVIDER_SORT, mode.takeIf { it in PROVIDER_SORT_OPTIONS } ?: "A-Z").apply()
     }
 
     fun getOrderedEnabledKeys(ctx: Context): List<String> =
@@ -3241,7 +3329,7 @@ object MovieFoxSettingsDialog {
                 "player" -> "Preferred Player" to "Default playback engine"
                 "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
                 "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
-                "posters" -> "Unique Poster & Artwork" to "Custom studio card & TMDB/Stremio art"
+                "posters" -> "Poster Gallery & Artwork" to "Unique home posters, TOP Posters, RPDB, OMDb & TMDB"
                 "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Trailers"
                 "language" -> "Content Language" to "19 Indian, Asian & Global languages"
                 "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
@@ -3299,7 +3387,7 @@ object MovieFoxSettingsDialog {
             nav(p, "Cloudflare Checks", "Verify only CF-protected websites (zero GitHub links)", "🛡", "#10B981", "$cfDone/${cfList.size}") { navigate("cloudflare") }
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
-            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • ratings on home posters", "▣", "#F43F5E", "4K") { navigate("posters") }
+            nav(p, "Poster Gallery & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Unique home posters", "▧", "#F43F5E", "4K") { navigate("posters") }
             nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
             nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
@@ -3323,9 +3411,15 @@ object MovieFoxSettingsDialog {
 
         private fun visibleProviders(): List<ServerItem> {
             val order = getServerOrder(ctx).withIndex().associate { it.value to it.index }
-            return SERVERS.sortedBy { order[it.key] ?: Int.MAX_VALUE }.filter {
+            val filtered = SERVERS.filter {
                 val dom = getEffectiveDomain(ctx, it)
                 providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category} $dom".contains(providerQuery, true)
+            }
+            return when (getProviderSort(ctx)) {
+                "Healthy first" -> filtered.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.isHealthy != true }.thenBy { it.name.lowercase(Locale.US) })
+                "Fastest" -> filtered.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(Locale.US) })
+                "Custom order" -> filtered.sortedBy { order[it.key] ?: Int.MAX_VALUE }
+                else -> filtered.sortedBy { it.name.lowercase(Locale.US) }
             }
         }
 
@@ -3360,6 +3454,12 @@ object MovieFoxSettingsDialog {
             header.addView(enabledCount)
             val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
             header.addView(search)
+            nav(header, "Provider order", getProviderSort(ctx), "A–Z", "#38BDF8") {
+                choose("Provider order", PROVIDER_SORT_OPTIONS, getProviderSort(ctx)) {
+                    setProviderSort(ctx, it)
+                    refreshProviderRows()
+                }
+            }
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(action("All ON") {
                 visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }; refreshProviderRows()
@@ -3432,7 +3532,8 @@ object MovieFoxSettingsDialog {
                     val hostName = runCatching { URL(activeDom).host }.getOrDefault(activeDom)
                     val cfTag = if (srv.requiresCf) " • CF" else ""
                     val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
-                    holder.name.text = "${srv.name}  [${srv.tag}]$cfTag"
+                    val realTitle = srv.name.replace(Regex("\\s*\\((?:Multi|Movies Only)\\)"), "").trim()
+                    holder.name.text = "$realTitle  [${srv.tag}]$cfTag"
                     val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else if (isAutoMirrors(ctx)) "AUTO" else "AUTO OFF"
                     holder.host.text = "$mode · $hostName$mirrorTag"
 
@@ -3443,9 +3544,12 @@ object MovieFoxSettingsDialog {
                     holder.status.visibility = View.VISIBLE
                     holder.status.text = if (busy) "Checking alternate domains…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
                         else h?.let { "${it.status} · ${it.latencyMs} ms · ${it.updatedAt}" } ?: "Not checked yet"
-                    holder.status.setTextColor(safeColor(if (busy) "#FBBF24" else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"))
+                    holder.status.setTextColor(safeColor(
+                        if (busy) "#FBBF24" else if (h?.status == "PLAYBACK TEST NEEDED") "#A78BFA"
+                        else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"
+                    ))
 
-                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS" else "DOMAIN"
+                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS (${srv.mirrorUrls.size})" else "DOMAIN"
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
@@ -3819,13 +3923,8 @@ object MovieFoxSettingsDialog {
             p.addView(btnRow)
 
             section(p, "Catalog Thumbnail Source", "#38BDF8")
-            note(p, "RPDB = rating badge baked into every home poster. TOP Posters / OMDb / TMDB = clean artwork only.")
             nav(p, "Poster provider", getPosterProvider(ctx), "▣", "#38BDF8") {
-                choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) {
-                    setPosterProvider(ctx, it)
-                    if (it.equals("RPDB", true) && getRpdbKey(ctx).isBlank()) setRpdbKey(ctx, "t0-free-rpdb")
-                    navigate("posters")
-                }
+                choose("Poster provider", POSTER_PROVIDERS, getPosterProvider(ctx)) { setPosterProvider(ctx, it) }
             }
             section(p, "Premium Thumbnail Resolution", "#10B981")
             POSTER_QUALITIES.forEach { quality ->
@@ -4042,15 +4141,28 @@ object MovieFoxSettingsDialog {
         private fun health() {
             val p = scrollPage()
             note(p, "Probing automatically tests clone/moved mirror domains and switches to the working domain if a site moved.")
+            val healthSnapshot = SERVERS.map { getServerHealth(it.key) }
+            val liveCount = healthSnapshot.count { it?.isHealthy == true }
+            val pendingCount = healthSnapshot.count { it?.status == "PLAYBACK TEST NEEDED" }
+            val timeoutCount = healthSnapshot.count { it?.status == "TIMEOUT" }
+            val errorCount = healthSnapshot.count { it != null && !it.isHealthy && it.status != "PLAYBACK TEST NEEDED" && it.status != "TIMEOUT" }
+            val healthCard = card(highlightAccent = errorCount == 0 && timeoutCount == 0).apply {
+                setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
+            }
+            copyColumn(healthCard, "$liveCount live • ${SERVERS.size} total",
+                "$pendingCount playback pending • $timeoutCount timeouts • $errorCount errors")
+            healthCard.addView(label("A–Z provider health and mirror status", 10f, safeColor("#93C5FD"), true))
+            p.addView(healthCard)
             testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
             }
             p.addView(testAllButton)
-            nav(p, "Sort by", healthSort, "≡", "#38BDF8") { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
+            nav(p, "Sort by", healthSort, "≡", "#38BDF8") { choose("Sort providers", listOf("A-Z", "Healthy first", "Fastest", "Needs attention"), healthSort) { healthSort = it } }
             val sorted = when (healthSort) {
                 "Fastest" -> SERVERS.sortedBy { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }
                 "Healthy first" -> SERVERS.sortedBy { if (getServerHealth(it.key)?.isHealthy == true) 0 else 1 }
-                else -> SERVERS.sortedBy { it.name.lowercase() }
+                "Needs attention" -> SERVERS.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.isHealthy == true }.thenBy { it.name.lowercase(Locale.US) })
+                else -> SERVERS.sortedBy { it.name.lowercase(Locale.US) }
             }
             sorted.forEachIndexed { index, srv ->
                 val h = getServerHealth(srv.key)
@@ -4076,6 +4188,19 @@ object MovieFoxSettingsDialog {
 
         private fun logs() {
             val p = scrollPage()
+            val summary = getDiagnosticSummary()
+            section(p, "Parsing & Playback Health", "#38BDF8")
+            val summaryCard = card(highlightAccent = summary.parsingErrors == 0 && summary.timeouts == 0).apply {
+                setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
+            }
+            copyColumn(summaryCard, "${summary.linksReturned} links returned",
+                "${summary.zeroLinkRuns} zero-link runs • ${summary.parsingErrors} parse errors • ${summary.timeouts} timeouts • ${summary.cfErrors} CF signals")
+            summaryCard.addView(label("${summary.total} events", 10f, safeColor("#93C5FD"), true))
+            p.addView(summaryCard)
+            if (summary.topIssues.isNotEmpty()) {
+                val issues = summary.topIssues.joinToString("   ") { "${it.first}: ${it.second}" }
+                note(p, "Top issue types: $issues")
+            }
             nav(p, "Filter", logFilter, "≡", "#38BDF8") {
                 choose("Activity filter", listOf("ALL", "SEARCH", "LOADLINK", "PARSING", "TIMEOUT", "ERROR", "INFO"), logFilter) { logFilter = it }
             }
@@ -4088,6 +4213,13 @@ object MovieFoxSettingsDialog {
             })
             p.addView(action("Refresh", tintHex = accentHex) { navigate("logs") }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 10); bottomMargin = dp(ctx, 6) }
+            })
+            p.addView(action("Import clipboard log") {
+                val count = importClipboardDiagnostics(ctx)
+                safeToast(ctx, if (count > 0) "Imported $count diagnostic events" else "Copy MovieFox log text first")
+                navigate("logs")
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
