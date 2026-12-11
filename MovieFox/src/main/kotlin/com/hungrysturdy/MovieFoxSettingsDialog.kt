@@ -887,8 +887,6 @@ object MovieFoxSettingsDialog {
         ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
             mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
         // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
-        ServerItem("mf_1", "CNCVerse", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "CNC", requiresCf = false),
-        ServerItem("mf_2", "PenguStream", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "PNG", requiresCf = false),
         ServerItem("mf_3", "HDHub Volecitor", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "VOL", requiresCf = false),
         ServerItem("mf_4", "FlixNest", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "FLX", requiresCf = false),
 
@@ -2582,8 +2580,10 @@ object MovieFoxSettingsDialog {
         "/ott/sonyliv" to "🟢 SonyLIV & Sony SAB",
         "/ott/hotstar" to "✨ JioHotstar & Star Serials",
         "/ott/indian_other" to "🇮🇳 Other Indian OTT Series",
-        "/trailers/indian" to "🎞️ YouTube Indian Trailers",
-        "/trailers/international" to "🌍 YouTube International Trailers",
+        "/trailers/indian/movies" to "🎞️ YouTube Indian Movie Trailers",
+        "/trailers/indian" to "🎬 YouTube Indian Movie & Series Trailers",
+        "/trailers/international/movies" to "🌍 YouTube International Movie Trailers",
+        "/trailers/international" to "🌎 YouTube International Movie & Series Trailers",
         "/anime" to "⛩️ Anime",
         "/dramas" to "🎭 Dramas",
         "/drama/korean" to "💫 Original K-Drama",
@@ -2699,10 +2699,14 @@ object MovieFoxSettingsDialog {
         private fun refreshChromeTheme() {
             root.background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(safeColor("#0A0C14"), safeColor("#111524"), safeColor("#090B11"))
+                intArrayOf(
+                    safeColor(theme.gradStart),
+                    safeColor(theme.gradMid),
+                    safeColor(theme.gradEnd)
+                )
             ).apply {
                 cornerRadius = dpf(ctx, 24f)
-                setStroke(dp(ctx, 1), alphaColor(accentHex, 120))
+                setStroke(dp(ctx, 1), alphaColor(accentHex, 185))
             }
             save.background = neonGradBtn(accentHex, dpf(ctx, 20f))
         }
@@ -2828,7 +2832,7 @@ object MovieFoxSettingsDialog {
             val langCode = MovieFoxProvider.getPreferredLanguage(ctx)
 
             val heroCard = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 158)).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 174)).apply {
                     topMargin = dp(ctx, 10)
                     bottomMargin = dp(ctx, 8)
                 }
@@ -2864,7 +2868,7 @@ object MovieFoxSettingsDialog {
 
             // Left vertical 4K HD portrait poster card
             val posterFrame = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 84), dp(ctx, 124)).apply { marginEnd = dp(ctx, 14) }
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 92), dp(ctx, 138)).apply { marginEnd = dp(ctx, 14) }
                 background = GradientDrawable().apply {
                     cornerRadius = dpf(ctx, 14f)
                     setStroke(dp(ctx, 2), alphaColor(t.primaryHex, 215))
@@ -2941,6 +2945,7 @@ object MovieFoxSettingsDialog {
             pillRow.addView(miniPill("⚡ $enabledSrvs/${SERVERS.size}", "#38BDF8"))
             pillRow.addView(miniPill("🛡 $cfVerified/${cfServers.size}", "#34D399"))
             pillRow.addView(miniPill("🌐 $langCode", "#FBBF24"))
+            pillRow.addView(miniPill("♫ MULTI-AUDIO", "#22D3EE"))
             textCol.addView(pillRow)
 
             overlay.addView(posterFrame)
@@ -3399,7 +3404,7 @@ object MovieFoxSettingsDialog {
             nav(p, "Poster Gallery & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Unique home posters", "▧", "#F43F5E", "4K") { navigate("posters") }
             nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
-            nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
+            nav(p, "Audio & Captions", "English • Hindi • Tamil • Telugu tracks + SDH filter", "♫", "#22D3EE", "MULTI") { navigate("subtitles") }
 
             section(p, "Addons & Diagnostics", "#6C63FF")
             nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons", "⊞", "#6C63FF") { navigate("repos") }
@@ -4029,7 +4034,7 @@ object MovieFoxSettingsDialog {
             section(p, "Saved manifest addons", "#6C63FF")
             val saved = getCs3Repos(ctx)
             if (saved.isEmpty()) {
-                note(p, "No custom manifest addons added yet. Built-in CNCVerse, PenguStream, HDHub Volecitor, FlixNest and ${BASE_SERVERS.size - 4} website servers are already active.")
+                note(p, "No custom manifest addons added yet. Built-in HDHub Volecitor, FlixNest and ${BASE_SERVERS.size - 2} website servers are already active.")
             }
             saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
