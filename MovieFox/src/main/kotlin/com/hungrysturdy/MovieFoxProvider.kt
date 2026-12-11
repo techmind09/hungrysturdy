@@ -4455,6 +4455,11 @@ class MovieFoxProvider : MainAPI() {
     private fun jsonObjects(array: JSONArray?): List<JSONObject> =
         if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 
+    private fun movieFoxLooksLikeHevcOrMatroska(signal: String): Boolean {
+        val low = signal.lowercase(Locale.US)
+        return Regex("(?i)(?:\\bhevc\\b|\\bh\\.?265\\b|\\bh265\\b|\\bx265\\b|\\bhvc1\\b|video/x-matroska|\\.mkv(?:[?#&]|$))").containsMatchIn(low)
+    }
+
     private fun apiHeaders(obj: JSONObject?): Map<String, String> = obj?.let {
         it.keys().asSequence().filter { key -> !it.isNull(key) }.associateWith { key -> it.optString(key) }
     }.orEmpty()
@@ -4463,6 +4468,11 @@ class MovieFoxProvider : MainAPI() {
         headers: Map<String, String>, lc: LinkContext, emitLink: (ExtractorLink) -> Unit) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
         if (url.contains("/preview/", true) || url.contains("b164fbfb4347792950bdfbfb563d39d9")) return
+        if (ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } == true &&
+            movieFoxLooksLikeHevcOrMatroska("$source $label $format $quality $url")) {
+            MovieFoxSettingsDialog.logSiteError(source, url, IllegalStateException("HEVC/H.265 stream skipped; prefer AVC/H.264"), "CODEC_FILTER")
+            return
+        }
         if (!lc.seenUrls.add(url)) return
         val type = when {
             format.contains("dash", true) || format.contains("mpd", true) || url.contains(".mpd", true) -> ExtractorLinkType.DASH
@@ -5894,11 +5904,19 @@ class MovieFoxProvider : MainAPI() {
 
             val emitLink: (ExtractorLink) -> Unit = { link ->
                 if (!isJunkCandidateUrl(link.url) && link.url.startsWith("http")) {
-                    val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
-                    val allowedMode = !(lc.downloadOnly && isStream)
-                    val allowedQual = isQualityAllowed(lc, link.quality, link.name)
-                    val allowedLang = matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
-                    if (allowedMode && (allowedQual || isStream) && allowedLang) {
+                    val codecFiltered = ctx?.let { MovieFoxSettingsDialog.isPreferH264(it) } == true &&
+                        link.type == ExtractorLinkType.VIDEO &&
+                        movieFoxLooksLikeHevcOrMatroska("${link.name} ${link.source} ${link.extractorData.orEmpty()} ${link.url}")
+                    if (codecFiltered) {
+                        MovieFoxSettingsDialog.logSiteError(link.source, link.url,
+                            IllegalStateException("HEVC/H.265 Matroska link skipped; prefer AVC/H.264"), "CODEC_FILTER")
+                    }
+                    if (!codecFiltered) {
+                        val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
+                        val allowedMode = !(lc.downloadOnly && isStream)
+                        val allowedQual = isQualityAllowed(lc, link.quality, link.name)
+                        val allowedLang = matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
+                        if (allowedMode && (allowedQual || isStream) && allowedLang) {
                         val formattedName = formatLinkLabel(
                             source = link.source,
                             rawName = link.name,
@@ -5925,6 +5943,7 @@ class MovieFoxProvider : MainAPI() {
                             foundFlag.set(true)
                             totalEmitted.incrementAndGet()
                             callback(styledLink)
+                        }
                         }
                     }
                 }
