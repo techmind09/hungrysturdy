@@ -41,3 +41,4 @@ internal object MovieFoxPlayerRouter {
         context.startActivity(intent)
     }
 }
+
