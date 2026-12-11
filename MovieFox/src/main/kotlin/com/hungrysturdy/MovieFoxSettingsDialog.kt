@@ -111,8 +111,8 @@ object MovieFoxSettingsDialog {
     private const val KEY_HOME_ORDER = "mf_home_order"
     private const val KEY_HOME_DISABLED = "mf_home_disabled"
 
-    const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
-    const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
+    const val DEFAULT_POSTER_BADGE = "✦ MOVIEFOX PREMIUM"
+    const val DEFAULT_POSTER_TITLE = "MOVIEFOX PREMIUM STUDIO"
     const val DEFAULT_POSTER_SUBTITLE = "Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
 
     private val DEFAULT_POSTER_ICON_B64: String = buildString {
@@ -1839,12 +1839,16 @@ object MovieFoxSettingsDialog {
         prefs(ctx).edit().putString(KEY_POSTER_QUALITY, qual).apply()
 
     fun getUiPosterBadge(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_BADGE, DEFAULT_POSTER_BADGE).orEmpty().ifBlank { DEFAULT_POSTER_BADGE }
+        prefs(ctx).getString(KEY_UI_POSTER_BADGE, "").orEmpty().let { saved ->
+            if (saved.isBlank() || saved == "★ HUNGRYSTURDY SIGNATURE") DEFAULT_POSTER_BADGE else saved
+        }
     fun setUiPosterBadge(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_BADGE, value.trim()).apply()
 
     fun getUiPosterTitle(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_TITLE, DEFAULT_POSTER_TITLE).orEmpty().ifBlank { DEFAULT_POSTER_TITLE }
+        prefs(ctx).getString(KEY_UI_POSTER_TITLE, "").orEmpty().let { saved ->
+            if (saved.isBlank() || saved == "MOVIEFOX ULTRA CORE") DEFAULT_POSTER_TITLE else saved
+        }
     fun setUiPosterTitle(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_TITLE, value.trim()).apply()
 
