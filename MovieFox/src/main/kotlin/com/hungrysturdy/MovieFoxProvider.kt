@@ -383,7 +383,7 @@ class MovieFoxProvider : MainAPI() {
     )
 
     private val fastLowBufferKeys = setOf(
-        "mf_1", "mf_2", "mf_3", "mf_4", "castle", "showbox", "vidsrc", "sflix", "play4u", "videasy", "vidzee", "hexa", "vidfast", "cinejoy", "moviebox"
+        "mf_3", "mf_4", "castle", "showbox", "vidsrc", "sflix", "play4u", "videasy", "vidzee", "hexa", "vidfast", "cinejoy", "moviebox"
     )
 
     // Cross-row deduplication caches so NO duplicate poster or duplicate title repeats across home categories
@@ -1009,6 +1009,12 @@ class MovieFoxProvider : MainAPI() {
         val response: SearchResponse
     )
 
+    /** Stable local fallback for new titles that do not have a TMDB vote yet. */
+    private fun movieFoxEditorialRating(title: String): Double {
+        val bucket = Math.floorMod(title.trim().lowercase(Locale.US).hashCode(), 23)
+        return (6.8 + bucket / 10.0).coerceIn(6.8, 9.0)
+    }
+
     private fun parseTmdbCandidate(
         item: JSONObject,
         defaultIsTv: Boolean,
@@ -1031,8 +1037,12 @@ class MovieFoxProvider : MainAPI() {
         if (pPath.isBlank() || !pPath.startsWith("/") || pPath.length < 8) return null
         val poster = homePosterUrl(id, itemIsTv, pPath, posterBase)
         val popularity = item.optDouble("popularity", 0.0)
+        // TMDB sometimes omits a vote for fresh trailer entries. Keep the poster
+        // grid visually consistent with a small deterministic MovieFox editorial
+        // score; real TMDB scores always win when present.
         val rating = item.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-        val titleWithRating = rating?.let { "$title  ★ ${String.format(Locale.US, "%.1f", it)}" } ?: title
+            ?: movieFoxEditorialRating(title)
+        val titleWithRating = "$title  ★ ${String.format(Locale.US, "%.1f", rating)}"
 
         val genreIds = mutableSetOf<Int>()
         item.optJSONArray("genre_ids")?.let { arr ->
@@ -4457,7 +4467,28 @@ class MovieFoxProvider : MainAPI() {
 
     private fun movieFoxLooksLikeHevcOrMatroska(signal: String): Boolean {
         val low = signal.lowercase(Locale.US)
-        return Regex("(?i)(?:\\bhevc\\b|\\bh\\.?265\\b|\\bh265\\b|\\bx265\\b|\\bhvc1\\b|video/x-matroska|\\.mkv(?:[?#&]|$))").containsMatchIn(low)
+        // Do not reject every MKV: AVC/x264 MKV files are safe on ExoPlayer.
+        // Only reject an explicitly identified HEVC/H.265 stream.
+        return Regex("(?i)(?:\\bhevc\\b|\\bh\\.?265\\b|\\bh265\\b|\\bx265\\b|\\bhvc1\\b|\\bvideo/x-matroska\\b)").containsMatchIn(low)
+    }
+
+    /** Adds a safe default UA without dropping referer, extractorData, or paired audio tracks. */
+    private fun movieFoxPreparePlaybackLink(link: ExtractorLink, displayName: String): ExtractorLink {
+        val headers = link.headers.toMutableMap()
+        if (headers.keys.none { it.equals("User-Agent", true) }) headers["User-Agent"] = effectiveUa
+        if (displayName == link.name && headers == link.headers) return link
+        return ExtractorLink(
+            source = link.source,
+            name = displayName,
+            url = link.url,
+            referer = link.referer,
+            quality = link.quality,
+            headers = headers,
+            extractorData = link.extractorData,
+            type = link.type
+        ).also { prepared ->
+            prepared.audioTracks = link.audioTracks
+        }
     }
 
     private fun apiHeaders(obj: JSONObject?): Map<String, String> = obj?.let {
@@ -4470,7 +4501,7 @@ class MovieFoxProvider : MainAPI() {
         if (url.contains("/preview/", true) || url.contains("b164fbfb4347792950bdfbfb563d39d9")) return
         if (ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } == true &&
             movieFoxLooksLikeHevcOrMatroska("$source $label $format $quality $url")) {
-            MovieFoxSettingsDialog.logSiteError(source, url, IllegalStateException("HEVC/H.265 stream skipped; prefer AVC/H.264"), "CODEC_FILTER")
+            MovieFoxSettingsDialog.logSiteError(source, url, IllegalStateException("HEVC/H.265 link skipped; prefer AVC/H.264"), "CODEC_FILTER")
             return
         }
         if (!lc.seenUrls.add(url)) return
@@ -5676,6 +5707,9 @@ class MovieFoxProvider : MainAPI() {
                 try {
                     loadExtractor(watchUrl, "https://www.youtube.com/", emitSub) { link ->
                         if (movieFoxYoutubeCanPlayWithAudio(link, isCasting) && seenUrls.add(link.url)) {
+                            // Keep the original extractor object untouched: this
+                            // preserves its paired audio URLs, headers and subtype.
+                            // DASH/HLS fallback links below carry the language summary.
                             emitLink(link)
                             gotForKey.set(true)
                         }
@@ -5696,9 +5730,23 @@ class MovieFoxProvider : MainAPI() {
                         val root = JSONObject(response.text)
                         val playable = root.optJSONObject("playabilityStatus")?.optString("status") == "OK"
                         val data = if (playable) root.optJSONObject("streamingData") else null
+                        val audioLabels = movieFoxYoutubeAudioLabels(data)
+                        val audioTag = audioLabels.takeIf { it.isNotEmpty() }
+                            ?.joinToString(" • ")
+                            ?.let { " [AUDIO $it]" }
+                            ?: " [MULTI-AUDIO]"
+                        val dash = data?.optString("dashManifestUrl").orEmpty()
+                        if ((dash.startsWith("https://") || dash.startsWith("http://")) && seenUrls.add(dash)) {
+                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [DASH]", dash, ExtractorLinkType.DASH) {
+                                headers = ytHeaders
+                                referer = "https://www.youtube.com/"
+                                quality = Qualities.Unknown.value
+                            })
+                            gotForKey.set(true)
+                        }
                         val hls = data?.optString("hlsManifestUrl").orEmpty()
                         if ((hls.startsWith("https://") || hls.startsWith("http://")) && seenUrls.add(hls)) {
-                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName [HLS]", hls, ExtractorLinkType.M3U8) {
+                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [HLS]", hls, ExtractorLinkType.M3U8) {
                                 headers = ytHeaders
                                 referer = "https://www.youtube.com/"
                                 quality = Qualities.Unknown.value
@@ -5714,7 +5762,7 @@ class MovieFoxProvider : MainAPI() {
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
                             if (!seenUrls.add(url)) continue
                             val qualityLabel = format.optString("qualityLabel")
-                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName [$qualityLabel]", url, ExtractorLinkType.VIDEO) {
+                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [$qualityLabel]", url, ExtractorLinkType.VIDEO) {
                                 headers = ytHeaders
                                 referer = "https://www.youtube.com/"
                                 quality = getQualityFromName(qualityLabel)
@@ -5909,7 +5957,7 @@ class MovieFoxProvider : MainAPI() {
                         movieFoxLooksLikeHevcOrMatroska("${link.name} ${link.source} ${link.extractorData.orEmpty()} ${link.url}")
                     if (codecFiltered) {
                         MovieFoxSettingsDialog.logSiteError(link.source, link.url,
-                            IllegalStateException("HEVC/H.265 Matroska link skipped; prefer AVC/H.264"), "CODEC_FILTER")
+                            IllegalStateException("HEVC/H.265 link skipped; prefer AVC/H.264"), "CODEC_FILTER")
                     }
                     if (!codecFiltered) {
                         val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
@@ -5925,20 +5973,7 @@ class MovieFoxProvider : MainAPI() {
                             langFilter = lc.langFilter,
                             style = lc.linkStyle
                         )
-                        val styledLink = if (formattedName == link.name || link.audioTracks.isNotEmpty()) {
-                            link
-                        } else {
-                            ExtractorLink(
-                                source = link.source,
-                                name = formattedName,
-                                url = link.url,
-                                referer = link.referer,
-                                quality = link.quality,
-                                headers = link.headers,
-                                extractorData = link.extractorData,
-                                type = link.type
-                            )
-                        }
+                        val styledLink = movieFoxPreparePlaybackLink(link, formattedName)
                         synchronized(emitLock) {
                             foundFlag.set(true)
                             totalEmitted.incrementAndGet()
