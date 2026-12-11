@@ -1029,8 +1029,10 @@ class MovieFoxProvider : MainAPI() {
         val pPath = item.safeStr("poster_path")
         // Enforce valid premium poster artwork — never show blank or broken thumbnails!
         if (pPath.isBlank() || !pPath.startsWith("/") || pPath.length < 8) return null
-        val poster = "$posterBase$pPath"
+        val poster = homePosterUrl(id, itemIsTv, pPath, posterBase)
         val popularity = item.optDouble("popularity", 0.0)
+        val rating = item.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+        val titleWithRating = rating?.let { "$title  ★ ${String.format(Locale.US, "%.1f", it)}" } ?: title
 
         val genreIds = mutableSetOf<Int>()
         item.optJSONArray("genre_ids")?.let { arr ->
@@ -1056,13 +1058,32 @@ class MovieFoxProvider : MainAPI() {
             else -> TvType.Movie
         }
         val resp = if (tvType != TvType.Movie) {
-            newTvSeriesSearchResponse(title, detailUrl, tvType) { this.posterUrl = poster }
+            newTvSeriesSearchResponse(titleWithRating, detailUrl, tvType) { this.posterUrl = poster }
         } else {
-            newMovieSearchResponse(title, detailUrl, TvType.Movie) { this.posterUrl = poster }
+            newMovieSearchResponse(titleWithRating, detailUrl, TvType.Movie) { this.posterUrl = poster }
         }
         val mediaKey = "${if (itemIsTv) "tv" else "mv"}_$id"
         val normTitle = normalizeTitleKey(title)
         return TmdbCardCandidate(mediaKey, pPath.lowercase(Locale.US), normTitle, popularity, resp)
+    }
+
+    private fun homePosterUrl(id: Int, isTv: Boolean, tmdbPath: String, tmdbBase: String): String {
+        val ctx = ctxOrNull()
+        val type = if (isTv) "series" else "movie"
+        val provider = ctx?.let { MovieFoxSettingsDialog.getPosterProvider(it) }.orEmpty()
+        return when {
+            provider.equals("TOP Posters", true) -> {
+                val key = ctx?.let { MovieFoxSettingsDialog.getTopPostersKey(it) }.orEmpty()
+                if (key.isNotBlank()) "https://api.top-posters.com/$key/tmdb/poster/$type-$id.jpg"
+                else "$tmdbBase$tmdbPath"
+            }
+            provider.equals("RPDB", true) -> {
+                val key = ctx?.let { MovieFoxSettingsDialog.getRpdbKey(it) }.orEmpty()
+                if (key.isNotBlank()) "https://api.ratingposterdb.com/$key/tmdb/poster-default/$type-$id.jpg"
+                else "$tmdbBase$tmdbPath"
+            }
+            else -> "$tmdbBase$tmdbPath"
+        }
     }
 
     private fun parseTmdbSearchItem(
