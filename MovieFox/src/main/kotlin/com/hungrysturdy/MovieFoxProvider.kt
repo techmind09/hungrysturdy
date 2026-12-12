@@ -5825,10 +5825,11 @@ class MovieFoxProvider : MainAPI() {
                         val playable = root.optJSONObject("playabilityStatus")?.optString("status") == "OK"
                         val data = if (playable) root.optJSONObject("streamingData") else null
                         val audioLabels = movieFoxYoutubeAudioLabels(data)
-                        val audioTag = audioLabels.takeIf { it.isNotEmpty() }
-                            ?.joinToString(" • ")
-                            ?.let { " [AUDIO $it]" }
-                            ?: " [MULTI-AUDIO]"
+                        val audioTag: String = if (audioLabels.isNotEmpty()) {
+                            " [AUDIO " + audioLabels.joinToString(" • ") + "]"
+                        } else {
+                            " [MULTI-AUDIO]"
+                        }
                         val dash = data?.optString("dashManifestUrl").orEmpty()
                         if ((dash.startsWith("https://") || dash.startsWith("http://")) && seenUrls.add(dash)) {
                             emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [DASH]", dash, ExtractorLinkType.DASH) {
@@ -6184,4 +6185,3 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
-
