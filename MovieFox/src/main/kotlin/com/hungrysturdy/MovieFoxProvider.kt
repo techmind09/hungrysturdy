@@ -1955,7 +1955,7 @@ class MovieFoxProvider : MainAPI() {
         emitLink: (ExtractorLink) -> Unit,
         qualityHint: Int = Qualities.P1080.value,
         extraHeaders: Map<String, String> = emptyMap(),
-        audioTracks: List<*> = emptyList()
+        audioTracks: List<Any> = emptyList()
     ) {
         if (!targetUrl.startsWith("http") || isJunkCandidateUrl(targetUrl) || !isUrlAllowedBySubServer(targetUrl)) return
 
@@ -4155,7 +4155,7 @@ class MovieFoxProvider : MainAPI() {
      * Cloudstream audio tracks so the player can expose Hindi/English/Tamil/
      * Telugu (and any future language returned by the API).
      */
-    private suspend fun aoneroomAudioTracks(referer: String, vararg objects: JSONObject): List<*> {
+    private suspend fun aoneroomAudioTracks(referer: String, vararg objects: JSONObject): List<Any> {
         val urls = linkedMapOf<String, String>()
         val arrayKeys = listOf(
             "audioTracks", "audio_tracks", "audioStreams", "audio_streams",
@@ -4300,6 +4300,9 @@ class MovieFoxProvider : MainAPI() {
             )
 
             var gotStream = false
+            val playRaw = safeGetText("$base/wefeed-h5api-bff/subject/play?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
+            val playRoot = runCatching { JSONObject(playRaw) }.getOrNull()
+            val playData = playRoot?.optJSONObject("data")?.optJSONObject("data") ?: playRoot?.optJSONObject("data")
             val sharedAudioTracks = aoneroomAudioTracks(refererOrigin, playData ?: JSONObject())
             suspend fun handleArr(arr: JSONArray?, kindLabel: String) {
                 if (arr == null) return
@@ -4328,9 +4331,6 @@ class MovieFoxProvider : MainAPI() {
                 }
             }
 
-            val playRaw = safeGetText("$base/wefeed-h5api-bff/subject/play?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
-            val playRoot = runCatching { JSONObject(playRaw) }.getOrNull()
-            val playData = playRoot?.optJSONObject("data")?.optJSONObject("data") ?: playRoot?.optJSONObject("data")
             handleArr(playData?.optJSONArray("hls"), "HLS")
             handleArr(playData?.optJSONArray("dash"), "DASH")
             handleArr(playData?.optJSONArray("streams"), "MP4")
