@@ -49,7 +49,7 @@ import javax.crypto.spec.SecretKeySpec
 // =========================================================================
 // YouTube trailer helpers
 // =========================================================================
-private fun movieFoxYoutubeVideoId(input: String): String? {
+private fun mfResolveYoutubeVideoId(input: String): String? {
     if (input.isBlank()) return null
     val patterns = listOf(
         Regex("""(?:youtube\.com/(?:watch\?v=|embed/|v/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})"""),
@@ -59,7 +59,7 @@ private fun movieFoxYoutubeVideoId(input: String): String? {
     return patterns.firstNotNullOfOrNull { it.find(input)?.groupValues?.getOrNull(1) }
 }
 
-private fun movieFoxYoutubeCanPlayWithAudio(
+private fun mfCanPlayYoutubeWithAudio(
     link: ExtractorLink,
     isCasting: Boolean
 ): Boolean {
@@ -84,7 +84,7 @@ private fun movieFoxYoutubeCanPlayWithAudio(
     return true
 }
 
-private fun movieFoxYoutubeAudioLabels(data: JSONObject?): List<String> {
+private fun mfExtractYoutubeAudioLabels(data: JSONObject?): List<String> {
     if (data == null) return emptyList()
     val labels = linkedSetOf<String>()
 
@@ -125,7 +125,7 @@ private fun movieFoxYoutubeAudioLabels(data: JSONObject?): List<String> {
     return labels.toList().take(8)
 }
 
-private fun movieFoxYoutubeMuxedFormat(
+private fun mfIsYoutubeMuxedFormat(
     mimeType: String,
     audioChannels: Int,
     audioQuality: String,
@@ -5788,8 +5788,8 @@ class MovieFoxProvider : MainAPI() {
         )
         for (i in 0 until ytVideos.length().coerceAtMost(8)) {
             val item = ytVideos.optJSONObject(i) ?: continue
-            val key = movieFoxYoutubeVideoId(item.safeStr("key"))
-                ?: movieFoxYoutubeVideoId(item.safeStr("url")) ?: continue
+            val key = mfResolveYoutubeVideoId(item.safeStr("key"))
+                ?: mfResolveYoutubeVideoId(item.safeStr("url")) ?: continue
             if (!seenKeys.add(key)) continue
             val videoName = item.safeStr("name").ifBlank { "$title Trailer" }
             val watchUrl = "https://www.youtube.com/watch?v=$key"
@@ -5800,7 +5800,7 @@ class MovieFoxProvider : MainAPI() {
             withTimeoutOrNull(12_000L) {
                 try {
                     loadExtractor(watchUrl, "https://www.youtube.com/", emitSub) { link ->
-                        if (movieFoxYoutubeCanPlayWithAudio(link, isCasting) && seenUrls.add(link.url)) {
+                        if (mfCanPlayYoutubeWithAudio(link, isCasting) && seenUrls.add(link.url)) {
                             // Keep the original extractor object untouched: this
                             // preserves its paired audio URLs, headers and subtype.
                             // DASH/HLS fallback links below carry the language summary.
@@ -5824,7 +5824,7 @@ class MovieFoxProvider : MainAPI() {
                         val root = JSONObject(response.text)
                         val playable = root.optJSONObject("playabilityStatus")?.optString("status") == "OK"
                         val data = if (playable) root.optJSONObject("streamingData") else null
-                        val audioLabels = movieFoxYoutubeAudioLabels(data)
+                        val audioLabels = mfExtractYoutubeAudioLabels(data)
                         val audioTag: String = if (audioLabels.isNotEmpty()) {
                             " [AUDIO " + audioLabels.joinToString(" • ") + "]"
                         } else {
@@ -5851,7 +5851,7 @@ class MovieFoxProvider : MainAPI() {
                         val formats = data?.optJSONArray("formats")
                         for (index in 0 until (formats?.length() ?: 0)) {
                             val format = formats?.optJSONObject(index) ?: continue
-                            if (!movieFoxYoutubeMuxedFormat(format.optString("mimeType"), format.optInt("audioChannels"),
+                            if (!mfIsYoutubeMuxedFormat(format.optString("mimeType"), format.optInt("audioChannels"),
                                     format.optString("audioQuality"), format.optInt("itag"))) continue
                             val url = format.optString("url")
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
