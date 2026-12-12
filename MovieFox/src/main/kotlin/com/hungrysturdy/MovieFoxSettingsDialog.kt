@@ -295,8 +295,7 @@ object MovieFoxSettingsDialog {
     )
 
     val SFLIX_HOSTS = listOf(
-        "https://sflix.film",
-        "https://h5-api.aoneroom.com"
+        "https://sflix.film"
     )
 
     data class ThemePalette(
@@ -408,189 +407,10 @@ object MovieFoxSettingsDialog {
     @Volatile
     private var cs3Loaded = false
 
-    private const val KEY_AUTO_MIRRORS = "mf_auto_mirrors_v1"
-    private const val KEY_MIRROR_STATE = "mf_mirror_state_v1"
-    private const val KEY_PINNED_DOMAINS = "mf_pinned_domains_v1"
-    private const val KEY_DISCOVERED_DOMAINS = "mf_discovered_domains_v1"
-    private val activeMirrorCache = ConcurrentHashMap<String, String>()
-    private val discoveredMirrorCache = ConcurrentHashMap<String, String>()
-    private val pinnedMirrorKeys = ConcurrentHashMap.newKeySet<String>()
-    private val mirrorRouter = MovieFoxMirrorRouter()
-    private val registryMutex = kotlinx.coroutines.sync.Mutex()
-    private val mirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val automaticRefreshRunning = AtomicBoolean(false)
-    @Volatile private var registryCheckedAt = 0L
-    private val autoWebsiteKeys = setOf("hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
-        "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "play4u", "hindidrama", "dramaverse", "katdrama", "kisskh",
-        "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch",
-        "zdkserials", "ringz", "netnaija", "kmmovies", "multimovies", "allmovieland", "netflixmirror", "cinetv", "desiserials",
-        "sonyliv", "netmirror", "movy", "primevideo", "dudefilms", "movielinkbd", "hotstarmirror", "movieslinkbd", "hicine", "disneyplus")
-
-    fun isAutoMirrors(ctx: Context?): Boolean = (ctx ?: appContext)?.let { prefs(it).getBoolean(KEY_AUTO_MIRRORS, true) } ?: true
-    fun isDomainPinned(key: String): Boolean = key.lowercase() in pinnedMirrorKeys
-    private fun startAutomaticMirrorRefresh() {
-        if (!isAutoMirrors(appContext) || !automaticRefreshRunning.compareAndSet(false, true)) return
-        mirrorScope.launch {
-            try {
-                refreshMirrorRegistry()
-                val slots = kotlinx.coroutines.sync.Semaphore(4)
-                supervisorScope { SERVERS.filter { it.key in autoWebsiteKeys && !isDomainPinned(it.key) &&
-                    (appContext?.let { ctx -> isServerEnabled(ctx, it.key) } ?: true) }.map { srv -> async {
-                    slots.acquire()
-                    try { if (isAutoMirrors(appContext)) checkWebsiteMirrors(srv) } finally { slots.release() }
-                } }.awaitAll() }
-            } finally { automaticRefreshRunning.set(false) }
-        }
-    }
-    @Synchronized private fun saveMirrorState(ctx: Context?) {
-        val c = ctx ?: appContext ?: return
-        val states = JSONObject()
-        autoWebsiteKeys.forEach { key ->
-            val check = mirrorRouter.state(key)
-            states.put(key, JSONObject().put("active", activeMirrorCache[key].orEmpty()).put("status", check?.status.orEmpty())
-                .put("checked", check?.checkedAt ?: 0L).put("verified", check?.url.orEmpty()).put("latency", check?.latency ?: 0L).put("code", check?.code ?: 0))
-        }
-        val discovered = JSONObject(); discoveredMirrorCache.forEach { (k, v) -> discovered.put(k, v) }
-        val overrides = JSONObject(); domainOverrideCache.forEach { (k, v) -> overrides.put(k, v) }
-        prefs(c).edit().putString(KEY_MIRROR_STATE, states.toString()).putString(KEY_DISCOVERED_DOMAINS, discovered.toString())
-            .putString(KEY_DOMAIN_OVERRIDES, overrides.toString()).putStringSet(KEY_PINNED_DOMAINS, pinnedMirrorKeys.toSet()).apply()
-    }
-    private fun loadMirrorState(p: SharedPreferences) {
-        pinnedMirrorKeys.clear(); pinnedMirrorKeys.addAll(p.getStringSet(KEY_PINNED_DOMAINS, emptySet()).orEmpty())
-        runCatching {
-            val states = JSONObject(p.getString(KEY_MIRROR_STATE, "{}").orEmpty())
-            states.keys().forEach { key ->
-                if (key in autoWebsiteKeys) states.optJSONObject(key)?.let { state ->
-                    MovieFoxMirrorPolicy.root(state.optString("active"))?.let { activeMirrorCache[key] = it }
-                    if (state.optLong("checked") > 0) mirrorRouter.restore(key, MovieFoxMirrorRouter.Choice(
-                        MovieFoxMirrorPolicy.root(state.optString("verified")), state.optString("status"), state.optLong("checked"), state.optLong("latency"), state.optInt("code")))
-                }
-            }
-            val domains = JSONObject(p.getString(KEY_DISCOVERED_DOMAINS, "{}").orEmpty())
-            domains.keys().forEach { key -> if (key in autoWebsiteKeys) MovieFoxMirrorPolicy.root(domains.optString(key))?.let { discoveredMirrorCache[key] = it } }
-        }
-    }
-    fun pinDomain(ctx: Context, key: String, url: String) {
-        val root = MovieFoxMirrorPolicy.root(url) ?: return
-        domainOverrideCache[key.lowercase()] = root
-        pinnedMirrorKeys.add(key.lowercase())
-        saveMirrorState(ctx)
-    }
-    fun useAutomaticDomain(ctx: Context, key: String) {
-        pinnedMirrorKeys.remove(key.lowercase())
-        prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, true).apply()
-        saveMirrorState(ctx)
-    }
-    fun mirrorStatusLine(key: String): String {
-        val state = mirrorRouter.state(key.lowercase()) ?: return "Not checked yet"
-        val minutes = ((System.currentTimeMillis() - state.checkedAt).coerceAtLeast(0L) / 60_000L)
-        val age = if (minutes == 0L) "just now" else if (minutes < 60) "${minutes}m ago" else "${minutes / 60}h ago"
-        return "${state.status} · $age" + if (state.url != null) " · ${state.latency} ms" else ""
-    }
-    suspend fun refreshMirrorRegistry(force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (!isAutoMirrors(appContext)) return@withContext
-        registryMutex.lock()
-        try {
-            if (!force && System.currentTimeMillis() - registryCheckedAt < 6 * 60 * 60 * 1000L) return@withContext
-            val sources = listOf("https://raw.githubusercontent.com/Faisal0786/test/main/urls.json", "https://raw.githubusercontent.com/phisher98/Utils/main/domains.json")
-            var any = false
-            val responses = supervisorScope { sources.map { source -> async {
-                try {
-                    kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                        val response = com.lagradost.cloudstream3.app.get(source, timeout = 4L)
-                        if (response.code == 200) JSONObject(response.text) else null
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-            } }.awaitAll() }
-            // The supplied ApiKt registry has priority; fallback supplements missing keys.
-            val seen = mutableSetOf<String>()
-            for (obj in responses) obj?.keys()?.forEach { rawKey ->
-                val key = rawKey.lowercase()
-                if (key in autoWebsiteKeys && key !in seen) MovieFoxMirrorPolicy.root(obj.optString(rawKey))?.takeIf { it.startsWith("https://") }?.let {
-                    discoveredMirrorCache[key] = it; seen.add(key); any = true
-                }
-            }
-            registryCheckedAt = System.currentTimeMillis() - if (any) 0L else (6 * 60 * 60 * 1000L - 5 * 60 * 1000L)
-            saveMirrorState(appContext)
-        } finally { registryMutex.unlock() }
-    }
-    private suspend fun probeWebsite(srv: ServerItem, candidate: String): MovieFoxMirrorRouter.Probe = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        var current = candidate
-        val visited = mutableSetOf<String>()
-        try {
-            repeat(4) {
-                kotlinx.coroutines.currentCoroutineContext().let { c -> if (c[kotlinx.coroutines.Job]?.isActive == false) throw kotlinx.coroutines.CancellationException() }
-                if (!visited.add(current)) return@withContext MovieFoxMirrorRouter.Probe(candidate, "REDIRECT LOOP")
-                val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000; readTimeout = 3000; instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", CF_BYPASS_UA)
-                    getCookieForDomain(appContext, current)?.let { setRequestProperty("Cookie", it) }
-                }
-                try {
-                    val code = conn.responseCode
-                    if (code in 300..399) {
-                        val target = conn.getHeaderField("Location")?.let { java.net.URI(current).resolve(it).toString() }
-                        if (target == null || MovieFoxMirrorPolicy.origin(target) == null || !target.startsWith("https://"))
-                            return@withContext MovieFoxMirrorRouter.Probe(candidate, "INVALID REDIRECT", code = code)
-                        current = target
-                    } else {
-                        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { input ->
-                            val buffer = ByteArray(32768); var size = 0
-                            while (size < buffer.size) { val n = input.read(buffer, size, buffer.size - size); if (n < 0) break; size += n }
-                            String(buffer, 0, size, Charsets.UTF_8)
-                        }.orEmpty()
-                        val status = MovieFoxMirrorPolicy.classify(code, body, srv.name)
-                        return@withContext MovieFoxMirrorRouter.Probe(MovieFoxMirrorPolicy.origin(current) ?: candidate, status, System.currentTimeMillis() - start, code)
-                    }
-                } finally { conn.disconnect() }
-            }
-            MovieFoxMirrorRouter.Probe(candidate, "TOO MANY REDIRECTS")
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e
-        } catch (e: Exception) { MovieFoxMirrorRouter.Probe(candidate, if (e is java.net.SocketTimeoutException) "TIMEOUT" else "NETWORK ERROR", System.currentTimeMillis() - start) }
-    }
-    private suspend fun checkWebsiteMirrors(srv: ServerItem, excluded: Set<String> = emptySet(), force: Boolean = false): ServerHealthInfo {
-        refreshMirrorRegistry()
-        val choice = mirrorRouter.choose(srv.key, getAllCandidateDomains(appContext, srv.key), excluded, force) { probeWebsite(srv, it) }
-        if (choice.url != null && isAutoMirrors(appContext) && !isDomainPinned(srv.key)) updateActiveDomain(appContext, srv.key, choice.url)
-        val info = ServerHealthInfo(srv.key, choice.status, choice.url != null, choice.code, choice.latency,
-            choice.url ?: "No verified alternate; current domain retained", nowTs())
-        serverHealthMap[srv.key] = info
-        saveMirrorState(appContext)
-        return info
-    }
-    private fun websiteKeyForRequest(source: String, url: String, forRecovery: Boolean = true): String? {
-        if (forRecovery && !isAutoMirrors(appContext)) return null
-        val key = SERVERS.firstOrNull { it.key.equals(source, true) || it.name.equals(source, true) }?.key
-            ?: if (source == "Master") SERVERS.firstOrNull { srv -> srv.key in autoWebsiteKeys &&
-                (getAllCandidateDomains(appContext, srv.key) + srv.probeUrl + srv.mirrorUrls).any { MovieFoxMirrorPolicy.origin(it) == MovieFoxMirrorPolicy.origin(url) } }?.key else null
-        if (key == null || key !in autoWebsiteKeys || (forRecovery && isDomainPinned(key))) return null
-        val origin = MovieFoxMirrorPolicy.origin(url) ?: return null
-        val srv = SERVERS.firstOrNull { it.key == key } ?: return null
-        val known = getAllCandidateDomains(appContext, key) + srv.probeUrl + srv.mirrorUrls
-        return key.takeIf { known.any { MovieFoxMirrorPolicy.origin(it) == origin } }
-    }
-    fun automaticRequestUrl(source: String, url: String): String {
-        val key = websiteKeyForRequest(source, url, false) ?: return url
-        val active = if (isDomainPinned(key)) domainOverrideCache[key] else activeMirrorCache[key]
-        if (active == null) return url
-        return MovieFoxMirrorPolicy.rewrite(url, url, active) ?: url
-    }
-    fun canRecoverWebsite(source: String, url: String): Boolean = websiteKeyForRequest(source, url) != null
-    suspend fun recoverWebsiteRequest(source: String, failedUrl: String): String? {
-        val key = websiteKeyForRequest(source, failedUrl) ?: return null
-        val srv = SERVERS.firstOrNull { it.key == key } ?: return null
-        checkWebsiteMirrors(srv, setOfNotNull(MovieFoxMirrorPolicy.origin(failedUrl)))
-        if (!isAutoMirrors(appContext) || isDomainPinned(key)) return null
-        val selected = mirrorRouter.state(key)?.url ?: return null
-        return MovieFoxMirrorPolicy.rewrite(failedUrl, failedUrl, selected)?.takeIf { it != failedUrl }
-    }
-
     fun bindContext(ctx: Context?) {
         if (ctx != null) {
             appContext = ctx.applicationContext
             prefs(ctx.applicationContext)
-            startAutomaticMirrorRefresh()
         }
     }
 
@@ -885,8 +705,7 @@ object MovieFoxSettingsDialog {
         ServerItem("vidrock", "Vidrock", "MASTER", "https://vidrock.to", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
         ServerItem("peachify", "Peachify", "MASTER", "https://x.eat-peach.sbs", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
         ServerItem("anivortex", "AniVortex", "ANIME/OTT", "https://api.anivortex.in", "#818CF8", false, true, "Anime", "API", requiresCf = false),
-        ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
-            mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
+        ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true),
         // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
         ServerItem("mf_3", "HDHub Volecitor", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "VOL", requiresCf = false),
         ServerItem("mf_4", "FlixNest", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "FLX", requiresCf = false),
@@ -894,178 +713,132 @@ object MovieFoxSettingsDialog {
         // Indian & Multi-Audio Movie/Series Sites (Updated Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
             "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new17.hdhub4u.cl/", "#10B981",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://hdhub4u.qpon/", "https://hdvideos.biz/", "https://new16.hdhub4u.cl/", "https://hdhub4u.gs/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://4khdhub.dad/", "https://4khdhub.fans/", "https://4khdhub.store/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "castle", "Castle", "HI/MULTI/HD", "https://api.hlowb.com/", "#A855F7",
-            false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://castleapp.me/", "https://castlemovies.org/")
+            false, true, "Movies", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies.lease/", "#FACC15",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf(
-                "https://rogmovies.autos/",
-                "https://rogmovies.im/",
-                "https://vegamoviespro.me/",
-                "https://1vegamovie.com.in/",
-                "https://vegamoviez.cv/",
-                "https://vegamovis.co/",
-                "https://vegamoviea.in/",
-                "https://vegamovies13.shop/",
-                "https://vegamoviies.trade/",
-                "https://vegamovies11.in/"
-            )
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "bollyflix", "BollyFlix", "GDFlix/HI", "https://bollyflix3.asia/", "#F43F5E",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://bollymasala.biz/", "https://new1.bollyflix.tours/", "https://bollyflix.frl/", "https://bollyflix.yoga/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.talk/", "#22D3EE",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.style/", "#F59E0B",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://prmovies.skin/", "https://prmovies.coupons/", "https://prmovies.agency/", "https://prmovies.wiki/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new3.moviesdrive.cyou/", "#34D399",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesdrive-offcial.cyou/", "https://moviesdrive.club/", "https://moviesdrive.cv/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "movies4u", "Movies4u", "DUAL/HD", "https://new6.movies4u.garden/", "#FB923C",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://movis4u.shop/", "https://new10.movies4u.garden/", "https://movies4u.courses/", "https://movies4u.foo/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.ceo/", "#818CF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.tube/", "https://uhdmovies.rip/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.courses/", "#EC4899",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesmods.cyou/", "https://moviesmod.free/", "https://moviesmod.build/", "https://moviesmod.org/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
 
         // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
         ServerItem(
             "play4u", "Play4u", "HI/M3U8", "https://play4u.org/", "#FB923C",
-            false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://play4u.live/", "https://play4u.cc/")
+            false, true, "Movies", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "sflix", "Sflix", "HLS/MP4", "https://sflix.film/", "#34D399",
-            false, false, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/")
+            false, false, "Series", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "moviebox", "MovieBox", "MULTI/HD", "https://api3.aoneroom.com/", "#FB7185",
-            false, true, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://moviebox.ph/", "https://api4.aoneroom.com/", "https://api5.aoneroom.com/")
+            false, true, "Series", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
-            false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://videasy.net/")
+            false, true, "Movies", "⚡ MF", requiresCf = false
         ),
         ServerItem("vidzee", "VidZee", "MULTI/HLS", "https://player.vidzee.wtf/", "#C084FC", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem("hexa", "Hexa", "HLS/1080p", "https://hexa.su/", "#22D3EE", false, true, "Movies", "⚡ MF", requiresCf = false),
         ServerItem(
             "vidfast", "VidFast", "4K/HLS", "https://vidfast.vc/", "#38BDF8",
-            false, false, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://vidfast.pro/")
+            false, false, "Movies", "⚡ MF", requiresCf = false
         ),
         ServerItem("cinejoy", "CineJoy", "HLS/HD", "https://cinejoy.to/", "#10B981", false, false, "Movies", "⚡ MF", requiresCf = false),
         ServerItem(
             "showbox", "ShowBox Ultra", "4K/MULTI", "https://www.showbox.media/", "#F59E0B",
-            false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://febbox.com/", "https://shegu.net/")
+            false, true, "Movies", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "vidsrc", "VidSrc Pro", "MULTI/HLS", "https://vidsrc.cc/", "#6C63FF",
-            false, false, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://vidsrc.xyz/", "https://vidsrc.me/", "https://vidsrc.to/")
+            false, false, "Movies", "⚡ MF", requiresCf = false
         ),
 
         // Asian Drama & Anime Servers
         ServerItem(
             "hindidrama", "HindiDrama", "K-DRA/HI", "https://hindidrama.net/", "#EC4899",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://hindidrama.org/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "dramaverse", "DramaVerse", "K-DRAMA", "https://mydverse.com/", "#A855F7",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://dramaverse.net/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "katdrama", "KatDrama", "ASIAN", "https://katdrama.org/", "#38BDF8",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://katdrama.net/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "kisskh", "KissKH", "K/C-DRAMA", "https://kisskh.nl/", "#F43F5E",
-            false, false, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://kisskh.co/")
+            false, false, "AsianDrama", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "animeworld", "AnimeWorld", "ANIME/HI", "https://watchanimeworld.top/", "#818CF8",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://watchanimeworld.in/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "animesalt", "AnimeSalt", "ANIME/HI", "https://animesalt.cx/", "#22D3EE",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://animesalt.cc/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false
         ),
         ServerItem(
             "toonstream", "ToonStream", "TOON/HI", "https://toonstream.us/", "#FACC15",
-            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://toonstream.one/", "https://toonstream.co/")
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true
         ),
 
         // Requested smali providers.  These are the only rows exposed through SERVERS below.
         ServerItem("zdkserials", "ZDK Serials", "SMALI", "https://zdkserials.site/", "#F97316", false, true, "Series", "SMALI", requiresCf = true),
-        ServerItem("ringz", "RingZ", "SMALI/CF", "https://dataapi.yomoviesapk.com/", "#22D3EE", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://mainapi.yomoviesapk.com/")),
-        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://netnaija.film/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/")),
+        ServerItem("ringz", "RingZ", "SMALI/CF", "https://dataapi.yomoviesapk.com/", "#22D3EE", false, true, "Movies", "SMALI", requiresCf = true),
+        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://netnaija.film/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false),
         ServerItem("kmmovies", "KMMovies", "SMALI/CS3", "https://kmmovies.baby/", "#A855F7", false, true, "Movies", "CS3", requiresCf = true),
-        ServerItem("multimovies", "Multimovies", "SMALI/CS3", "https://m1.multimovies.bar/", "#818CF8", false, true, "Movies", "CS3", requiresCf = true,
-            mirrorUrls = listOf("https://m1.multimovies.courses/", "https://multimovies.garden/")),
-        ServerItem("allmovieland", "AllMovieLand", "SMALI/CS3", "https://mapi.elochkaigolochla.com/", "#34D399", false, true, "Movies", "CS3", requiresCf = false,
-            mirrorUrls = listOf("https://api.tmdb.org/3/")),
+        ServerItem("multimovies", "Multimovies", "SMALI/CS3", "https://m1.multimovies.bar/", "#818CF8", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("allmovieland", "AllMovieLand", "SMALI/CS3", "https://mapi.elochkaigolochla.com/", "#34D399", false, true, "Movies", "CS3", requiresCf = false),
         ServerItem("netflixmirror", "Netflix Mirror", "SMALI/CS3", "https://net89.cc/", "#EF4444", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("cinetv", "CineTV", "SMALI", "https://filmin.ajfysu.com/", "#F59E0B", false, true, "Movies", "SMALI", requiresCf = false),
-        ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://flow.tvlogy.to/")),
-        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false,
-            mirrorUrls = listOf("https://apiv2.sonyliv.com/AGL")),
+        ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true),
+        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false),
         ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://net52.cc/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("justplay", "JustPlay", "SMALI", "https://www.themoviedb.org/", "#14B8A6", false, true, "Movies", "CATALOG", requiresCf = false),
-        ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true,
-            mirrorUrls = listOf("https://api.wecollege.net/")),
+        ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("primevideo", "Prime Video Mirror", "SMALI/CS3", "https://net89.cc/", "#0EA5E9", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("dudefilms", "Dudefilms", "SMALI/CS3", "https://v3-cinemeta.strem.io/", "#64748B", false, true, "Movies", "CS3", requiresCf = false),
-        ServerItem("movielinkbd", "MovieLinkBD", "SMALI", "https://2gsyne.movielinkbd.at/", "#F97316", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://movielinkbd.com/")),
+        ServerItem("movielinkbd", "MovieLinkBD", "SMALI", "https://2gsyne.movielinkbd.at/", "#F97316", false, true, "Movies", "SMALI", requiresCf = true),
         ServerItem("hotstarmirror", "Hotstar Mirror", "SMALI", "https://net89.cc/", "#F59E0B", false, true, "Series", "SMALI", requiresCf = true),
-        ServerItem("movieslinkbd", "MoviesLinkBD", "SMALI", "https://utdyd7.movielinkbd.de/", "#FB7185", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://movielinkbd.com/")),
-        ServerItem("hicine", "HiCine", "SMALI", "https://hicine.help/", "#10B981", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://hicine.biz/")),
+        ServerItem("movieslinkbd", "MoviesLinkBD", "SMALI", "https://utdyd7.movielinkbd.de/", "#FB7185", false, true, "Movies", "SMALI", requiresCf = true),
+        ServerItem("hicine", "HiCine", "SMALI", "https://hicine.help/", "#10B981", false, true, "Movies", "SMALI", requiresCf = true),
         ServerItem("disneyplus", "Disney+ Mirror", "SMALI/CS3", "https://net89.cc/", "#2563EB", false, true, "Series", "CS3", requiresCf = true)
     )
 
@@ -1115,56 +888,27 @@ object MovieFoxSettingsDialog {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-        if (isDomainPinned(srv.key)) return override ?: srv.probeUrl
-        return activeMirrorCache[srv.key.lowercase()] ?: override ?: srv.probeUrl
+        return override ?: srv.probeUrl
     }
 
     fun getEffectiveDomainByKey(ctx: Context?, key: String, fallback: String): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val override = domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-        if (isDomainPinned(key) && !override.isNullOrBlank()) return override.trimEnd('/')
-        activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
         if (!override.isNullOrBlank()) return override.trimEnd('/')
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
         return (srv?.probeUrl ?: fallback).trimEnd('/')
     }
 
     fun getAllCandidateDomains(ctx: Context?, key: String, extraMirrors: List<String> = emptyList()): List<String> {
-        val c = ctx ?: appContext
-        if (c != null && !cs3Loaded) prefs(c)
-        val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
-        if (srv != null && key.lowercase() in autoWebsiteKeys && (isDomainPinned(key) || !isAutoMirrors(c)))
-            return listOf(getEffectiveDomain(c, srv).trimEnd('/'))
-        val out = linkedSetOf<String>()
-        activeMirrorCache[key.lowercase()]?.let { out.add(it) }
-        discoveredMirrorCache[key.lowercase()]?.let { out.add(it) }
-        domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-            ?.let { out.add(it.trimEnd('/')) }
-        srv?.probeUrl?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-            ?.let { out.add(it.trimEnd('/')) }
-        srv?.mirrorUrls.orEmpty().forEach { u ->
-            if (u.startsWith("http") && !isBlockedRepoUrl(u)) out.add(u.trimEnd('/'))
-        }
-        extraMirrors.forEach { u ->
-            if (u.startsWith("http") && !isBlockedRepoUrl(u)) out.add(u.trimEnd('/'))
-        }
-        return out.toList()
+        val main = getEffectiveDomainByKey(ctx, key, "")
+        return if (main.startsWith("http")) listOf(main) else emptyList()
     }
 
     fun updateActiveDomain(ctx: Context?, key: String, newUrl: String) {
         val clean = newUrl.trim().trimEnd('/')
         if (!clean.startsWith("http") || isBlockedRepoUrl(clean)) return
         val k = key.lowercase()
-        if (k in autoWebsiteKeys) {
-            if (isDomainPinned(k) || !isAutoMirrors(ctx)) return
-            val root = MovieFoxMirrorPolicy.root(clean) ?: return
-            val checked = mirrorRouter.state(k)
-            if (checked?.url != null && root != checked.url && System.currentTimeMillis() - checked.checkedAt < 600_000L) return
-            activeMirrorCache[k] = root
-            saveMirrorState(ctx)
-            return
-        }
         val finalUrl = if (clean.endsWith(".json", true)) clean else "$clean/"
         if (domainOverrideCache[k] == finalUrl) return
         domainOverrideCache[k] = finalUrl
@@ -1408,7 +1152,7 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    // Tests primary domain AND automatically falls back to moved/clone mirror domains!
+    // Tests the server's configured main URL directly.
     private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
         if (srv.key.startsWith("cs3_")) {
             val detail = MovieFoxCs3Bridge.status(srv.key)
@@ -1416,7 +1160,6 @@ object MovieFoxSettingsDialog {
             serverHealthMap[srv.key] = info
             return@withContext info
         }
-        if (srv.key in autoWebsiteKeys) return@withContext checkWebsiteMirrors(srv, force = true)
         val tMs = (appContext?.let { getTimeoutSeconds(it) } ?: 25).coerceIn(8, 15) * 1000
         // The AniVortex root may return 404; probe the signed API instead.
         if (srv.key == "anivortex") {
@@ -1436,54 +1179,38 @@ object MovieFoxSettingsDialog {
             serverHealthMap[srv.key] = info
             return@withContext info
         }
-        val candidates = getAllCandidateDomains(appContext, srv.key).ifEmpty { listOf(srv.probeUrl) }
 
-        var lastInfo: ServerHealthInfo? = null
-        for ((idx, cand) in candidates.withIndex()) {
-            val testUrl = if (cand.endsWith(".json", true)) cand else "$cand/"
-            val (code, ms, detailStr) = probeSingleUrl(testUrl, tMs)
-            val ok = code in 200..399 || code == 405
-            val status = when {
-                ok -> if (idx > 0) "MOVED LIVE" else "LIVE"
-                code == 403 || code == 503 -> "CF $code"
-                code == -2 -> "TIMEOUT"
-                code < 0 -> "DOWN"
-                else -> "HTTP $code"
-            }
-            val info = ServerHealthInfo(
-                key = srv.key,
-                status = status,
-                isHealthy = ok,
-                httpCode = code.coerceAtLeast(0),
-                latencyMs = ms,
-                detail = if (ok) testUrl else "${detailStr ?: status} • $testUrl",
-                updatedAt = nowTs()
-            )
-            lastInfo = info
-            if (ok) {
-                if (idx > 0) {
-                    updateActiveDomain(appContext, srv.key, testUrl)
-                    appendDiagLog("INFO", srv.key, "Switched to live moved domain: $testUrl", ms)
-                }
-                serverHealthMap[srv.key.lowercase()] = info
-                return@withContext info
-            }
-            if (code == 403 || code == 503) {
-                // CF challenge means domain is alive but needs CF cookie; keep checking mirrors in case one isn't CF-blocked
-                lastInfo = info
-            }
+        val cand = getEffectiveDomain(appContext, srv).trimEnd('/')
+        val testUrl = if (cand.endsWith(".json", true)) cand else "$cand/"
+        val (code, ms, detailStr) = probeSingleUrl(testUrl, tMs)
+        val ok = code in 200..399 || code == 405
+        val status = when {
+            ok -> "LIVE"
+            code == 403 || code == 503 -> "CF $code"
+            code == -2 -> "TIMEOUT"
+            code < 0 -> "DOWN"
+            else -> "HTTP $code"
         }
-
-        val finalInfo = lastInfo ?: ServerHealthInfo(srv.key, "DOWN", false, 0, -1L, srv.probeUrl, nowTs())
-        serverHealthMap[srv.key.lowercase()] = finalInfo
-        appendDiagLog(
-            if (finalInfo.status == "TIMEOUT") "TIMEOUT" else "ERROR",
-            srv.key,
-            "Probe ${finalInfo.status} | ${finalInfo.detail}",
-            finalInfo.latencyMs
+        val info = ServerHealthInfo(
+            key = srv.key,
+            status = status,
+            isHealthy = ok,
+            httpCode = code.coerceAtLeast(0),
+            latencyMs = ms,
+            detail = if (ok) testUrl else "${detailStr ?: status} • $testUrl",
+            updatedAt = nowTs()
         )
-        appContext?.let { if (isAutoOffDeadServers(it)) setServerEnabled(it, srv.key, false) }
-        finalInfo
+        serverHealthMap[srv.key.lowercase()] = info
+        if (!ok) {
+            appendDiagLog(
+                if (status == "TIMEOUT") "TIMEOUT" else "ERROR",
+                srv.key,
+                "Probe $status | ${info.detail}",
+                ms
+            )
+            appContext?.let { if (isAutoOffDeadServers(it)) setServerEnabled(it, srv.key, false) }
+        }
+        info
     }
 
     private suspend fun probeSubServerLive(ext: ExtractorItem): ServerHealthInfo = withContext(Dispatchers.IO) {
@@ -1796,7 +1523,6 @@ object MovieFoxSettingsDialog {
                         p.edit().remove(KEY_HOME_ORDER).remove(KEY_HOME_DISABLED).putBoolean(KEY_HOME_CLEAN_V7, true).apply()
                     }
                     loadDomainOverridesInternal(p)
-                    loadMirrorState(p)
                     cachedCs3Servers.clear()
                     cachedCs3Servers.addAll(loadCs3ServersInternal(p))
                 }
@@ -2680,7 +2406,6 @@ object MovieFoxSettingsDialog {
         private val busyProviders = mutableSetOf<String>()
         private val probeSlots = kotlinx.coroutines.sync.Semaphore(6)
         private var screen = "home"
-        private var mirrorUiRefreshJob: kotlinx.coroutines.Job? = null
         private var providerQuery = ""
         private var logFilter = "ALL"
         private var healthSort = "Name"
@@ -3182,9 +2907,8 @@ object MovieFoxSettingsDialog {
 
         private fun serverIssueDetails(srv: ServerItem) {
             val health = getServerHealth(srv.key)
-            val check = mirrorRouter.state(srv.key)
-            val status = health?.status ?: check?.status ?: "NOT CHECKED"
-            val code = health?.httpCode ?: check?.code ?: 0
+            val status = health?.status ?: "NOT CHECKED"
+            val code = health?.httpCode ?: 0
             val state = status.uppercase()
             val reason: String
             val next: String
@@ -3225,11 +2949,11 @@ object MovieFoxSettingsDialog {
                     reason = "No usable result or stream was returned for this request."
                     next = "Try another title. If several titles fail, the search parser, API or extractor needs investigation."
                 }
-                health?.isHealthy == true || check?.url != null -> {
+                health?.isHealthy == true -> {
                     reason = "A site or API response was received. This does not confirm video or audio playback."
                     next = "If playback fails, open Logs after trying the movie. The embed extractor, signed stream URL, headers or audio tracks may be the problem."
                 }
-                health == null && check == null -> {
+                health == null -> {
                     reason = "No check has been recorded yet."
                     next = "Tap Check again to inspect this provider. Then try a title to test playback separately."
                 }
@@ -3241,7 +2965,7 @@ object MovieFoxSettingsDialog {
             val box = popupBox("${srv.name} · Problem & fix")
             val domain = getEffectiveDomain(ctx, srv)
             note(box, "${runCatching { URL(domain).host }.getOrDefault("")}\n$status${if (code > 0) " · HTTP $code" else ""}")
-            note(box, "Last check: ${health?.updatedAt?.takeIf { it.isNotBlank() } ?: mirrorStatusLine(srv.key)}")
+            note(box, "Last check: ${health?.updatedAt?.takeIf { it.isNotBlank() } ?: "Not checked yet"}")
             box.addView(label("WHAT THIS MEANS", 11f, safeColor("#FBBF24"), true))
             note(box, reason)
             box.addView(label("WHAT TO TRY", 11f, safeColor("#5EEAD4"), true))
@@ -3253,7 +2977,7 @@ object MovieFoxSettingsDialog {
                 })
             }
             button("Check again") { scope.launch { runProbe(srv); if (dialog.isShowing) serverIssueDetails(srv) } }
-            if (srv.key in autoWebsiteKeys) button("Mirrors & domain mode") { editMovedDomainDialog(srv) }
+            if (!srv.tag.equals("MANIFEST", true)) button("Edit main domain") { editMovedDomainDialog(srv) }
             if (code == 403 || state.contains("VERIFICATION") || state.startsWith("CF ")) button("Verify website") {
                 openCfBypassWindow(ctx, srv.name, domain) { if (dialog.isShowing) refreshProviderRows() }
             }
@@ -3263,42 +2987,21 @@ object MovieFoxSettingsDialog {
         }
 
         private fun editMovedDomainDialog(srv: ServerItem) {
-            val box = popupBox("${srv.name} Domain")
-            note(box, if (isDomainPinned(srv.key)) "PINNED · This domain stays fixed until you choose Auto mode."
-                else "AUTO · A failed website can switch to a verified mirror. API and manifest addresses stay separate.")
-            note(box, "Active: ${runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault("")}\n${mirrorStatusLine(srv.key)}")
-            val domInput = input("https://new-domain.com/", getEffectiveDomain(ctx, srv))
+            val box = popupBox("${srv.name} Main URL")
+            note(box, "Active: ${runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault("")}")
+            val domInput = input("https://example.com/", getEffectiveDomain(ctx, srv))
             domInput.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             box.addView(domInput)
-            val candidateDomains = getAllCandidateDomains(ctx, srv.key) + srv.mirrorUrls
-            if (candidateDomains.isNotEmpty()) {
-                val mirrorRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                candidateDomains.distinct().forEach { mUrl ->
-                    val host = runCatching { URL(mUrl).host }.getOrDefault(mUrl)
-                    mirrorRow.addView(action(host) { domInput.setText(mUrl) }.apply {
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply { marginEnd = dp(ctx, 6) }
-                    })
-                }
-                box.addView(HorizontalScrollView(ctx).apply {
-                    isHorizontalScrollBarEnabled = false
-                    addView(mirrorRow)
-                    setPadding(0, 0, 0, dp(ctx, 10))
-                })
-            }
             lateinit var popup: AlertDialog
-            if (srv.key in autoWebsiteKeys) box.addView(action("Use automatic mirrors", tintHex = "#0F766E") {
-                useAutomaticDomain(ctx, srv.key)
-                popup.dismiss()
-                scope.launch { runProbe(srv); if (dialog.isShowing) navigate("providers") }
-            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
-            box.addView(action("Save & pin domain", tintHex = accentHex) {
+            box.addView(action("Save main URL", tintHex = accentHex) {
                 val raw = domInput.text.toString().trim()
                 val fixed = if (raw.startsWith("http")) raw else "https://$raw"
-                if (isBlockedRepoUrl(fixed) || MovieFoxMirrorPolicy.root(fixed) == null) {
-                    domInput.error = "Enter a website origin, e.g. https://example.com (no path/query)"
+                val validUrl = runCatching { URL(fixed) }.getOrNull()?.let { it.protocol in listOf("http", "https") && it.host.isNotBlank() } == true
+                if (isBlockedRepoUrl(fixed) || !validUrl) {
+                    domInput.error = "Enter a valid website URL, e.g. https://example.com/"
                 } else {
-                    pinDomain(ctx, srv.key, fixed)
-                    safeToast(ctx, "${srv.name} pinned — Auto will not replace it")
+                    updateActiveDomain(ctx, srv.key, fixed)
+                    safeToast(ctx, "${srv.name} main URL saved")
                     popup.dismiss()
                     navigate(screen)
                 }
@@ -3372,7 +3075,7 @@ object MovieFoxSettingsDialog {
             providerEmpty = null
 
             val (hdrTitle, hdrSub) = when (destination) {
-                "providers" -> "Working Providers" to "${SERVERS.size} real stream sources & live mirrors"
+                "providers" -> "Working Providers" to "${SERVERS.size} stream sources (Main URL)"
                 "order" -> "Provider Priority" to "Arrange request order for fastest links"
                 "extractors" -> "Sub-Servers & Hosts" to "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size} hosts active • Toggle GDFlix / HubCloud"
                 "filters" -> "Stream Filters" to "Quality caps, language & download mode"
@@ -3428,7 +3131,7 @@ object MovieFoxSettingsDialog {
             val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
 
             section(p, "Streaming Engine", "#38BDF8")
-            nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
+            nav(p, "Providers", "Manage all ${SERVERS.size} servers & main URLs", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
             nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & ${EXTRACTORS.size} hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
             nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
             nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
@@ -3446,7 +3149,7 @@ object MovieFoxSettingsDialog {
             section(p, "Addons & Diagnostics", "#6C63FF")
             nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons", "⊞", "#6C63FF") { navigate("repos") }
             nav(p, "Speed & Failover", "${getConcurrency(ctx)} parallel • ${getTimeoutSeconds(ctx)}s timeout", "ϟ", "#38BDF8") { navigate("speed") }
-            nav(p, "Server Health", "Auto-detect & switch moved mirror domains", "▥", "#34D399") { navigate("health") }
+            nav(p, "Server Health", "Check main URL status & latency", "▥", "#34D399") { navigate("health") }
             nav(p, "Live Activity Logs", "Inspect search, link & error telemetry", "◷", "#94A3B8") { navigate("logs") }
 
             section(p, "Personalization", "#C084FC")
@@ -3475,32 +3178,12 @@ object MovieFoxSettingsDialog {
         }
 
         private fun providers() {
-            mirrorUiRefreshJob?.cancel()
-            mirrorUiRefreshJob = scope.launch {
-                while (dialog.isShowing && screen == "providers") {
-                    kotlinx.coroutines.delay(2_000L)
-                    if (dialog.isShowing && screen == "providers") refreshProviderRows()
-                }
-            }
             val list = ListView(ctx).apply {
                 divider = ColorDrawable(Color.TRANSPARENT); dividerHeight = dp(ctx, 6)
                 isVerticalScrollBarEnabled = false
                 setPadding(dp(ctx, 14), 0, dp(ctx, 14), dp(ctx, 14)); clipToPadding = false
             }
             val header = column()
-            val automationCard = column().apply {
-                background = bg("#102B35", 18)
-                setPadding(dp(ctx, 14), dp(ctx, 14), dp(ctx, 14), dp(ctx, 10))
-            }
-            automationCard.addView(label("SMART MIRRORS", 11f, safeColor("#5EEAD4"), true))
-            automationCard.addView(label("Keep your providers connected", 18f, fg, true))
-            toggle(automationCard, "Automatic domain recovery", "Refresh domain lists and try a verified alternate when a website fails.", isAutoMirrors(ctx)) {
-                prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, it).apply()
-                if (it) startAutomaticMirrorRefresh()
-                refreshProviderRows()
-            }
-            note(automationCard, "Pinned domains stay fixed. Site reachable means the website responded; playback is checked separately.")
-            header.addView(automationCard)
             enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
             val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
@@ -3559,7 +3242,7 @@ object MovieFoxSettingsDialog {
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                             addView(name); addView(hostTv); addView(status)
                         }
-                        val domainBtn = action("MIRRORS") {}.apply {
+                        val domainBtn = action("DOMAIN") {}.apply {
                             textSize = 10f
                             setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
                             background = bg("#1A1F33", 10)
@@ -3582,25 +3265,23 @@ object MovieFoxSettingsDialog {
                     val activeDom = getEffectiveDomain(ctx, srv)
                     val hostName = runCatching { URL(activeDom).host }.getOrDefault(activeDom)
                     val cfTag = if (srv.requiresCf) " • CF" else ""
-                    val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
                     val realTitle = srv.name.replace(Regex("\\s*\\((?:Multi|Movies Only)\\)"), "").trim()
                     holder.name.text = "$realTitle  [${srv.tag}]$cfTag"
-                    val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else if (isAutoMirrors(ctx)) "AUTO" else "AUTO OFF"
-                    holder.host.text = "$mode · $hostName$mirrorTag"
+                    holder.host.text = hostName
 
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
                     holder.status.contentDescription = "Problem and fix for ${srv.name}"
                     holder.status.setOnClickListener { serverIssueDetails(srv) }
                     holder.status.visibility = View.VISIBLE
-                    holder.status.text = if (busy) "Checking alternate domains…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
+                    holder.status.text = if (busy) "Checking main URL…"
                         else h?.let { "${it.status} · ${it.latencyMs} ms · ${it.updatedAt}" } ?: "Not checked yet"
                     holder.status.setTextColor(safeColor(
                         if (busy) "#FBBF24" else if (h?.status == "PLAYBACK TEST NEEDED") "#A78BFA"
                         else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"
                     ))
 
-                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS (${srv.mirrorUrls.size})" else "DOMAIN"
+                    holder.domainBtn.text = "DOMAIN"
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
@@ -3650,7 +3331,7 @@ object MovieFoxSettingsDialog {
             testAllButton?.text = "Testing…"
             val targets = if (screen == "providers") visibleProviders() else SERVERS.toList()
             scope.launch {
-                try { refreshMirrorRegistry(force = true); supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
+                try { supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
                 finally {
                     testingAll = false
                     if (dialog.isShowing) {
@@ -4192,7 +3873,7 @@ object MovieFoxSettingsDialog {
 
         private fun health() {
             val p = scrollPage()
-            note(p, "Probing automatically tests clone/moved mirror domains and switches to the working domain if a site moved.")
+            note(p, "Probing tests each server's configured main URL directly.")
             val healthSnapshot = SERVERS.map { getServerHealth(it.key) }
             val liveCount = healthSnapshot.count { it?.isHealthy == true }
             val pendingCount = healthSnapshot.count { it?.status == "PLAYBACK TEST NEEDED" }
@@ -4205,7 +3886,7 @@ object MovieFoxSettingsDialog {
                 "$pendingCount playback pending • $timeoutCount timeouts • $errorCount errors")
             healthCard.addView(label("A–Z provider health and mirror status", 10f, safeColor("#93C5FD"), true))
             p.addView(healthCard)
-            testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains", tintHex = accentHex) { testAll() }.apply {
+            testAllButton = action(if (testingAll) "Testing…" else "Test all main URLs", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
             }
             p.addView(testAllButton)
@@ -4283,5 +3964,4 @@ object MovieFoxSettingsDialog {
         }
     }
 }
-
 
