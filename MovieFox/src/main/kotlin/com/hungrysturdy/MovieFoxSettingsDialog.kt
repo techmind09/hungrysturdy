@@ -420,12 +420,11 @@ object MovieFoxSettingsDialog {
     private val mirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val automaticRefreshRunning = AtomicBoolean(false)
     @Volatile private var registryCheckedAt = 0L
-    private val autoWebsiteKeys = setOf(
-        "cinevood",
-        "desiserials",
-        "movielinkbd",
-        "zdkserials"
-    )
+    private val autoWebsiteKeys = setOf("hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
+        "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "play4u", "hindidrama", "dramaverse", "katdrama", "kisskh",
+        "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch",
+        "zdkserials", "ringz", "netnaija", "kmmovies", "multimovies", "allmovieland", "netflixmirror", "cinetv", "desiserials",
+        "sonyliv", "netmirror", "movy", "primevideo", "dudefilms", "movielinkbd", "hotstarmirror", "movieslinkbd", "hicine", "disneyplus")
 
     fun isAutoMirrors(ctx: Context?): Boolean = (ctx ?: appContext)?.let { prefs(it).getBoolean(KEY_AUTO_MIRRORS, true) } ?: true
     fun isDomainPinned(key: String): Boolean = key.lowercase() in pinnedMirrorKeys
@@ -785,8 +784,7 @@ object MovieFoxSettingsDialog {
         ExtractorItem("voe", "Voe", "voe.sx • voe.to • voe.co", "HLS", "https://voe.sx/", true, "HLS / MP4 embed"),
         ExtractorItem("buzz_hb_go", "FuckingFast / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR", "https://fuckingfast.net/", true, "Fast secondary mirrors"),
         ExtractorItem("basejwp", "Nitrox / NxStream / VidPrime", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER", "https://itsnitrox.tech/", true, "JWP worker embeds"),
-        ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds"),
-        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • newpipe", "TRAILER", "https://www.youtube.com/", true, "YouTube video + audio tracks • HLS / combined-video fallback")
+        ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds")
     )
 
     val SUB_SERVERS: List<ExtractorItem> get() = EXTRACTORS
@@ -799,105 +797,285 @@ object MovieFoxSettingsDialog {
 
     // Source availability depends on the upstream service and saved domain/cookie settings.
     val BASE_SERVERS = listOf(
+        ServerItem("cs3_hianime", "HiAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animetosho", "AnimeTosho", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_reanime", "Reanime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animex", "Animex", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_kickass", "KickAssAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animepahe", "AnimePahe", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anichi", "Anichi / AllAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anikage", "Anikage", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anilight", "Anilight", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anikoto", "Anikoto", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_tokyoinsider", "Tokyo Insider", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anizone", "Anizone", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_miruro", "Miruro", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anisuge", "AniSuge", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_aniwaves", "AniWaves", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_enma", "Enma", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animo", "Animo", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anidap", "Anidap", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anidao", "AniDao", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anichan", "AniChan", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_kyren", "Kyren", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_anipm", "Ani.pm", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_topmovies", "Top Movies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_rogmovies", "RogMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_multimovies", "Multimovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_zshow", "ZShow", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_superstream", "SuperStream", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidsrcxyz", "VidSrcXyz", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_hdmovie2", "Hdmovie2", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidlink", "VidLink", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_dahmermovies", "DahmerMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_m4uhd", "M4uhd", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_mappletv", "MappleTV", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_subtitleapi", "SubtitleAPI (Subtitles)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_filmyfiy", "Filmyfiy (Movies Only)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_2embed", "2Embed", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_dudefilms", "Dudefilms", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_xdmovies", "XDMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_cinefreak", "Cinefreak", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_asiaflix", "Asiaflix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidy", "Vidy", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_atlantic", "Atlantic", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_xpass", "XPass", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vadapav", "Vadapav", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_lmscript", "LMScript", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_framextv", "FrameX TV (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidup", "VidUp", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_bingebang", "BingeBang", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidstuck", "Vidstuck", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_moviezwap", "MoviezWap", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_extraflix", "ExtraFlix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_mxplayer", "MX Player", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_cno", "Cno (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movenerds", "MoverNerds (Multi)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidcore", "Vidcore", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_primesrc", "PrimeSrc", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_vidrift", "Vidrift", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_bingr", "Bingr", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movy", "Movy", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_netmirror_pro", "NetMirror79", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_netmirror", "NetFlix", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_primevideo", "Prime Video Mirror", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_disney_studio", "Disney Studio", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_net27", "NetMirror (Net27)", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_allmovieland", "Allmovieland", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_movieshunt", "MoviesHunt", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_sdmovies", "SDMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_kmmovies", "KMMovies", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_rtally", "Rtally", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_tamiltvtoons", "TamilTvToons", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_onetouchtv", "Onetouchtv", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_anistream", "AniStream", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_justanime", "JustAnime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_just4anime", "Just4Anime", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animekizz", "Animekizz", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animevilla", "AnimeVilla", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_animedubhindi", "AnimeDubHindi", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
+        ServerItem("cs3_wyziesubs", "WYZIESubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("cs3_stremiosubs", "StremioSubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
+        ServerItem("hindmoviez", "HindMoviez", "MASTER", "https://v3.hindmovie.im/", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("skymovies", "SkyMovies", "MASTER", "https://new6.skymovieshd.clinic", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("mlsbd", "Mlsbd", "MASTER", "https://mlsbd.co", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("zinkmovies", "ZinkMovies", "MASTER", "https://new2.zinkmovies.casa", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("zeefliz4k", "ZeeFliz4k", "MASTER", "https://zeefliz4k.cfd", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("fibwatch", "Fibwatch", "MASTER", "https://fibwatch.art", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
+        ServerItem("vidrock", "Vidrock", "MASTER", "https://vidrock.to", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
+        ServerItem("peachify", "Peachify", "MASTER", "https://x.eat-peach.sbs", "#38BDF8", false, true, "Movies", "API", requiresCf = false),
+        ServerItem("anivortex", "AniVortex", "ANIME/OTT", "https://api.anivortex.in", "#818CF8", false, true, "Anime", "API", requiresCf = false),
+        ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
+            mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
+        // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
+        ServerItem("mf_3", "HDHub Volecitor", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "VOL", requiresCf = false),
+        ServerItem("mf_4", "FlixNest", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "FLX", requiresCf = false),
+
+        // Indian & Multi-Audio Movie/Series Sites (Updated Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
-            key = "castle_tv",
-            name = "Castle TV",
-            tag = "AES/HLS",
-            probeUrl = "https://api.hlowb.com",
-            accentHex = "#A855F7",
-            isCustom = false,
-            isHindi = true,
-            category = "Movies",
-            runtimeBadge = "API",
-            requiresCf = false
+            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new17.hdhub4u.cl/", "#10B981",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://hdhub4u.qpon/", "https://hdvideos.biz/", "https://new16.hdhub4u.cl/", "https://hdhub4u.gs/")
         ),
         ServerItem(
-            key = "cine_tv",
-            name = "CineTv",
-            tag = "3DES/HLS",
-            probeUrl = "https://filmin.ajfysu.com",
-            accentHex = "#38BDF8",
-            isCustom = false,
-            isHindi = true,
-            category = "Movies",
-            runtimeBadge = "API",
-            requiresCf = false
+            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://4khdhub.dad/", "https://4khdhub.fans/", "https://4khdhub.store/")
         ),
         ServerItem(
-            key = "cinevood",
-            name = "CineVood",
-            tag = "HI/DUAL",
-            probeUrl = "https://cinevood.net",
-            accentHex = "#F97316",
-            isCustom = false,
-            isHindi = true,
-            category = "Movies",
-            runtimeBadge = "MIRROR",
-            requiresCf = true,
-            mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")
+            "castle", "Castle", "HI/MULTI/HD", "https://api.hlowb.com/", "#A855F7",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://castleapp.me/", "https://castlemovies.org/")
         ),
         ServerItem(
-            key = "desiserials",
-            name = "DesiSerials",
-            tag = "SERIALS",
-            probeUrl = "https://www.desi-serials.to",
-            accentHex = "#EC4899",
-            isCustom = false,
-            isHindi = true,
-            category = "Series",
-            runtimeBadge = "WEB",
-            requiresCf = false
+            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies.lease/", "#FACC15",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf(
+                "https://rogmovies.autos/",
+                "https://rogmovies.im/",
+                "https://vegamoviespro.me/",
+                "https://1vegamovie.com.in/",
+                "https://vegamoviez.cv/",
+                "https://vegamovis.co/",
+                "https://vegamoviea.in/",
+                "https://vegamovies13.shop/",
+                "https://vegamoviies.trade/",
+                "https://vegamovies11.in/"
+            )
         ),
         ServerItem(
-            key = "movielinkbd",
-            name = "MovieLinkBD",
-            tag = "CF/XOR",
-            probeUrl = "https://2gsyne.movielinkbd.at",
-            accentHex = "#10B981",
-            isCustom = false,
-            isHindi = true,
-            category = "Movies",
-            runtimeBadge = "MIRROR",
-            requiresCf = true,
-            mirrorUrls = listOf("https://movielinkbd.com")
+            "bollyflix", "BollyFlix", "GDFlix/HI", "https://bollyflix3.asia/", "#F43F5E",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://bollymasala.biz/", "https://new1.bollyflix.tours/", "https://bollyflix.frl/", "https://bollyflix.yoga/")
         ),
         ServerItem(
-            key = "ringz",
-            name = "RingZ",
-            tag = "JSON/CF",
-            probeUrl = "https://dataapi.yomoviesapk.com/",
-            accentHex = "#F59E0B",
-            isCustom = false,
-            isHindi = true,
-            category = "Movies",
-            runtimeBadge = "API",
-            requiresCf = false
+            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.talk/", "#22D3EE",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/")
         ),
         ServerItem(
-            key = "sonyliv",
-            name = "SonyLIV",
-            tag = "DASH/DRM",
-            probeUrl = "https://sxcce.dpdns.org",
-            accentHex = "#22D3EE",
-            isCustom = false,
-            isHindi = true,
-            category = "Series",
-            runtimeBadge = "DRM",
-            requiresCf = false,
-            mirrorUrls = listOf("https://apiv2.sonyliv.com")
+            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.style/", "#F59E0B",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://prmovies.skin/", "https://prmovies.coupons/", "https://prmovies.agency/", "https://prmovies.wiki/")
         ),
         ServerItem(
-            key = "zdkserials",
-            name = "ZDK Serials",
-            tag = "SERIALS",
-            probeUrl = "https://zdkserials.site",
-            accentHex = "#818CF8",
-            isCustom = false,
-            isHindi = true,
-            category = "Series",
-            runtimeBadge = "WEB",
-            requiresCf = false
-        )
+            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new3.moviesdrive.cyou/", "#34D399",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://moviesdrive-offcial.cyou/", "https://moviesdrive.club/", "https://moviesdrive.cv/")
+        ),
+        ServerItem(
+            "movies4u", "Movies4u", "DUAL/HD", "https://new6.movies4u.garden/", "#FB923C",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://movis4u.shop/", "https://new10.movies4u.garden/", "https://movies4u.courses/", "https://movies4u.foo/")
+        ),
+        ServerItem(
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.ceo/", "#818CF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.tube/", "https://uhdmovies.rip/")
+        ),
+        ServerItem(
+            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.courses/", "#EC4899",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://moviesmods.cyou/", "https://moviesmod.free/", "https://moviesmod.build/", "https://moviesmod.org/")
+        ),
+
+        // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
+        ServerItem(
+            "play4u", "Play4u", "HI/M3U8", "https://play4u.org/", "#FB923C",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://play4u.live/", "https://play4u.cc/")
+        ),
+        ServerItem(
+            "sflix", "Sflix", "HLS/MP4", "https://sflix.film/", "#34D399",
+            false, false, "Series", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/")
+        ),
+        ServerItem(
+            "moviebox", "MovieBox", "MULTI/HD", "https://api3.aoneroom.com/", "#FB7185",
+            false, true, "Series", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://moviebox.ph/", "https://api4.aoneroom.com/", "https://api5.aoneroom.com/")
+        ),
+        ServerItem(
+            "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://videasy.net/")
+        ),
+        ServerItem("vidzee", "VidZee", "MULTI/HLS", "https://player.vidzee.wtf/", "#C084FC", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem("hexa", "Hexa", "HLS/1080p", "https://hexa.su/", "#22D3EE", false, true, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem(
+            "vidfast", "VidFast", "4K/HLS", "https://vidfast.vc/", "#38BDF8",
+            false, false, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://vidfast.pro/")
+        ),
+        ServerItem("cinejoy", "CineJoy", "HLS/HD", "https://cinejoy.to/", "#10B981", false, false, "Movies", "⚡ MF", requiresCf = false),
+        ServerItem(
+            "showbox", "ShowBox Ultra", "4K/MULTI", "https://www.showbox.media/", "#F59E0B",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://febbox.com/", "https://shegu.net/")
+        ),
+        ServerItem(
+            "vidsrc", "VidSrc Pro", "MULTI/HLS", "https://vidsrc.cc/", "#6C63FF",
+            false, false, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://vidsrc.xyz/", "https://vidsrc.me/", "https://vidsrc.to/")
+        ),
+
+        // Asian Drama & Anime Servers
+        ServerItem(
+            "hindidrama", "HindiDrama", "K-DRA/HI", "https://hindidrama.net/", "#EC4899",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://hindidrama.org/")
+        ),
+        ServerItem(
+            "dramaverse", "DramaVerse", "K-DRAMA", "https://mydverse.com/", "#A855F7",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://dramaverse.net/")
+        ),
+        ServerItem(
+            "katdrama", "KatDrama", "ASIAN", "https://katdrama.org/", "#38BDF8",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://katdrama.net/")
+        ),
+        ServerItem(
+            "kisskh", "KissKH", "K/C-DRAMA", "https://kisskh.nl/", "#F43F5E",
+            false, false, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://kisskh.co/")
+        ),
+        ServerItem(
+            "animeworld", "AnimeWorld", "ANIME/HI", "https://watchanimeworld.top/", "#818CF8",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://watchanimeworld.in/")
+        ),
+        ServerItem(
+            "animesalt", "AnimeSalt", "ANIME/HI", "https://animesalt.cx/", "#22D3EE",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://animesalt.cc/")
+        ),
+        ServerItem(
+            "toonstream", "ToonStream", "TOON/HI", "https://toonstream.us/", "#FACC15",
+            false, true, "AsianDrama", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://toonstream.one/", "https://toonstream.co/")
+        ),
+
+        // Requested smali providers.  These are the only rows exposed through SERVERS below.
+        ServerItem("zdkserials", "ZDK Serials", "SMALI", "https://zdkserials.site/", "#F97316", false, true, "Series", "SMALI", requiresCf = true),
+        ServerItem("ringz", "RingZ", "SMALI/CF", "https://dataapi.yomoviesapk.com/", "#22D3EE", false, true, "Movies", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://mainapi.yomoviesapk.com/")),
+        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://netnaija.film/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false,
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/")),
+        ServerItem("kmmovies", "KMMovies", "SMALI/CS3", "https://kmmovies.baby/", "#A855F7", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("multimovies", "Multimovies", "SMALI/CS3", "https://m1.multimovies.bar/", "#818CF8", false, true, "Movies", "CS3", requiresCf = true,
+            mirrorUrls = listOf("https://m1.multimovies.courses/", "https://multimovies.garden/")),
+        ServerItem("allmovieland", "AllMovieLand", "SMALI/CS3", "https://mapi.elochkaigolochla.com/", "#34D399", false, true, "Movies", "CS3", requiresCf = false,
+            mirrorUrls = listOf("https://api.tmdb.org/3/")),
+        ServerItem("netflixmirror", "Netflix Mirror", "SMALI/CS3", "https://net89.cc/", "#EF4444", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("cinetv", "CineTV", "SMALI", "https://filmin.ajfysu.com/", "#F59E0B", false, true, "Movies", "SMALI", requiresCf = false),
+        ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://flow.tvlogy.to/")),
+        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false,
+            mirrorUrls = listOf("https://apiv2.sonyliv.com/AGL")),
+        ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://net52.cc/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("justplay", "JustPlay", "SMALI", "https://www.themoviedb.org/", "#14B8A6", false, true, "Movies", "CATALOG", requiresCf = false),
+        ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true,
+            mirrorUrls = listOf("https://api.wecollege.net/")),
+        ServerItem("primevideo", "Prime Video Mirror", "SMALI/CS3", "https://net89.cc/", "#0EA5E9", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("dudefilms", "Dudefilms", "SMALI/CS3", "https://v3-cinemeta.strem.io/", "#64748B", false, true, "Movies", "CS3", requiresCf = false),
+        ServerItem("movielinkbd", "MovieLinkBD", "SMALI", "https://2gsyne.movielinkbd.at/", "#F97316", false, true, "Movies", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://movielinkbd.com/")),
+        ServerItem("hotstarmirror", "Hotstar Mirror", "SMALI", "https://net89.cc/", "#F59E0B", false, true, "Series", "SMALI", requiresCf = true),
+        ServerItem("movieslinkbd", "MoviesLinkBD", "SMALI", "https://utdyd7.movielinkbd.de/", "#FB7185", false, true, "Movies", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://movielinkbd.com/")),
+        ServerItem("hicine", "HiCine", "SMALI", "https://hicine.help/", "#10B981", false, true, "Movies", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://hicine.biz/")),
+        ServerItem("disneyplus", "Disney+ Mirror", "SMALI/CS3", "https://net89.cc/", "#2563EB", false, true, "Series", "CS3", requiresCf = true)
+    )
+
+    /** Canonical provider set requested from the supplied smali files. */
+    private val RETAINED_SERVER_KEYS = setOf(
+        "vegamovies", "zdkserials", "ringz", "4khdhub", "netnaija", "moviebox", "kmmovies", "movies4u",
+        "play4u", "multimovies", "hindmoviez", "allmovieland", "netflixmirror", "cinetv", "desiserials",
+        "sonyliv", "netmirror", "justplay", "movy", "primevideo", "dudefilms", "movielinkbd",
+        "hdhub4u", "anivortex", "cinevood", "hotstarmirror", "moviesdrive", "castle", "movieslinkbd", "hicine",
+        "disneyplus"
     )
 
     private val AVATAR_PALETTE = listOf(
@@ -922,18 +1100,15 @@ object MovieFoxSettingsDialog {
             appContext?.let { ctx ->
                 if (!cs3Loaded) prefs(ctx)
             }
-            return BASE_SERVERS + cachedCs3Servers.filter { !isBlockedRepoUrl(it.probeUrl) }
+            return BASE_SERVERS.filter { it.key.lowercase(Locale.US) in RETAINED_SERVER_KEYS }
         }
 
     fun getNuvioManifestServers(ctx: Context?): List<ServerItem> {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
-        val builtInManifests = BASE_SERVERS.filter { it.tag.equals("MANIFEST", true) }
-        val customManifests = cachedCs3Servers.filter {
-            !isBlockedRepoUrl(it.probeUrl) &&
-                (it.tag.equals("NUVIO", true) || it.tag.equals("MANIFEST", true))
-        }
-        return builtInManifests + customManifests
+        // Manifest rows belong to the previous server set and are intentionally not
+        // exposed when the canonical smali provider set is active.
+        return emptyList()
     }
 
     fun getEffectiveDomain(ctx: Context?, srv: ServerItem): String {
@@ -2446,10 +2621,6 @@ object MovieFoxSettingsDialog {
         "/ott/sonyliv" to "🟢 SonyLIV & Sony SAB",
         "/ott/hotstar" to "✨ JioHotstar & Star Serials",
         "/ott/indian_other" to "🇮🇳 Other Indian OTT Series",
-        "/trailers/indian/movies" to "🎞️ YouTube Indian Movie Trailers",
-        "/trailers/indian" to "🎬 YouTube Indian Movie & Series Trailers",
-        "/trailers/international/movies" to "🌍 YouTube International Movie Trailers",
-        "/trailers/international" to "🌎 YouTube International Movie & Series Trailers",
         "/anime" to "⛩️ Anime",
         "/dramas" to "🎭 Dramas",
         "/drama/korean" to "💫 Original K-Drama",
@@ -3210,7 +3381,7 @@ object MovieFoxSettingsDialog {
                 "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
                 "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
                 "posters" -> "Poster Gallery & Artwork" to "Unique home posters, TOP Posters, RPDB, OMDb & TMDB"
-                "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Trailers"
+                "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Catalog"
                 "language" -> "Content Language" to "19 Indian, Asian & Global languages"
                 "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
                 "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
@@ -3268,7 +3439,7 @@ object MovieFoxSettingsDialog {
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
             nav(p, "Poster Gallery & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Unique home posters", "▧", "#F43F5E", "4K") { navigate("posters") }
-            nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
+            nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
             nav(p, "Audio & Captions", "English • Hindi • Tamil • Telugu tracks + SDH filter", "♫", "#22D3EE", "MULTI") { navigate("subtitles") }
 
@@ -3822,7 +3993,7 @@ object MovieFoxSettingsDialog {
 
         private fun homeSections() {
             val p = scrollPage()
-            note(p, "${HOME_SECTIONS.size} clean, zero-duplicate categories including Indian Live TV, ZEE5, SonyLIV/SAB, Hotstar & YouTube Trailers.")
+            note(p, "${HOME_SECTIONS.size} clean, zero-duplicate categories including Indian Live TV, ZEE5, SonyLIV/SAB and Hotstar.")
             val sections = getOrderedHomeSections(ctx)
             sections.forEachIndexed { index, entry ->
                 val row = card().apply { setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4)) }
@@ -3900,7 +4071,7 @@ object MovieFoxSettingsDialog {
             section(p, "Saved manifest addons", "#6C63FF")
             val saved = getCs3Repos(ctx)
             if (saved.isEmpty()) {
-                note(p, "No custom manifest addons added yet. Built-in HDHub Volecitor, FlixNest and ${BASE_SERVERS.size - 2} website servers are already active.")
+                note(p, "No manifest addons are active. The canonical smali provider set (${SERVERS.size} providers) is active instead.")
             }
             saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -4112,4 +4283,5 @@ object MovieFoxSettingsDialog {
         }
     }
 }
+
 
