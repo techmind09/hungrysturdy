@@ -286,14 +286,7 @@ class MovieFoxProvider : MainAPI() {
         "kmmovies" to "cs3_kmmovies"
     )
 
-    // Server 1: Prmovies Mirrors
-    private val prmoviesMirrors = listOf(
-        "https://prmovies.style",
-        "https://prmovies.skin",
-        "https://prmovies.coupons",
-        "https://prmovies.agency",
-        "https://prmovies.wiki"
-    )
+    // Server 1: Prmovies
     @Volatile
     private var activePrmoviesBase = "https://prmovies.style"
 
@@ -310,8 +303,7 @@ class MovieFoxProvider : MainAPI() {
 
     // Server 5: Sflix
     private val sflixDomains = listOf(
-        "https://sflix.film",
-        "https://h5-api.aoneroom.com"
+        "https://sflix.film"
     )
     private val sflixPlayerUrl = "https://mzfi.me"
     private val sflixSecretB64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
@@ -336,13 +328,6 @@ class MovieFoxProvider : MainAPI() {
         "Mozilla/5.0 (Linux; Android 13; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
     // Server 8: TheMoviesFlix
-    private val tmfFallbackDomains = listOf(
-        "https://themoviesflix.talk",
-        "https://moviesflixpro.co.in",
-        "https://moviesflixhd.buzz",
-        "https://themoviesflix.eat",
-        "https://themoviesflix.xin"
-    )
     @Volatile
     private var activeTmfBase = "https://themoviesflix.talk"
     private val tmfDesktopUa =
@@ -353,27 +338,10 @@ class MovieFoxProvider : MainAPI() {
     private val tmfFilePressIdRegex = Regex("""/file/([a-f0-9]{16,40})""")
 
     // Server 9: VegaMovies
-    private val vegaFallbackDomains = listOf(
-        "https://vegamovies26.co.in",
-        "https://vegamoviespro.me",
-        "https://1vegamovie.com.in",
-        "https://vegamoviez.cv",
-        "https://vegamovis.co",
-        "https://vegamoviea.in",
-        "https://vegamovies13.shop",
-        "https://vegamoviies.trade",
-        "https://vegamovies11.in"
-    )
     @Volatile
-    private var activeVegaBase = "https://vegamovies26.co.in"
+    private var activeVegaBase = "https://vegamovies.lease"
 
     // Server 10: BollyFlix
-    private val bollyFlixFallbackDomains = listOf(
-        "https://bollyflix3.asia",
-        "https://bollymasala.biz",
-        "https://new1.bollyflix.tours",
-        "https://bollyflix.frl"
-    )
     @Volatile
     private var activeBollyFlixBase = "https://bollyflix3.asia"
 
@@ -815,19 +783,7 @@ class MovieFoxProvider : MainAPI() {
         url: String, extraHeaders: Map<String, String> = emptyMap(), timeoutSec: Long = currentTimeoutSec(25L),
         retries: Int = 1, sourceTag: String = "HTTP", useCloudflareBypass: Boolean = false
     ): String? {
-        val current = MovieFoxSettingsDialog.automaticRequestUrl(sourceTag, url)
-        val currentHeaders = if (MovieFoxMirrorPolicy.origin(current) != MovieFoxMirrorPolicy.origin(url))
-            MovieFoxMirrorPolicy.mirrorHeaders(extraHeaders, url, current) else extraHeaders
-        var failureCode = 0
-        val managed = MovieFoxSettingsDialog.canRecoverWebsite(sourceTag, current)
-        val body = if (managed) withTimeoutOrNull(6_000L) {
-            fetchTextOnce(current, currentHeaders, timeoutSec.coerceAtMost(6L), 1, sourceTag, useCloudflareBypass) { failureCode = it }
-        } else fetchTextOnce(current, currentHeaders, timeoutSec, retries, sourceTag, useCloudflareBypass) { failureCode = it }
-        if (managed && body == null && failureCode == 0) failureCode = -2
-        if (body != null || !MovieFoxMirrorPolicy.retryable(failureCode, current)) return body
-        val alternate = MovieFoxSettingsDialog.recoverWebsiteRequest(sourceTag, current) ?: return null
-        return fetchTextOnce(alternate, MovieFoxMirrorPolicy.mirrorHeaders(currentHeaders, current, alternate),
-            timeoutSec, 1, sourceTag, useCloudflareBypass)
+        return fetchTextOnce(url, extraHeaders, timeoutSec, retries, sourceTag, useCloudflareBypass)
     }
 
     private suspend fun fetchTextOnce(
@@ -858,7 +814,6 @@ class MovieFoxProvider : MainAPI() {
                 val ms = System.currentTimeMillis() - start
                 if (res.code in 200..299) {
                     val body = res.text
-                    if (MovieFoxMirrorPolicy.challenge(body)) { failure(403); return null }
                     MovieFoxSettingsDialog.reportServerStatus(sourceTag, "RESPONSE OK", true, res.code, ms, url)
                     return body
                 }
@@ -2145,44 +2100,17 @@ class MovieFoxProvider : MainAPI() {
         if (lc.searchQueryTitle.isBlank()) return
         val sStart = System.currentTimeMillis()
         val q = safeEncode(searchTitleVariants(lc).firstOrNull() ?: lc.searchQueryTitle)
-        val fbDom = getFirebaseDomain("prmovies")?.removeSuffix("/")
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "prmovies", listOfNotNull(activePrmoviesBase) + prmoviesMirrors + listOfNotNull(fbDom)).take(5)
-
-        val winner = withTimeoutOrNull(10_000L) {
-            supervisorScope {
-                val jobs = domains.take(4).map { dom ->
-                    async(Dispatchers.IO) {
-                        val html = safeGetText(
-                            "$dom/?s=$q",
-                            mapOf("Referer" to "$dom/"),
-                            timeoutSec = lc.reqTimeoutSec.coerceAtMost(8L),
-                            retries = 1,
-                            sourceTag = "prmovies",
-                            useCloudflareBypass = true
-                        ).orEmpty()
-                        if (html.contains("ml-item")) dom to html else null
-                    }
-                }
-                var foundPair: Pair<String, String>? = null
-                val pending = jobs.toMutableList()
-                while (pending.isNotEmpty()) {
-                    val completed = kotlinx.coroutines.selects.select<Pair<Deferred<Pair<String, String>?>, Pair<String, String>?>> {
-                        pending.forEach { job -> job.onAwait { res -> job to res } }
-                    }
-                    pending.remove(completed.first)
-                    if (completed.second != null) {
-                        foundPair = completed.second
-                        pending.forEach { it.cancel() }
-                        break
-                    }
-                }
-                foundPair
-            }
-        } ?: return
-
-        val (dom, searchHtml) = winner
+        val dom = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "prmovies", activePrmoviesBase)
+        val searchHtml = safeGetText(
+            "$dom/?s=$q",
+            mapOf("Referer" to "$dom/"),
+            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
+            retries = 1,
+            sourceTag = "prmovies",
+            useCloudflareBypass = true
+        ).orEmpty()
+        if (!searchHtml.contains("ml-item")) return
         activePrmoviesBase = dom
-        MovieFoxSettingsDialog.updateActiveDomain(ctxOrNull(), "prmovies", dom)
 
         val searchDoc = Jsoup.parse(searchHtml, dom)
         val matchedPages = searchDoc.select(".ml-item a.ml-mask[href]")
@@ -2848,7 +2776,7 @@ class MovieFoxProvider : MainAPI() {
         val queries = searchTitleVariants(lc)
         if (queries.isEmpty()) return
         val sStart = System.currentTimeMillis()
-        getFirebaseDomain("play4u")?.takeIf { it.contains("play4u", true) }?.let { activePlay4uBase = it }
+        activePlay4uBase = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "play4u", activePlay4uBase)
 
         val p4uHeaders = mapOf(
             "User-Agent" to p4uUa,
@@ -2997,7 +2925,7 @@ class MovieFoxProvider : MainAPI() {
     ) {
         if (lc.searchQueryTitle.isBlank()) return
         val sStart = System.currentTimeMillis()
-        getFirebaseDomain("animeworldindia")?.takeIf { it.contains("animeworld", true) }?.let { activeAnimeWorldBase = it }
+        activeAnimeWorldBase = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "animeworld", activeAnimeWorldBase)
 
         val awHeaders = mapOf(
             "User-Agent" to awBrowserUa,
@@ -3177,12 +3105,8 @@ class MovieFoxProvider : MainAPI() {
         return h
     }
 
-    private suspend fun tmfCandidateDomains(): List<String> {
-        val fb = getFirebaseDomain("themoviesflix")?.removeSuffix("/")
-        return MovieFoxSettingsDialog.getAllCandidateDomains(
-            ctxOrNull(), "themoviesflix", listOfNotNull(activeTmfBase) + tmfFallbackDomains + listOfNotNull(fb)
-        ).take(5)
-    }
+    private suspend fun tmfCandidateDomains(): List<String> =
+        listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "themoviesflix", activeTmfBase))
 
     private fun tmfQualityOf(text: String): Int? =
         Regex("""(\d{3,4})[pP]\b""").find(text)?.groupValues?.get(1)?.toIntOrNull()
@@ -3546,9 +3470,7 @@ class MovieFoxProvider : MainAPI() {
         emitLink: (ExtractorLink) -> Unit
     ) {
         if (lc.searchQueryTitle.isBlank() && lc.imdbId.isBlank()) return
-        val fbDom = getFirebaseDomain("vegamovies")?.removeSuffix("/")
-        val csDom = getCsDynamicUrl("vegamovies", "").removeSuffix("/").takeIf { it.startsWith("http") }
-        val candidates = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "vegamovies", listOfNotNull(activeVegaBase) + vegaFallbackDomains + listOfNotNull(fbDom, csDom)).take(8)
+        val candidates = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "vegamovies", activeVegaBase))
 
         val searchWinner = supervisorScope {
             val jobs = candidates.map { dom ->
@@ -3749,9 +3671,7 @@ class MovieFoxProvider : MainAPI() {
         emitLink: (ExtractorLink) -> Unit
     ) {
         if (lc.searchQueryTitle.isBlank() && lc.imdbId.isBlank()) return
-        val csDom = getCsDynamicUrl("bollyflix", "").removeSuffix("/").takeIf { it.startsWith("http") }
-        val fbDom = getFirebaseDomain("bollyflix")?.removeSuffix("/")
-        val candidates = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "bollyflix", listOfNotNull(activeBollyFlixBase) + bollyFlixFallbackDomains + listOfNotNull(csDom, fbDom)).take(5)
+        val candidates = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "bollyflix", activeBollyFlixBase))
 
         for (dom in candidates) {
             val sStart = System.currentTimeMillis()
@@ -4937,12 +4857,8 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromHdhub4u(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         if (lc.imdbId.isBlank() && lc.searchQueryTitle.isBlank()) return
         val sStart = System.currentTimeMillis()
-        val csDom = getCsDynamicUrl("hdhub4u", "").substringBefore("?").removeSuffix("/").takeIf { it.startsWith("http") }
-        val fbDom = getFirebaseDomain("hdhub4u")?.removeSuffix("/")
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(
-            ctxOrNull(), "hdhub4u", listOfNotNull(csDom, fbDom)
-        ).take(4)
-        val primaryDom = domains.firstOrNull() ?: "https://new17.hdhub4u.cl"
+        val primaryDom = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "hdhub4u", "https://new17.hdhub4u.cl")
+        val domains = listOf(primaryDom)
 
         val pingoraQuery = lc.imdbId.ifBlank { lc.searchQueryTitle }
         val searchJson = safeGetText(
@@ -5055,11 +4971,9 @@ class MovieFoxProvider : MainAPI() {
         if (queries.isEmpty()) return
         val sStart = System.currentTimeMillis()
         val geminiSite = key in setOf("4khdhub", "uhdmovies", "cinevood", "movies4u")
-        val synced = if (geminiSite) MovieFoxMirrorDomains.get(key) else null
-        val csDom = getCsDynamicUrl(key, "").substringBefore("?").removeSuffix("/").takeIf { it.startsWith("http") }
-        val fbDom = getFirebaseDomain(key)?.removeSuffix("/")
-        val known = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), key, listOfNotNull(csDom, fbDom))
-        val domains = (known.take(1) + listOfNotNull(synced) + known.drop(1)).distinct().take(6)
+        val mainDom = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), key, "")
+        if (!mainDom.startsWith("http")) return
+        val domains = listOf(mainDom)
 
         for (dom in domains) {
             var matchHref: String? = null
@@ -5190,9 +5104,7 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromMoviesDrive(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         if (lc.imdbId.isBlank() && lc.searchQueryTitle.isBlank()) return
         val sStart = System.currentTimeMillis()
-        val csDom = getCsDynamicUrl("moviesdrive", "").removeSuffix("/").takeIf { it.startsWith("http") }
-        val fbDom = getFirebaseDomain("moviesdrive")?.removeSuffix("/")
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "moviesdrive", listOfNotNull(csDom, fbDom)).take(4)
+        val domains = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "moviesdrive", "https://new3.moviesdrive.cyou"))
 
         for (dom in domains) {
             val q = lc.imdbId.ifBlank { lc.searchQueryTitle }
@@ -5266,7 +5178,7 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun fetchFromKisskh(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         if (lc.searchQueryTitle.isBlank()) return
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "kisskh", listOf(csKisskhApi)).take(2)
+        val domains = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "kisskh", csKisskhApi))
         for (dom in domains) {
             val khRaw = safeGetText(
                 "$dom/api/DramaList/Search?q=${safeEncode(lc.searchQueryTitle)}&type=${if (lc.isTv) 1 else 2}",
@@ -5313,8 +5225,7 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromAnimeSalt(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         val slug = slugify(lc.searchQueryTitle).orEmpty()
         if (slug.isBlank()) return
-        val dynDom = getCsDynamicUrl("animesalt", csAnimesaltApi)
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "animesalt", listOf(dynDom)).take(2)
+        val domains = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "animesalt", csAnimesaltApi))
         for (saltApi in domains) {
             val saltUrl = if (!lc.isTv) "$saltApi/movies/$slug/" else "$saltApi/episode/$slug-${lc.season}x${lc.episode}/"
             val saltHtml = safeGetText(saltUrl, mapOf("Referer" to "$saltApi/"), timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "animesalt").orEmpty()
@@ -5346,8 +5257,7 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromToonStream(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         val slug = slugify(lc.searchQueryTitle).orEmpty()
         if (slug.isBlank()) return
-        val dynDom = getCsDynamicUrl("toonstream", csToonstreamApi)
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(ctxOrNull(), "toonstream", listOf(dynDom)).take(3)
+        val domains = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "toonstream", csToonstreamApi))
         for (toonApi in domains) {
             val toonUrl = if (!lc.isTv) "$toonApi/movies/$slug/" else "$toonApi/episode/$slug-${lc.season}x${lc.episode}/"
             val toonHtml = safeGetText(toonUrl, mapOf("Referer" to toonApi), timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "toonstream", useCloudflareBypass = true).orEmpty()
@@ -5437,9 +5347,7 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun fetchFromVidsrc(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         val idParam = lc.candidateIds.firstOrNull()?.takeIf { it.isNotBlank() } ?: lc.imdbId.takeIf { it.isNotBlank() } ?: return
-        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(
-            ctxOrNull(), "vidsrc", listOf("https://vidsrc.cc", "https://vidsrc.xyz", "https://vidsrc.me")
-        ).take(3)
+        val domains = listOf(MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "vidsrc", "https://vidsrc.cc"))
 
         for (dom in domains) {
             val embedUrl = when {
@@ -5791,4 +5699,3 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
-
