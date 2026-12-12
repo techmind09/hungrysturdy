@@ -1063,11 +1063,22 @@ object MovieFoxSettingsDialog {
         // Current HTTPS probe: LIVE providers and working mirror-backed rows only.
         // AniVortex title search and MovieLinkBD timed out; they remain in BASE_SERVERS
         // for source compatibility but are deliberately hidden from the active set.
-        "4khdhub", "allmovieland", "castle", "cinetv", "dudefilms", "hdhub4u", "hicine",
+        // These twenty-three CS3 rows are backed by the bundled StreamPlay/StreamHubOne
+        // handlers and are present in the supplied Phisher/CNCVerse/Desi/Raghav sources;
+        // they have no public homepage and show playback-pending health.
+        // Screenshot health audit: AllMovieLand redirected to an unrelated site,
+        // AnimeWorld timed out, and CineTV returned an unverified page; keep their
+        // BASE_SERVERS rows for compatibility but hide them from the active set.
+        "4khdhub", "castle", "dudefilms", "hdhub4u", "hicine",
         "hindmoviez", "moviesdrive", "multimovies", "play4u", "vegamovies", "prmovies",
-        "skymovies", "sflix", "animesalt", "animeworld", "bollyflix", "cinejoy", "dramaverse",
+        "skymovies", "sflix", "animesalt", "bollyflix", "cinejoy", "dramaverse",
         "hexa", "hindidrama", "movies4u", "moviesmod", "themoviesflix", "toonstream", "vidfast",
-        "vidrock", "vidzee", "zinkmovies"
+        "vidrock", "vidzee", "zinkmovies", "cs3_cinefreak", "cs3_hdmovie2",
+        "cs3_superstream", "cs3_xdmovies", "cs3_moviezwap", "cs3_rtally",
+        "cs3_movieshunt", "cs3_kmmovies", "cs3_sdmovies", "cs3_anikoto", "cs3_anisuge",
+        "cs3_anistream", "cs3_animedubhindi", "cs3_anizone", "cs3_animevilla",
+        "cs3_anichan", "cs3_anikage", "cs3_anilight", "cs3_anidap", "cs3_anipm",
+        "cs3_aniwaves", "cs3_kyren", "cs3_reanime"
     )
 
     private val AVATAR_PALETTE = listOf(
