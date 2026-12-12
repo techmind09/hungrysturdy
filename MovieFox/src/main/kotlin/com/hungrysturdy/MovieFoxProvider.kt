@@ -265,10 +265,25 @@ class MovieFoxProvider : MainAPI() {
     private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
     private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
     private val cfServerKeys = setOf(
-        "cinevood",
-        "desiserials",
-        "movielinkbd",
-        "zdkserials"
+        "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "cinevood",
+        "hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
+        "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "dramaverse", "katdrama",
+        "animeworld", "toonstream", "animesalt", "hindidrama", "sflix", "play4u"
+    )
+
+    // The smali providers use user-facing names that differ from the bundled
+    // StreamPlay/StreamHubOne registry keys. Keep the bridge keys internal so
+    // the UI can expose the exact provider names without duplicating payloads.
+    private val smaliBridgeKeys = mapOf(
+        "multimovies" to "cs3_multimovies",
+        "allmovieland" to "cs3_allmovieland",
+        "netflixmirror" to "cs3_netmirror_pro",
+        "netmirror" to "cs3_netmirror",
+        "movy" to "cs3_movy",
+        "primevideo" to "cs3_primevideo",
+        "dudefilms" to "cs3_dudefilms",
+        "disneyplus" to "cs3_disney_studio",
+        "kmmovies" to "cs3_kmmovies"
     )
 
     // Server 1: Prmovies Mirrors
@@ -383,10 +398,8 @@ class MovieFoxProvider : MainAPI() {
     )
 
     private val fastLowBufferKeys = setOf(
-        "castle_tv",
-        "cine_tv",
-        "ringz",
-        "sonyliv"
+        "castle", "play4u", "moviebox", "4khdhub", "hdhub4u", "vegamovies", "movies4u", "moviesdrive",
+        "multimovies", "movy", "netflixmirror", "netmirror", "primevideo", "dudefilms"
     )
 
     // Cross-row deduplication caches so NO duplicate poster or duplicate title repeats across home categories
@@ -1055,10 +1068,7 @@ class MovieFoxProvider : MainAPI() {
         val isAnime = requestUrlLower.contains("/anime") || (16 in genreIds && origLang == "ja")
         val isDrama = requestUrlLower.contains("/drama/") || requestUrlLower.contains("/dramas/") || (itemIsTv && origLang in setOf("ko", "zh") && 16 !in genreIds)
 
-        val isTrailerRow = requestUrlLower.contains("/trailers/")
         val detailUrl = when {
-            isTrailerRow && itemIsTv -> "$mainUrl/trailer/tv-$id"
-            isTrailerRow -> "$mainUrl/trailer/movie-$id"
             isAnime -> "$mainUrl/anime/anime-$id"
             isDrama -> "$mainUrl/dramas/drama-$id"
             itemIsTv -> "$mainUrl/tv/series-$id"
@@ -1210,156 +1220,6 @@ class MovieFoxProvider : MainAPI() {
             var unique = filterAndClaimUniqueHomeCards(p1, dedupeAcrossRows, 20)
             if (unique.size < 12 && page == 1) {
                 val p2 = fetchTmdbMultiLangCandidates(listOf("te", "ta", "ml", "kn"), 2, false, requestUrl, "&without_genres=16")
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 2a. YouTube Indian Movies Trailers
-        if (low.contains("/trailers/indian/movies")) {
-            val cands = fetchTmdbSinglePageCandidates(
-                "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=3&page=$page",
-                false, low, posterBase
-            )
-            var unique = filterAndClaimUniqueHomeCards(cands, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=primary_release_date.desc&primary_release_date.lte=$today&vote_count.gte=2&page=2",
-                    false, low, posterBase
-                )
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 2b. YouTube Indian Series Trailers
-        if (low.contains("/trailers/indian/series")) {
-            val cands = fetchTmdbSinglePageCandidates(
-                "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=2&page=$page",
-                true, low, posterBase
-            )
-            var unique = filterAndClaimUniqueHomeCards(cands, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=first_air_date.desc&first_air_date.lte=$today&vote_count.gte=1&page=2",
-                    true, low, posterBase
-                )
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 2c. Combined YouTube Indian Trailers (Movies + Series)
-        if (low.contains("/trailers/indian")) {
-            val (mvCands, tvCands) = supervisorScope {
-                val j1 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=5&page=$page",
-                        false, low, posterBase
-                    )
-                }
-                val j2 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/discover/tv?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=popularity.desc&vote_count.gte=3&page=$page",
-                        true, low, posterBase
-                    )
-                }
-                j1.await() to j2.await()
-            }
-            val merged = (mvCands + tvCands).sortedByDescending { it.popularity }
-            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/discover/movie?api_key=$tmdbApiKey&with_origin_country=IN&sort_by=primary_release_date.desc&primary_release_date.lte=$today&vote_count.gte=5&page=2",
-                    false, low, posterBase
-                )
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 3a. YouTube International Movies Trailers
-        if (low.contains("/trailers/international/movies")) {
-            val (c1, c2) = supervisorScope {
-                val j1 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/movie/upcoming?api_key=$tmdbApiKey&page=$page",
-                        false, low, posterBase
-                    )
-                }
-                val j2 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/trending/movie/week?api_key=$tmdbApiKey&page=$page",
-                        false, low, posterBase
-                    )
-                }
-                j1.await() to j2.await()
-            }
-            val merged = (c1 + c2).sortedByDescending { it.popularity }
-            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/movie/popular?api_key=$tmdbApiKey&page=2",
-                    false, low, posterBase
-                )
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 3b. YouTube International Series Trailers
-        if (low.contains("/trailers/international/series")) {
-            val (c1, c2) = supervisorScope {
-                val j1 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/trending/tv/week?api_key=$tmdbApiKey&page=$page",
-                        true, low, posterBase
-                    )
-                }
-                val j2 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/tv/on_the_air?api_key=$tmdbApiKey&page=$page",
-                        true, low, posterBase
-                    )
-                }
-                j1.await() to j2.await()
-            }
-            val merged = (c1 + c2).sortedByDescending { it.popularity }
-            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/tv/popular?api_key=$tmdbApiKey&page=2",
-                    true, low, posterBase
-                )
-                unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
-            }
-            return unique
-        }
-
-        // 3c. Combined YouTube International Trailers (Hollywood & Global Movies + Series)
-        if (low.contains("/trailers/international")) {
-            val (mvCands, tvCands) = supervisorScope {
-                val j1 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/movie/upcoming?api_key=$tmdbApiKey&page=$page",
-                        false, low, posterBase
-                    )
-                }
-                val j2 = async(Dispatchers.IO) {
-                    fetchTmdbSinglePageCandidates(
-                        "$tmdbBaseUrl/trending/tv/week?api_key=$tmdbApiKey&page=$page",
-                        true, low, posterBase
-                    )
-                }
-                j1.await() to j2.await()
-            }
-            val merged = (mvCands + tvCands).sortedByDescending { it.popularity }
-            var unique = filterAndClaimUniqueHomeCards(merged, dedupeAcrossRows, 20)
-            if (unique.size < 12 && page == 1) {
-                val p2 = fetchTmdbSinglePageCandidates(
-                    "$tmdbBaseUrl/trending/movie/week?api_key=$tmdbApiKey&page=2",
-                    false, low, posterBase
-                )
                 unique = unique + filterAndClaimUniqueHomeCards(p2, true, 20 - unique.size)
             }
             return unique
@@ -1650,7 +1510,6 @@ class MovieFoxProvider : MainAPI() {
         }
 
         val timeoutSec = currentTimeoutSec(25L)
-        val isTrailerPage = url.contains("/trailer/")
         val type = when {
             url.contains("/anime/") -> TvType.Anime
             url.contains("/dramas/") || url.contains("/channel/") -> TvType.AsianDrama
@@ -1734,52 +1593,6 @@ class MovieFoxProvider : MainAPI() {
             for (i in 0 until rArr.length().coerceAtMost(12)) {
                 val rObj = rArr.optJSONObject(i) ?: continue
                 parseTmdbSearchItem(rObj, isTv, url.lowercase(), posterBase)?.second?.let { recs.add(it) }
-            }
-        }
-
-        // If opened from YouTube Indian / International Trailers row, load official YouTube trailers directly!
-        if (isTrailerPage) {
-            val ytList = mutableListOf<Triple<Int, String, String>>()
-            tmdbObj?.optJSONObject("videos")?.optJSONArray("results")?.let { vArr ->
-                for (i in 0 until vArr.length()) {
-                    val v = vArr.optJSONObject(i) ?: continue
-                    if (!v.safeStr("site").equals("YouTube", true)) continue
-                    val key = v.safeStr("key")
-                    if (key.isBlank()) continue
-                    val vType = v.safeStr("type")
-                    val vName = v.safeStr("name").ifBlank { "$title Trailer" }
-                    val prio = when {
-                        vType.equals("Trailer", true) && v.optBoolean("official", false) -> 4
-                        vType.equals("Trailer", true) -> 3
-                        vType.equals("Teaser", true) -> 2
-                        else -> 1
-                    }
-                    ytList.add(Triple(prio, key, vName))
-                }
-            }
-            val topYts = ytList.sortedByDescending { it.first }.distinctBy { it.second }.take(5)
-            val ytJsonArr = JSONArray()
-            topYts.forEach { (_, key, label) ->
-                ytJsonArr.put(JSONObject().put("key", key).put("name", label))
-            }
-            val mediaKind = if (isTv) "Series" else "Movie"
-            val trailerPayload = JSONObject()
-                .put("isTrailer", true)
-                .put("url", url)
-                .put("title", title)
-                .put("tmdbId", tmdbId.orEmpty())
-                .put("imdbId", imdbId)
-                .put("isTv", isTv)
-                .put("ytVideos", ytJsonArr)
-                .toString()
-
-            return newMovieLoadResponse("$title ($mediaKind Trailer)", url, TvType.Movie, trailerPayload) {
-                this.posterUrl = poster
-                this.backgroundPosterUrl = banner ?: poster
-                this.plot = plot.ifBlank { "Official YouTube $mediaKind Trailer • $title" }
-                this.year = releaseYear
-                this.tags = (listOf("YouTube Trailer", mediaKind) + genreList).distinct()
-                if (recs.isNotEmpty()) this.recommendations = recs
             }
         }
 
@@ -4832,455 +4645,6 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromCineVood(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) =
         fetchFromGenericMirrorSite("cinevood", "CineVood", listOf("/?s={q}"), lc, emitSub, emitLink)
 
-    // =========================================================================
-    // NEW 8-SERVER MASTER INTEGRATIONS (Castle TV, CineTv, CineVood, DesiSerials,
-    // MovieLinkBD, RingZ, SonyLIV, ZDK Serials)
-    // =========================================================================
-
-    // --- 1. CASTLE TV (https://api.hlowb.com | AES/CBC + T!BgJB suffix) ---
-    private fun castleDecrypt(encryptedB64: String, securityKey: String): String {
-        return runCatching {
-            val rawKey = (securityKey + "T!BgJB").toByteArray(Charsets.UTF_8)
-            val key16 = ByteArray(16)
-            System.arraycopy(rawKey, 0, key16, 0, minOf(rawKey.size, 16))
-            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key16, "AES"), IvParameterSpec(key16))
-            String(cipher.doFinal(Base64.decode(encryptedB64, Base64.DEFAULT)), Charsets.UTF_8)
-        }.getOrDefault("")
-    }
-
-    private suspend fun fetchFromCastleTv(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "castle_tv", "https://api.hlowb.com")
-        val hdrs = mapOf("User-Agent" to effectiveUa, "Accept" to "application/json")
-        val keyRes = safeGetText(
-            "$base/v0.1/system/getSecurityKey/1?channel=IndiaA&clientType=1&lang=en-US",
-            hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "castle_tv"
-        ).orEmpty()
-        val secKey = runCatching { JSONObject(keyRes).optString("data") }.getOrNull().orEmpty()
-        if (secKey.isBlank()) return
-
-        val searchEnc = safeGetText(
-            "$base/film-api/v1.1.0/movie/searchByKeyword?channel=IndiaA&clientType=1&keyword=${safeEncode(lc.searchQueryTitle)}&lang=en-US&mode=1&packageName=com.external.castle&page=1&size=20",
-            hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "castle_tv"
-        ).orEmpty()
-        if (searchEnc.isBlank()) return
-        val searchJson = if (searchEnc.trimStart().startsWith("{")) searchEnc else castleDecrypt(searchEnc, secKey)
-        val rows = runCatching {
-            val root = JSONObject(searchJson)
-            root.optJSONObject("data")?.optJSONArray("rows") ?: root.optJSONArray("rows")
-        }.getOrNull() ?: return
-
-        val matched = jsonObjects(rows).firstOrNull {
-            titleMatchesCandidate(it.optString("title").ifBlank { it.optString("name") }, lc.pageTitle)
-        } ?: return
-        val movieId = matched.optString("id").ifBlank { matched.optString("movieId") }
-        if (movieId.isBlank()) return
-
-        val detailEnc = safeGetText(
-            "$base/film-api/v1.9.9/movie?channel=IndiaA&clientType=1&lang=en-US&movieId=$movieId",
-            hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "castle_tv"
-        ).orEmpty()
-        val detailJson = if (detailEnc.trimStart().startsWith("{")) detailEnc else castleDecrypt(detailEnc, secKey)
-        val detailData = runCatching { JSONObject(detailJson).optJSONObject("data") }.getOrNull() ?: return
-
-        val eps = detailData.optJSONArray("episodes")
-        val epId = if (lc.isTv && eps != null && eps.length() > 0) {
-            jsonObjects(eps).firstOrNull { it.optInt("number", 0) == lc.episode }?.optString("id")
-                ?: eps.optJSONObject((lc.episode - 1).coerceIn(0, eps.length() - 1))?.optString("id")
-        } else {
-            eps?.optJSONObject(0)?.optString("id")
-        }.orEmpty()
-
-        val payload = JSONObject()
-            .put("movieId", movieId)
-            .put("episodeId", epId)
-            .put("resolution", 2)
-            .toString()
-        val vidRes = runCatching {
-            app.post(
-                "$base/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=com.external.castle&channel=IndiaA&lang=en-US",
-                requestBody = payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()),
-                headers = hdrs,
-                timeout = lc.reqTimeoutSec.coerceAtMost(10L)
-            ).text
-        }.getOrNull().orEmpty()
-        if (vidRes.isBlank()) return
-        val vidJson = if (vidRes.trimStart().startsWith("{")) vidRes else castleDecrypt(vidRes, secKey)
-        val vData = runCatching { JSONObject(vidJson).optJSONObject("data") }.getOrNull() ?: return
-
-        val urls = linkedSetOf<String>()
-        vData.optString("videoUrl").takeIf { it.startsWith("http") }?.let { urls.add(it) }
-        jsonObjects(vData.optJSONArray("videos")).forEach { v ->
-            v.optString("url").takeIf { it.startsWith("http") }?.let { urls.add(it) }
-        }
-        urls.forEach { u ->
-            dispatchEmbedOrDirect("Castle TV", "HLS", u, "$base/", lc, emitSub, emitLink, Qualities.P1080.value)
-        }
-    }
-
-    // --- 2. CINETV (https://filmin.ajfysu.com | 3DES + AES/CBC) ---
-    private fun cineTvAesDecrypt(b64: String): String {
-        return runCatching {
-            val key = "2015030120123456".toByteArray(Charsets.UTF_8)
-            val iv = "0123456789123456".toByteArray(Charsets.UTF_8)
-            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
-            String(cipher.doFinal(Base64.decode(b64, Base64.DEFAULT)), Charsets.UTF_8)
-        }.getOrDefault("")
-    }
-
-    private suspend fun fetchFromCineTv(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "cine_tv", "https://filmin.ajfysu.com")
-        val hdrs = mapOf(
-            "User-Agent" to "okhttp/4.11.0",
-            "log-header" to "I am the log request header.",
-            "Accept" to "application/json"
-        )
-        val initRaw = safeGetText("$base/api/public/init", hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "cine_tv").orEmpty()
-        val initJson = if (initRaw.trimStart().startsWith("{")) initRaw else cineTvAesDecrypt(initRaw)
-        val token = runCatching { JSONObject(initJson).optJSONObject("data")?.optString("token") }.getOrNull().orEmpty()
-        val authHdrs = if (token.isNotBlank()) hdrs + ("token" to token) else hdrs
-
-        val searchRaw = safeGetText(
-            "$base/api/search/result?wd=${safeEncode(lc.searchQueryTitle)}&page=1",
-            authHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "cine_tv"
-        ).orEmpty()
-        if (searchRaw.isBlank()) return
-        val searchJson = if (searchRaw.trimStart().startsWith("{")) searchRaw else cineTvAesDecrypt(searchRaw)
-        val list = runCatching {
-            val root = JSONObject(searchJson)
-            root.optJSONObject("data")?.optJSONArray("list") ?: root.optJSONArray("list")
-        }.getOrNull() ?: return
-
-        val matched = jsonObjects(list).firstOrNull {
-            titleMatchesCandidate(it.optString("vod_name").ifBlank { it.optString("name") }, lc.pageTitle)
-        } ?: return
-        val vodId = matched.optString("vod_id").ifBlank { matched.optString("id") }
-        if (vodId.isBlank()) return
-
-        val infoRaw = safeGetText(
-            "$base/api/vod/info_new?id=$vodId",
-            authHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "cine_tv"
-        ).orEmpty()
-        val infoJson = if (infoRaw.trimStart().startsWith("{")) infoRaw else cineTvAesDecrypt(infoRaw)
-        Regex("""https?://[^"'\s<>\]+\.(?:m3u8|mp4)[^"'\s<>\]*""").findAll(infoJson).take(4).forEach { m ->
-            val u = m.value.replace("\/", "/")
-            dispatchEmbedOrDirect("CineTv", "HLS", u, "$base/", lc, emitSub, emitLink, Qualities.P1080.value)
-        }
-    }
-
-    // --- 3. DESISERIALS (https://www.desi-serials.to | flow.tvlogy / speedwatch / vkprime) ---
-    private suspend fun fetchFromDesiSerials(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "desiserials", "https://www.desi-serials.to")
-        val searchHtml = safeGetText(
-            "$base/?s=${safeEncode(lc.searchQueryTitle)}",
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "desiserials",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (searchHtml.isBlank()) return
-
-        val sDoc = Jsoup.parse(searchHtml, base)
-        val matchedUrl = sDoc.select("article h2 a[href], article h3 a[href], .entry-title a[href]").firstOrNull { a ->
-            titleMatchesCandidate(a.text(), lc.pageTitle)
-        }?.attr("href")?.let { normalizeUrl(it, base) } ?: return
-
-        val pageHtml = safeGetText(
-            matchedUrl,
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "desiserials",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (pageHtml.isBlank()) return
-        val doc = Jsoup.parse(pageHtml, matchedUrl)
-
-        val playerLinks = linkedSetOf<String>()
-        doc.select("a[href], iframe[src], iframe[data-src]").forEach { el ->
-            val raw = el.attr("href").ifBlank { el.attr("data-src") }.ifBlank { el.attr("src") }.trim()
-            if (raw.startsWith("http") && (
-                raw.contains("tvlogy", true) || raw.contains("speedwatch", true) ||
-                raw.contains("vkprime", true) || raw.contains("vkspeed", true) ||
-                raw.contains("desi-snation", true) || isDirectOrExtractorHost(raw)
-            )) {
-                playerLinks.add(raw)
-            }
-        }
-
-        for (pUrl in playerLinks.take(6)) {
-            if (pUrl.contains("flow.tvlogy", true)) {
-                val pHtml = safeGetText(
-                    pUrl,
-                    mapOf("Referer" to "https://flow.tvlogy.to/", "Origin" to "https://flow.tvlogy.to"),
-                    timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-                    retries = 1,
-                    sourceTag = "desiserials"
-                ).orEmpty()
-                Regex("""https?://[^"'\s<>\]+\.m3u8[^"'\s<>\]*""").findAll(pHtml).take(3).forEach { m ->
-                    dispatchEmbedOrDirect(
-                        "DesiSerials", "Tvlogy HLS", m.value.replace("\/", "/"),
-                        "https://flow.tvlogy.to/", lc, emitSub, emitLink, Qualities.P720.value,
-                        mapOf("Origin" to "https://flow.tvlogy.to")
-                    )
-                }
-            } else {
-                dispatchEmbedOrDirect("DesiSerials", "Server", pUrl, matchedUrl, lc, emitSub, emitLink)
-            }
-        }
-    }
-
-    // --- 4. MOVIELINKBD (https://2gsyne.movielinkbd.at | XOR mlbdInlinePlayerData + mg token) ---
-    private fun decodeMlbdManifest(dataS: String, dataR: String): String {
-        return runCatching {
-            val raw = Base64.decode(dataS, Base64.DEFAULT)
-            val key = dataR.toByteArray(Charsets.UTF_8)
-            if (key.isEmpty()) return String(raw, Charsets.UTF_8)
-            val out = ByteArray(raw.size)
-            for (i in raw.indices) {
-                out[i] = (raw[i].toInt() xor key[i % key.size].toInt()).toByte()
-            }
-            String(out, Charsets.UTF_8)
-        }.getOrDefault("")
-    }
-
-    private suspend fun fetchFromMovieLinkBd(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "movielinkbd", "https://2gsyne.movielinkbd.at")
-        val searchHtml = safeGetText(
-            "$base/search?q=${safeEncode(lc.searchQueryTitle)}",
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "movielinkbd",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (searchHtml.isBlank()) return
-
-        val sDoc = Jsoup.parse(searchHtml, base)
-        val matchedUrl = sDoc.select("a[href*=/movies/], a[href*=/tv/], a[href*=/series/], article a[href]").firstOrNull { a ->
-            val t = a.attr("title").ifBlank { a.text() }
-            titleMatchesCandidate(t, lc.pageTitle)
-        }?.attr("href")?.let { normalizeUrl(it, base) } ?: return
-
-        val pageHtml = safeGetText(
-            matchedUrl,
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L),
-            retries = 1,
-            sourceTag = "movielinkbd",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (pageHtml.isBlank()) return
-        val doc = Jsoup.parse(pageHtml, matchedUrl)
-
-        doc.selectFirst("script#mlbdInlinePlayerData")?.let { scriptEl ->
-            val ds = scriptEl.attr("data-s")
-            val dr = scriptEl.attr("data-r")
-            val decoded = if (ds.isNotBlank()) decodeMlbdManifest(ds, dr) else scriptEl.data()
-            val root = runCatching { JSONObject(decoded) }.getOrNull()
-            val sources = root?.optJSONArray("sources") ?: run {
-                val eps = jsonObjects(root?.optJSONArray("episodes"))
-                eps.firstOrNull { !lc.isTv || (it.optInt("season", lc.season) == lc.season && it.optInt("number", lc.episode) == lc.episode) }
-                    ?.optJSONArray("sources")
-            }
-            jsonObjects(sources).forEach { src ->
-                val u = src.optString("url").trim()
-                if (u.startsWith("http")) {
-                    val qLabel = src.optString("quality_label").ifBlank { src.optString("quality", "1080p") }
-                    val audio = src.optString("audio")
-                    val lbl = listOf(qLabel, audio).filter { it.isNotBlank() }.joinToString(" • ")
-                    dispatchEmbedOrDirect("MovieLinkBD", lbl.ifBlank { "HLS" }, u, "$base/", lc, emitSub, emitLink, getQualityFromName(qLabel))
-                }
-            }
-        }
-
-        doc.select("iframe#mlbdHdFrame, iframe[src*='/p/']").take(3).forEach { ifr ->
-            val src = ifr.attr("src").trim()
-            if (src.startsWith("http")) {
-                dispatchEmbedOrDirect("MovieLinkBD", "HD Frame", src, matchedUrl, lc, emitSub, emitLink)
-            }
-        }
-    }
-
-    // --- 5. RINGZ (https://dataapi.yomoviesapk.com/ | Cloudflare Access Headers) ---
-    private suspend fun fetchFromRingZ(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "ringz", "https://dataapi.yomoviesapk.com").trimEnd('/')
-        val cfId = String(Base64.decode("ZTNhMTVhZDk5OWRhYjdmMzU5MmYzZDg1NWUwZWM2ZWQuYWNjZXNz", Base64.DEFAULT)).trim()
-        val cfSecret = String(Base64.decode("OGEyMjUzNmUyZGFjODYzNjlhMmNhYTkxMWQ1NWE4OWExMDk5MzljYzY5ZTY2NDZlNTFiZjVkODUyN2ExZGNhNQ0K", Base64.DEFAULT)).trim()
-        val hdrs = mapOf(
-            "cf-access-client-id" to cfId,
-            "cf-access-client-secret" to cfSecret,
-            "User-Agent" to "Dart/3.8 (dart:io)"
-        )
-        val endpoints = if (lc.isTv) listOf("/Nws.json", "/lstanime.json") else listOf("/Nwm.json", "/lstanime.json")
-        for (ep in endpoints) {
-            val raw = safeGetText("$base$ep", hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "ringz").orEmpty()
-            if (raw.isBlank()) continue
-            val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
-            val arr = root.optJSONArray("AllMovieDataList")
-                ?: root.optJSONArray("allMovieDataList")
-                ?: root.optJSONArray("webSeriesDataList")
-                ?: continue
-
-            val matched = jsonObjects(arr).firstOrNull { item ->
-                titleMatchesCandidate(item.optString("mn").ifBlank { item.optString("title") }, lc.pageTitle)
-            } ?: continue
-
-            val candidateLinks = linkedMapOf<String, String>()
-            listOf("server1", "server2", "server3", "server4", "1080p", "480p", "4s3", "4s4", "l").forEach { k ->
-                val v = matched.optString(k).trim()
-                if (v.startsWith("http")) candidateLinks[k] = v
-            }
-            if (lc.isTv) {
-                val epArr = matched.optJSONArray("e")
-                val targetEp = jsonObjects(epArr).firstOrNull { it.optInt("episode", 0) == lc.episode }
-                    ?: epArr?.optJSONObject((lc.episode - 1).coerceAtLeast(0))
-                targetEp?.keys()?.forEach { k ->
-                    val v = targetEp.optString(k).trim()
-                    if (v.startsWith("http")) candidateLinks[k] = v
-                }
-            }
-            candidateLinks.forEach { (label, rawUrl) ->
-                val finalUrl = if (rawUrl.contains("yomoviesapk", true) && !rawUrl.contains("app=rzflix.com")) {
-                    rawUrl + (if (rawUrl.contains("?")) "&" else "?") + "app=rzflix.com"
-                } else rawUrl
-                dispatchEmbedOrDirect("RingZ", label.uppercase(), finalUrl, "$base/", lc, emitSub, emitLink, getQualityFromName(label))
-            }
-            if (candidateLinks.isNotEmpty()) return
-        }
-    }
-
-    // --- 6. SONYLIV (https://sxcce.dpdns.org + JioTV Search + ClearKey DASH) ---
-    private suspend fun fetchFromSonyLiv(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "sonyliv", "https://sxcce.dpdns.org").trimEnd('/')
-        val jioHeaders = mapOf(
-            "Accept" to "*/*",
-            "devicetype" to "phone",
-            "m-rating" to "100",
-            "origin" to "https://www.jiotv.com",
-            "os" to "android",
-            "referer" to "https://www.jiotv.com/",
-            "usergroup" to "tvYR7NSNn7rymo3F",
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
-        )
-        val searchRaw = safeGetText(
-            "https://tv.media.jio.com/apis/v2.3/search/search?query=${safeEncode(lc.searchQueryTitle)}",
-            jioHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "sonyliv"
-        ).orEmpty()
-        val dataObj = runCatching { JSONObject(searchRaw).optJSONObject("data") }.getOrNull() ?: return
-        val pool = jsonObjects(dataObj.optJSONArray(if (lc.isTv) "shows" else "movies"))
-            .filter { it.optString("provider").equals("SonyLIV", true) }
-        val matched = pool.firstOrNull {
-            titleMatchesCandidate(it.optString("showname").ifBlank { it.optString("clip_name") }, lc.pageTitle)
-        } ?: return
-        val contentId = matched.optString("contentId").trim()
-        if (contentId.isBlank()) return
-
-        val streamInfoRaw = safeGetText(
-            "$base/sl/jio/$contentId.json",
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "sonyliv"
-        ).orEmpty()
-        if (streamInfoRaw.isBlank()) return
-        val sObj = runCatching { JSONObject(streamInfoRaw) }.getOrNull() ?: return
-        val mpdUrl = sObj.optString("mpd").ifBlank { sObj.optString("url") }.ifBlank { sObj.optString("videoUrl") }
-        if (mpdUrl.startsWith("http")) {
-            dispatchEmbedOrDirect("SonyLIV", "DASH/HLS", mpdUrl, "https://www.sonyliv.com/", lc, emitSub, emitLink, Qualities.P1080.value)
-        }
-    }
-
-    // --- 7. ZDK SERIALS (https://zdkserials.site | WP admin-ajax + Upbolt) ---
-    private suspend fun fetchFromZdkSerials(
-        lc: LinkContext,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit
-    ) {
-        if (lc.searchQueryTitle.isBlank()) return
-        val base = MovieFoxSettingsDialog.getEffectiveDomainByKey(ctxOrNull(), "zdkserials", "https://zdkserials.site").trimEnd('/')
-        val searchHtml = safeGetText(
-            "$base/?s=${safeEncode(lc.searchQueryTitle)}",
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "zdkserials",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (searchHtml.isBlank()) return
-
-        val sDoc = Jsoup.parse(searchHtml, base)
-        val matchedUrl = sDoc.select("a.zdk-card[href], article h2 a[href], article h3 a[href]").firstOrNull { a ->
-            val t = a.selectFirst(".zdk-ttl")?.text()?.trim().orEmpty().ifBlank { a.text() }
-            titleMatchesCandidate(t, lc.pageTitle)
-        }?.attr("href")?.let { normalizeUrl(it, base) } ?: return
-
-        var pageHtml = safeGetText(
-            matchedUrl,
-            mapOf("Referer" to "$base/"),
-            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
-            retries = 1,
-            sourceTag = "zdkserials",
-            useCloudflareBypass = true
-        ).orEmpty()
-        if (pageHtml.isBlank()) return
-        var doc = Jsoup.parse(pageHtml, matchedUrl)
-
-        if (lc.isTv) {
-            val epHref = doc.select("div#zdk-ep-list a.zdk-ep, div.zdk-ep-list a.zdk-ep, a.zdk-ep").firstOrNull { a ->
-                val txt = a.text()
-                Regex("""(?i) (?:episode|ep|e)\s*0*${lc.episode} """).containsMatchIn(txt)
-            }?.attr("href")?.let { normalizeUrl(it, base) }
-            if (!epHref.isNullOrBlank()) {
-                val epHtml = safeGetText(epHref, mapOf("Referer" to matchedUrl), timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "zdkserials").orEmpty()
-                if (epHtml.isNotBlank()) {
-                    pageHtml = epHtml
-                    doc = Jsoup.parse(epHtml, epHref)
-                }
-            }
-        }
-
-        doc.select("iframe#zdk-frame, .zdk-player iframe, iframe[src]").take(4).forEach { ifr ->
-            val src = ifr.attr("data-src").ifBlank { ifr.attr("src") }.trim()
-            if (src.startsWith("http")) {
-                dispatchEmbedOrDirect("ZDK Serials", "Upbolt", src, matchedUrl, lc, emitSub, emitLink)
-            }
-        }
-    }
-
-
     // Select the requested episode before resolving download links. Unlabelled wrapper
     // pages may be inspected, but unlabelled direct TV files must not be emitted.
     private fun geminiDownloadLinks(doc: Document, base: String, lc: LinkContext): List<Pair<String, String>> {
@@ -6126,110 +5490,6 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 
-    // =========================================================================
-    // YOUTUBE INDIAN & INTERNATIONAL TRAILERS RESOLVER (Audio-Enabled Streams)
-    // =========================================================================
-    private suspend fun fetchFromYoutubeTrailers(
-        title: String,
-        ytVideos: JSONArray,
-        emitSub: (SubtitleFile) -> Unit,
-        emitLink: (ExtractorLink) -> Unit,
-        isCasting: Boolean = false
-    ): Boolean {
-        var found = false
-        val seenKeys = mutableSetOf<String>()
-        val seenUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-        val ytHeaders = mapOf(
-            "User-Agent" to "com.google.android.youtube/19.29.37 (Linux; U; Android 13; en_IN) gzip",
-            "X-YouTube-Client-Name" to "3", "X-YouTube-Client-Version" to "19.29.37",
-            "Referer" to "https://www.youtube.com/", "Origin" to "https://www.youtube.com", "Accept" to "*/*"
-        )
-        for (i in 0 until ytVideos.length().coerceAtMost(8)) {
-            val item = ytVideos.optJSONObject(i) ?: continue
-            val key = movieFoxYoutubeVideoId(item.safeStr("key"))
-                ?: movieFoxYoutubeVideoId(item.safeStr("url")) ?: continue
-            if (!seenKeys.add(key)) continue
-            val videoName = item.safeStr("name").ifBlank { "$title Trailer" }
-            val watchUrl = "https://www.youtube.com/watch?v=$key"
-            val gotForKey = AtomicBoolean(false)
-
-            // Let the host's maintained YouTube/NewPipe extractor resolve signatures
-            // and pair the video with audio. Do not rebuild or override its headers.
-            withTimeoutOrNull(12_000L) {
-                try {
-                    loadExtractor(watchUrl, "https://www.youtube.com/", emitSub) { link ->
-                        if (movieFoxYoutubeCanPlayWithAudio(link, isCasting) && seenUrls.add(link.url)) {
-                            // Keep the original extractor object untouched: this
-                            // preserves its paired audio URLs, headers and subtype.
-                            // DASH/HLS fallback links below carry the language summary.
-                            emitLink(link)
-                            gotForKey.set(true)
-                        }
-                    }
-                } catch (e: CancellationException) { throw e
-                } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("youtube_trailer", watchUrl, e, "NEWPIPE") }
-            }
-
-            // Fallback for older host extractors or casting: keep an HLS master
-            // playlist intact, or use a format with positively identified audio.
-            if (!gotForKey.get()) withTimeoutOrNull(8_000L) {
-                try {
-                    val response = app.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-                        headers = ytHeaders + ("Content-Type" to "application/json"),
-                        json = mapOf("videoId" to key, "context" to mapOf("client" to mapOf(
-                            "clientName" to "ANDROID", "clientVersion" to "19.29.37", "androidSdkVersion" to 33, "hl" to "en", "gl" to "IN"))), timeout = 8L)
-                    if (response.code in 200..299) {
-                        val root = JSONObject(response.text)
-                        val playable = root.optJSONObject("playabilityStatus")?.optString("status") == "OK"
-                        val data = if (playable) root.optJSONObject("streamingData") else null
-                        val audioLabels = movieFoxYoutubeAudioLabels(data)
-                        val audioTag = audioLabels.takeIf { it.isNotEmpty() }
-                            ?.joinToString(" • ")
-                            ?.let { " [AUDIO $it]" }
-                            ?: " [MULTI-AUDIO]"
-                        val dash = data?.optString("dashManifestUrl").orEmpty()
-                        if ((dash.startsWith("https://") || dash.startsWith("http://")) && seenUrls.add(dash)) {
-                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [DASH]", dash, ExtractorLinkType.DASH) {
-                                headers = ytHeaders
-                                referer = "https://www.youtube.com/"
-                                quality = Qualities.Unknown.value
-                            })
-                            gotForKey.set(true)
-                        }
-                        val hls = data?.optString("hlsManifestUrl").orEmpty()
-                        if ((hls.startsWith("https://") || hls.startsWith("http://")) && seenUrls.add(hls)) {
-                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [HLS]", hls, ExtractorLinkType.M3U8) {
-                                headers = ytHeaders
-                                referer = "https://www.youtube.com/"
-                                quality = Qualities.Unknown.value
-                            })
-                            gotForKey.set(true)
-                        }
-                        val formats = data?.optJSONArray("formats")
-                        for (index in 0 until (formats?.length() ?: 0)) {
-                            val format = formats?.optJSONObject(index) ?: continue
-                            if (!movieFoxYoutubeMuxedFormat(format.optString("mimeType"), format.optInt("audioChannels"),
-                                    format.optString("audioQuality"), format.optInt("itag"))) continue
-                            val url = format.optString("url")
-                            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                            if (!seenUrls.add(url)) continue
-                            val qualityLabel = format.optString("qualityLabel")
-                            emitLink(newExtractorLink("YouTube Trailer", "YouTube • $videoName$audioTag [$qualityLabel]", url, ExtractorLinkType.VIDEO) {
-                                headers = ytHeaders
-                                referer = "https://www.youtube.com/"
-                                quality = getQualityFromName(qualityLabel)
-                            })
-                            gotForKey.set(true)
-                        }
-                    }
-                } catch (e: CancellationException) { throw e
-                } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("youtube_trailer", watchUrl, e, "PLAYER_FALLBACK") }
-            }
-            if (gotForKey.get()) found = true
-        }
-        return found
-    }
-
     private suspend fun fetchFromCsSubtitles(lc: LinkContext, emitSub: (SubtitleFile) -> Unit) {
         if (lc.imdbId.isBlank()) return
         val subUrl = if (lc.isTv) {
@@ -6299,18 +5559,6 @@ class MovieFoxProvider : MainAPI() {
                             )
                             MovieFoxSettingsDialog.logLoadLink("LiveTV", liveTitle, 1, System.currentTimeMillis() - loadStartMs)
                             return true
-                        }
-                        return false
-                    }
-
-                    // Instant YouTube Indian / International Trailers playback
-                    if (parsedObj.optBoolean("isTrailer", false)) {
-                        val trTitle = cleanDisplayTitle(parsedObj.safeStr("title"))
-                        val ytArr = parsedObj.optJSONArray("ytVideos") ?: JSONArray()
-                        if (isExtOn("youtube_trailer") && ytArr.length() > 0) {
-                            val ok = fetchFromYoutubeTrailers(trTitle, ytArr, subtitleCallback, callback, isCasting)
-                            MovieFoxSettingsDialog.logLoadLink("YouTubeTrailers", trTitle, if (ok) ytArr.length() else 0, System.currentTimeMillis() - loadStartMs)
-                            if (ok) return true
                         }
                         return false
                     }
@@ -6437,7 +5685,7 @@ class MovieFoxProvider : MainAPI() {
             }
 
             val rawOrderedKeys = (ctx?.let { MovieFoxSettingsDialog.getOrderedEnabledKeys(it) }
-                ?: MovieFoxSettingsDialog.BASE_SERVERS.map { it.key }).distinct()
+                ?: MovieFoxSettingsDialog.SERVERS.map { it.key }).distinct()
 
             val orderedKeys = if (lowBufferMode) {
                 val fastFirst = rawOrderedKeys.filter { it.lowercase() in fastLowBufferKeys }
@@ -6472,20 +5720,46 @@ class MovieFoxProvider : MainAPI() {
                             val serverCapMs = serverTimeoutCap(lowKey, reqTimeoutSec)
                             val completed = withTimeoutOrNull(serverCapMs) {
                                 when (lowKey) {
-                                    "castle_tv" -> fetchFromCastleTv(lc, emitSub, trackedEmitLink)
-                                    "cine_tv" -> fetchFromCineTv(lc, emitSub, trackedEmitLink)
+                                    "hdhub4u" -> fetchFromHdhub4u(lc, emitSub, trackedEmitLink)
+                                    "4khdhub" -> fetchFrom4kHdHub(lc, emitSub, trackedEmitLink)
+                                    "castle" -> fetchFromCastle(lc, emitSub, trackedEmitLink)
+                                    "moviesdrive" -> fetchFromMoviesDrive(lc, emitSub, trackedEmitLink)
+                                    "movies4u" -> fetchFromMovies4u(lc, emitSub, trackedEmitLink)
+                                    "uhdmovies" -> fetchFromUhdMovies(lc, emitSub, trackedEmitLink)
+                                    "moviesmod" -> fetchFromMoviesMod(lc, emitSub, trackedEmitLink)
+                                    "sflix" -> fetchFromSflix(lc, emitSub, trackedEmitLink)
+                                    "play4u" -> fetchFromPlay4u(lc, emitSub, trackedEmitLink)
+                                    "prmovies" -> fetchFromPrmovies(lc, emitSub, trackedEmitLink)
+                                    "hindidrama" -> fetchFromHindiDrama(lc, emitSub, trackedEmitLink)
+                                    "themoviesflix" -> fetchFromTheMoviesFlix(lc, emitSub, trackedEmitLink)
+                                    "dramaverse" -> fetchFromDramaVerse(lc, emitSub, trackedEmitLink)
+                                    "katdrama" -> fetchFromKatDrama(lc, emitSub, trackedEmitLink)
+                                    "kisskh" -> fetchFromKisskh(lc, emitSub, trackedEmitLink)
+                                    "animeworld" -> fetchFromAnimeWorld(lc, emitSub, trackedEmitLink)
+                                    "animesalt" -> fetchFromAnimeSalt(lc, emitSub, trackedEmitLink)
+                                    "toonstream" -> fetchFromToonStream(lc, emitSub, trackedEmitLink)
+                                    "vegamovies" -> fetchFromVegaMovies(lc, emitSub, trackedEmitLink)
+                                    "bollyflix" -> fetchFromBollyFlix(lc, emitSub, trackedEmitLink)
+                                    "videasy" -> fetchFromCsVideasy(lc, emitSub, trackedEmitLink)
+                                    "vidzee" -> fetchFromCsVidzee(lc, emitSub, trackedEmitLink)
+                                    "hexa" -> fetchFromCsHexa(lc, emitSub, trackedEmitLink)
+                                    "vidfast" -> fetchFromCsVidfastAndVidcore(lc, emitSub, trackedEmitLink)
+                                    "cinejoy" -> fetchFromCsCinejoy(lc, emitSub, trackedEmitLink)
+                                    "showbox" -> fetchFromShowbox(lc, emitSub, trackedEmitLink)
+                                    "vidsrc" -> fetchFromVidsrc(lc, emitSub, trackedEmitLink)
+                                    "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k" -> fetchFromMasterSite(lowKey, lc, emitSub, trackedEmitLink)
+                                    "fibwatch" -> fetchFromFibwatch(lc, emitSub, trackedEmitLink)
+                                    "vidrock", "peachify" -> fetchFromMasterEncrypted(lowKey, lc, emitSub, trackedEmitLink)
+                                    "anivortex" -> fetchFromAniVortex(lc, emitSub, trackedEmitLink)
                                     "cinevood" -> fetchFromCineVood(lc, emitSub, trackedEmitLink)
-                                    "desiserials" -> fetchFromDesiSerials(lc, emitSub, trackedEmitLink)
-                                    "movielinkbd" -> fetchFromMovieLinkBd(lc, emitSub, trackedEmitLink)
-                                    "ringz" -> fetchFromRingZ(lc, emitSub, trackedEmitLink)
-                                    "sonyliv" -> fetchFromSonyLiv(lc, emitSub, trackedEmitLink)
-                                    "zdkserials" -> fetchFromZdkSerials(lc, emitSub, trackedEmitLink)
+                                    "moviebox" -> fetchFromCsMoviebox(lc, emitSub, trackedEmitLink)
                                     else -> nuvioByKey[lowKey]?.let { fetchFromNuvioManifest(it, lc, emitSub, trackedEmitLink) }
                                 }
                                 true
                             }
-                            if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(key)) {
-                                MovieFoxCs3Bridge.load(key, importedRequest(), emitSub, trackedEmitLink)
+                            val bridgeKey = smaliBridgeKeys[lowKey] ?: lowKey
+                            if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(bridgeKey)) {
+                                MovieFoxCs3Bridge.load(bridgeKey, importedRequest(), emitSub, trackedEmitLink)
                             }
                             val srvMs = System.currentTimeMillis() - srvStart
                             if (completed == null) {
@@ -6517,3 +5791,4 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
+
