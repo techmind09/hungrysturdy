@@ -45,6 +45,100 @@ import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+
+// =========================================================================
+// YouTube trailer helpers
+// =========================================================================
+private fun movieFoxYoutubeVideoId(input: String): String? {
+    if (input.isBlank()) return null
+    val patterns = listOf(
+        Regex("""(?:youtube\.com/(?:watch\?v=|embed/|v/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})"""),
+        Regex("""(?:v=)([A-Za-z0-9_-]{11})"""),
+        Regex("""^([A-Za-z0-9_-]{11})$""")
+    )
+    return patterns.firstNotNullOfOrNull { it.find(input)?.groupValues?.getOrNull(1) }
+}
+
+private fun movieFoxYoutubeCanPlayWithAudio(
+    link: ExtractorLink,
+    isCasting: Boolean
+): Boolean {
+    if (link.type == ExtractorLinkType.DASH || link.type == ExtractorLinkType.M3U8) {
+        return true
+    }
+    if (link.audioTracks.isNotEmpty()) return true
+
+    val signal = buildString {
+        append(link.name).append(' ')
+        append(link.source).append(' ')
+        append(link.url).append(' ')
+        append(link.extractorData.orEmpty())
+    }.lowercase(Locale.US)
+
+    if (signal.contains("video only") ||
+        signal.contains("no audio") ||
+        signal.contains("audio=0")
+    ) return false
+
+    // The host extractor's progressive result is retained as a fallback.
+    return true
+}
+
+private fun movieFoxYoutubeAudioLabels(data: JSONObject?): List<String> {
+    if (data == null) return emptyList()
+    val labels = linkedSetOf<String>()
+
+    fun addLabel(raw: String?) {
+        val value = raw?.trim().orEmpty()
+        if (value.isBlank() || value.equals("null", true)) return
+
+        val normalized = when {
+            value.contains("hindi", true) || value.equals("hi", true) || value.contains("हिन्दी") -> "HI"
+            value.contains("tamil", true) || value.equals("ta", true) || value.contains("தமிழ்") -> "TA"
+            value.contains("telugu", true) || value.equals("te", true) || value.contains("తెలుగు") -> "TE"
+            value.contains("malayalam", true) || value.equals("ml", true) || value.contains("മലയാളം") -> "ML"
+            value.contains("kannada", true) || value.equals("kn", true) || value.contains("ಕನ್ನಡ") -> "KN"
+            value.contains("english", true) || value.equals("en", true) -> "EN"
+            value.contains("korean", true) || value.equals("ko", true) -> "KO"
+            value.contains("japanese", true) || value.equals("ja", true) -> "JA"
+            value.contains("chinese", true) || value.startsWith("zh", true) -> "ZH"
+            else -> value.take(18)
+        }
+        labels.add(normalized)
+    }
+
+    val adaptive = data.optJSONArray("adaptiveFormats")
+    if (adaptive != null) {
+        for (i in 0 until adaptive.length()) {
+            val format = adaptive.optJSONObject(i) ?: continue
+            if (!format.optString("mimeType").startsWith("audio/", true)) continue
+            val track = format.optJSONObject("audioTrack")
+            addLabel(track?.optString("displayName"))
+            addLabel(track?.optString("id")?.substringBefore(".")?.substringBefore("-"))
+            addLabel(format.optString("audioQuality"))
+        }
+    }
+
+    data.optJSONObject("playerConfig")?.optJSONObject("audioConfig")?.let {
+        addLabel(it.optString("language"))
+    }
+    return labels.toList().take(8)
+}
+
+private fun movieFoxYoutubeMuxedFormat(
+    mimeType: String,
+    audioChannels: Int,
+    audioQuality: String,
+    itag: Int
+): Boolean {
+    if (!mimeType.contains("video/", ignoreCase = true)) return false
+    if (audioChannels > 0) return true
+
+    // Only known muxed formats are accepted when the response omits audioChannels.
+    val knownMuxedItags = setOf(18, 22, 37, 38, 59, 78, 82, 83, 84, 85, 100, 101, 102)
+    return itag in knownMuxedItags && audioQuality.isNotBlank()
+}
+
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class P4uSearchPage(
     val ok: Boolean? = false,
