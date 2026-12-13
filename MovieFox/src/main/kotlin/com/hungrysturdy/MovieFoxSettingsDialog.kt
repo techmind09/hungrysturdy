@@ -310,6 +310,7 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
+        ThemePalette("obsidian", "Obsidian Black", "#A78BFA", "#03050A", "#0A0F18", "#020307"),
         ThemePalette("purple", "Indigo Neon", "#6C63FF", "#12102B", "#241A52", "#0C1526"),
         ThemePalette("blue", "Cyber Sapphire", "#3B82F6", "#081529", "#10284A", "#071A2E"),
         ThemePalette("emerald", "Emerald Matrix", "#10B981", "#071F1B", "#0D3329", "#081E24"),
@@ -909,8 +910,7 @@ object MovieFoxSettingsDialog {
         ),
         ServerItem(
             "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://4khdhub.dad/", "https://4khdhub.fans/", "https://4khdhub.store/")
+            false, true, "Movies", "⚡ MF", requiresCf = true
         ),
         ServerItem(
             "castle", "Castle", "HI/MULTI/HD", "https://castleapp.me/", "#A855F7",
@@ -1136,6 +1136,9 @@ object MovieFoxSettingsDialog {
         if (srv.key.equals("flixtended", true) && c != null) {
             return getFlixtendedApiUrl(c)
         }
+        // 4KHDHub is intentionally pinned to its supplied primary URL. Do not
+        // resurrect an old mirror or a persisted domain override for this row.
+        if (srv.key.equals("4khdhub", true)) return srv.probeUrl.trimEnd('/')
         val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
         return if (isDomainPinned(srv.key)) override ?: srv.probeUrl else srv.probeUrl
     }
@@ -1143,6 +1146,9 @@ object MovieFoxSettingsDialog {
     fun getEffectiveDomainByKey(ctx: Context?, key: String, fallback: String): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
+        if (key.equals("4khdhub", true)) {
+            return SERVERS.firstOrNull { it.key.equals("4khdhub", true) }?.probeUrl?.trimEnd('/') ?: fallback.trimEnd('/')
+        }
         val override = domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
         if (isDomainPinned(key) && !override.isNullOrBlank()) return override.trimEnd('/')
         if (isDomainPinned(key)) activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
@@ -1159,6 +1165,8 @@ object MovieFoxSettingsDialog {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
+        if (srv != null && key.equals("4khdhub", true))
+            return listOf(srv.probeUrl.trimEnd('/'))
         if (srv != null && key.lowercase() in autoWebsiteKeys && (isDomainPinned(key) || !isAutoMirrors(c)))
             return listOf(getEffectiveDomain(c, srv).trimEnd('/'))
         val out = linkedSetOf<String>()
@@ -1899,7 +1907,7 @@ object MovieFoxSettingsDialog {
     }
 
     fun getSelectedTheme(ctx: Context): ThemePalette {
-        val id = prefs(ctx).getString(KEY_THEME, "purple") ?: "purple"
+        val id = prefs(ctx).getString(KEY_THEME, "obsidian") ?: "obsidian"
         return UI_THEMES.firstOrNull { it.id == id } ?: UI_THEMES.first()
     }
     fun setSelectedTheme(ctx: Context, id: String) = prefs(ctx).edit().putString(KEY_THEME, id).apply()
@@ -2419,12 +2427,15 @@ object MovieFoxSettingsDialog {
             return
         }
         val parsed = runCatching { URL(clean) }.getOrNull()
-        if (parsed?.protocol !in listOf("http", "https") || parsed.host.isBlank()) return
+        if (parsed?.protocol !in listOf("http", "https") || parsed?.host.isNullOrBlank()) return
         prefs(ctx).edit().putString(KEY_FLIXTENDED_API_URL, clean).apply()
     }
 
     fun getPreferredPlayer(ctx: Context): String =
-        prefs(ctx).getString(KEY_PLAYER, PLAYER_OPTIONS.first()) ?: PLAYER_OPTIONS.first()
+        // MediaCodec 4001 is a device/codec failure, not a provider HTTP error.
+        // Prefer the external software-capable player for new installs; users can
+        // still explicitly switch back to ExoPlayer in the Player screen.
+        prefs(ctx).getString(KEY_PLAYER, "MX Player") ?: "MX Player"
     fun setPreferredPlayer(ctx: Context, player: String) = prefs(ctx).edit().putString(KEY_PLAYER, player).apply()
 
     fun isExtractorEnabled(ctx: Context, key: String): Boolean =
@@ -3474,7 +3485,7 @@ object MovieFoxSettingsDialog {
                 "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
                 "health" -> "Server Health" to "Probe fixed domains • no automatic switching"
                 "logs" -> "Live Diagnostics" to "Real-time search, link & error logs"
-                "theme" -> "Studio Theme" to "Choose your luxury neon accent"
+                "theme" -> "Studio Theme" to "Choose your dark luxury accent"
                 else -> "MovieFox Studio" to "Ultra Core • ${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size} active servers"
             }
             title.text = hdrTitle
@@ -3537,7 +3548,7 @@ object MovieFoxSettingsDialog {
             nav(p, "Live Activity Logs", "Inspect search, link & error telemetry", "◷", "#94A3B8") { navigate("logs") }
 
             section(p, "Personalization", "#C084FC")
-            nav(p, "Studio Color Theme", "6 luxury neon palettes", "◐", "#C084FC", theme.name) { navigate("theme") }
+            nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
         }
 
         private fun refreshProviderRows() {
@@ -3662,13 +3673,13 @@ object MovieFoxSettingsDialog {
                         setServerEnabled(ctx, srv.key, it); refreshProviderRows()
                     }
                     val activeDom = getEffectiveDomain(ctx, srv)
-                    val hostName = runCatching { URL(activeDom).host }.getOrDefault(activeDom)
+                    val displayDomain = if (activeDom.isBlank()) "CS3 main URL in bundled payload" else activeDom
                     val cfTag = if (srv.requiresCf) " • CF" else ""
                     val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
                     val realTitle = srv.name.replace(Regex("\\s*\\((?:Multi|Movies Only)\\)"), "").trim()
                     holder.name.text = "$realTitle  [${srv.tag}]$cfTag"
                     val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else "FIXED"
-                    holder.host.text = "$mode · $hostName$mirrorTag"
+                    holder.host.text = "$mode · $displayDomain$mirrorTag"
 
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
@@ -3682,7 +3693,11 @@ object MovieFoxSettingsDialog {
                         else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"
                     ))
 
-                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS (${srv.mirrorUrls.size})" else "DOMAIN"
+                    holder.domainBtn.text = when {
+                        srv.key.equals("4khdhub", true) -> "MAIN URL"
+                        srv.key in autoWebsiteKeys -> "MIRRORS (${srv.mirrorUrls.size})"
+                        else -> "DOMAIN"
+                    }
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
@@ -3860,7 +3875,7 @@ object MovieFoxSettingsDialog {
             toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
             section(p, "Link type", "#A855F7")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
-            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 MKV links that crash ExoPlayer; MX/VLC can still be selected in Player", isPreferH264(ctx)) { setPreferH264(ctx, it) }
+            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 and MKV links that trigger ExoPlayer 4001; turn off only for MX/VLC", isPreferH264(ctx)) { setPreferH264(ctx, it) }
             section(p, "Provider health", "#10B981")
             toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
@@ -3914,7 +3929,7 @@ object MovieFoxSettingsDialog {
             PLAYER_OPTIONS.forEach { option ->
                 radioCard(p, option, "", getPreferredPlayer(ctx) == option) { setPreferredPlayer(ctx, option); navigate("player") }
             }
-            note(p, "Player launch behavior is managed by the host app.")
+            note(p, "For MediaCodec 4001 / HEVC / MKV errors, use MX Player or VLC. The host app controls whether a link opens externally.")
         }
 
         private fun languageName(code: String): String = when (code.uppercase(Locale.US)) {
