@@ -70,7 +70,6 @@ object MovieFoxSettingsDialog {
     private const val KEY_SRV_PREFIX = "mf_srv_"
     private const val KEY_EXT_PREFIX = "mf_ext_"
     private const val KEY_SRV_ORDER = "mf_srv_order_csv"
-    private const val KEY_PROVIDER_SORT = "mf_provider_sort"
     private const val KEY_CS3_REPOS = "mf_cs3_repos_json"
     private const val KEY_CS3_SERVERS = "mf_cs3_servers_json"
     private const val KEY_DOMAIN_OVERRIDES = "mf_domain_overrides_json"
@@ -83,7 +82,6 @@ object MovieFoxSettingsDialog {
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
-    private const val KEY_FLIXTENDED_API_URL = "mf_flixtended_api_url"
     private const val KEY_THEME = "mf_ui_theme"
     private const val KEY_PLAYER = "mf_preferred_player"
     private const val KEY_LINK_STYLE = "mf_link_appearance_style"
@@ -101,7 +99,6 @@ object MovieFoxSettingsDialog {
     private const val KEY_HINDI_ONLY = "mf_hindi_providers_only"
     private const val KEY_LOW_BUFFER = "mf_low_buffer_mode"
     private const val KEY_DOWNLOAD_ONLY = "mf_download_only_mode"
-    private const val KEY_PREFER_H264 = "mf_prefer_h264_avc"
     private const val KEY_AUTO_OFF_DEAD = "mf_auto_off_dead_servers"
     private const val KEY_BANNER_THUMB_URL = "mf_custom_banner_thumb_url"
     private const val KEY_UI_POSTER_TITLE = "mf_ui_poster_title"
@@ -113,9 +110,9 @@ object MovieFoxSettingsDialog {
     private const val KEY_HOME_ORDER = "mf_home_order"
     private const val KEY_HOME_DISABLED = "mf_home_disabled"
 
-    const val DEFAULT_POSTER_BADGE = "✦ MOVIEFOX PREMIUM"
-    const val DEFAULT_POSTER_TITLE = "MOVIEFOX PREMIUM STUDIO"
-    const val DEFAULT_POSTER_SUBTITLE = "Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
+    const val DEFAULT_POSTER_BADGE = "★ HUNGRYSTURDY SIGNATURE"
+    const val DEFAULT_POSTER_TITLE = "MOVIEFOX ULTRA CORE"
+    const val DEFAULT_POSTER_SUBTITLE = "32 Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
 
     private val DEFAULT_POSTER_ICON_B64: String = buildString {
         append("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d")
@@ -310,7 +307,6 @@ object MovieFoxSettingsDialog {
     )
 
     val UI_THEMES = listOf(
-        ThemePalette("obsidian", "Obsidian Black", "#A78BFA", "#03050A", "#0A0F18", "#020307"),
         ThemePalette("purple", "Indigo Neon", "#6C63FF", "#12102B", "#241A52", "#0C1526"),
         ThemePalette("blue", "Cyber Sapphire", "#3B82F6", "#081529", "#10284A", "#071A2E"),
         ThemePalette("emerald", "Emerald Matrix", "#10B981", "#071F1B", "#0D3329", "#081E24"),
@@ -376,16 +372,6 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    data class DiagnosticSummary(
-        val total: Int,
-        val linksReturned: Int,
-        val zeroLinkRuns: Int,
-        val parsingErrors: Int,
-        val timeouts: Int,
-        val cfErrors: Int,
-        val topIssues: List<Pair<String, Int>>
-    )
-
     @Volatile
     private var appContext: Context? = null
     @Volatile
@@ -424,16 +410,9 @@ object MovieFoxSettingsDialog {
     @Volatile private var registryCheckedAt = 0L
     private val autoWebsiteKeys = setOf("hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
         "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "play4u", "hindidrama", "dramaverse", "katdrama", "kisskh",
-        "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch",
-        "zdkserials", "ringz", "netnaija", "kmmovies", "multimovies", "allmovieland", "netflixmirror", "cinetv", "desiserials",
-        "sonyliv", "netmirror", "movy", "primevideo", "dudefilms", "movielinkbd", "hotstarmirror", "movieslinkbd", "hicine", "disneyplus")
+        "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch")
 
-    /**
-     * Automatic mirror rotation is deliberately disabled.  A provider's real
-     * main URL remains stable; a user can still pin a manually entered domain
-     * from the provider details screen.
-     */
-    fun isAutoMirrors(ctx: Context?): Boolean = false
+    fun isAutoMirrors(ctx: Context?): Boolean = (ctx ?: appContext)?.let { prefs(it).getBoolean(KEY_AUTO_MIRRORS, true) } ?: true
     fun isDomainPinned(key: String): Boolean = key.lowercase() in pinnedMirrorKeys
     private fun startAutomaticMirrorRefresh() {
         if (!isAutoMirrors(appContext) || !automaticRefreshRunning.compareAndSet(false, true)) return
@@ -485,9 +464,7 @@ object MovieFoxSettingsDialog {
     }
     fun useAutomaticDomain(ctx: Context, key: String) {
         pinnedMirrorKeys.remove(key.lowercase())
-        // Kept for source compatibility with older settings.  Automatic domain
-        // recovery is retired and must never be re-enabled by a stale preference.
-        prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, false).apply()
+        prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, true).apply()
         saveMirrorState(ctx)
     }
     fun mirrorStatusLine(key: String): String {
@@ -581,9 +558,7 @@ object MovieFoxSettingsDialog {
     }
     fun automaticRequestUrl(source: String, url: String): String {
         val key = websiteKeyForRequest(source, url, false) ?: return url
-        // Only an explicit manual pin may rewrite a request.  Cached automatic
-        // mirrors from an older build are ignored so the real URL is restored.
-        val active = if (isDomainPinned(key)) domainOverrideCache[key] else null
+        val active = if (isDomainPinned(key)) domainOverrideCache[key] else activeMirrorCache[key]
         if (active == null) return url
         return MovieFoxMirrorPolicy.rewrite(url, url, active) ?: url
     }
@@ -795,7 +770,8 @@ object MovieFoxSettingsDialog {
         ExtractorItem("voe", "Voe", "voe.sx • voe.to • voe.co", "HLS", "https://voe.sx/", true, "HLS / MP4 embed"),
         ExtractorItem("buzz_hb_go", "FuckingFast / HBPlay / GoFlix", "fuckingfast.net • hbplay.pages.dev • goflix.sbs", "MIRROR", "https://fuckingfast.net/", true, "Fast secondary mirrors"),
         ExtractorItem("basejwp", "Nitrox / NxStream / VidPrime", "itsnitrox.tech • nxstreamhub • vibuxer • vidprime", "WORKER", "https://itsnitrox.tech/", true, "JWP worker embeds"),
-        ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds")
+        ExtractorItem("jwp_embeds", "MegaCloud / Lulu / Filemoon / Wish", "megacloud • luluvid • vidara • filemoon • streamwish • vidmoly", "EMBED", "https://filemoon.sx/", true, "Multi-host video embeds"),
+        ExtractorItem("youtube_trailer", "YouTube Trailers", "youtube.com • youtu.be • newpipe", "TRAILER", "https://www.youtube.com/", true, "YouTube video + audio tracks • HLS / combined-video fallback")
     )
 
     val SUB_SERVERS: List<ExtractorItem> get() = EXTRACTORS
@@ -887,7 +863,7 @@ object MovieFoxSettingsDialog {
         ServerItem("cs3_animedubhindi", "AnimeDubHindi", "CS3", "", "#818CF8", false, true, "Anime", "CS3"),
         ServerItem("cs3_wyziesubs", "WYZIESubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
         ServerItem("cs3_stremiosubs", "StremioSubs", "CS3", "", "#818CF8", false, true, "Movies", "CS3"),
-        ServerItem("hindmoviez", "HindMoviez", "MASTER", "https://v3.hindmovie.im/", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
+        ServerItem("hindmoviez", "HindMoviez", "MASTER", "https://v5.hindmovie.im", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
         ServerItem("skymovies", "SkyMovies", "MASTER", "https://new6.skymovieshd.clinic", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
         ServerItem("mlsbd", "Mlsbd", "MASTER", "https://mlsbd.co", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
         ServerItem("zinkmovies", "ZinkMovies", "MASTER", "https://new2.zinkmovies.casa", "#38BDF8", false, true, "Movies", "API", requiresCf = true),
@@ -899,28 +875,40 @@ object MovieFoxSettingsDialog {
         ServerItem("cinevood", "CineVood", "HI/DUAL", "https://cinevood.net", "#F97316", false, true, "Movies", "MIRROR", requiresCf = true,
             mirrorUrls = listOf("https://cinevood.college", "https://one.1cinevood.beer")),
         // Fast Manifest Addon Streams (Direct JSON API — No Cloudflare WebView needed)
+        ServerItem("mf_1", "CNCVerse", "MANIFEST", "https://cncverse.dpdns.org/u/p_ij06hqyj40r4/manifest.json", "#38BDF8", false, true, "Movies", "CNC", requiresCf = false),
+        ServerItem("mf_2", "PenguStream", "MANIFEST", "https://pengu.uk/%7B%22auth_token%22%3A%22LIuypj1fVzaEnmUrpUmn7_RyN-Vad4fzSP3p5NRukRs%22%7D/manifest.json", "#A855F7", false, true, "Movies", "PNG", requiresCf = false),
         ServerItem("mf_3", "HDHub Volecitor", "MANIFEST", "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAsNDgwcCIsInNvcnQiOiJkZXNjIiwiY29udGVudCI6ImxhdGluLGdlcm1hbixwb3J0dWd1ZXNlLGZyZW5jaCxpdGFsaWFuLGFzaWFuIiwiY2F0YWxvZ3MiOiJmZWF0dXJlZCxwb3B1bGFyIn0/manifest.json", "#10B981", false, true, "Movies", "VOL", requiresCf = false),
         ServerItem("mf_4", "FlixNest", "MANIFEST", "https://free.flixnest.app/eNqNUctuwjAQ_BefQXKcQKX8SoVWJt40W9Z25EciqPrvNa9CgUNPlnd2RrMzXwIwRnSJNAPThIBT-UXQzH4GwzEF1DaCwzT7sBNtChkXAvqACLEb0GrRCiXVWq6VWp7Zy544YViOPh6fqRYLcZPqdMIPHwijaN83f5BBO4cMZ_oTTK7jbBC0yZxE22uOxQo6vWWEZjeYIW-vBi9To4n31ify7hG5yj7MX8bxn527sAwF7NID6WSvyb_TFxoQRx_S5W5yMZUWgEwJuCeQrN7qdaMkKSWd_FxV9dzEapa-3le1rGqWq5LznVoii9D7YHU6dtQMz_DBOyzYGPxEBgOw7zSXtTGgpWzP3tIEts4QfQ7dqbRbJ2Lz_QPhgdTs/manifest.json", "#F59E0B", false, true, "Movies", "FLX", requiresCf = false),
 
         // Indian & Multi-Audio Movie/Series Sites (Updated Live Domains + Clone Mirrors + CF Flag)
         ServerItem(
-            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new18.hdhub4u.cl/", "#10B981",
+            "hdhub4u", "HDHub4u", "4K/HI/DUAL", "https://new17.hdhub4u.cl/", "#10B981",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://new18.hdhub4u.cl/")
+            mirrorUrls = listOf("https://hdhub4u.qpon/", "https://hdvideos.biz/", "https://new16.hdhub4u.cl/", "https://hdhub4u.gs/")
         ),
         ServerItem(
             "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true
-        ),
-        ServerItem(
-            "castle", "Castle", "HI/MULTI/HD", "https://castleapp.me/", "#A855F7",
-            false, true, "Movies", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://castleapp.me/")
-        ),
-        ServerItem(
-            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamoviez.cv/", "#FACC15",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://vegamoviez.cv/")
+            mirrorUrls = listOf("https://4khdhub.dad/", "https://4khdhub.fans/", "https://4khdhub.store/")
+        ),
+        ServerItem(
+            "castle", "Castle", "HI/MULTI/HD", "https://h5-api.aoneroom.com/", "#A855F7",
+            false, true, "Movies", "⚡ MF", requiresCf = false,
+            mirrorUrls = listOf("https://castleapp.me/", "https://castlemovies.org/")
+        ),
+        ServerItem(
+            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamovies26.co.in/", "#FACC15",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf(
+                "https://vegamoviespro.me/",
+                "https://1vegamovie.com.in/",
+                "https://vegamoviez.cv/",
+                "https://vegamovis.co/",
+                "https://vegamoviea.in/",
+                "https://vegamovies13.shop/",
+                "https://vegamoviies.trade/",
+                "https://vegamovies11.in/"
+            )
         ),
         ServerItem(
             "bollyflix", "BollyFlix", "GDFlix/HI", "https://bollyflix3.asia/", "#F43F5E",
@@ -933,28 +921,29 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/")
         ),
         ServerItem(
-            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.press/", "#F59E0B",
+            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.style/", "#F59E0B",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://prmovies.press/", "https://prmovies.style/")
+            mirrorUrls = listOf("https://prmovies.skin/", "https://prmovies.coupons/", "https://prmovies.agency/", "https://prmovies.wiki/")
         ),
         ServerItem(
-            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new6.moviesdrive.cyou/", "#34D399",
+            "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new5.moviesdrive.cyou/", "#34D399",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://new5.moviesdrive.cyou/", "https://new6.moviesdrive.cyou/")
+            mirrorUrls = listOf("https://moviesdrive-offcial.cyou/", "https://moviesdrive.club/", "https://moviesdrive.cv/")
         ),
         ServerItem(
-            "movies4u", "Movies4u", "DUAL/HD", "https://movis4u.shop/", "#FB923C",
+            "movies4u", "Movies4u", "DUAL/HD", "https://movies4u.fly/", "#FB923C",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://movis4u.shop/", "https://movies4u.courses/")
+            mirrorUrls = listOf("https://movis4u.shop/", "https://new10.movies4u.garden/", "https://movies4u.courses/", "https://movies4u.foo/")
         ),
         ServerItem(
-            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.my/", "#818CF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.ceo/", "#818CF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://uhdmovies.email/", "https://uhdmovies.tube/", "https://uhdmovies.rip/")
         ),
         ServerItem(
-            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmods.cyou/", "#EC4899",
+            "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmod.courses/", "#EC4899",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesmods.cyou/", "https://moviesmod.free/")
+            mirrorUrls = listOf("https://moviesmods.cyou/", "https://moviesmod.free/", "https://moviesmod.build/", "https://moviesmod.org/")
         ),
 
         // Fast Direct / API Streaming Servers (No Cloudflare WebView needed)
@@ -968,14 +957,10 @@ object MovieFoxSettingsDialog {
             false, false, "Series", "⚡ MF", requiresCf = false,
             mirrorUrls = listOf("https://h5-api.aoneroom.com/")
         ),
-        // FliXtended's dynamic providers are served by a separately deployed
-        // FlixQuest API.  Keep the row visible, but require an explicit API URL
-        // in Settings so an unavailable placeholder never creates timeouts.
-        ServerItem("flixtended", "FliXtended", "FLIX/API", "", "#FBBF24", true, true, "Movies", "FQ", requiresCf = false),
         ServerItem(
-            "moviebox", "MovieBox", "MULTI/HD", "https://apig.inmoviebox.com/", "#FB7185",
+            "moviebox", "MovieBox", "MULTI/HD", "https://moviebox.ng/", "#FB7185",
             false, true, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = emptyList()
+            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://moviebox.ph/")
         ),
         ServerItem(
             "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
@@ -1036,106 +1021,7 @@ object MovieFoxSettingsDialog {
             "toonstream", "ToonStream", "TOON/HI", "https://toonstream.us/", "#FACC15",
             false, true, "AsianDrama", "⚡ MF", requiresCf = true,
             mirrorUrls = listOf("https://toonstream.one/", "https://toonstream.co/")
-        ),
-
-        // Requested smali providers.  These are the only rows exposed through SERVERS below.
-        ServerItem("zdkserials", "ZDK Serials", "SMALI", "https://zdkserials.site/", "#F97316", false, true, "Series", "SMALI", requiresCf = true),
-        ServerItem("ringz", "RingZ", "SMALI/CF", "https://dataapi.yomoviesapk.com/", "#22D3EE", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://mainapi.yomoviesapk.com/")),
-        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://api3.aoneroom.com/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false),
-        ServerItem("eclipsia", "Eclipsia", "CS3/JS", "https://www.themoviedb.org/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = false),
-        ServerItem("kmmovies", "KMMovies", "SMALI/CS3", "https://kmmovies.baby/", "#A855F7", false, true, "Movies", "CS3", requiresCf = true),
-        ServerItem("multimovies", "Multimovies", "SMALI/CS3", "https://m1.multimovies.bar/", "#818CF8", false, true, "Movies", "CS3", requiresCf = true,
-            mirrorUrls = listOf("https://m1.multimovies.courses/", "https://multimovies.garden/")),
-        ServerItem("allmovieland", "AllMovieLand", "SMALI/CS3", "https://mapi.elochkaigolochla.com/", "#34D399", false, true, "Movies", "CS3", requiresCf = false,
-            mirrorUrls = listOf("https://api.tmdb.org/3/")),
-        ServerItem("netflixmirror", "Netflix Mirror", "SMALI/CS3", "https://net89.cc/", "#EF4444", false, true, "Movies", "CS3", requiresCf = true),
-        ServerItem("cinetv", "CineTV", "SMALI/API", "https://filmin.ajfysu.com/", "#F59E0B", false, true, "Movies", "SMALI", requiresCf = false),
-        ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://flow.tvlogy.to/")),
-        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false),
-        ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://net52.cc/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true),
-        ServerItem("justplay", "JustPlay", "SMALI", "https://www.themoviedb.org/", "#14B8A6", false, true, "Movies", "CATALOG", requiresCf = false),
-        ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true,
-            mirrorUrls = listOf("https://api.wecollege.net/")),
-        ServerItem("primevideo", "Prime Video Mirror", "SMALI/CS3", "https://net89.cc/", "#0EA5E9", false, true, "Movies", "CS3", requiresCf = true),
-        ServerItem("dudefilms", "Dudefilms", "SMALI/CS3", "https://v3-cinemeta.strem.io/", "#64748B", false, true, "Movies", "CS3", requiresCf = false),
-        ServerItem("movielinkbd", "MovieLinkBD", "SMALI", "https://2gsyne.movielinkbd.at/", "#F97316", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://movielinkbd.com/")),
-        ServerItem("hotstarmirror", "Hotstar Mirror", "SMALI", "https://net89.cc/", "#F59E0B", false, true, "Series", "SMALI", requiresCf = true),
-        ServerItem("movieslinkbd", "MoviesLinkBD", "SMALI", "https://utdyd7.movielinkbd.de/", "#FB7185", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://movielinkbd.com/")),
-        ServerItem("hicine", "HiCine", "SMALI", "https://hicine.help/", "#10B981", false, true, "Movies", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://hicine.biz/")),
-        ServerItem("disneyplus", "Disney+ Mirror", "SMALI/CS3", "https://net89.cc/", "#2563EB", false, true, "Series", "CS3", requiresCf = true)
-    )
-
-    /**
-     * Website rows imported from the supplied providers.json and FilmyZilla.
-     * They stay inside MovieFox (no separate plugin) but are default-off until
-     * their website format is verified against a MovieFox playback contract.
-     * Cookie/token JSON files and endpoint-only server definitions are never
-     * copied into the source.
-     */
-    private val IMPORTED_JSON_SERVERS = listOf(
-        ServerItem("json_topmovies", "Topmovies", "JSON/CATALOG", "https://moviesleech.help/", "#38BDF8", true, true, "Movies", "JSON"),
-        ServerItem("json_uhdmovies", "UHDMovies (JSON)", "JSON/CATALOG", "https://uhdmovies.ceo/", "#818CF8", true, true, "Movies", "JSON"),
-        ServerItem("json_hdhub4u", "HDHub4u (JSON)", "JSON/CATALOG", "https://new17.hdhub4u.cl/", "#10B981", true, true, "Movies", "JSON"),
-        ServerItem("json_katmovieshd", "KatMoviesHD", "JSON/CATALOG", "https://katmoviehd.lol/", "#F97316", true, true, "Movies", "JSON"),
-        ServerItem("json_nfmirror", "nfMirror", "JSON/CATALOG", "https://net22.vip/", "#EF4444", true, true, "Movies", "JSON"),
-        ServerItem("json_rivestream", "RiveStream", "JSON/CATALOG", "https://watch.rivestream.app/", "#22D3EE", true, true, "Movies", "JSON"),
-        ServerItem("json_kisskh", "KissKH (JSON)", "JSON/CATALOG", "https://kisskh.is/", "#F43F5E", true, true, "AsianDrama", "JSON"),
-        ServerItem("json_filmyfly", "FilmyFly", "JSON/CATALOG", "https://filmyfly.haus/", "#FB923C", true, true, "Movies", "JSON"),
-        ServerItem("json_kmmovies", "KMMovies (JSON)", "JSON/CATALOG", "https://kmmovies.cyou/", "#A855F7", true, true, "Movies", "JSON"),
-        ServerItem("json_desiremovies", "DesiReMovies", "JSON/CATALOG", "https://1desiremovies.eu/", "#EC4899", true, true, "Movies", "JSON"),
-        ServerItem("json_allmovieshub", "AllMoviesHub", "JSON/CATALOG", "https://allmovieshub.com/", "#34D399", true, true, "Movies", "JSON"),
-        ServerItem("json_dramafull", "DramaFull", "JSON/CATALOG", "https://dramafull.cc/", "#A855F7", true, true, "AsianDrama", "JSON"),
-        ServerItem("json_yomovies", "YoMovies", "JSON/CATALOG", "https://yomovies.shop/", "#F59E0B", true, true, "Movies", "JSON"),
-        ServerItem("json_filmyclub", "FilmyClub", "JSON/CATALOG", "https://filmycab.club/", "#F43F5E", true, true, "Movies", "JSON"),
-        ServerItem("json_zeefliz", "ZeeFliz", "JSON/CATALOG", "https://zeefliz2.xyz/", "#38BDF8", true, true, "Movies", "JSON"),
-        ServerItem("json_vegamovies", "VegaMovies (JSON)", "JSON/CATALOG", "https://vegamovies.lol/", "#FACC15", true, true, "Movies", "JSON"),
-        ServerItem("json_joya9tv", "Joya9TV", "JSON/CATALOG", "https://joya9tv1.com/", "#22D3EE", true, true, "Movies", "JSON"),
-        ServerItem("json_cinemaluxe", "CinemaLuxe", "JSON/CATALOG", "https://cinemalux.motorcycles/", "#C084FC", true, true, "Movies", "JSON"),
-        ServerItem("json_srmovies", "SRMovies", "JSON/CATALOG", "https://ssrmovies.vu/", "#F97316", true, true, "Movies", "JSON"),
-        ServerItem("json_movies4u2", "Movies4u (JSON)", "JSON/CATALOG", "https://movies4u.ee/", "#FB923C", true, true, "Movies", "JSON"),
-        ServerItem("json_tokyoinsider", "Tokyo Insider (JSON)", "JSON/CATALOG", "https://www.tokyoinsider.com/", "#818CF8", true, true, "Anime", "JSON"),
-        ServerItem("json_watchulz", "WatchU LZ", "JSON/CATALOG", "https://www.watchmovierulz.srl/", "#0EA5E9", true, true, "Movies", "JSON"),
-        ServerItem("json_kissanime", "KissAnime", "JSON/CATALOG", "https://kissanime.co/kissanime-home.html", "#A855F7", true, true, "Anime", "JSON"),
-        ServerItem("json_theanimeworld", "TheAnimeWorld", "JSON/CATALOG", "https://watchanimeworld.one/", "#818CF8", true, true, "Anime", "JSON"),
-        ServerItem("json_moviebox", "MovieBox (JSON)", "JSON/CATALOG", "https://officialmoviebox.com/", "#FB7185", true, true, "Movies", "JSON"),
-        ServerItem("json_xdmovies", "XDMovies (JSON)", "JSON/CATALOG", "https://top.xdmovies.wtf/", "#6C63FF", true, true, "Movies", "JSON"),
-        ServerItem("json_hianime", "HiAnime (JSON)", "JSON/CATALOG", "https://ww19.hianime.mx/", "#818CF8", true, true, "Anime", "JSON"),
-        ServerItem("json_lux", "RogMovies", "JSON/CATALOG", "https://rogmovies.beauty/", "#A855F7", true, true, "Movies", "JSON"),
-        ServerItem("json_movieshub", "MoviesHub", "JSON/CATALOG", "https://hdmoviehub.trade/", "#34D399", true, true, "Movies", "JSON"),
-        ServerItem("json_moviezwap", "MoviezWap (JSON)", "JSON/CATALOG", "https://www.moviezwap.boo/", "#F59E0B", true, true, "Movies", "JSON"),
-        ServerItem("json_tamilmv", "TamilMV", "JSON/CATALOG", "https://www.1tamilmv.promo/", "#EC4899", true, true, "Movies", "JSON"),
-        ServerItem("json_tamilblasters", "TamilBlasters", "JSON/CATALOG", "https://www.1tamilblasters.lol/", "#F43F5E", true, true, "Movies", "JSON"),
-        ServerItem("json_filmyzilla", "FilmyZilla", "JSON/CATALOG", "https://filmyzilla-blond.vercel.app/", "#FB923C", true, true, "Movies", "JSON"),
-        ServerItem("json_anantplay_sites", "AnantPlay Sites Index", "INDEX", "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json", "#22D3EE", true, true, "Movies", "INDEX")
-    )
-
-    /** Canonical provider set requested from the supplied smali files. */
-    private val RETAINED_SERVER_KEYS = setOf(
-        // Current HTTPS probe: LIVE providers and working mirror-backed rows only.
-        // AniVortex title search and MovieLinkBD timed out; they remain in BASE_SERVERS
-        // for source compatibility but are deliberately hidden from the active set.
-        // These bundled CS3 rows are backed by the bundled StreamPlay/StreamHubOne
-        // handlers and are present in the supplied Phisher/CNCVerse/Desi/Raghav sources;
-        // they have no public homepage and show playback-pending health.
-        // The six supplied CS3 manifests are exposed with their original domains;
-        // domains are fixed and are never silently replaced by a mirror.
-        "4khdhub", "castle", "dudefilms", "hdhub4u", "hicine", "uhdmovies", "moviebox",
-        "netnaija", "eclipsia", "cinetv", "sonyliv",
-        "flixtended",
-        "hindmoviez", "moviesdrive", "multimovies", "play4u", "vegamovies", "prmovies",
-        "skymovies", "sflix", "animesalt", "bollyflix", "cinejoy", "dramaverse",
-        "hexa", "hindidrama", "movies4u", "moviesmod", "themoviesflix", "toonstream", "vidfast",
-        "vidrock", "vidzee", "zinkmovies", "cs3_cinefreak", "cs3_hdmovie2",
-        "cs3_superstream", "cs3_xdmovies", "cs3_moviezwap", "cs3_rtally",
-        "cs3_movieshunt", "cs3_kmmovies", "cs3_sdmovies", "cs3_anikoto", "cs3_anisuge",
-        "cs3_anistream", "cs3_animedubhindi", "cs3_anizone", "cs3_animevilla",
-        "cs3_anichan", "cs3_anikage", "cs3_anilight", "cs3_anidap", "cs3_anipm",
-        "cs3_aniwaves", "cs3_kyren", "cs3_reanime"
+        )
     )
 
     private val AVATAR_PALETTE = listOf(
@@ -1160,47 +1046,35 @@ object MovieFoxSettingsDialog {
             appContext?.let { ctx ->
                 if (!cs3Loaded) prefs(ctx)
             }
-            return (BASE_SERVERS + IMPORTED_JSON_SERVERS).asSequence()
-                .filter { it.key.lowercase(Locale.US) in RETAINED_SERVER_KEYS || it.key.startsWith("json_", true) }
-                .distinctBy { it.key.lowercase(Locale.US) }
-                .toList()
+            return BASE_SERVERS + cachedCs3Servers.filter { !isBlockedRepoUrl(it.probeUrl) }
         }
 
     fun getNuvioManifestServers(ctx: Context?): List<ServerItem> {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
-        // Manifest rows belong to the previous server set and are intentionally not
-        // exposed when the canonical smali provider set is active.
-        return emptyList()
+        val builtInManifests = BASE_SERVERS.filter { it.tag.equals("MANIFEST", true) }
+        val customManifests = cachedCs3Servers.filter {
+            !isBlockedRepoUrl(it.probeUrl) &&
+                (it.tag.equals("NUVIO", true) || it.tag.equals("MANIFEST", true))
+        }
+        return builtInManifests + customManifests
     }
 
     fun getEffectiveDomain(ctx: Context?, srv: ServerItem): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
-        if (srv.key.equals("flixtended", true) && c != null) {
-            return getFlixtendedApiUrl(c)
-        }
-        // 4KHDHub is intentionally pinned to its supplied primary URL. Do not
-        // resurrect an old mirror or a persisted domain override for this row.
-        if (srv.key.equals("4khdhub", true)) return srv.probeUrl.trimEnd('/')
         val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
-        return if (isDomainPinned(srv.key)) override ?: srv.probeUrl else srv.probeUrl
+        if (isDomainPinned(srv.key)) return override ?: srv.probeUrl
+        return activeMirrorCache[srv.key.lowercase()] ?: override ?: srv.probeUrl
     }
 
     fun getEffectiveDomainByKey(ctx: Context?, key: String, fallback: String): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
-        if (key.equals("4khdhub", true)) {
-            return SERVERS.firstOrNull { it.key.equals("4khdhub", true) }?.probeUrl?.trimEnd('/') ?: fallback.trimEnd('/')
-        }
         val override = domainOverrideCache[key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
         if (isDomainPinned(key) && !override.isNullOrBlank()) return override.trimEnd('/')
-        if (isDomainPinned(key)) activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
+        activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
         if (!override.isNullOrBlank()) return override.trimEnd('/')
-        if (key.equals("flixtended", true)) {
-            val configured = c?.let { getFlixtendedApiUrl(it) }.orEmpty()
-            if (configured.isNotBlank()) return configured
-        }
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
         return (srv?.probeUrl ?: fallback).trimEnd('/')
     }
@@ -1209,8 +1083,6 @@ object MovieFoxSettingsDialog {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
-        if (srv != null && key.equals("4khdhub", true))
-            return listOf(srv.probeUrl.trimEnd('/'))
         if (srv != null && key.lowercase() in autoWebsiteKeys && (isDomainPinned(key) || !isAutoMirrors(c)))
             return listOf(getEffectiveDomain(c, srv).trimEnd('/'))
         val out = linkedSetOf<String>()
@@ -1298,16 +1170,9 @@ object MovieFoxSettingsDialog {
     }
 
     fun logParsing(source: String, url: String, stage: String, error: Throwable? = null, detail: String = "") {
-        val reason = error?.let { classifyDiagnosticError(it.javaClass.simpleName, it.message.orEmpty()) }.orEmpty()
         val err = error?.let { " -> ${it.javaClass.simpleName}: ${it.message.orEmpty()}" }.orEmpty()
         val extra = if (detail.isNotBlank()) " | $detail" else ""
-        val reasonTag = reason.takeIf { it.isNotBlank() }?.let { " | reason=$it" }.orEmpty()
-        appendDiagLog("PARSING", source, "[$stage] $url$extra$err$reasonTag")
-    }
-
-    /** Informational telemetry that must not mark a provider as broken. */
-    fun logInfo(source: String, url: String, message: String) {
-        appendDiagLog("INFO", source, "$message${if (url.isNotBlank()) " | $url" else ""}")
+        appendDiagLog("PARSING", source, "[$stage] $url$extra$err")
     }
 
     fun logTimeout(source: String, url: String, timeoutSec: Long, stage: String = "HTTP") {
@@ -1388,70 +1253,6 @@ object MovieFoxSettingsDialog {
         reportServerStatus(source, statusLabel, false, 0, -1L, extra.ifBlank { errMsg })
     }
 
-    private fun classifyDiagnosticError(className: String, message: String): String {
-        val combined = "$className $message".lowercase(Locale.US)
-        return when {
-            "nosuchmethod" in combined || "noclassdeffound" in combined -> "BRIDGE_SCHEMA"
-            "mismatchedinput" in combined || "json" in combined || "jackson" in combined -> "JSON_SHAPE"
-            "nullpointer" in combined || "illegalstate" in combined -> "PROVIDER_DATA"
-            "403" in combined || "cloudflare" in combined || "challenge" in combined -> "CF_BLOCK"
-            "timeout" in combined || "sockettimeout" in combined -> "UPSTREAM_TIMEOUT"
-            "decrypt" in combined || "token" in combined || "signature" in combined -> "TOKEN_PROTOCOL"
-            else -> "PARSER_ERROR"
-        }
-    }
-
-    fun getDiagnosticSummary(): DiagnosticSummary {
-        val snapshot = diagLogs.toList()
-        val issueCounts = mutableMapOf<String, Int>()
-        var links = 0
-        var zero = 0
-        var parsing = 0
-        var timeouts = 0
-        var cf = 0
-        snapshot.forEach { entry ->
-            val msg = entry.message
-            if (entry.category == "LOADLINK") {
-                Regex("links=(\\d+)").find(msg)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                    if (it > 0) links += it else zero++
-                }
-            }
-            if (entry.category == "PARSING") parsing++
-            if (entry.category == "TIMEOUT") timeouts++
-            if (entry.category == "PARSING" || entry.category == "ERROR" || entry.category == "TIMEOUT") {
-                val key = Regex("reason=([A-Za-z][A-Za-z0-9_]+)").find(msg)?.groupValues?.get(1)
-                    ?: Regex(": ([A-Za-z][A-Za-z0-9_]*(?:Exception|Error))").find(msg)?.groupValues?.get(1)
-                    ?: Regex("-> ([A-Za-z][A-Za-z0-9_]+)").find(msg)?.groupValues?.get(1)
-                    ?: entry.category
-                issueCounts[key] = (issueCounts[key] ?: 0) + 1
-            }
-            if (msg.contains("CF", true) || msg.contains("403") || msg.contains("challenge", true)) cf++
-        }
-        return DiagnosticSummary(snapshot.size, links, zero, parsing, timeouts, cf,
-            issueCounts.entries.sortedByDescending { it.value }.take(8).map { it.key to it.value })
-    }
-
-    fun importDiagnosticText(raw: String): Int {
-        var imported = 0
-        raw.lineSequence().forEach { line ->
-            // Accept both normal lines and the first WhatsApp-copied line, which may
-            // lose its opening timestamp bracket during copy/paste.
-            val m = Regex("^\\[?([^]]+)] \\[([^]]+)] \\[([^]]+)](?: \\[([^]]+)])?\\s+(.*)$").find(line.trim()) ?: return@forEach
-            val category = m.groupValues[2].uppercase(Locale.US)
-            val source = m.groupValues[3]
-            val latency = m.groupValues[4].removeSuffix("ms").toLongOrNull() ?: -1L
-            appendDiagLog(category, source, m.groupValues[5], latency)
-            imported++
-        }
-        return imported
-    }
-
-    fun importClipboardDiagnostics(ctx: Context): Int {
-        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return 0
-        val raw = clip.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-        return importDiagnosticText(raw)
-    }
-
     fun getDiagnosticLogs(categoryFilter: String = "ALL"): List<String> {
         val list = if (categoryFilter.equals("ALL", true)) {
             diagLogs.toList()
@@ -1490,33 +1291,11 @@ object MovieFoxSettingsDialog {
         }
     }
 
-    // Tests the saved primary domain. Mirror candidates are displayed for manual
-    // selection only; automatic domain switching is disabled.
+    // Tests primary domain AND automatically falls back to moved/clone mirror domains!
     private suspend fun probeServerLive(srv: ServerItem): ServerHealthInfo = withContext(Dispatchers.IO) {
         if (srv.key.startsWith("cs3_")) {
             val detail = MovieFoxCs3Bridge.status(srv.key)
             val info = ServerHealthInfo(srv.key, "PLAYBACK TEST NEEDED", false, 0, -1L, detail, nowTs())
-            serverHealthMap[srv.key] = info
-            return@withContext info
-        }
-        if (srv.key.equals("flixtended", true)) {
-            val api = appContext?.let { getFlixtendedApiUrl(it) }.orEmpty()
-            if (api.isBlank()) {
-                val info = ServerHealthInfo(
-                    srv.key, "CONFIGURE API", false, 0, -1L,
-                    "Enter your FlixQuest Scraper API v2 instance in Speed & Failover", nowTs()
-                )
-                serverHealthMap[srv.key] = info
-                return@withContext info
-            }
-            val root = api.trimEnd('/')
-            val probe = if (root.endsWith("/api/v2", true)) "$root/providers" else "$root/api/v2/providers"
-            val (code, ms, detail) = probeSingleUrl(probe, 9_000)
-            val ok = code in 200..399 || code == 405
-            val info = ServerHealthInfo(
-                srv.key, if (ok) "LIVE" else if (code == -2) "TIMEOUT" else "API ERROR",
-                ok, code.coerceAtLeast(0), ms, if (ok) probe else "${detail ?: "HTTP $code"} • $probe", nowTs()
-            )
             serverHealthMap[srv.key] = info
             return@withContext info
         }
@@ -1573,8 +1352,7 @@ object MovieFoxSettingsDialog {
                 return@withContext info
             }
             if (code == 403 || code == 503) {
-                // CF challenge means the saved domain is alive but needs a cookie;
-                // do not silently switch to a different domain.
+                // CF challenge means domain is alive but needs CF cookie; keep checking mirrors in case one isn't CF-blocked
                 lastInfo = info
             }
         }
@@ -1956,7 +1734,7 @@ object MovieFoxSettingsDialog {
     }
 
     fun getSelectedTheme(ctx: Context): ThemePalette {
-        val id = prefs(ctx).getString(KEY_THEME, "obsidian") ?: "obsidian"
+        val id = prefs(ctx).getString(KEY_THEME, "purple") ?: "purple"
         return UI_THEMES.firstOrNull { it.id == id } ?: UI_THEMES.first()
     }
     fun setSelectedTheme(ctx: Context, id: String) = prefs(ctx).edit().putString(KEY_THEME, id).apply()
@@ -1984,27 +1762,17 @@ object MovieFoxSettingsDialog {
         prefs(ctx).edit().putString(KEY_POSTER_QUALITY, qual).apply()
 
     fun getUiPosterBadge(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_BADGE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved == "★ HUNGRYSTURDY SIGNATURE") DEFAULT_POSTER_BADGE else saved
-        }
+        prefs(ctx).getString(KEY_UI_POSTER_BADGE, DEFAULT_POSTER_BADGE).orEmpty().ifBlank { DEFAULT_POSTER_BADGE }
     fun setUiPosterBadge(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_BADGE, value.trim()).apply()
 
     fun getUiPosterTitle(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_TITLE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved == "MOVIEFOX ULTRA CORE") DEFAULT_POSTER_TITLE else saved
-        }
+        prefs(ctx).getString(KEY_UI_POSTER_TITLE, DEFAULT_POSTER_TITLE).orEmpty().ifBlank { DEFAULT_POSTER_TITLE }
     fun setUiPosterTitle(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_TITLE, value.trim()).apply()
 
     fun getUiPosterSubtitle(ctx: Context): String =
-        prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved.matches(Regex("\\d+ Live Servers.*")) || saved.matches(Regex("\\d+ Active Servers.*")) || saved.contains("Zero-Duplicate 4K Catalog") || saved == DEFAULT_POSTER_SUBTITLE) {
-                val active = SERVERS.count { isServerEnabled(ctx, it.key) }
-                val catalog = SERVERS.count { isImportedCatalogRow(it) }
-                "$active Active Servers • $catalog Catalog Rows • Smart CF Shield"
-            } else saved
-        }
+        prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, DEFAULT_POSTER_SUBTITLE).orEmpty().ifBlank { DEFAULT_POSTER_SUBTITLE }
     fun setUiPosterSubtitle(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_SUBTITLE, value.trim()).apply()
 
@@ -2017,12 +1785,8 @@ object MovieFoxSettingsDialog {
     fun isUseWebViewCf(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_USE_WEBVIEW_CF, true)
     fun setUseWebViewCf(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_USE_WEBVIEW_CF, enabled).apply()
 
-    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, true)
+    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, false)
     fun setAutoOffDeadServers(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_OFF_DEAD, enabled).apply()
-
-    /** Avoid ExoPlayer decoder-init failures on HEVC/H.265 MKV links when an AVC fallback exists. */
-    fun isPreferH264(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PREFER_H264, true)
-    fun setPreferH264(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_PREFER_H264, enabled).apply()
 
     fun getCustomBannerThumbnailUrl(ctx: Context): String = prefs(ctx).getString(KEY_BANNER_THUMB_URL, "") ?: ""
     fun setCustomBannerThumbnailUrl(ctx: Context, url: String) = prefs(ctx).edit().putString(KEY_BANNER_THUMB_URL, url.trim()).apply()
@@ -2461,32 +2225,8 @@ object MovieFoxSettingsDialog {
     fun setSflixHost(ctx: Context, host: String) =
         prefs(ctx).edit().putString(KEY_SFLIX_HOST, host).apply()
 
-    /**
-     * Optional FlixQuest Scraper API v2 instance used by FliXtended.  The
-     * upstream repository deliberately ships an empty placeholder rather than
-     * a public default, so MovieFox keeps this disabled until the user enters
-     * an instance URL.  This prevents a dead/unknown host from adding timeout
-     * noise to every playback request.
-     */
-    fun getFlixtendedApiUrl(ctx: Context): String =
-        prefs(ctx).getString(KEY_FLIXTENDED_API_URL, "")?.trim()?.trimEnd('/') ?: ""
-
-    fun setFlixtendedApiUrl(ctx: Context, url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (clean.isBlank()) {
-            prefs(ctx).edit().remove(KEY_FLIXTENDED_API_URL).apply()
-            return
-        }
-        val parsed = runCatching { URL(clean) }.getOrNull()
-        if (parsed?.protocol !in listOf("http", "https") || parsed?.host.isNullOrBlank()) return
-        prefs(ctx).edit().putString(KEY_FLIXTENDED_API_URL, clean).apply()
-    }
-
     fun getPreferredPlayer(ctx: Context): String =
-        // MediaCodec 4001 is a device/codec failure, not a provider HTTP error.
-        // Prefer the external software-capable player for new installs; users can
-        // still explicitly switch back to ExoPlayer in the Player screen.
-        prefs(ctx).getString(KEY_PLAYER, "MX Player") ?: "MX Player"
+        prefs(ctx).getString(KEY_PLAYER, PLAYER_OPTIONS.first()) ?: PLAYER_OPTIONS.first()
     fun setPreferredPlayer(ctx: Context, player: String) = prefs(ctx).edit().putString(KEY_PLAYER, player).apply()
 
     fun isExtractorEnabled(ctx: Context, key: String): Boolean =
@@ -2533,26 +2273,15 @@ object MovieFoxSettingsDialog {
     fun setShuffleHomeCategories(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SHUFFLE_HOME, enabled).apply()
 
     fun isServerEnabled(ctx: Context, key: String): Boolean {
-        // FliXtended needs a user-supplied FlixQuest API instance.  Treat the
-        // unconfigured row as disabled without writing a preference, so a
-        // fresh install remains quiet and never probes a guessed host.
-        if (key.equals("flixtended", true) && getFlixtendedApiUrl(ctx).isBlank()) return false
-        val item = SERVERS.firstOrNull { it.key.equals(key, true) }
-        // Imported JSON/index rows are catalog entries until their source has
-        // been verified against a MovieFox playback contract. Keep them quiet
-        // on a fresh install so they cannot add search-time timeout noise.
-        val catalogOnly = item?.let { isImportedCatalogRow(it) } == true
-        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", !catalogOnly)
+        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", true)
         if (!enabled) return false
         val langPref = MovieFoxProvider.getPreferredLanguage(ctx)
         if (langPref == "HI" || isHindiOnly(ctx)) {
+            val item = SERVERS.firstOrNull { it.key.equals(key, true) }
             if (item != null && !item.isCustom && !item.isHindi) return false
         }
         return true
     }
-
-    private fun isImportedCatalogRow(item: ServerItem): Boolean =
-        item.tag.equals("JSON/CATALOG", true) || item.tag.equals("INDEX", true)
 
     fun setServerEnabled(ctx: Context, key: String, enabled: Boolean) {
         prefs(ctx).edit().putBoolean("$KEY_SRV_PREFIX${key.lowercase()}", enabled).apply()
@@ -2568,13 +2297,6 @@ object MovieFoxSettingsDialog {
 
     fun saveServerOrder(ctx: Context, orderedKeys: List<String>) {
         prefs(ctx).edit().putString(KEY_SRV_ORDER, orderedKeys.joinToString(",")).apply()
-    }
-
-    val PROVIDER_SORT_OPTIONS = listOf("A-Z", "Healthy first", "Fastest", "Custom order")
-    fun getProviderSort(ctx: Context): String = prefs(ctx).getString(KEY_PROVIDER_SORT, "A-Z")
-        ?.takeIf { it in PROVIDER_SORT_OPTIONS } ?: "A-Z"
-    fun setProviderSort(ctx: Context, mode: String) {
-        prefs(ctx).edit().putString(KEY_PROVIDER_SORT, mode.takeIf { it in PROVIDER_SORT_OPTIONS } ?: "A-Z").apply()
     }
 
     fun getOrderedEnabledKeys(ctx: Context): List<String> =
@@ -2763,6 +2485,8 @@ object MovieFoxSettingsDialog {
         "/ott/sonyliv" to "🟢 SonyLIV & Sony SAB",
         "/ott/hotstar" to "✨ JioHotstar & Star Serials",
         "/ott/indian_other" to "🇮🇳 Other Indian OTT Series",
+        "/trailers/indian" to "🎞️ YouTube Indian Trailers",
+        "/trailers/international" to "🌍 YouTube International Trailers",
         "/anime" to "⛩️ Anime",
         "/dramas" to "🎭 Dramas",
         "/drama/korean" to "💫 Original K-Drama",
@@ -2824,7 +2548,6 @@ object MovieFoxSettingsDialog {
         private var screen = "home"
         private var mirrorUiRefreshJob: kotlinx.coroutines.Job? = null
         private var providerQuery = ""
-        private var providerStatusFilter = "All servers"
         private var logFilter = "ALL"
         private var healthSort = "Name"
         private var syncing = false
@@ -2845,9 +2568,6 @@ object MovieFoxSettingsDialog {
             orientation = LinearLayout.VERTICAL
             clipToOutline = true
             isFocusableInTouchMode = true
-            // Inner keyline keeps the panel visibly framed on dark host screens.
-            setPadding(dp(ctx, 1), dp(ctx, 1), dp(ctx, 1), dp(ctx, 1))
-            elevation = dp(ctx, 18).toFloat()
         }
         private val title = label("MovieFox Studio", 19f, fg, bold = true)
         private val subtitle = label("", 10.5f, muted)
@@ -2882,23 +2602,11 @@ object MovieFoxSettingsDialog {
         private fun refreshChromeTheme() {
             root.background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    safeColor(theme.gradStart),
-                    safeColor(theme.gradMid),
-                    safeColor(theme.gradEnd)
-                )
+                intArrayOf(safeColor("#0A0C14"), safeColor("#111524"), safeColor("#090B11"))
             ).apply {
                 cornerRadius = dpf(ctx, 24f)
-                setStroke(dp(ctx, 1), alphaColor(accentHex, 220))
+                setStroke(dp(ctx, 1), alphaColor(accentHex, 120))
             }
-            root.foreground = GradientDrawable().apply {
-                cornerRadius = dpf(ctx, 24f)
-                setStroke(dp(ctx, 1), alphaColor("#FFFFFF", 22))
-            }
-            content.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(alphaColor("#080B16", 34), Color.TRANSPARENT)
-            ).apply { cornerRadius = dpf(ctx, 22f) }
             save.background = neonGradBtn(accentHex, dpf(ctx, 20f))
         }
 
@@ -3023,7 +2731,7 @@ object MovieFoxSettingsDialog {
             val langCode = MovieFoxProvider.getPreferredLanguage(ctx)
 
             val heroCard = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 174)).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 158)).apply {
                     topMargin = dp(ctx, 10)
                     bottomMargin = dp(ctx, 8)
                 }
@@ -3059,7 +2767,7 @@ object MovieFoxSettingsDialog {
 
             // Left vertical 4K HD portrait poster card
             val posterFrame = FrameLayout(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(ctx, 92), dp(ctx, 138)).apply { marginEnd = dp(ctx, 14) }
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 84), dp(ctx, 124)).apply { marginEnd = dp(ctx, 14) }
                 background = GradientDrawable().apply {
                     cornerRadius = dpf(ctx, 14f)
                     setStroke(dp(ctx, 2), alphaColor(t.primaryHex, 215))
@@ -3136,7 +2844,6 @@ object MovieFoxSettingsDialog {
             pillRow.addView(miniPill("⚡ $enabledSrvs/${SERVERS.size}", "#38BDF8"))
             pillRow.addView(miniPill("🛡 $cfVerified/${cfServers.size}", "#34D399"))
             pillRow.addView(miniPill("🌐 $langCode", "#FBBF24"))
-            pillRow.addView(miniPill("♫ MULTI-AUDIO", "#22D3EE"))
             textCol.addView(pillRow)
 
             overlay.addView(posterFrame)
@@ -3349,11 +3056,11 @@ object MovieFoxSettingsDialog {
                 }
                 code == 429 || state.contains("RATE LIMIT") -> {
                     reason = "The website is limiting requests."
-                    next = "Wait before retrying. Avoid repeated checks; use Details to pin a verified domain only when confirmed."
+                    next = "Wait before retrying. Avoid repeated checks; Auto mode can try an available alternate."
                 }
                 code == 403 || state.contains("VERIFICATION") || state.startsWith("CF ") -> {
                     reason = "Access is blocked or browser verification is required. HTTP 403 alone does not prove Cloudflare is the cause."
-                    next = "Open Verify website and inspect Logs for the response; automatic mirrors are disabled in this build."
+                    next = "Open Verify website. If it still denies access, try Auto mirrors or inspect Logs for the response."
                 }
                 code == 406 -> {
                     reason = "The server rejected the request format or client headers."
@@ -3361,7 +3068,7 @@ object MovieFoxSettingsDialog {
                 }
                 state.contains("PARKED") || state.contains("MISMATCH") || state.contains("REDIRECT") -> {
                     reason = "This address did not verify as the expected provider website."
-                    next = "Pin a confirmed provider domain manually. Automatic switching is disabled; do not mark this page as working."
+                    next = "Use automatic mirrors or pin a confirmed provider domain. Do not mark this page as working."
                 }
                 code == 404 -> {
                     reason = "The requested page or endpoint was not found. An API root can return 404 even when its real endpoints work."
@@ -3373,7 +3080,7 @@ object MovieFoxSettingsDialog {
                 }
                 state.contains("TIMEOUT") || state.contains("NETWORK") || state == "DOWN" -> {
                     reason = "The request could not reach the site or complete in time. This can be a network, DNS, ISP or remote-server problem."
-                    next = "Check connectivity and inspect Logs to distinguish DNS errors from timeouts."
+                    next = "Check connectivity and try Auto mirrors. Logs can help distinguish DNS errors from timeouts."
                 }
                 state.contains("NO LINK") || state.contains("EMPTY") || state.contains("NO RESULT") -> {
                     reason = "No usable result or stream was returned for this request."
@@ -3418,8 +3125,8 @@ object MovieFoxSettingsDialog {
 
         private fun editMovedDomainDialog(srv: ServerItem) {
             val box = popupBox("${srv.name} Domain")
-            note(box, if (isDomainPinned(srv.key)) "PINNED · This domain stays fixed until you change it manually."
-                else "FIXED · Automatic switching is disabled. API and manifest addresses stay separate.")
+            note(box, if (isDomainPinned(srv.key)) "PINNED · This domain stays fixed until you choose Auto mode."
+                else "AUTO · A failed website can switch to a verified mirror. API and manifest addresses stay separate.")
             note(box, "Active: ${runCatching { URL(getEffectiveDomain(ctx, srv)).host }.getOrDefault("")}\n${mirrorStatusLine(srv.key)}")
             val domInput = input("https://new-domain.com/", getEffectiveDomain(ctx, srv))
             domInput.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
@@ -3440,6 +3147,11 @@ object MovieFoxSettingsDialog {
                 })
             }
             lateinit var popup: AlertDialog
+            if (srv.key in autoWebsiteKeys) box.addView(action("Use automatic mirrors", tintHex = "#0F766E") {
+                useAutomaticDomain(ctx, srv.key)
+                popup.dismiss()
+                scope.launch { runProbe(srv); if (dialog.isShowing) navigate("providers") }
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
             box.addView(action("Save & pin domain", tintHex = accentHex) {
                 val raw = domInput.text.toString().trim()
                 val fixed = if (raw.startsWith("http")) raw else "https://$raw"
@@ -3472,14 +3184,6 @@ object MovieFoxSettingsDialog {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 10))
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(alphaColor("#12172A", 225), alphaColor(accentHex, 42), alphaColor("#12172A", 225))
-                ).apply {
-                    cornerRadius = dpf(ctx, 19f)
-                    setStroke(dp(ctx, 1), alphaColor(accentHex, 95))
-                }
-                elevation = dp(ctx, 3).toFloat()
                 addView(back)
                 addView(titleStack)
                 addView(save)
@@ -3529,7 +3233,7 @@ object MovieFoxSettingsDialog {
             providerEmpty = null
 
             val (hdrTitle, hdrSub) = when (destination) {
-                "providers" -> "MovieFox Servers" to "${SERVERS.count { isServerEnabled(ctx, it.key) }} active • all sources stay inside MovieFox"
+                "providers" -> "Working Providers" to "${SERVERS.size} real stream sources & live mirrors"
                 "order" -> "Provider Priority" to "Arrange request order for fastest links"
                 "extractors" -> "Sub-Servers & Hosts" to "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size} hosts active • Toggle GDFlix / HubCloud"
                 "filters" -> "Stream Filters" to "Quality caps, language & download mode"
@@ -3537,14 +3241,14 @@ object MovieFoxSettingsDialog {
                 "player" -> "Preferred Player" to "Default playback engine"
                 "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
                 "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
-                "posters" -> "Poster Gallery & Artwork" to "Unique home posters, TOP Posters, RPDB, OMDb & TMDB"
-                "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Catalog"
+                "posters" -> "Unique Poster & Artwork" to "Custom studio card & TMDB/Stremio art"
+                "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Trailers"
                 "language" -> "Content Language" to "19 Indian, Asian & Global languages"
                 "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
                 "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
-                "health" -> "Server Health" to "Probe fixed domains • no automatic switching"
+                "health" -> "Server Health" to "Auto-probe & switch moved domains"
                 "logs" -> "Live Diagnostics" to "Real-time search, link & error logs"
-                "theme" -> "Studio Theme" to "Choose your dark luxury accent"
+                "theme" -> "Studio Theme" to "Choose your luxury neon accent"
                 else -> "MovieFox Studio" to "Ultra Core • ${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size} active servers"
             }
             title.text = hdrTitle
@@ -3585,10 +3289,7 @@ object MovieFoxSettingsDialog {
             val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
 
             section(p, "Streaming Engine", "#38BDF8")
-            nav(p, "MovieFox Servers", "$enabledSrvs active • all bundled sources stay inside MovieFox", "▦", "#38BDF8", "$enabledSrvs ON") {
-                providerQuery = ""
-                navigate("providers")
-            }
+            nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
             nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & ${EXTRACTORS.size} hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
             nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
             nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
@@ -3598,48 +3299,33 @@ object MovieFoxSettingsDialog {
             nav(p, "Cloudflare Checks", "Verify only CF-protected websites (zero GitHub links)", "🛡", "#10B981", "$cfDone/${cfList.size}") { navigate("cloudflare") }
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
-            nav(p, "Poster Gallery & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Unique home posters", "▧", "#F43F5E", "4K") { navigate("posters") }
-            nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
+            nav(p, "Unique Poster & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Edit UI poster", "▣", "#F43F5E", "4K") { navigate("posters") }
+            nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar, Trailers & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
-            nav(p, "Audio & Captions", "English • Hindi • Tamil • Telugu tracks + SDH filter", "♫", "#22D3EE", "MULTI") { navigate("subtitles") }
+            nav(p, "Subtitles", "SDH filter & instant session cache", "CC", "#22D3EE") { navigate("subtitles") }
 
             section(p, "Addons & Diagnostics", "#6C63FF")
             nav(p, "Nuvio / Stremio Manifests", "Add manifest.json stream addons", "⊞", "#6C63FF") { navigate("repos") }
             nav(p, "Speed & Failover", "${getConcurrency(ctx)} parallel • ${getTimeoutSeconds(ctx)}s timeout", "ϟ", "#38BDF8") { navigate("speed") }
-            nav(p, "Server Health", "Probe fixed domains • no automatic switching", "▥", "#34D399") { navigate("health") }
+            nav(p, "Server Health", "Auto-detect & switch moved mirror domains", "▥", "#34D399") { navigate("health") }
             nav(p, "Live Activity Logs", "Inspect search, link & error telemetry", "◷", "#94A3B8") { navigate("logs") }
 
             section(p, "Personalization", "#C084FC")
-            nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
+            nav(p, "Studio Color Theme", "6 luxury neon palettes", "◐", "#C084FC", theme.name) { navigate("theme") }
         }
 
         private fun refreshProviderRows() {
             providerItems = visibleProviders()
             providerAdapter?.notifyDataSetChanged()
-            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} active • ${SERVERS.count { isImportedCatalogRow(it) }} catalog rows • fixed domains"
+            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled • tap URL to switch moved domain"
             providerEmpty?.visibility = if (providerItems.isEmpty()) View.VISIBLE else View.GONE
         }
 
         private fun visibleProviders(): List<ServerItem> {
             val order = getServerOrder(ctx).withIndex().associate { it.value to it.index }
-            val filtered = SERVERS.filter { srv ->
-                val dom = getEffectiveDomain(ctx, srv)
-                val textMatch = providerQuery.isBlank() || "${srv.name} ${srv.tag} ${srv.category} $dom".contains(providerQuery, true)
-                val health = getServerHealth(srv.key)
-                val statusMatch = when (providerStatusFilter) {
-                    "Reachable" -> health?.isHealthy == true
-                    "Playback test needed" -> health?.status == "PLAYBACK TEST NEEDED" || (health == null && srv.key.startsWith("cs3_"))
-                    "Timeout / error" -> health != null && !health.isHealthy && health.status != "PLAYBACK TEST NEEDED"
-                    "Not checked" -> health == null
-                    else -> true
-                }
-                textMatch && statusMatch
-            }
-            return when (getProviderSort(ctx)) {
-                "Healthy first" -> filtered.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.isHealthy != true }.thenBy { it.name.lowercase(Locale.US) })
-                "Fastest" -> filtered.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(Locale.US) })
-                "Custom order" -> filtered.sortedBy { order[it.key] ?: Int.MAX_VALUE }
-                else -> filtered.sortedBy { it.name.lowercase(Locale.US) }
+            return SERVERS.sortedBy { order[it.key] ?: Int.MAX_VALUE }.filter {
+                val dom = getEffectiveDomain(ctx, it)
+                providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category} $dom".contains(providerQuery, true)
             }
         }
 
@@ -3661,32 +3347,22 @@ object MovieFoxSettingsDialog {
                 background = bg("#102B35", 18)
                 setPadding(dp(ctx, 14), dp(ctx, 14), dp(ctx, 14), dp(ctx, 10))
             }
-            automationCard.addView(label("FIXED URL MODE", 11f, safeColor("#5EEAD4"), true))
-            automationCard.addView(label("Original domains stay pinned", 18f, fg, true))
-            note(automationCard, "Automatic domain recovery is disabled. Each provider keeps its original main URL; use Details → Save & pin domain only when you have verified a replacement.")
+            automationCard.addView(label("SMART MIRRORS", 11f, safeColor("#5EEAD4"), true))
+            automationCard.addView(label("Keep your providers connected", 18f, fg, true))
+            toggle(automationCard, "Automatic domain recovery", "Refresh domain lists and try a verified alternate when a website fails.", isAutoMirrors(ctx)) {
+                prefs(ctx).edit().putBoolean(KEY_AUTO_MIRRORS, it).apply()
+                if (it) startAutomaticMirrorRefresh()
+                refreshProviderRows()
+            }
+            note(automationCard, "Pinned domains stay fixed. Site reachable means the website responded; playback is checked separately.")
             header.addView(automationCard)
             enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
             val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
             header.addView(search)
-            nav(header, "Server status", providerStatusFilter, "◉", "#34D399") {
-                choose("Show servers", listOf("All servers", "Reachable", "Playback test needed", "Timeout / error", "Not checked"), providerStatusFilter) {
-                    providerStatusFilter = it
-                    refreshProviderRows()
-                }
-            }
-            nav(header, "Provider order", getProviderSort(ctx), "A–Z", "#38BDF8") {
-                choose("Provider order", PROVIDER_SORT_OPTIONS, getProviderSort(ctx)) {
-                    setProviderSort(ctx, it)
-                    refreshProviderRows()
-                }
-            }
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(action("All ON") {
-                val catalogFilter = providerQuery.contains("JSON/CATALOG", true) || providerQuery.contains("INDEX", true)
-                visibleProviders().filter { catalogFilter || !isImportedCatalogRow(it) }
-                    .forEach { setServerEnabled(ctx, it.key, true) }
-                refreshProviderRows()
+                visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }; refreshProviderRows()
             }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
             actions.addView(action("All OFF") {
                 visibleProviders().forEach { setServerEnabled(ctx, it.key, false) }; refreshProviderRows()
@@ -3753,31 +3429,23 @@ object MovieFoxSettingsDialog {
                         setServerEnabled(ctx, srv.key, it); refreshProviderRows()
                     }
                     val activeDom = getEffectiveDomain(ctx, srv)
-                    val displayDomain = if (activeDom.isBlank()) "CS3 main URL in bundled payload" else activeDom
+                    val hostName = runCatching { URL(activeDom).host }.getOrDefault(activeDom)
                     val cfTag = if (srv.requiresCf) " • CF" else ""
                     val mirrorTag = if (srv.mirrorUrls.isNotEmpty()) " • +${srv.mirrorUrls.size} clones" else ""
-                    val realTitle = srv.name.replace(Regex("\\s*\\((?:Multi|Movies Only)\\)"), "").trim()
-                    holder.name.text = "$realTitle  [${srv.tag}]$cfTag"
-                    val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else "FIXED"
-                    holder.host.text = "$mode · $displayDomain$mirrorTag"
+                    holder.name.text = "${srv.name}  [${srv.tag}]$cfTag"
+                    val mode = if (srv.key !in autoWebsiteKeys) "API / FIXED" else if (isDomainPinned(srv.key)) "PINNED" else if (isAutoMirrors(ctx)) "AUTO" else "AUTO OFF"
+                    holder.host.text = "$mode · $hostName$mirrorTag"
 
                     val h = getServerHealth(srv.key)
                     val busy = srv.key in busyProviders
                     holder.status.contentDescription = "Problem and fix for ${srv.name}"
                     holder.status.setOnClickListener { serverIssueDetails(srv) }
                     holder.status.visibility = View.VISIBLE
-                    holder.status.text = if (busy) "Checking fixed domain…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
+                    holder.status.text = if (busy) "Checking alternate domains…" else if (srv.key in autoWebsiteKeys) mirrorStatusLine(srv.key)
                         else h?.let { "${it.status} · ${it.latencyMs} ms · ${it.updatedAt}" } ?: "Not checked yet"
-                    holder.status.setTextColor(safeColor(
-                        if (busy) "#FBBF24" else if (h?.status == "PLAYBACK TEST NEEDED") "#A78BFA"
-                        else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"
-                    ))
+                    holder.status.setTextColor(safeColor(if (busy) "#FBBF24" else if (h?.isHealthy == true) "#67E8F9" else if (h == null) "#94A3B8" else "#FCA5A5"))
 
-                    holder.domainBtn.text = when {
-                        srv.key.equals("4khdhub", true) -> "MAIN URL"
-                        srv.key in autoWebsiteKeys -> "MIRRORS (${srv.mirrorUrls.size})"
-                        else -> "DOMAIN"
-                    }
+                    holder.domainBtn.text = if (srv.key in autoWebsiteKeys) "MIRRORS" else "DOMAIN"
                     holder.domainBtn.visibility = if (srv.tag.equals("MANIFEST", true)) View.GONE else View.VISIBLE
                     holder.domainBtn.setOnClickListener { editMovedDomainDialog(srv) }
 
@@ -3825,18 +3493,13 @@ object MovieFoxSettingsDialog {
             if (testingAll) return
             testingAll = true
             testAllButton?.text = "Testing…"
-            val catalogFilter = providerQuery.contains("JSON/CATALOG", true) || providerQuery.contains("INDEX", true)
-            val targets = if (screen == "providers") {
-                visibleProviders().filter { catalogFilter || !isImportedCatalogRow(it) }
-            } else {
-                SERVERS.filterNot { isImportedCatalogRow(it) }
-            }
+            val targets = if (screen == "providers") visibleProviders() else SERVERS.toList()
             scope.launch {
                 try { refreshMirrorRegistry(force = true); supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
                 finally {
                     testingAll = false
                     if (dialog.isShowing) {
-                        testAllButton?.text = "Test all fixed domains"
+                        testAllButton?.text = "Refresh & check"
                         if (screen == "health") navigate("health")
                     }
                 }
@@ -3960,7 +3623,6 @@ object MovieFoxSettingsDialog {
             toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
             section(p, "Link type", "#A855F7")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
-            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 and MKV links that trigger ExoPlayer 4001; turn off only for MX/VLC", isPreferH264(ctx)) { setPreferH264(ctx, it) }
             section(p, "Provider health", "#10B981")
             toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
@@ -4014,7 +3676,7 @@ object MovieFoxSettingsDialog {
             PLAYER_OPTIONS.forEach { option ->
                 radioCard(p, option, "", getPreferredPlayer(ctx) == option) { setPreferredPlayer(ctx, option); navigate("player") }
             }
-            note(p, "For MediaCodec 4001 / HEVC / MKV errors, use MX Player or VLC. The host app controls whether a link opens externally.")
+            note(p, "Player launch behavior is managed by the host app.")
         }
 
         private fun languageName(code: String): String = when (code.uppercase(Locale.US)) {
@@ -4175,7 +3837,7 @@ object MovieFoxSettingsDialog {
 
         private fun homeSections() {
             val p = scrollPage()
-            note(p, "${HOME_SECTIONS.size} clean, zero-duplicate categories including Indian Live TV, ZEE5, SonyLIV/SAB and Hotstar.")
+            note(p, "${HOME_SECTIONS.size} clean, zero-duplicate categories including Indian Live TV, ZEE5, SonyLIV/SAB, Hotstar & YouTube Trailers.")
             val sections = getOrderedHomeSections(ctx)
             sections.forEachIndexed { index, entry ->
                 val row = card().apply { setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4)) }
@@ -4227,16 +3889,6 @@ object MovieFoxSettingsDialog {
             toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
             section(p, "Sflix Mirror", "#34D399")
             nav(p, "Sflix host", getSflixHost(ctx), "⊞", "#34D399") { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
-            section(p, "FliXtended / FlixQuest", "#FBBF24")
-            val flixtendedUrl = getFlixtendedApiUrl(ctx)
-            nav(
-                p,
-                "FliXtended Scraper API",
-                flixtendedUrl.ifBlank { "Not configured • direct sources stay separate" },
-                "FQ",
-                "#FBBF24"
-            ) { editFlixtendedApi() }
-            note(p, "FliXtended's scraper backend is a separate API instance. Paste your own /api/v2 host from its deployment; no unknown mirror is auto-selected.")
         }
 
         private fun themes() {
@@ -4263,7 +3915,7 @@ object MovieFoxSettingsDialog {
             section(p, "Saved manifest addons", "#6C63FF")
             val saved = getCs3Repos(ctx)
             if (saved.isEmpty()) {
-                note(p, "No manifest addons are active. The canonical smali provider set (${SERVERS.size} providers) is active instead.")
+                note(p, "No custom manifest addons added yet. Built-in CNCVerse, PenguStream, HDHub Volecitor, FlixNest and ${BASE_SERVERS.size - 4} website servers are already active.")
             }
             saved.forEach { repo ->
                 val row = card().apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START }
@@ -4310,39 +3962,6 @@ object MovieFoxSettingsDialog {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
             })
             box.addView(action("Cancel") { popup.dismiss() }.apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
-            })
-            popup = presentPopup(box)
-            popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
-
-        private fun editFlixtendedApi() {
-            val box = popupBox("FliXtended Scraper API v2")
-            val url = input("https://your-flixquest-api.example", getFlixtendedApiUrl(ctx)).apply {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            }
-            box.addView(url)
-            lateinit var popup: AlertDialog
-            box.addView(action("Save API URL", tintHex = "#FBBF24") {
-                val raw = url.text.toString().trim()
-                if (raw.isBlank()) {
-                    setFlixtendedApiUrl(ctx, "")
-                    popup.dismiss()
-                    navigate("speed")
-                } else {
-                    val parsed = runCatching { URL(raw) }.getOrNull()
-                    if (parsed == null || parsed.protocol !in listOf("http", "https") || parsed.host.isBlank()) {
-                        url.error = "Enter a valid http or https API URL"
-                    } else {
-                        setFlixtendedApiUrl(ctx, raw)
-                        popup.dismiss()
-                        navigate("speed")
-                    }
-                }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
-            })
-            box.addView(action("Clear / Cancel") { popup.dismiss() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
             })
             popup = presentPopup(box)
@@ -4417,29 +4036,16 @@ object MovieFoxSettingsDialog {
 
         private fun health() {
             val p = scrollPage()
-            note(p, "Health checks probe each provider's saved main URL. Automatic mirror switching is disabled; use Details to pin a verified replacement manually.")
-            val healthSnapshot = SERVERS.map { getServerHealth(it.key) }
-            val liveCount = healthSnapshot.count { it?.isHealthy == true }
-            val pendingCount = healthSnapshot.count { it?.status == "PLAYBACK TEST NEEDED" }
-            val timeoutCount = healthSnapshot.count { it?.status == "TIMEOUT" }
-            val errorCount = healthSnapshot.count { it != null && !it.isHealthy && it.status != "PLAYBACK TEST NEEDED" && it.status != "TIMEOUT" }
-            val healthCard = card(highlightAccent = errorCount == 0 && timeoutCount == 0).apply {
-                setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
-            }
-            copyColumn(healthCard, "$liveCount reachable • ${SERVERS.size} total",
-                "$pendingCount playback unverified • $timeoutCount timeouts • $errorCount errors")
-            healthCard.addView(label("Reachable means homepage/API responded; playback needs a title test.", 10f, safeColor("#93C5FD"), true))
-            p.addView(healthCard)
-            testAllButton = action(if (testingAll) "Testing fixed domains…" else "Test all fixed domains", tintHex = accentHex) { testAll() }.apply {
+            note(p, "Probing automatically tests clone/moved mirror domains and switches to the working domain if a site moved.")
+            testAllButton = action(if (testingAll) "Testing mirrors…" else "Test all & auto-fix moved domains", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
             }
             p.addView(testAllButton)
-            nav(p, "Sort by", healthSort, "≡", "#38BDF8") { choose("Sort providers", listOf("A-Z", "Healthy first", "Fastest", "Needs attention"), healthSort) { healthSort = it } }
+            nav(p, "Sort by", healthSort, "≡", "#38BDF8") { choose("Sort providers", listOf("Name", "Healthy first", "Fastest"), healthSort) { healthSort = it } }
             val sorted = when (healthSort) {
                 "Fastest" -> SERVERS.sortedBy { getServerHealth(it.key)?.latencyMs?.takeIf { ms -> ms >= 0 } ?: Long.MAX_VALUE }
                 "Healthy first" -> SERVERS.sortedBy { if (getServerHealth(it.key)?.isHealthy == true) 0 else 1 }
-                "Needs attention" -> SERVERS.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.isHealthy == true }.thenBy { it.name.lowercase(Locale.US) })
-                else -> SERVERS.sortedBy { it.name.lowercase(Locale.US) }
+                else -> SERVERS.sortedBy { it.name.lowercase() }
             }
             sorted.forEachIndexed { index, srv ->
                 val h = getServerHealth(srv.key)
@@ -4465,19 +4071,6 @@ object MovieFoxSettingsDialog {
 
         private fun logs() {
             val p = scrollPage()
-            val summary = getDiagnosticSummary()
-            section(p, "Parsing & Playback Health", "#38BDF8")
-            val summaryCard = card(highlightAccent = summary.parsingErrors == 0 && summary.timeouts == 0).apply {
-                setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
-            }
-            copyColumn(summaryCard, "${summary.linksReturned} links returned",
-                "${summary.zeroLinkRuns} zero-link runs • ${summary.parsingErrors} parse errors • ${summary.timeouts} timeouts • ${summary.cfErrors} CF signals")
-            summaryCard.addView(label("${summary.total} events", 10f, safeColor("#93C5FD"), true))
-            p.addView(summaryCard)
-            if (summary.topIssues.isNotEmpty()) {
-                val issues = summary.topIssues.joinToString("   ") { "${it.first}: ${it.second}" }
-                note(p, "Top issue types: $issues")
-            }
             nav(p, "Filter", logFilter, "≡", "#38BDF8") {
                 choose("Activity filter", listOf("ALL", "SEARCH", "LOADLINK", "PARSING", "TIMEOUT", "ERROR", "INFO"), logFilter) { logFilter = it }
             }
@@ -4490,13 +4083,6 @@ object MovieFoxSettingsDialog {
             })
             p.addView(action("Refresh", tintHex = accentHex) { navigate("logs") }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 10); bottomMargin = dp(ctx, 6) }
-            })
-            p.addView(action("Import clipboard log") {
-                val count = importClipboardDiagnostics(ctx)
-                safeToast(ctx, if (count > 0) "Imported $count diagnostic events" else "Copy MovieFox log text first")
-                navigate("logs")
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
