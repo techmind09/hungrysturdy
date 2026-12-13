@@ -4,7 +4,7 @@ cloudstream {
     authors = listOf("hungrysturdy")
     // NetNaija-box and Eclipsia use the original CS3 resource packs.  Keep
     // them in the extension build so their provider context can initialise.
-    requiresResources = true
+    requiresResources = false
     status = 1
     tvTypes = listOf("Movies&Series")
     language = "hi"
