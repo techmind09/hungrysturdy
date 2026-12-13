@@ -4917,6 +4917,120 @@ class MovieFoxProvider : MainAPI() {
         fetchFromAoneroomApp("castle", "castle", "Castle", sflixPlayerUrl, lc, emitSub, emitLink)
 
     // =========================================================================
+    // FLIXTENDED / FLIXQUEST SCRAPER API V2
+    // =========================================================================
+    /**
+     * Optional integration for the FliXtended client contract.  The upstream
+     * repository documents the scraper backend as a separately deployed
+     * FlixQuest API and does not ship a universal live hostname. MovieFox reads
+     * a user-supplied instance from Settings and never rotates an unknown URL.
+     */
+    private fun flixtendedEndpoint(api: String, path: String): String {
+        val root = api.trimEnd('/')
+        return if (root.endsWith("/api/v2", true)) "$root$path" else "$root/api/v2$path"
+    }
+
+    private suspend fun fetchFromFlixtended(
+        lc: LinkContext,
+        emitSub: (SubtitleFile) -> Unit,
+        emitLink: (ExtractorLink) -> Unit
+    ) {
+        val ctx = ctxOrNull() ?: return
+        val api = MovieFoxSettingsDialog.getFlixtendedApiUrl(ctx)
+        if (api.isBlank() || lc.candidateIds.firstOrNull()?.toIntOrNull() == null) return
+
+        val providerRaw = safeGetText(
+            flixtendedEndpoint(api, "/providers"),
+            mapOf("Accept" to "application/json"),
+            timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
+            retries = 0,
+            sourceTag = "flixtended"
+        ).orEmpty()
+        val providerRoot = runCatching { JSONObject(providerRaw) }.getOrNull() ?: return
+        if (providerRoot.has("success") && !providerRoot.optBoolean("success", false)) return
+        val providerArray = providerRoot.optJSONArray("providers") ?: return
+        val providers = (0 until providerArray.length()).mapNotNull { index ->
+            val obj = providerArray.optJSONObject(index) ?: return@mapNotNull null
+            if (obj.has("enabled") && !obj.optBoolean("enabled", false)) return@mapNotNull null
+            val id = obj.optString("id", "").trim()
+            if (id.isBlank()) return@mapNotNull null
+            val label = obj.optString("alias", "").ifBlank {
+                obj.optString("name", "").ifBlank { id }
+            }.trim()
+            id to label
+        }.distinctBy { it.first.lowercase(Locale.US) }.take(24)
+        if (providers.isEmpty()) return
+
+        val tmdbId = lc.candidateIds.first { it.toIntOrNull() != null }
+        supervisorScope {
+            providers.map { (providerId, providerLabel) ->
+                async(Dispatchers.IO) {
+                    val query = buildString {
+                        append("tmdbId=").append(safeEncode(tmdbId))
+                        append("&provider=").append(safeEncode(providerId))
+                        if (lc.isTv) {
+                            append("&season=").append(lc.season)
+                            append("&episode=").append(lc.episode)
+                        }
+                    }
+                    val path = if (lc.isTv) "/stream-tv?$query" else "/stream-movie?$query"
+                    val raw = safeGetText(
+                        flixtendedEndpoint(api, path),
+                        mapOf("Accept" to "application/json"),
+                        timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L),
+                        retries = 0,
+                        sourceTag = "flixtended"
+                    ).orEmpty()
+                    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@async
+                    if (root.has("success") && !root.optBoolean("success", false)) return@async
+                    val links = root.optJSONArray("links") ?: return@async
+                    for (i in 0 until links.length()) {
+                        val link = links.optJSONObject(i) ?: continue
+                        val url = link.optString("url", "").trim()
+                        if (!url.startsWith("http", true)) continue
+                        val qualityText = link.optString("quality", "unknown").trim()
+                        val quality = getQualityFromName(qualityText).takeIf { it > 0 }
+                            ?: Qualities.Unknown.value
+                        val format = when {
+                            link.optBoolean("isDASH", false) || link.optBoolean("isDash", false) || url.contains(".mpd", true) -> "DASH"
+                            link.optBoolean("isM3U8", false) || link.optBoolean("isHLS", false) || url.contains(".m3u8", true) -> "HLS"
+                            else -> "MP4"
+                        }
+                        val headers = apiHeaders(link.optJSONObject("headers")).toMutableMap().apply {
+                            putIfAbsent("Referer", "$api/")
+                        }
+                        val server = link.optString("server", "").ifBlank { providerLabel }
+                        val audioTracks = aoneroomAudioTracks(api, link)
+                        val rawSubtitles = link.optJSONArray("subtitles")
+                        if (rawSubtitles != null) {
+                            for (s in 0 until rawSubtitles.length()) {
+                                val sub = rawSubtitles.optJSONObject(s) ?: continue
+                                val file = sub.optString("file", "").trim()
+                                if (file.startsWith("http", true)) {
+                                    val lang = sub.optString("label", "").ifBlank { sub.optString("language", "Sub") }
+                                    emitSub(newSubtitleFile("FliXtended • $providerLabel • $lang", file))
+                                }
+                            }
+                        }
+                        dispatchEmbedOrDirect(
+                            "FliXtended • $providerLabel",
+                            "$server $format ${qualityText.ifBlank { "stream" }}",
+                            url,
+                            "$api/",
+                            lc,
+                            emitSub,
+                            emitLink,
+                            quality,
+                            headers,
+                            audioTracks
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    // =========================================================================
     // INTERMEDIATE ARCHIVE / EPISODE WRAPPER RESOLVER
     // (Unlocks MoviesDrive mdrive.today, MoviesMod modpro.blog, 4KHDHub gadgetsweb/hblinks, etc.)
     // =========================================================================
@@ -5926,6 +6040,7 @@ class MovieFoxProvider : MainAPI() {
                                     "hexa" -> fetchFromCsHexa(lc, emitSub, trackedEmitLink)
                                     "vidfast" -> fetchFromCsVidfastAndVidcore(lc, emitSub, trackedEmitLink)
                                     "cinejoy" -> fetchFromCsCinejoy(lc, emitSub, trackedEmitLink)
+                                    "flixtended" -> fetchFromFlixtended(lc, emitSub, trackedEmitLink)
                                     "showbox" -> fetchFromShowbox(lc, emitSub, trackedEmitLink)
                                     "vidsrc" -> fetchFromVidsrc(lc, emitSub, trackedEmitLink)
                                     "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k" -> fetchFromMasterSite(lowKey, lc, emitSub, trackedEmitLink)
