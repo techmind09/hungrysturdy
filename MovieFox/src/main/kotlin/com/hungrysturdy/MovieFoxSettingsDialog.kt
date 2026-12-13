@@ -968,9 +968,9 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://h5-api.aoneroom.com/")
         ),
         ServerItem(
-            "moviebox", "MovieBox", "MULTI/HD", "https://api3.aoneroom.com/", "#FB7185",
+            "moviebox", "MovieBox", "MULTI/HD", "https://apig.inmoviebox.com/", "#FB7185",
             false, true, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://h5-api.aoneroom.com/", "https://moviebox.ph/", "https://api4.aoneroom.com/", "https://api5.aoneroom.com/")
+            mirrorUrls = emptyList()
         ),
         ServerItem(
             "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
@@ -1037,8 +1037,8 @@ object MovieFoxSettingsDialog {
         ServerItem("zdkserials", "ZDK Serials", "SMALI", "https://zdkserials.site/", "#F97316", false, true, "Series", "SMALI", requiresCf = true),
         ServerItem("ringz", "RingZ", "SMALI/CF", "https://dataapi.yomoviesapk.com/", "#22D3EE", false, true, "Movies", "SMALI", requiresCf = true,
             mirrorUrls = listOf("https://mainapi.yomoviesapk.com/")),
-        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://netnaija.film/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false),
-        ServerItem("eclipsia", "Eclipsia", "CS3/JS", "https://eclipsia.codefloe.page/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = false),
+        ServerItem("netnaija", "NetNaija", "SMALI/API", "https://api3.aoneroom.com/", "#F43F5E", false, true, "Movies", "SMALI", requiresCf = false),
+        ServerItem("eclipsia", "Eclipsia", "CS3/JS", "https://www.themoviedb.org/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = false),
         ServerItem("kmmovies", "KMMovies", "SMALI/CS3", "https://kmmovies.baby/", "#A855F7", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("multimovies", "Multimovies", "SMALI/CS3", "https://m1.multimovies.bar/", "#818CF8", false, true, "Movies", "CS3", requiresCf = true,
             mirrorUrls = listOf("https://m1.multimovies.courses/", "https://multimovies.garden/")),
@@ -1048,7 +1048,7 @@ object MovieFoxSettingsDialog {
         ServerItem("cinetv", "CineTV", "SMALI/API", "https://filmin.ajfysu.com/", "#F59E0B", false, true, "Movies", "SMALI", requiresCf = false),
         ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
             mirrorUrls = listOf("https://flow.tvlogy.to/")),
-        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://www.sonyliv.com/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false),
+        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false),
         ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://net52.cc/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("justplay", "JustPlay", "SMALI", "https://www.themoviedb.org/", "#14B8A6", false, true, "Movies", "CATALOG", requiresCf = false),
         ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true,
