@@ -10,6 +10,7 @@ import dalvik.system.DexClassLoader
 import dalvik.system.InMemoryDexClassLoader
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import kotlin.jvm.functions.Function1
 
 /** Adapter for the exact user-supplied CS3 binaries. No downloaded executable code. */
 internal object MovieFoxCs3Bridge {
@@ -34,8 +36,20 @@ internal object MovieFoxCs3Bridge {
     @Volatile private var hosts: List<ExtractorApi>? = null
 
     fun bind(ctx: Context) { context = ctx.applicationContext }
-    fun hasProvider(key: String) = MovieFoxCs3Catalog.entries.any { it.key == key.lowercase() }
-    fun status(key: String): String = MovieFoxCs3Catalog.entries.filter { it.key == key }.joinToString("; ") {
+    private data class ExternalSpec(val module: String, val className: String, val needsPrefs: Boolean)
+    private val external = mapOf(
+        "netnaija" to ExternalSpec("NetNaija", "com.netnaija.app.NetNaijaApp", true),
+        "eclipsia" to ExternalSpec("Eclipsia", "com.eclipsia.EclipsiaProvider", false),
+        "uhdmovies" to ExternalSpec("UHDMovies", "com.phisher98.UHDmoviesProvider", false),
+        "sonyliv" to ExternalSpec("SonyLIV", "com.cncverse.SonyLIV.SonyLIV", false),
+        "cinetv" to ExternalSpec("CineTV", "com.cncverse.CineTvProvider", false),
+        "moviebox" to ExternalSpec("MovieBox", "com.MovieBox.MovieBoxProvider", true)
+    )
+
+    fun hasProvider(key: String) = MovieFoxCs3Catalog.entries.any { it.key == key.lowercase() } || external.containsKey(key.lowercase())
+    fun status(key: String): String = if (external.containsKey(key.lowercase())) {
+        "external CS3/${external[key.lowercase()]!!.module}: ${errors[external[key.lowercase()]!!.module] ?: "bundled; device playback not verified"}"
+    } else MovieFoxCs3Catalog.entries.filter { it.key == key }.joinToString("; ") {
         "${it.module}/${it.id}: ${errors[it.module + "/" + it.id] ?: errors[it.module] ?: "bundled; device playback not verified"}"
     }
 
@@ -56,6 +70,12 @@ internal object MovieFoxCs3Bridge {
         when (module) {
             "StreamPlay" -> { chunks = MovieFoxStreamPlayPayload.chunks(); expected = MovieFoxStreamPlayPayload.sha256 }
             "StreamHubOne" -> { chunks = MovieFoxStreamHubOnePayload.chunks(); expected = MovieFoxStreamHubOnePayload.sha256 }
+            "NetNaija" -> { chunks = MovieFoxNetNaijaPayload.chunks(); expected = MovieFoxNetNaijaPayload.sha256 }
+            "Eclipsia" -> { chunks = MovieFoxEclipsiaPayload.chunks(); expected = MovieFoxEclipsiaPayload.sha256 }
+            "UHDMovies" -> { chunks = MovieFoxUHDMoviesPayload.chunks(); expected = MovieFoxUHDMoviesPayload.sha256 }
+            "SonyLIV" -> { chunks = MovieFoxSonyLIVPayload.chunks(); expected = MovieFoxSonyLIVPayload.sha256 }
+            "CineTV" -> { chunks = MovieFoxCineTVPayload.chunks(); expected = MovieFoxCineTVPayload.sha256 }
+            "MovieBox" -> { chunks = MovieFoxMovieBoxPayload.chunks(); expected = MovieFoxMovieBoxPayload.sha256 }
             else -> error("Unknown module")
         }
         val bytes = GZIPInputStream(Base64.decode(chunks.joinToString(""), Base64.DEFAULT).inputStream()).use { it.readBytes() }
@@ -134,6 +154,80 @@ internal object MovieFoxCs3Bridge {
             r.year, r.year, r.season, r.episode, r.anime, r.bollywood, r.asian, r.cartoon,
             r.originalTitle, r.title, r.season, r.episode, r.year)
 
+    private suspend fun invokeSuspend(method: Method, receiver: Any?, args: List<Any?>): Any? =
+        suspendCoroutineUninterceptedOrReturn { continuation ->
+            method.isAccessible = true
+            method.invoke(receiver, *(args + continuation).toTypedArray())
+        }
+
+    private fun property(instance: Any?, name: String): Any? = instance?.let {
+        runCatching { it.javaClass.getMethod(name).invoke(it) }.getOrNull()
+    }
+
+    private fun firstResult(value: Any?): Any? = when (value) {
+        is Iterable<*> -> value.firstOrNull()
+        is Array<*> -> value.firstOrNull()
+        else -> value
+    }
+
+    /**
+     * Run a normal MainAPI contained in a supplied CS3. This keeps the original
+     * search/load/loadLinks implementation intact while adapting its callbacks
+     * to MovieFox. It intentionally uses title search instead of inventing a
+     * provider URL, so signed APIs and per-provider tokens remain inside the DEX.
+     */
+    private suspend fun loadExternal(
+        key: String, request: Request, subtitle: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val spec = external[key.lowercase()] ?: return
+        try {
+            val completed = withTimeoutOrNull(30_000L) {
+                val cl = loader(spec.module)
+                val type = cl.loadClass(spec.className)
+                val ctx = checkNotNull(context) { "Plugin context not bound" }
+                val instance = if (spec.needsPrefs) {
+                    val prefsName = if (key.equals("moviebox", true)) "MovieBox" else "NetNaijaApp"
+                    val prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                    type.constructors.firstOrNull { it.parameterTypes.size == 1 }
+                        ?.newInstance(prefs) ?: type.getConstructor().newInstance()
+                } else type.getConstructor().newInstance()
+
+                val searchMethod = type.methods.firstOrNull { it.name == "search" && it.parameterTypes.lastOrNull()?.name == "kotlin.coroutines.Continuation" }
+                    ?: error("search method missing")
+                val searchArgs = if (searchMethod.parameterTypes.size == 3) listOf(request.title, 1) else listOf(request.title)
+                val searchResult = firstResult(invokeSuspend(searchMethod, instance, searchArgs))
+                val foundUrl = property(searchResult, "getUrl") as? String
+                if (foundUrl.isNullOrBlank()) error("title search returned no URL")
+
+                val loadMethod = type.methods.firstOrNull { it.name == "load" && it.parameterTypes.size == 2 }
+                    ?: error("load method missing")
+                val loaded = invokeSuspend(loadMethod, instance, listOf(foundUrl))
+                val loadedUrl = (property(loaded, "getUrl") as? String).orEmpty().ifBlank { foundUrl }
+
+                val linkMethod = type.methods.firstOrNull { it.name == "loadLinks" && it.parameterTypes.size == 5 }
+                    ?: error("loadLinks method missing")
+                val subtitleCallback = object : Function1<Any?, Any?> {
+                    override fun invoke(value: Any?): Any? {
+                        if (value is SubtitleFile) subtitle(value)
+                        return Unit
+                    }
+                }
+                val linkCallback = object : Function1<Any?, Any?> {
+                    override fun invoke(value: Any?): Any? {
+                        if (value is ExtractorLink && isUsablePlaybackCandidate(value)) callback(value)
+                        return Unit
+                    }
+                }
+                invokeSuspend(linkMethod, instance, listOf(loadedUrl, false, subtitleCallback, linkCallback))
+                true
+            }
+            if (completed == null) MovieFoxSettingsDialog.logTimeout(key, request.title, 30L, "CS3_EXTERNAL")
+            errors[spec.module] = if (completed == null) "timed out after 30s" else "loaded; player validation required"
+        } catch (e: CancellationException) { throw e
+        } catch (e: Throwable) { report("${spec.module}/$key", e) }
+    }
+
     suspend fun enrich(request: Request): Request {
         if (!request.anime || request.anilist != null) return request
         return try {
@@ -154,6 +248,13 @@ internal object MovieFoxCs3Bridge {
 
     @Suppress("UNCHECKED_CAST")
     suspend fun load(key: String, request: Request, subtitle: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit) = withContext(Dispatchers.IO) {
+        // Prefer the bundled StreamPlay/StreamHubOne mapping when a key exists
+        // in both registries (MovieBox/UHDMovies); the external binary is a
+        // fallback for standalone CS3 providers only.
+        if (external.containsKey(key.lowercase()) && MovieFoxCs3Catalog.entries.none { it.key == key.lowercase() }) {
+            loadExternal(key, request, subtitle, callback)
+            return@withContext
+        }
         for (entry in MovieFoxCs3Catalog.entries.filter { it.key == key.lowercase() }) {
             val count = AtomicInteger()
             val emitted: (ExtractorLink) -> Unit = { link ->
@@ -198,7 +299,8 @@ internal object MovieFoxCs3Bridge {
                     }
                     true
                 }
-                errors[diagnosticKey] = if (completed == null) "timed out" else if (count.get() > 0) "links returned; player validation required" else "no video links for this title"
+                if (completed == null) MovieFoxSettingsDialog.logTimeout(diagnosticKey, request.title, 25L, "CS3_BACKEND")
+                errors[diagnosticKey] = if (completed == null) "timed out after 25s" else if (count.get() > 0) "links returned; player validation required" else "no video links for this title"
             } catch (e: Throwable) { report(diagnosticKey, e) }
             if (count.get() > 0) break
         }
