@@ -1070,6 +1070,50 @@ object MovieFoxSettingsDialog {
         ServerItem("disneyplus", "Disney+ Mirror", "SMALI/CS3", "https://net89.cc/", "#2563EB", false, true, "Series", "CS3", requiresCf = true)
     )
 
+    /**
+     * Website rows imported from the supplied providers.json and FilmyZilla.
+     * They stay inside MovieFox (no separate plugin) but are default-off until
+     * their website format is verified against a MovieFox playback contract.
+     * Cookie/token JSON files and endpoint-only server definitions are never
+     * copied into the source.
+     */
+    private val IMPORTED_JSON_SERVERS = listOf(
+        ServerItem("json_topmovies", "Topmovies", "JSON/CATALOG", "https://moviesleech.help/", "#38BDF8", true, true, "Movies", "JSON"),
+        ServerItem("json_uhdmovies", "UHDMovies (JSON)", "JSON/CATALOG", "https://uhdmovies.ceo/", "#818CF8", true, true, "Movies", "JSON"),
+        ServerItem("json_hdhub4u", "HDHub4u (JSON)", "JSON/CATALOG", "https://new17.hdhub4u.cl/", "#10B981", true, true, "Movies", "JSON"),
+        ServerItem("json_katmovieshd", "KatMoviesHD", "JSON/CATALOG", "https://katmoviehd.lol/", "#F97316", true, true, "Movies", "JSON"),
+        ServerItem("json_nfmirror", "nfMirror", "JSON/CATALOG", "https://net22.vip/", "#EF4444", true, true, "Movies", "JSON"),
+        ServerItem("json_rivestream", "RiveStream", "JSON/CATALOG", "https://watch.rivestream.app/", "#22D3EE", true, true, "Movies", "JSON"),
+        ServerItem("json_kisskh", "KissKH (JSON)", "JSON/CATALOG", "https://kisskh.is/", "#F43F5E", true, true, "AsianDrama", "JSON"),
+        ServerItem("json_filmyfly", "FilmyFly", "JSON/CATALOG", "https://filmyfly.haus/", "#FB923C", true, true, "Movies", "JSON"),
+        ServerItem("json_kmmovies", "KMMovies (JSON)", "JSON/CATALOG", "https://kmmovies.cyou/", "#A855F7", true, true, "Movies", "JSON"),
+        ServerItem("json_desiremovies", "DesiReMovies", "JSON/CATALOG", "https://1desiremovies.eu/", "#EC4899", true, true, "Movies", "JSON"),
+        ServerItem("json_allmovieshub", "AllMoviesHub", "JSON/CATALOG", "https://allmovieshub.com/", "#34D399", true, true, "Movies", "JSON"),
+        ServerItem("json_dramafull", "DramaFull", "JSON/CATALOG", "https://dramafull.cc/", "#A855F7", true, true, "AsianDrama", "JSON"),
+        ServerItem("json_yomovies", "YoMovies", "JSON/CATALOG", "https://yomovies.shop/", "#F59E0B", true, true, "Movies", "JSON"),
+        ServerItem("json_filmyclub", "FilmyClub", "JSON/CATALOG", "https://filmycab.club/", "#F43F5E", true, true, "Movies", "JSON"),
+        ServerItem("json_zeefliz", "ZeeFliz", "JSON/CATALOG", "https://zeefliz2.xyz/", "#38BDF8", true, true, "Movies", "JSON"),
+        ServerItem("json_vegamovies", "VegaMovies (JSON)", "JSON/CATALOG", "https://vegamovies.lol/", "#FACC15", true, true, "Movies", "JSON"),
+        ServerItem("json_joya9tv", "Joya9TV", "JSON/CATALOG", "https://joya9tv1.com/", "#22D3EE", true, true, "Movies", "JSON"),
+        ServerItem("json_cinemaluxe", "CinemaLuxe", "JSON/CATALOG", "https://cinemalux.motorcycles/", "#C084FC", true, true, "Movies", "JSON"),
+        ServerItem("json_srmovies", "SRMovies", "JSON/CATALOG", "https://ssrmovies.vu/", "#F97316", true, true, "Movies", "JSON"),
+        ServerItem("json_movies4u2", "Movies4u (JSON)", "JSON/CATALOG", "https://movies4u.ee/", "#FB923C", true, true, "Movies", "JSON"),
+        ServerItem("json_tokyoinsider", "Tokyo Insider (JSON)", "JSON/CATALOG", "https://www.tokyoinsider.com/", "#818CF8", true, true, "Anime", "JSON"),
+        ServerItem("json_watchulz", "WatchU LZ", "JSON/CATALOG", "https://www.watchmovierulz.srl/", "#0EA5E9", true, true, "Movies", "JSON"),
+        ServerItem("json_kissanime", "KissAnime", "JSON/CATALOG", "https://kissanime.co/kissanime-home.html", "#A855F7", true, true, "Anime", "JSON"),
+        ServerItem("json_theanimeworld", "TheAnimeWorld", "JSON/CATALOG", "https://watchanimeworld.one/", "#818CF8", true, true, "Anime", "JSON"),
+        ServerItem("json_moviebox", "MovieBox (JSON)", "JSON/CATALOG", "https://officialmoviebox.com/", "#FB7185", true, true, "Movies", "JSON"),
+        ServerItem("json_xdmovies", "XDMovies (JSON)", "JSON/CATALOG", "https://top.xdmovies.wtf/", "#6C63FF", true, true, "Movies", "JSON"),
+        ServerItem("json_hianime", "HiAnime (JSON)", "JSON/CATALOG", "https://ww19.hianime.mx/", "#818CF8", true, true, "Anime", "JSON"),
+        ServerItem("json_lux", "RogMovies", "JSON/CATALOG", "https://rogmovies.beauty/", "#A855F7", true, true, "Movies", "JSON"),
+        ServerItem("json_movieshub", "MoviesHub", "JSON/CATALOG", "https://hdmoviehub.trade/", "#34D399", true, true, "Movies", "JSON"),
+        ServerItem("json_moviezwap", "MoviezWap (JSON)", "JSON/CATALOG", "https://www.moviezwap.boo/", "#F59E0B", true, true, "Movies", "JSON"),
+        ServerItem("json_tamilmv", "TamilMV", "JSON/CATALOG", "https://www.1tamilmv.promo/", "#EC4899", true, true, "Movies", "JSON"),
+        ServerItem("json_tamilblasters", "TamilBlasters", "JSON/CATALOG", "https://www.1tamilblasters.lol/", "#F43F5E", true, true, "Movies", "JSON"),
+        ServerItem("json_filmyzilla", "FilmyZilla", "JSON/CATALOG", "https://filmyzilla-blond.vercel.app/", "#FB923C", true, true, "Movies", "JSON"),
+        ServerItem("json_anantplay_sites", "AnantPlay Sites Index", "INDEX", "https://raw.githubusercontent.com/AnantPlay/scraper/main/sites.json", "#22D3EE", true, true, "Movies", "INDEX")
+    )
+
     /** Canonical provider set requested from the supplied smali files. */
     private val RETAINED_SERVER_KEYS = setOf(
         // Current HTTPS probe: LIVE providers and working mirror-backed rows only.
@@ -1116,8 +1160,8 @@ object MovieFoxSettingsDialog {
             appContext?.let { ctx ->
                 if (!cs3Loaded) prefs(ctx)
             }
-            return BASE_SERVERS.asSequence()
-                .filter { it.key.lowercase(Locale.US) in RETAINED_SERVER_KEYS }
+            return (BASE_SERVERS + IMPORTED_JSON_SERVERS).asSequence()
+                .filter { it.key.lowercase(Locale.US) in RETAINED_SERVER_KEYS || it.key.startsWith("json_", true) }
                 .distinctBy { it.key.lowercase(Locale.US) }
                 .toList()
         }
@@ -2486,11 +2530,15 @@ object MovieFoxSettingsDialog {
         // unconfigured row as disabled without writing a preference, so a
         // fresh install remains quiet and never probes a guessed host.
         if (key.equals("flixtended", true) && getFlixtendedApiUrl(ctx).isBlank()) return false
-        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", true)
+        val item = SERVERS.firstOrNull { it.key.equals(key, true) }
+        // Imported JSON/index rows are catalog entries until their source has
+        // been verified against a MovieFox playback contract. Keep them quiet
+        // on a fresh install so they cannot add search-time timeout noise.
+        val catalogOnly = item?.tag?.equals("JSON/CATALOG", true) == true || item?.tag?.equals("INDEX", true) == true
+        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", !catalogOnly)
         if (!enabled) return false
         val langPref = MovieFoxProvider.getPreferredLanguage(ctx)
         if (langPref == "HI" || isHindiOnly(ctx)) {
-            val item = SERVERS.firstOrNull { it.key.equals(key, true) }
             if (item != null && !item.isCustom && !item.isHindi) return false
         }
         return true
