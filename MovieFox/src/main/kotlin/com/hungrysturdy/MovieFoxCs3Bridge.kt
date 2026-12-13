@@ -36,14 +36,20 @@ internal object MovieFoxCs3Bridge {
     @Volatile private var hosts: List<ExtractorApi>? = null
 
     fun bind(ctx: Context) { context = ctx.applicationContext }
-    private data class ExternalSpec(val module: String, val className: String, val needsPrefs: Boolean)
+    private data class ExternalSpec(
+        val module: String,
+        val className: String,
+        val needsPrefs: Boolean,
+        /** Exact mainUrl declared by the supplied CS3, kept fixed for this bridge. */
+        val mainUrl: String
+    )
     private val external = mapOf(
-        "netnaija" to ExternalSpec("NetNaija", "com.netnaija.app.NetNaijaApp", true),
-        "eclipsia" to ExternalSpec("Eclipsia", "com.eclipsia.EclipsiaProvider", false),
-        "uhdmovies" to ExternalSpec("UHDMovies", "com.phisher98.UHDmoviesProvider", false),
-        "sonyliv" to ExternalSpec("SonyLIV", "com.cncverse.SonyLIV.SonyLIV", false),
-        "cinetv" to ExternalSpec("CineTV", "com.cncverse.CineTvProvider", false),
-        "moviebox" to ExternalSpec("MovieBox", "com.MovieBox.MovieBoxProvider", true)
+        "netnaija" to ExternalSpec("NetNaija", "com.netnaija.app.NetNaijaApp", true, "https://api3.aoneroom.com/"),
+        "eclipsia" to ExternalSpec("Eclipsia", "com.eclipsia.EclipsiaProvider", false, "https://www.themoviedb.org/"),
+        "uhdmovies" to ExternalSpec("UHDMovies", "com.phisher98.UHDmoviesProvider", false, "https://uhdmovies.my/"),
+        "sonyliv" to ExternalSpec("SonyLIV", "com.cncverse.SonyLIV.SonyLIV", false, "https://sxcce.dpdns.org/"),
+        "cinetv" to ExternalSpec("CineTV", "com.cncverse.CineTvProvider", false, "https://filmin.ajfysu.com/"),
+        "moviebox" to ExternalSpec("MovieBox", "com.MovieBox.MovieBoxProvider", true, "https://apig.inmoviebox.com/")
     )
 
     fun hasProvider(key: String) = MovieFoxCs3Catalog.entries.any { it.key == key.lowercase() } || external.containsKey(key.lowercase())
@@ -96,13 +102,49 @@ internal object MovieFoxCs3Bridge {
             DexClassLoader(dex.absolutePath, folder.absolutePath, null, parent)
         }
         loaders[module] = loaded
+        // A few supplied CS3s initialise their API/resource context from the
+        // plugin class rather than from the MainAPI constructor.  Invoke that
+        // lifecycle hook when it exists; this is what makes the bundled
+        // NetNaija/Eclipsia assets available without downloading anything.
+        val pluginClassName = mapOf(
+            "NetNaija" to "com.netnaija.app.NetNaijaAppPlugin",
+            "Eclipsia" to "com.eclipsia.EclipsiaPlugin",
+            "UHDMovies" to "com.phisher98.UHDmoviesProviderPlugin",
+            "SonyLIV" to "com.cncverse.SonyLIV.SonyLIVPlugin",
+            "CineTV" to "com.cncverse.CineTvPlugin",
+            "MovieBox" to "com.MovieBox.MovieBoxProviderPlugin"
+        )[module]
+        if (pluginClassName != null) {
+            runCatching {
+                val plugin = loaded.loadClass(pluginClassName).getConstructor().newInstance()
+                val load = (plugin.javaClass.methods.asSequence() + plugin.javaClass.declaredMethods.asSequence())
+                    .distinctBy { it.toGenericString() }
+                    .firstOrNull { it.name == "load" && it.parameterTypes.size == 1 &&
+                        Context::class.java.isAssignableFrom(it.parameterTypes[0]) }
+                if (load != null) {
+                    load.isAccessible = true
+                    load.invoke(plugin, ctx)
+                }
+            }
+        }
         if (module == "StreamPlay") {
+            // These initializers are optional across StreamPlay builds.  Older
+            // CS3s expose Miruro/XDCloudflare as Kotlin `internal` methods (or
+            // omit them entirely), so a strict getMethod() made a harmless
+            // schema difference look like a provider failure in diagnostics.
             for ((name, method) in listOf("Miruro" to "setContext", "XDCloudflare" to "setContext",
                 "EnmaDecryptor" to "setContext", "StreamPlayExtractor" to "initAtlanticContext")) {
-                try {
+                runCatching {
                     val cls = loaded.loadClass("com.phisher98.$name")
-                    cls.getMethod(method, Context::class.java).invoke(cls.getField("INSTANCE").get(null), ctx)
-                } catch (e: Throwable) { report("$module/$name", e) }
+                    val initializer = (cls.methods.asSequence() + cls.declaredMethods.asSequence())
+                        .distinctBy { it.toGenericString() }
+                        .firstOrNull { it.name == method && it.parameterTypes.size == 1 &&
+                            Context::class.java.isAssignableFrom(it.parameterTypes[0]) }
+                        ?: return@runCatching
+                    initializer.isAccessible = true
+                    val receiver = runCatching { cls.getField("INSTANCE").get(null) }.getOrNull()
+                    initializer.invoke(if (java.lang.reflect.Modifier.isStatic(initializer.modifiers)) null else receiver, ctx)
+                }
             }
         }
         return loaded
@@ -164,6 +206,17 @@ internal object MovieFoxCs3Bridge {
         runCatching { it.javaClass.getMethod(name).invoke(it) }.getOrNull()
     }
 
+    /** Pin an external provider to its original CS3 mainUrl. */
+    private fun forceMainUrl(instance: Any, mainUrl: String) {
+        runCatching {
+            val setter = (instance.javaClass.methods.asSequence() + instance.javaClass.declaredMethods.asSequence())
+                .distinctBy { it.toGenericString() }
+                .firstOrNull { it.name == "setMainUrl" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == String::class.java }
+            setter?.apply { isAccessible = true }?.invoke(instance, mainUrl)
+        }
+    }
+
     private fun firstResult(value: Any?): Any? = when (value) {
         is Iterable<*> -> value.firstOrNull()
         is Array<*> -> value.firstOrNull()
@@ -186,12 +239,24 @@ internal object MovieFoxCs3Bridge {
                 val cl = loader(spec.module)
                 val type = cl.loadClass(spec.className)
                 val ctx = checkNotNull(context) { "Plugin context not bound" }
+                // CNCVerse providers keep their Android context on a Kotlin
+                // Companion (SonyLIV is the important case).  The synthetic
+                // Java setter is not visible as a normal static method, so
+                // bind the singleton reflectively before constructing it.
+                runCatching {
+                    val companion = type.getField("INSTANCE").get(null)
+                    val setter = (companion.javaClass.methods.asSequence() + companion.javaClass.declaredMethods.asSequence())
+                        .firstOrNull { it.name == "setContext" && it.parameterTypes.size == 1 &&
+                            Context::class.java.isAssignableFrom(it.parameterTypes[0]) }
+                    setter?.apply { isAccessible = true }?.invoke(companion, ctx)
+                }
                 val instance = if (spec.needsPrefs) {
                     val prefsName = if (key.equals("moviebox", true)) "MovieBox" else "NetNaijaApp"
                     val prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
                     type.constructors.firstOrNull { it.parameterTypes.size == 1 }
                         ?.newInstance(prefs) ?: type.getConstructor().newInstance()
                 } else type.getConstructor().newInstance()
+                forceMainUrl(instance, spec.mainUrl)
 
                 val searchMethod = type.methods.firstOrNull { it.name == "search" && it.parameterTypes.lastOrNull()?.name == "kotlin.coroutines.Continuation" }
                     ?: error("search method missing")
