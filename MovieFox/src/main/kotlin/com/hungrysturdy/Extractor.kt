@@ -2763,7 +2763,11 @@ class MovieFoxCtgExtractor : ExtractorApi() {
             // arbitrary episode when this generic extractor is given a season.
             if (link.season != null || link.episode != null) continue
             val target = link.hlsUrl ?: link.url
-            val audio = if (link.hlsUrl != null) emptyList() else link.audioTracks.map {
+            // HLS/DASH manifests can still be accompanied by separate audio
+            // URLs in CTG payloads. Keep the tracks for every stream type;
+            // dropping them for HLS was the reason Hindi/English/Tamil tracks
+            // disappeared from the player.
+            val audio = link.audioTracks.map {
                 com.lagradost.cloudstream3.newAudioFile(it.first) { this.headers = mapOf("Referer" to "$mainUrl/") }
             }
             callback(newExtractorLink(name, "$name ${link.quality} ${link.language}".trim(), target,
