@@ -1305,6 +1305,11 @@ object MovieFoxSettingsDialog {
         appendDiagLog("PARSING", source, "[$stage] $url$extra$err$reasonTag")
     }
 
+    /** Informational telemetry that must not mark a provider as broken. */
+    fun logInfo(source: String, url: String, message: String) {
+        appendDiagLog("INFO", source, "$message${if (url.isNotBlank()) " | $url" else ""}")
+    }
+
     fun logTimeout(source: String, url: String, timeoutSec: Long, stage: String = "HTTP") {
         appendDiagLog("TIMEOUT", source, "[$stage] timeout(${timeoutSec}s) | $url", timeoutSec * 1000L)
         reportServerStatus(source, "TIMEOUT", false, 0, timeoutSec * 1000L, "Timeout ${timeoutSec}s • $url")
@@ -1994,8 +1999,10 @@ object MovieFoxSettingsDialog {
 
     fun getUiPosterSubtitle(ctx: Context): String =
         prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved.startsWith("32 Live Servers") || saved == DEFAULT_POSTER_SUBTITLE) {
-                "${SERVERS.size} Live Servers • Zero-Duplicate 4K Catalog • Smart CF Shield"
+            if (saved.isBlank() || saved.matches(Regex("\\d+ Live Servers.*")) || saved.matches(Regex("\\d+ Active Servers.*")) || saved.contains("Zero-Duplicate 4K Catalog") || saved == DEFAULT_POSTER_SUBTITLE) {
+                val active = SERVERS.count { isServerEnabled(ctx, it.key) }
+                val catalog = SERVERS.count { isImportedCatalogRow(it) }
+                "$active Active Servers • $catalog Catalog Rows • Smart CF Shield"
             } else saved
         }
     fun setUiPosterSubtitle(ctx: Context, value: String) =
@@ -2534,7 +2541,7 @@ object MovieFoxSettingsDialog {
         // Imported JSON/index rows are catalog entries until their source has
         // been verified against a MovieFox playback contract. Keep them quiet
         // on a fresh install so they cannot add search-time timeout noise.
-        val catalogOnly = item?.tag?.equals("JSON/CATALOG", true) == true || item?.tag?.equals("INDEX", true) == true
+        val catalogOnly = item?.let { isImportedCatalogRow(it) } == true
         val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", !catalogOnly)
         if (!enabled) return false
         val langPref = MovieFoxProvider.getPreferredLanguage(ctx)
@@ -2543,6 +2550,9 @@ object MovieFoxSettingsDialog {
         }
         return true
     }
+
+    private fun isImportedCatalogRow(item: ServerItem): Boolean =
+        item.tag.equals("JSON/CATALOG", true) || item.tag.equals("INDEX", true)
 
     fun setServerEnabled(ctx: Context, key: String, enabled: Boolean) {
         prefs(ctx).edit().putBoolean("$KEY_SRV_PREFIX${key.lowercase()}", enabled).apply()
@@ -2814,6 +2824,7 @@ object MovieFoxSettingsDialog {
         private var screen = "home"
         private var mirrorUiRefreshJob: kotlinx.coroutines.Job? = null
         private var providerQuery = ""
+        private var providerStatusFilter = "All servers"
         private var logFilter = "ALL"
         private var healthSort = "Name"
         private var syncing = false
@@ -3518,7 +3529,7 @@ object MovieFoxSettingsDialog {
             providerEmpty = null
 
             val (hdrTitle, hdrSub) = when (destination) {
-                "providers" -> "Working Providers" to "${SERVERS.size} fixed providers • real main URLs"
+                "providers" -> "MovieFox Servers" to "${SERVERS.count { isServerEnabled(ctx, it.key) }} active • all sources stay inside MovieFox"
                 "order" -> "Provider Priority" to "Arrange request order for fastest links"
                 "extractors" -> "Sub-Servers & Hosts" to "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size} hosts active • Toggle GDFlix / HubCloud"
                 "filters" -> "Stream Filters" to "Quality caps, language & download mode"
@@ -3574,7 +3585,10 @@ object MovieFoxSettingsDialog {
             val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
 
             section(p, "Streaming Engine", "#38BDF8")
-            nav(p, "Providers & Mirrors", "Manage all ${SERVERS.size} real servers, clone URLs & live probe", "▦", "#38BDF8", "$enabledSrvs ON") { navigate("providers") }
+            nav(p, "MovieFox Servers", "$enabledSrvs active • all bundled sources stay inside MovieFox", "▦", "#38BDF8", "$enabledSrvs ON") {
+                providerQuery = ""
+                navigate("providers")
+            }
             nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & ${EXTRACTORS.size} hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
             nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
             nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
@@ -3602,15 +3616,24 @@ object MovieFoxSettingsDialog {
         private fun refreshProviderRows() {
             providerItems = visibleProviders()
             providerAdapter?.notifyDataSetChanged()
-            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} / ${SERVERS.size} enabled • fixed domains • Details to pin manually"
+            enabledCount?.text = "${SERVERS.count { isServerEnabled(ctx, it.key) }} active • ${SERVERS.count { isImportedCatalogRow(it) }} catalog rows • fixed domains"
             providerEmpty?.visibility = if (providerItems.isEmpty()) View.VISIBLE else View.GONE
         }
 
         private fun visibleProviders(): List<ServerItem> {
             val order = getServerOrder(ctx).withIndex().associate { it.value to it.index }
-            val filtered = SERVERS.filter {
-                val dom = getEffectiveDomain(ctx, it)
-                providerQuery.isBlank() || "${it.name} ${it.tag} ${it.category} $dom".contains(providerQuery, true)
+            val filtered = SERVERS.filter { srv ->
+                val dom = getEffectiveDomain(ctx, srv)
+                val textMatch = providerQuery.isBlank() || "${srv.name} ${srv.tag} ${srv.category} $dom".contains(providerQuery, true)
+                val health = getServerHealth(srv.key)
+                val statusMatch = when (providerStatusFilter) {
+                    "Reachable" -> health?.isHealthy == true
+                    "Playback test needed" -> health?.status == "PLAYBACK TEST NEEDED" || (health == null && srv.key.startsWith("cs3_"))
+                    "Timeout / error" -> health != null && !health.isHealthy && health.status != "PLAYBACK TEST NEEDED"
+                    "Not checked" -> health == null
+                    else -> true
+                }
+                textMatch && statusMatch
             }
             return when (getProviderSort(ctx)) {
                 "Healthy first" -> filtered.sortedWith(compareBy<ServerItem> { getServerHealth(it.key)?.isHealthy != true }.thenBy { it.name.lowercase(Locale.US) })
@@ -3638,14 +3661,20 @@ object MovieFoxSettingsDialog {
                 background = bg("#102B35", 18)
                 setPadding(dp(ctx, 14), dp(ctx, 14), dp(ctx, 14), dp(ctx, 10))
             }
-            automationCard.addView(label("SMART MIRRORS", 11f, safeColor("#5EEAD4"), true))
-            automationCard.addView(label("Real domains only", 18f, fg, true))
+            automationCard.addView(label("FIXED URL MODE", 11f, safeColor("#5EEAD4"), true))
+            automationCard.addView(label("Original domains stay pinned", 18f, fg, true))
             note(automationCard, "Automatic domain recovery is disabled. Each provider keeps its original main URL; use Details → Save & pin domain only when you have verified a replacement.")
             header.addView(automationCard)
             enabledCount = label("", 11.5f, muted).apply { setPadding(0, dp(ctx, 10), 0, dp(ctx, 10)) }
             header.addView(enabledCount)
             val search = input("Search providers or domains (e.g. hdhub4u, castle, showbox)", providerQuery)
             header.addView(search)
+            nav(header, "Server status", providerStatusFilter, "◉", "#34D399") {
+                choose("Show servers", listOf("All servers", "Reachable", "Playback test needed", "Timeout / error", "Not checked"), providerStatusFilter) {
+                    providerStatusFilter = it
+                    refreshProviderRows()
+                }
+            }
             nav(header, "Provider order", getProviderSort(ctx), "A–Z", "#38BDF8") {
                 choose("Provider order", PROVIDER_SORT_OPTIONS, getProviderSort(ctx)) {
                     setProviderSort(ctx, it)
@@ -3654,7 +3683,10 @@ object MovieFoxSettingsDialog {
             }
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(action("All ON") {
-                visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }; refreshProviderRows()
+                val catalogFilter = providerQuery.contains("JSON/CATALOG", true) || providerQuery.contains("INDEX", true)
+                visibleProviders().filter { catalogFilter || !isImportedCatalogRow(it) }
+                    .forEach { setServerEnabled(ctx, it.key, true) }
+                refreshProviderRows()
             }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
             actions.addView(action("All OFF") {
                 visibleProviders().forEach { setServerEnabled(ctx, it.key, false) }; refreshProviderRows()
@@ -3793,7 +3825,12 @@ object MovieFoxSettingsDialog {
             if (testingAll) return
             testingAll = true
             testAllButton?.text = "Testing…"
-            val targets = if (screen == "providers") visibleProviders() else SERVERS.toList()
+            val catalogFilter = providerQuery.contains("JSON/CATALOG", true) || providerQuery.contains("INDEX", true)
+            val targets = if (screen == "providers") {
+                visibleProviders().filter { catalogFilter || !isImportedCatalogRow(it) }
+            } else {
+                SERVERS.filterNot { isImportedCatalogRow(it) }
+            }
             scope.launch {
                 try { refreshMirrorRegistry(force = true); supervisorScope { targets.map { async { runProbe(it) } }.awaitAll() } }
                 finally {
@@ -4389,9 +4426,9 @@ object MovieFoxSettingsDialog {
             val healthCard = card(highlightAccent = errorCount == 0 && timeoutCount == 0).apply {
                 setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
             }
-            copyColumn(healthCard, "$liveCount live • ${SERVERS.size} total",
-                "$pendingCount playback pending • $timeoutCount timeouts • $errorCount errors")
-            healthCard.addView(label("A–Z provider health and mirror status", 10f, safeColor("#93C5FD"), true))
+            copyColumn(healthCard, "$liveCount reachable • ${SERVERS.size} total",
+                "$pendingCount playback unverified • $timeoutCount timeouts • $errorCount errors")
+            healthCard.addView(label("Reachable means homepage/API responded; playback needs a title test.", 10f, safeColor("#93C5FD"), true))
             p.addView(healthCard)
             testAllButton = action(if (testingAll) "Testing fixed domains…" else "Test all fixed domains", tintHex = accentHex) { testAll() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) }
