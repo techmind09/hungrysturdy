@@ -5138,7 +5138,7 @@ class MovieFoxProvider : MainAPI() {
         if (episodeId.isBlank()) return
 
         val tracks = mutableListOf<Pair<String, String>>()
-        val trackArray = episode.optJSONArray("tracks")
+        val trackArray = episode?.optJSONArray("tracks")
         var hasIndividual = false
         for (i in 0 until (trackArray?.length() ?: 0)) if (trackArray?.optJSONObject(i)?.optBoolean("existIndividualVideo", false) == true) hasIndividual = true
         for (i in 0 until (trackArray?.length() ?: 0)) {
@@ -6381,4 +6381,5 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
+
 
