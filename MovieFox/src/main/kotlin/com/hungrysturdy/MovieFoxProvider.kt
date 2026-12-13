@@ -6,6 +6,7 @@ import android.util.Log
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.*
@@ -399,6 +400,22 @@ class MovieFoxProvider : MainAPI() {
         "castle", "play4u", "moviebox", "4khdhub", "hdhub4u", "vegamovies", "movies4u", "moviesdrive",
         "multimovies", "movy", "netflixmirror", "netmirror", "primevideo", "dudefilms"
     )
+
+    // Anime-only CS3 backends are deliberately not probed for normal movies or
+    // western/Indian series.  Running them for every title was the main source
+    // of the user's `links=0` noise and 25-second timeout wall.
+    private val animeOnlyServerKeys = setOf(
+        "anivortex", "animeworld", "animesalt", "toonstream",
+        "cs3_hianime", "cs3_animetosho", "cs3_reanime", "cs3_animex", "cs3_kickass",
+        "cs3_animepahe", "cs3_anichi", "cs3_anikage", "cs3_anilight", "cs3_anikoto",
+        "cs3_tokyoinsider", "cs3_anizone", "cs3_miruro", "cs3_anisuge", "cs3_aniwaves",
+        "cs3_enma", "cs3_animo", "cs3_anidap", "cs3_anidao", "cs3_anichan", "cs3_kyren",
+        "cs3_anipm", "cs3_anistream", "cs3_justanime", "cs3_just4anime", "cs3_animekizz",
+        "cs3_animevilla", "cs3_animedubhindi", "cs3_animeworld", "cs3_animesalt",
+        "cs3_wyziesubs", "cs3_stremiosubs"
+    )
+
+    private fun isAnimeOnlyServer(key: String): Boolean = key.lowercase(Locale.US) in animeOnlyServerKeys
 
     // Cross-row deduplication caches so NO duplicate poster or duplicate title repeats across home categories
     private val homeSessionSeenIds = ConcurrentHashMap.newKeySet<String>()
@@ -1029,6 +1046,29 @@ class MovieFoxProvider : MainAPI() {
         return (6.8 + bucket / 10.0).coerceIn(6.8, 9.0)
     }
 
+    /** Convert TMDB credits into Cloudstream's clickable actor chips. */
+    private fun parseTmdbActors(detail: JSONObject?): List<Actor> {
+        val cast = detail?.optJSONObject("credits")?.optJSONArray("cast") ?: return emptyList()
+        val result = ArrayList<Actor>(minOf(cast.length(), 18))
+        for (i in 0 until cast.length().coerceAtMost(18)) {
+            val item = cast.optJSONObject(i) ?: continue
+            val name = item.safeStr("name").trim()
+            if (name.isBlank()) continue
+            val image = item.safeStr("profile_path").takeIf { it.startsWith("/") }
+                ?.let { "https://image.tmdb.org/t/p/w185$it" }
+            // Cloudstream opens an actor chip as a provider search.  MovieFox's
+            // search handles a TMDB person result below and returns that person's
+            // combined movie/series credits, so the chip is genuinely useful.
+            result += Actor(name = name, image = image)
+        }
+        return result.distinctBy { it.name.lowercase(Locale.US) }
+    }
+
+    private fun tmdbScore(detail: JSONObject?): Score? {
+        val value = detail?.optDouble("vote_average", 0.0)?.takeIf { it > 0.0 } ?: return null
+        return Score.from10(String.format(Locale.US, "%.1f", value))
+    }
+
     private fun parseTmdbCandidate(
         item: JSONObject,
         defaultIsTv: Boolean,
@@ -1410,6 +1450,32 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 
+    private suspend fun fetchPersonFilmography(personId: Int, posterBase: String): List<SearchResponse> {
+        if (personId <= 0) return emptyList()
+        val endpoint = "$tmdbBaseUrl/person/$personId/combined_credits?api_key=$tmdbApiKey&language=en-US"
+        val raw = safeGetText(endpoint, timeoutSec = currentTimeoutSec(15L), retries = 1, sourceTag = "TMDB_PERSON")
+            .orEmpty()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val all = ArrayList<TmdbCardCandidate>()
+        val seen = HashSet<String>()
+        fun addCredits(arrayName: String) {
+            val arr = json.optJSONArray(arrayName) ?: return
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val id = item.optInt("id", 0)
+                if (id <= 0 || !seen.add("${item.safeStr("media_type")}:$id")) continue
+                parseTmdbCandidate(item, false, "", posterBase)?.let { all += it }
+            }
+        }
+        addCredits("cast")
+        addCredits("crew")
+        return all.sortedWith(compareByDescending<TmdbCardCandidate> { it.popularity }
+            .thenBy { it.response.name.lowercase(Locale.US) })
+            .map { it.response }
+            .distinctBy { it.url }
+            .take(40)
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
         val searchStart = System.currentTimeMillis()
         val langFilter = activeLanguageFilter()
@@ -1427,12 +1493,29 @@ class MovieFoxProvider : MainAPI() {
 
         if (results != null && results.length() > 0) {
             val scored = mutableListOf<Triple<Int, Double, TmdbCardCandidate>>()
+            val personMatches = mutableListOf<JSONObject>()
             for (i in 0 until results.length()) {
                 val item = results.optJSONObject(i) ?: continue
+                if (item.safeStr("media_type").equals("person", true)) {
+                    personMatches += item
+                    continue
+                }
                 val origLang = item.safeStr("original_language").lowercase(Locale.US)
                 val cand = parseTmdbCandidate(item, false, "", posterBase) ?: continue
                 val langBoost = if (preferredCodes.isNotEmpty() && origLang in preferredCodes) 2 else 0
                 scored.add(Triple(langBoost, cand.popularity, cand))
+            }
+            // Actor chips in the detail page search by name.  A direct TMDB
+            // person match opens that person's combined movie/series credits.
+            val exactPerson = personMatches.firstOrNull { person ->
+                normalizeTitleKey(person.safeStr("name")) == normalizeTitleKey(query)
+            }
+            if (exactPerson != null) {
+                val filmography = fetchPersonFilmography(exactPerson.optInt("id", 0), posterBase)
+                if (filmography.isNotEmpty()) {
+                    MovieFoxSettingsDialog.logSearch("TMDB_PERSON", query, filmography.size, System.currentTimeMillis() - searchStart)
+                    return filmography
+                }
             }
             if (scored.isNotEmpty()) {
                 val ranked = scored
@@ -1549,7 +1632,7 @@ class MovieFoxProvider : MainAPI() {
         // Always fetch rich TMDB details whenever we have a TMDB ID (guarantees matched poster, banner, plot, year, genres & episodes!)
         val tmdbObj: JSONObject? = if (!tmdbId.isNullOrBlank()) {
             val tmdbPath = if (isTv) "tv/$tmdbId" else "movie/$tmdbId"
-            val tmdbEndpoint = "$tmdbBaseUrl/$tmdbPath?api_key=$tmdbApiKey&append_to_response=external_ids,recommendations,videos"
+            val tmdbEndpoint = "$tmdbBaseUrl/$tmdbPath?api_key=$tmdbApiKey&append_to_response=external_ids,recommendations,videos,credits"
             val tmdbJsonStr = safeGetText(tmdbEndpoint, timeoutSec = timeoutSec, sourceTag = "TMDB").orEmpty()
             runCatching { JSONObject(tmdbJsonStr) }.onFailure {
                 if (tmdbJsonStr.isNotBlank()) MovieFoxSettingsDialog.logParsing("TMDB", tmdbEndpoint, "LOAD_JSON", it)
@@ -1577,6 +1660,9 @@ class MovieFoxProvider : MainAPI() {
         val runtimeMin = tmdbObj?.optInt("runtime", 0)?.takeIf { it > 0 }
             ?: tmdbObj?.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
 
+        val originalScore = tmdbScore(tmdbObj)
+        val castActors = parseTmdbActors(tmdbObj)
+
         val genreList = mutableListOf<String>()
         tmdbObj?.optJSONArray("genres")?.let { gArr ->
             for (i in 0 until gArr.length()) {
@@ -1600,6 +1686,8 @@ class MovieFoxProvider : MainAPI() {
                 this.backgroundPosterUrl = banner ?: poster
                 this.plot = plot
                 this.year = releaseYear
+                this.score = originalScore
+                castActors.takeIf { it.isNotEmpty() }?.let { addActors(it) }
                 if (genreList.isNotEmpty()) this.tags = genreList
                 if (runtimeMin != null) this.duration = runtimeMin
                 if (recs.isNotEmpty()) this.recommendations = recs
@@ -1680,6 +1768,8 @@ class MovieFoxProvider : MainAPI() {
             this.backgroundPosterUrl = banner ?: poster
             this.plot = plot
             this.year = releaseYear
+            this.score = originalScore
+            castActors.takeIf { it.isNotEmpty() }?.let { addActors(it) }
             if (genreList.isNotEmpty()) this.tags = genreList
             if (runtimeMin != null) this.duration = runtimeMin
             if (recs.isNotEmpty()) this.recommendations = recs
@@ -5755,6 +5845,10 @@ class MovieFoxProvider : MainAPI() {
             val rawOrderedKeys = (ctx?.let { MovieFoxSettingsDialog.getOrderedEnabledKeys(it) }
                 ?: MovieFoxSettingsDialog.SERVERS.map { it.key }).distinct()
 
+            val animeRequestHint = rawPageUrl.contains("/anime", true) ||
+                pageTitle.contains("anime", true) || pageTitle.contains("one piece", true) ||
+                pageTitle.contains("naruto", true) || pageTitle.contains("dragon ball", true)
+
             val orderedKeys = if (lowBufferMode) {
                 val fastFirst = rawOrderedKeys.filter { it.lowercase() in fastLowBufferKeys }
                 val others = rawOrderedKeys.filterNot { it.lowercase() in fastLowBufferKeys }
@@ -5776,6 +5870,10 @@ class MovieFoxProvider : MainAPI() {
                     })
                 }
                 orderedKeys.forEach { key ->
+                    // Do not send a normal movie through anime-only CS3 code.
+                    // It produces predictable empty results and wastes the
+                    // backend timeout budget without improving playback.
+                    if (!animeRequestHint && isAnimeOnlyServer(key)) return@forEach
                     tasks.add(async(Dispatchers.IO) {
                         sem.withPermit {
                             val srvStart = System.currentTimeMillis()
