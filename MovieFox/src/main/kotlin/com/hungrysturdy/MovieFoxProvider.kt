@@ -258,6 +258,20 @@ class MovieFoxProvider : MainAPI() {
     private val csCinejoyApi = "https://api.shegu.st"
     private val csCinejoyBaseApi = "https://cinejoy.to"
     private val csKisskhApi = "https://kisskh.nl"
+
+    // Website rows imported from providers.json. They are opt-in catalog
+    // entries; when enabled, use the same bounded generic resolver as the
+    // native mirror sites instead of creating another plugin.
+    private val jsonGenericServerKeys = setOf(
+        "json_topmovies", "json_uhdmovies", "json_hdhub4u", "json_katmovieshd",
+        "json_nfmirror", "json_rivestream", "json_kisskh", "json_filmyfly",
+        "json_kmmovies", "json_desiremovies", "json_allmovieshub", "json_dramafull",
+        "json_yomovies", "json_filmyclub", "json_zeefliz", "json_vegamovies",
+        "json_joya9tv", "json_cinemaluxe", "json_srmovies", "json_movies4u2",
+        "json_tokyoinsider", "json_watchulz", "json_kissanime", "json_theanimeworld",
+        "json_moviebox", "json_xdmovies", "json_hianime", "json_lux", "json_movieshub",
+        "json_moviezwap", "json_tamilmv", "json_tamilblasters", "json_filmyzilla"
+    )
     private val csAnimesaltApi = "https://animesalt.cx"
     private val csToonstreamApi = "https://toonstream.us"
     private val csWyzieSubsApi = "https://sub.wyzie.io"
@@ -6320,6 +6334,14 @@ class MovieFoxProvider : MainAPI() {
                                     "anivortex" -> fetchFromAniVortex(lc, emitSub, trackedEmitLink)
                                     "cinevood" -> fetchFromCineVood(lc, emitSub, trackedEmitLink)
                                     "moviebox" -> fetchFromCsMoviebox(lc, emitSub, trackedEmitLink)
+                                    in jsonGenericServerKeys -> fetchFromGenericMirrorSite(
+                                        lowKey,
+                                        lowKey.removePrefix("json_").replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                        listOf("/?s={q}", "/search/{q}", "/search?q={q}"),
+                                        lc,
+                                        emitSub,
+                                        trackedEmitLink
+                                    )
                                     else -> nuvioByKey[lowKey]?.let { fetchFromNuvioManifest(it, lc, emitSub, trackedEmitLink) }
                                 }
                                 true
@@ -6381,5 +6403,4 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
-
 
