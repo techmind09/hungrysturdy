@@ -4252,7 +4252,7 @@ class MovieFoxProvider : MainAPI() {
             "audios", "audio", "tracks", "alternateAudio", "alternate_audio"
         )
         val urlKeys = listOf("url", "audioUrl", "audio_url", "playUrl", "play_url", "src", "file", "streamUrl", "stream_url")
-        val labelKeys = listOf("label", "language", "languageName", "lang", "name", "code")
+        val labelKeys = listOf("label", "language", "languageName", "audioLanguage", "audio_language", "lang", "name", "code", "locale", "displayName")
 
         fun add(url: String?, label: String?) {
             val clean = url?.trim().orEmpty()
@@ -4266,7 +4266,14 @@ class MovieFoxProvider : MainAPI() {
                 is JSONObject -> {
                     val label = labelKeys.asSequence().map { value.optString(it) }.firstOrNull { it.isNotBlank() } ?: labelHint
                     val url = urlKeys.asSequence().map { value.optString(it) }.firstOrNull { it.startsWith("http", true) }
-                    add(url, label)
+                    if (url != null) add(url, label)
+                    // APIs differ: some wrap the actual audio URL one or two
+                    // levels below the language object. Walk nested audio
+                    // arrays/objects instead of silently dropping those tracks.
+                    for (key in arrayKeys) {
+                        val nested = value.opt(key)
+                        if (nested != null && nested != JSONObject.NULL) readValue(nested, label)
+                    }
                 }
                 is String -> add(value, labelHint)
             }
@@ -4279,7 +4286,10 @@ class MovieFoxProvider : MainAPI() {
             }
             for (key in urlKeys) {
                 val value = obj.optString(key)
-                if (key.startsWith("audio", true) || key.contains("stream", true)) add(value, "")
+                // Only top-level audio-named fields are alternate tracks.
+                // A generic `streamUrl` is normally the video URL and must not
+                // be attached as an audio track.
+                if (key.startsWith("audio", true)) add(value, "")
             }
         }
 
@@ -5788,6 +5798,10 @@ class MovieFoxProvider : MainAPI() {
             val seenSubUrls = ConcurrentHashMap.newKeySet<String>()
             val foundFlag = AtomicBoolean(false)
             val totalEmitted = AtomicInteger(0)
+            // Keep HEVC links as a last-resort fallback. Previously the H.264
+            // preference discarded them immediately, which left some servers
+            // with zero links even though MX/VLC could play the stream.
+            val deferredHevc = CopyOnWriteArrayList<ExtractorLink>()
 
             val subCacheKey = "${imdbId.ifBlank { normalizeTitleKey(pageTitle) }}_${if (isTv) "${season}x$episode" else "movie"}"
             if (useSubCache) {
@@ -5814,8 +5828,9 @@ class MovieFoxProvider : MainAPI() {
                         link.type == ExtractorLinkType.VIDEO &&
                         movieFoxLooksLikeHevcOrMatroska("${link.name} ${link.source} ${link.extractorData.orEmpty()} ${link.url}")
                     if (codecFiltered) {
+                        deferredHevc.add(link)
                         MovieFoxSettingsDialog.logSiteError(link.source, link.url,
-                            IllegalStateException("HEVC/H.265 link skipped; prefer AVC/H.264"), "CODEC_FILTER")
+                            IllegalStateException("HEVC/H.265 link deferred; AVC/H.264 preferred"), "CODEC_FILTER")
                     }
                     if (!codecFiltered) {
                         val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
@@ -5938,6 +5953,28 @@ class MovieFoxProvider : MainAPI() {
                     })
                 }
                 tasks.awaitAll()
+            }
+
+            // If every usable candidate was HEVC, do not report a false
+            // links=0 result. Emit the best deferred candidates so MX Player,
+            // VLC, or a device with HEVC support can still play them.
+            if (totalEmitted.get() == 0 && deferredHevc.isNotEmpty()) {
+                deferredHevc.distinctBy { it.url }.take(8).forEach { link ->
+                    val formattedName = formatLinkLabel(
+                        source = link.source,
+                        rawName = link.name,
+                        qualityVal = link.quality,
+                        linkType = link.type,
+                        langFilter = lc.langFilter,
+                        style = lc.linkStyle
+                    )
+                    val styledLink = movieFoxPreparePlaybackLink(link, formattedName)
+                    synchronized(emitLock) {
+                        foundFlag.set(true)
+                        totalEmitted.incrementAndGet()
+                        callback(styledLink)
+                    }
+                }
             }
 
             val totalMs = System.currentTimeMillis() - loadStartMs
