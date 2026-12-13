@@ -835,6 +835,10 @@ class MovieFoxProvider : MainAPI() {
 
     private fun serverTimeoutCap(key: String, timeoutSec: Long): Long {
         val requested = timeoutSec * 1000L
+        // Imported website catalog rows are opt-in and use a bounded generic
+        // resolver. Keep a slow/dead catalog site from holding the whole source
+        // picker for the native providers; users can still test one explicitly.
+        if (key.lowercase().startsWith("json_")) return requested.coerceIn(5_000L, 10_000L)
         return if (key.lowercase() in cfServerKeys) requested.coerceIn(20_000L, 45_000L)
         else requested.coerceIn(15_000L, 32_000L)
     }
@@ -4337,6 +4341,7 @@ class MovieFoxProvider : MainAPI() {
      */
     private suspend fun aoneroomAudioTracks(referer: String, vararg objects: JSONObject): AudioTrackBundle {
         val urls = linkedMapOf<String, String>()
+        val trackHeaders = linkedMapOf<String, Map<String, String>>()
         val labels = linkedSetOf<String>()
         val arrayKeys = listOf(
             "audioTracks", "audio_tracks", "audioStreams", "audio_streams",
@@ -4359,10 +4364,15 @@ class MovieFoxProvider : MainAPI() {
             when (value) {
                 is JSONArray -> for (i in 0 until value.length()) readValue(value.opt(i), labelHint)
                 is JSONObject -> {
+                    val kind = value.optString("type").ifBlank { value.optString("trackType") }.lowercase(Locale.US)
+                    if (kind in setOf("video", "subtitle", "subtitles", "text", "caption")) return
                     val label = labelKeys.asSequence().map { value.optString(it) }.firstOrNull { it.isNotBlank() } ?: labelHint
                     normalizeAudioLanguage(label)?.let { labels.add(it) }
                     val url = urlKeys.asSequence().map { value.optString(it) }.firstOrNull { it.startsWith("http", true) }
-                    if (url != null) add(url, label)
+                    if (url != null) {
+                        add(url, label)
+                        trackHeaders[url.trim()] = apiHeaders(value.optJSONObject("headers"))
+                    }
                     // APIs differ: some wrap the actual audio URL one or two
                     // levels below the language object. Walk nested audio
                     // arrays/objects instead of silently dropping those tracks.
@@ -4397,10 +4407,11 @@ class MovieFoxProvider : MainAPI() {
             com.lagradost.cloudstream3.newAudioFile(url) {
                 this.headers = buildMap {
                     put("User-Agent", effectiveUa)
-                    put("Referer", "$referer/")
+                    put("Referer", "${referer.trimEnd('/')}/")
                     // Some player builds use this diagnostic header when the
                     // API does not provide an in-band HLS/DASH language tag.
                     if (label.isNotBlank()) put("X-Audio-Language", label)
+                    putAll(trackHeaders[url].orEmpty())
                 }
             }
         }
@@ -4602,7 +4613,7 @@ class MovieFoxProvider : MainAPI() {
         if (url.contains("/preview/", true) || url.contains("b164fbfb4347792950bdfbfb563d39d9")) return
         if (ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } == true &&
             movieFoxLooksLikeHevcOrMatroska("$source $label $format $quality $url")) {
-            MovieFoxSettingsDialog.logSiteError(source, url, IllegalStateException("HEVC/H.265 link skipped; prefer AVC/H.264"), "CODEC_FILTER")
+            MovieFoxSettingsDialog.logInfo(source, url, "CODEC_FILTER: HEVC/H.265 link skipped; AVC/H.264 preferred")
             return
         }
         if (!lc.seenUrls.add(url)) return
@@ -5168,7 +5179,9 @@ class MovieFoxProvider : MainAPI() {
         val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
         val resolutions = if (preferH264) listOf(2, 1, 3) else listOf(3, 2, 1)
         val qualityNames = mapOf(3 to "1080p", 2 to "720p", 1 to "480p")
-        for ((languageId, languageName) in tracks) for (resolution in resolutions) {
+        // Offer each language at the preferred quality before requesting higher
+        // qualities, so the server deadline does not starve later languages.
+        for (resolution in resolutions) for ((languageId, languageName) in tracks) {
             val data = castlePost(lc, videoUrl, mapOf(
                 "mode" to "1", "appMarket" to "GuanWang", "clientType" to "1", "woolUser" to "false",
                 "apkSignKey" to castleApkSignKey, "androidVersion" to "13", "movieId" to castleId,
@@ -6224,12 +6237,11 @@ class MovieFoxProvider : MainAPI() {
             val emitLink: (ExtractorLink) -> Unit = { link ->
                 if (!isJunkCandidateUrl(link.url) && link.url.startsWith("http")) {
                     val codecFiltered = ctx?.let { MovieFoxSettingsDialog.isPreferH264(it) } == true &&
-                        link.type == ExtractorLinkType.VIDEO &&
                         movieFoxLooksLikeHevcOrMatroska("${link.name} ${link.source} ${link.extractorData.orEmpty()} ${link.url}")
                     if (codecFiltered) {
                         deferredHevc.add(link)
-                        MovieFoxSettingsDialog.logSiteError(link.source, link.url,
-                            IllegalStateException("HEVC/H.265 link deferred; AVC/H.264 preferred"), "CODEC_FILTER")
+                        MovieFoxSettingsDialog.logInfo(link.source, link.url,
+                            "CODEC_FILTER: HEVC/H.265 link deferred; AVC/H.264 preferred")
                     }
                     if (!codecFiltered) {
                         val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
@@ -6344,11 +6356,14 @@ class MovieFoxProvider : MainAPI() {
                                     )
                                     else -> nuvioByKey[lowKey]?.let { fetchFromNuvioManifest(it, lc, emitSub, trackedEmitLink) }
                                 }
+                                // Native requests and bundled fallback share one deadline.
+                                // Previously the fallback ran AFTER the server cap and
+                                // could add another 25–50 seconds to an expired request.
+                                val bridgeKey = smaliBridgeKeys[lowKey] ?: lowKey
+                                if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(bridgeKey)) {
+                                    MovieFoxCs3Bridge.load(bridgeKey, importedRequest(), emitSub, trackedEmitLink)
+                                }
                                 true
-                            }
-                            val bridgeKey = smaliBridgeKeys[lowKey] ?: lowKey
-                            if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(bridgeKey)) {
-                                MovieFoxCs3Bridge.load(bridgeKey, importedRequest(), emitSub, trackedEmitLink)
                             }
                             val srvMs = System.currentTimeMillis() - srvStart
                             if (completed == null) {
