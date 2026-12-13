@@ -83,6 +83,7 @@ object MovieFoxSettingsDialog {
     private const val KEY_CF_COOKIES = "mf_cf_cookies_json"
     private const val KEY_USE_WEBVIEW_CF = "mf_use_webview_cf"
     private const val KEY_SFLIX_HOST = "mf_sflix_host"
+    private const val KEY_FLIXTENDED_API_URL = "mf_flixtended_api_url"
     private const val KEY_THEME = "mf_ui_theme"
     private const val KEY_PLAYER = "mf_preferred_player"
     private const val KEY_LINK_STYLE = "mf_link_appearance_style"
@@ -967,6 +968,10 @@ object MovieFoxSettingsDialog {
             false, false, "Series", "⚡ MF", requiresCf = false,
             mirrorUrls = listOf("https://h5-api.aoneroom.com/")
         ),
+        // FliXtended's dynamic providers are served by a separately deployed
+        // FlixQuest API.  Keep the row visible, but require an explicit API URL
+        // in Settings so an unavailable placeholder never creates timeouts.
+        ServerItem("flixtended", "FliXtended", "FLIX/API", "", "#FBBF24", true, true, "Movies", "FQ", requiresCf = false),
         ServerItem(
             "moviebox", "MovieBox", "MULTI/HD", "https://apig.inmoviebox.com/", "#FB7185",
             false, true, "Series", "⚡ MF", requiresCf = false,
@@ -1077,6 +1082,7 @@ object MovieFoxSettingsDialog {
         // domains are fixed and are never silently replaced by a mirror.
         "4khdhub", "castle", "dudefilms", "hdhub4u", "hicine", "uhdmovies", "moviebox",
         "netnaija", "eclipsia", "cinetv", "sonyliv",
+        "flixtended",
         "hindmoviez", "moviesdrive", "multimovies", "play4u", "vegamovies", "prmovies",
         "skymovies", "sflix", "animesalt", "bollyflix", "cinejoy", "dramaverse",
         "hexa", "hindidrama", "movies4u", "moviesmod", "themoviesflix", "toonstream", "vidfast",
@@ -1127,6 +1133,9 @@ object MovieFoxSettingsDialog {
     fun getEffectiveDomain(ctx: Context?, srv: ServerItem): String {
         val c = ctx ?: appContext
         if (c != null && !cs3Loaded) prefs(c)
+        if (srv.key.equals("flixtended", true) && c != null) {
+            return getFlixtendedApiUrl(c)
+        }
         val override = domainOverrideCache[srv.key.lowercase()]?.takeIf { it.startsWith("http") && !isBlockedRepoUrl(it) }
         return if (isDomainPinned(srv.key)) override ?: srv.probeUrl else srv.probeUrl
     }
@@ -1138,6 +1147,10 @@ object MovieFoxSettingsDialog {
         if (isDomainPinned(key) && !override.isNullOrBlank()) return override.trimEnd('/')
         if (isDomainPinned(key)) activeMirrorCache[key.lowercase()]?.let { return it.trimEnd('/') }
         if (!override.isNullOrBlank()) return override.trimEnd('/')
+        if (key.equals("flixtended", true)) {
+            val configured = c?.let { getFlixtendedApiUrl(it) }.orEmpty()
+            if (configured.isNotBlank()) return configured
+        }
         val srv = SERVERS.firstOrNull { it.key.equals(key, true) }
         return (srv?.probeUrl ?: fallback).trimEnd('/')
     }
@@ -1426,6 +1439,27 @@ object MovieFoxSettingsDialog {
         if (srv.key.startsWith("cs3_")) {
             val detail = MovieFoxCs3Bridge.status(srv.key)
             val info = ServerHealthInfo(srv.key, "PLAYBACK TEST NEEDED", false, 0, -1L, detail, nowTs())
+            serverHealthMap[srv.key] = info
+            return@withContext info
+        }
+        if (srv.key.equals("flixtended", true)) {
+            val api = appContext?.let { getFlixtendedApiUrl(it) }.orEmpty()
+            if (api.isBlank()) {
+                val info = ServerHealthInfo(
+                    srv.key, "CONFIGURE API", false, 0, -1L,
+                    "Enter your FlixQuest Scraper API v2 instance in Speed & Failover", nowTs()
+                )
+                serverHealthMap[srv.key] = info
+                return@withContext info
+            }
+            val root = api.trimEnd('/')
+            val probe = if (root.endsWith("/api/v2", true)) "$root/providers" else "$root/api/v2/providers"
+            val (code, ms, detail) = probeSingleUrl(probe, 9_000)
+            val ok = code in 200..399 || code == 405
+            val info = ServerHealthInfo(
+                srv.key, if (ok) "LIVE" else if (code == -2) "TIMEOUT" else "API ERROR",
+                ok, code.coerceAtLeast(0), ms, if (ok) probe else "${detail ?: "HTTP $code"} • $probe", nowTs()
+            )
             serverHealthMap[srv.key] = info
             return@withContext info
         }
@@ -2368,6 +2402,27 @@ object MovieFoxSettingsDialog {
     fun setSflixHost(ctx: Context, host: String) =
         prefs(ctx).edit().putString(KEY_SFLIX_HOST, host).apply()
 
+    /**
+     * Optional FlixQuest Scraper API v2 instance used by FliXtended.  The
+     * upstream repository deliberately ships an empty placeholder rather than
+     * a public default, so MovieFox keeps this disabled until the user enters
+     * an instance URL.  This prevents a dead/unknown host from adding timeout
+     * noise to every playback request.
+     */
+    fun getFlixtendedApiUrl(ctx: Context): String =
+        prefs(ctx).getString(KEY_FLIXTENDED_API_URL, "")?.trim()?.trimEnd('/') ?: ""
+
+    fun setFlixtendedApiUrl(ctx: Context, url: String) {
+        val clean = url.trim().trimEnd('/')
+        if (clean.isBlank()) {
+            prefs(ctx).edit().remove(KEY_FLIXTENDED_API_URL).apply()
+            return
+        }
+        val parsed = runCatching { URL(clean) }.getOrNull()
+        if (parsed?.protocol !in listOf("http", "https") || parsed.host.isBlank()) return
+        prefs(ctx).edit().putString(KEY_FLIXTENDED_API_URL, clean).apply()
+    }
+
     fun getPreferredPlayer(ctx: Context): String =
         prefs(ctx).getString(KEY_PLAYER, PLAYER_OPTIONS.first()) ?: PLAYER_OPTIONS.first()
     fun setPreferredPlayer(ctx: Context, player: String) = prefs(ctx).edit().putString(KEY_PLAYER, player).apply()
@@ -2416,6 +2471,10 @@ object MovieFoxSettingsDialog {
     fun setShuffleHomeCategories(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SHUFFLE_HOME, enabled).apply()
 
     fun isServerEnabled(ctx: Context, key: String): Boolean {
+        // FliXtended needs a user-supplied FlixQuest API instance.  Treat the
+        // unconfigured row as disabled without writing a preference, so a
+        // fresh install remains quiet and never probes a guessed host.
+        if (key.equals("flixtended", true) && getFlixtendedApiUrl(ctx).isBlank()) return false
         val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", true)
         if (!enabled) return false
         val langPref = MovieFoxProvider.getPreferredLanguage(ctx)
@@ -4068,6 +4127,16 @@ object MovieFoxSettingsDialog {
             toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
             section(p, "Sflix Mirror", "#34D399")
             nav(p, "Sflix host", getSflixHost(ctx), "⊞", "#34D399") { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
+            section(p, "FliXtended / FlixQuest", "#FBBF24")
+            val flixtendedUrl = getFlixtendedApiUrl(ctx)
+            nav(
+                p,
+                "FliXtended Scraper API",
+                flixtendedUrl.ifBlank { "Not configured • direct sources stay separate" },
+                "FQ",
+                "#FBBF24"
+            ) { editFlixtendedApi() }
+            note(p, "FliXtended's scraper backend is a separate API instance. Paste your own /api/v2 host from its deployment; no unknown mirror is auto-selected.")
         }
 
         private fun themes() {
@@ -4141,6 +4210,39 @@ object MovieFoxSettingsDialog {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
             })
             box.addView(action("Cancel") { popup.dismiss() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
+            popup = presentPopup(box)
+            popup.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
+        private fun editFlixtendedApi() {
+            val box = popupBox("FliXtended Scraper API v2")
+            val url = input("https://your-flixquest-api.example", getFlixtendedApiUrl(ctx)).apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            box.addView(url)
+            lateinit var popup: AlertDialog
+            box.addView(action("Save API URL", tintHex = "#FBBF24") {
+                val raw = url.text.toString().trim()
+                if (raw.isBlank()) {
+                    setFlixtendedApiUrl(ctx, "")
+                    popup.dismiss()
+                    navigate("speed")
+                } else {
+                    val parsed = runCatching { URL(raw) }.getOrNull()
+                    if (parsed == null || parsed.protocol !in listOf("http", "https") || parsed.host.isBlank()) {
+                        url.error = "Enter a valid http or https API URL"
+                    } else {
+                        setFlixtendedApiUrl(ctx, raw)
+                        popup.dismiss()
+                        navigate("speed")
+                    }
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+            })
+            box.addView(action("Clear / Cancel") { popup.dismiss() }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
             })
             popup = presentPopup(box)
