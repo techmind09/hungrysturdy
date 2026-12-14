@@ -244,6 +244,26 @@ class MovieFoxProvider : MainAPI() {
         return false
     }
 
+    private fun removeMainApisCompat(targetList: Any, toDrop: Set<MainAPI>) {
+        if (toDrop.isEmpty()) return
+        val cls = targetList.javaClass
+        val removeAllMethod = cls.methods.firstOrNull {
+            it.name == "removeAll" && it.parameterTypes.size == 1 &&
+                Collection::class.java.isAssignableFrom(it.parameterTypes[0])
+        }
+        if (removeAllMethod != null && runCatching { removeAllMethod.invoke(targetList, toDrop) }.isSuccess) {
+            return
+        }
+        val removeOneMethod = cls.methods.firstOrNull {
+            it.name == "remove" && it.parameterTypes.size == 1
+        }
+        if (removeOneMethod != null) {
+            toDrop.forEach { item ->
+                runCatching { removeOneMethod.invoke(targetList, item) }
+            }
+        }
+    }
+
     private fun purgeExtraBundledMainApis() {
         runCatching {
             val selfLoader = this.javaClass.classLoader
@@ -255,13 +275,12 @@ class MovieFoxProvider : MainAPI() {
                     )
             }
 
-            val lists = mutableListOf<MutableList<MainAPI>>(APIHolder.apis)
+            val lists = mutableListOf<List<*>>(APIHolder.apis)
             APIHolder::class.java.declaredFields.forEach { field ->
                 runCatching {
                     field.isAccessible = true
-                    @Suppress("UNCHECKED_CAST")
-                    val candidate = field.get(APIHolder) as? MutableList<MainAPI>
-                    if (candidate != null && candidate !== APIHolder.apis) {
+                    val candidate = field.get(APIHolder) as? List<*>
+                    if (candidate != null && lists.none { it === candidate }) {
                         lists.add(candidate)
                     }
                 }
@@ -269,12 +288,10 @@ class MovieFoxProvider : MainAPI() {
 
             val removed = mutableSetOf<MainAPI>()
             lists.forEach { list ->
-                synchronized(list) {
-                    val stray = list.filter(shouldRemove)
-                    if (stray.isNotEmpty()) {
-                        removed.addAll(stray)
-                        list.removeAll(stray.toSet())
-                    }
+                val stray = list.filterIsInstance<MainAPI>().filter(shouldRemove)
+                if (stray.isNotEmpty()) {
+                    removed.addAll(stray)
+                    removeMainApisCompat(list, stray.toSet())
                 }
             }
 
