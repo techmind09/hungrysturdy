@@ -525,7 +525,7 @@ class MovieFoxProvider : MainAPI() {
         "cs3_animepahe", "cs3_anichi", "cs3_anikage", "cs3_anilight", "cs3_anikoto",
         "cs3_tokyoinsider", "cs3_anizone", "cs3_miruro", "cs3_anisuge", "cs3_aniwaves",
         "cs3_enma", "cs3_animo", "cs3_anidap", "cs3_anidao", "cs3_anichan", "cs3_kyren",
-        "cs3_anipm", "cs3_anistream", "cs3_justanime", "cs3_just4anime", "cs3_animekizz",
+        "cs3_anipm", "cs3_anistream", "cs3_justanime", "cs3_just4anime", "cs3_animekizz", "cs3_onetouchtv",
         "cs3_animevilla", "cs3_animedubhindi", "cs3_animeworld", "cs3_animesalt",
         "cs3_wyziesubs", "cs3_stremiosubs"
     )
@@ -940,12 +940,7 @@ class MovieFoxProvider : MainAPI() {
 
     private fun serverTimeoutCap(key: String, timeoutSec: Long): Long {
         val requested = timeoutSec * 1000L
-        // Imported website catalog rows are opt-in and use a bounded generic
-        // resolver. Keep a slow/dead catalog site from holding the whole source
-        // picker for the native providers; users can still test one explicitly.
-        if (key.lowercase().startsWith("json_")) return requested.coerceIn(5_000L, 10_000L)
-        return if (key.lowercase() in cfServerKeys) requested.coerceIn(20_000L, 45_000L)
-        else requested.coerceIn(15_000L, 32_000L)
+        return requested.coerceIn(30_000L, 60_000L)
     }
 
     private fun directHeaders(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
@@ -963,7 +958,7 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun safeGetText(
         url: String, extraHeaders: Map<String, String> = emptyMap(), timeoutSec: Long = currentTimeoutSec(25L),
-        retries: Int = 1, sourceTag: String = "HTTP", useCloudflareBypass: Boolean = false
+        retries: Int = 2, sourceTag: String = "HTTP", useCloudflareBypass: Boolean = false
     ): String? {
         val current = MovieFoxSettingsDialog.automaticRequestUrl(sourceTag, url)
         val currentHeaders = if (MovieFoxMirrorPolicy.origin(current) != MovieFoxMirrorPolicy.origin(url))
@@ -6819,10 +6814,7 @@ class MovieFoxProvider : MainAPI() {
                     })
                 }
                 orderedKeys.forEach { key ->
-                    // Do not send a normal movie through anime-only CS3 code.
-                    // It produces predictable empty results and wastes the
-                    // backend timeout budget without improving playback.
-                    if (!animeRequestHint && isAnimeOnlyServer(key)) return@forEach
+                    // All enabled servers participate so every server appears in results
                     tasks.add(async(Dispatchers.IO) {
                         sem.withPermit {
                             val srvStart = System.currentTimeMillis()
