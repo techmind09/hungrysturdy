@@ -9,12 +9,13 @@ class HungrySturdyPlugin : Plugin() {
     override fun load(context: Context) {
         DlhdLocalProxy.appContext = context.applicationContext
         FlixtendedSettingsStore.initialize(context)
+        val provider = FlixtendedProvider()
         openSettings = { settingsContext ->
-            FlixtendedSettingsDialog(settingsContext).show()
+            FlixtendedSettingsDialog(settingsContext, provider).show()
         }
 
         // Main Providers
-        registerMainAPI(FlixtendedProvider())
+        registerMainAPI(provider)
         // registerMainAPI(BingrProvider()) // BingrProvider.kt add karne ke baad uncomment karein
 
         // JWP & Streaming Host Extractors
