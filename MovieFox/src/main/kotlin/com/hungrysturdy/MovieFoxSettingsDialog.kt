@@ -2529,7 +2529,7 @@ object MovieFoxSettingsDialog {
      * noise to every playback request.
      */
     fun getFlixtendedApiUrl(ctx: Context): String =
-        prefs(ctx).getString(KEY_FLIXTENDED_API_URL, "")?.trim()?.trimEnd('/') ?: ""
+        prefs(ctx).getString(KEY_FLIXTENDED_API_URL, "")?.trim()?.trimEnd('/').orEmpty()
 
     fun setFlixtendedApiUrl(ctx: Context, url: String) {
         val clean = url.trim().trimEnd('/')
@@ -2593,19 +2593,8 @@ object MovieFoxSettingsDialog {
     fun setShuffleHomeCategories(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SHUFFLE_HOME, enabled).apply()
 
     fun isServerEnabled(ctx: Context, key: String): Boolean {
-        // FliXtended needs a user-supplied FlixQuest API instance.  Treat the
-        // unconfigured row as disabled without writing a preference, so a
-        // fresh install remains quiet and never probes a guessed host.
-        if (key.equals("flixtended", true) && getFlixtendedApiUrl(ctx).isBlank()) return false
         val item = SERVERS.firstOrNull { it.key.equals(key, true) }
-        // Imported JSON/index rows are catalog entries until their source has
-        // been verified against a MovieFox playback contract. Keep them quiet
-        // on a fresh install so they cannot add search-time timeout noise.
-        val catalogOnly = item?.let { isImportedCatalogRow(it) } == true
-        // Embedded registry backends remain visible in the one MovieFox list,
-        // but start off so one title search does not fan out to 100+ resolvers.
-        val enabledByDefault = !catalogOnly && !key.startsWith("cs3_", true)
-        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", enabledByDefault)
+        val enabled = prefs(ctx).getBoolean("$KEY_SRV_PREFIX${key.lowercase()}", true)
         if (!enabled) return false
         val langPref = MovieFoxProvider.getPreferredLanguage(ctx)
         if (langPref == "HI" || isHindiOnly(ctx)) {
@@ -3745,9 +3734,7 @@ object MovieFoxSettingsDialog {
             }
             val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(action("All ON") {
-                val catalogFilter = providerQuery.contains("JSON/CATALOG", true) || providerQuery.contains("INDEX", true)
-                visibleProviders().filter { catalogFilter || !isImportedCatalogRow(it) }
-                    .forEach { setServerEnabled(ctx, it.key, true) }
+                visibleProviders().forEach { setServerEnabled(ctx, it.key, true) }
                 refreshProviderRows()
             }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 40)).apply { marginEnd = dp(ctx, 6) } })
             actions.addView(action("All OFF") {
