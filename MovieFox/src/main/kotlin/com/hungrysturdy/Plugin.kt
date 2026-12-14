@@ -1,15 +1,23 @@
 package com.hungrysturdy
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import java.util.concurrent.atomic.AtomicBoolean
 
 @CloudstreamPlugin
 class MovieFoxPlugin : Plugin() {
+
+    companion object {
+        private val lifecycleHooked = AtomicBoolean(false)
+    }
 
     init {
         openSettings = { ctx: Context ->
@@ -62,26 +70,39 @@ class MovieFoxPlugin : Plugin() {
         }
     }
 
-    private fun purgeExtraMainApis(externalSnapshot: Set<MainAPI>) {
+    private fun purgeExtraMainApis() {
         runCatching {
             val myLoader = this.javaClass.classLoader
-            val myPluginFile = runCatching {
-                Plugin::class.java.getDeclaredField("__filename")
-                    .apply { isAccessible = true }
-                    .get(this) as? String
-            }.getOrNull()
+            val allLists = readInternalLists()
+
+            // CloudStream sets sourcePlugin on MovieFoxProvider right after Plugin.load() returns.
+            // Reading it directly from the registered MovieFoxProvider matches ALL @CloudstreamPlugin
+            // classes bundled inside the same MovieFox.cs3 archive (whether loaded before or after us).
+            val movieFoxSourcePlugin = allLists
+                .flatMap { it.filterIsInstance<MainAPI>() }
+                .firstOrNull { it is MovieFoxProvider }
+                ?.sourcePlugin
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching {
+                    Plugin::class.java.getDeclaredField("__filename")
+                        .apply { isAccessible = true }
+                        .get(this) as? String
+                }.getOrNull()?.takeIf { it.isNotBlank() }
 
             val shouldRemove: (MainAPI) -> Boolean = { api ->
-                api !is MovieFoxProvider && (
-                    api !in externalSnapshot ||
-                        api.sourcePlugin.isNullOrBlank() ||
-                        (!myPluginFile.isNullOrBlank() && api.sourcePlugin == myPluginFile) ||
+                if (api is MovieFoxProvider) {
+                    false
+                } else {
+                    val src = api.sourcePlugin
+                    src.isNullOrBlank() ||
+                        (!movieFoxSourcePlugin.isNullOrBlank() && src == movieFoxSourcePlugin) ||
+                        src.contains("MovieFox", ignoreCase = true) ||
                         isBundledClassLoader(api.javaClass.classLoader, myLoader)
-                    )
+                }
             }
 
             val removed = mutableSetOf<MainAPI>()
-            readInternalLists().forEach { list ->
+            allLists.forEach { list ->
                 val stray = list.filterIsInstance<MainAPI>().filter(shouldRemove)
                 if (stray.isNotEmpty()) {
                     removed.addAll(stray)
@@ -116,13 +137,27 @@ class MovieFoxPlugin : Plugin() {
         }
     }
 
-    override fun load(context: Context) {
-        val externalSnapshot = HashSet<MainAPI>().apply {
-            readInternalLists().forEach { list ->
-                addAll(list.filterIsInstance<MainAPI>())
+    private fun installLifecycleGuard(context: Context) {
+        if (!lifecycleHooked.compareAndSet(false, true)) return
+        val app = context.applicationContext as? Application ?: return
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                purgeExtraMainApis()
             }
-        }
+            override fun onActivityStarted(activity: Activity) {
+                purgeExtraMainApis()
+            }
+            override fun onActivityResumed(activity: Activity) {
+                purgeExtraMainApis()
+            }
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
+    }
 
+    override fun load(context: Context) {
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
@@ -247,11 +282,15 @@ class MovieFoxPlugin : Plugin() {
         registerExtractorAPI(Modiplay())
         registerExtractorAPI(Iqsmartgames())
 
-        // Bundled payload DEXs se register hue extra MainAPIs ko turant aur lazy-load par hatayein
-        purgeExtraMainApis(externalSnapshot)
+        // Immediately and post-load purge any bundled MainAPIs from MovieFox.cs3
+        // BEFORE the user even opens the source picker for the first time.
+        installLifecycleGuard(context)
+        purgeExtraMainApis()
         val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.post { purgeExtraMainApis(externalSnapshot) }
-        mainHandler.postDelayed({ purgeExtraMainApis(externalSnapshot) }, 1000L)
-        mainHandler.postDelayed({ purgeExtraMainApis(externalSnapshot) }, 3000L)
+        mainHandler.post { purgeExtraMainApis() }
+        mainHandler.postDelayed({ purgeExtraMainApis() }, 100L)
+        mainHandler.postDelayed({ purgeExtraMainApis() }, 500L)
+        mainHandler.postDelayed({ purgeExtraMainApis() }, 1500L)
+        mainHandler.postDelayed({ purgeExtraMainApis() }, 3500L)
     }
 }
