@@ -26,19 +26,40 @@ class MovieFoxPlugin : Plugin() {
         return false
     }
 
-    private fun readInternalLists(): List<MutableList<MainAPI>> {
-        val lists = mutableListOf<MutableList<MainAPI>>(APIHolder.apis)
+    private fun readInternalLists(): List<List<*>> {
+        val lists = mutableListOf<List<*>>(APIHolder.apis)
         runCatching {
             APIHolder::class.java.declaredFields.forEach { field ->
-                field.isAccessible = true
-                @Suppress("UNCHECKED_CAST")
-                val candidate = field.get(APIHolder) as? MutableList<MainAPI>
-                if (candidate != null && candidate !== APIHolder.apis) {
-                    lists.add(candidate)
+                runCatching {
+                    field.isAccessible = true
+                    val candidate = field.get(APIHolder) as? List<*>
+                    if (candidate != null && lists.none { it === candidate }) {
+                        lists.add(candidate)
+                    }
                 }
             }
         }
         return lists
+    }
+
+    private fun removeFromListCompat(targetList: Any, toDrop: Set<MainAPI>) {
+        if (toDrop.isEmpty()) return
+        val cls = targetList.javaClass
+        val removeAllMethod = cls.methods.firstOrNull {
+            it.name == "removeAll" && it.parameterTypes.size == 1 &&
+                Collection::class.java.isAssignableFrom(it.parameterTypes[0])
+        }
+        if (removeAllMethod != null && runCatching { removeAllMethod.invoke(targetList, toDrop) }.isSuccess) {
+            return
+        }
+        val removeOneMethod = cls.methods.firstOrNull {
+            it.name == "remove" && it.parameterTypes.size == 1
+        }
+        if (removeOneMethod != null) {
+            toDrop.forEach { item ->
+                runCatching { removeOneMethod.invoke(targetList, item) }
+            }
+        }
     }
 
     private fun purgeExtraMainApis(externalSnapshot: Set<MainAPI>) {
@@ -61,24 +82,27 @@ class MovieFoxPlugin : Plugin() {
 
             val removed = mutableSetOf<MainAPI>()
             readInternalLists().forEach { list ->
-                synchronized(list) {
-                    val stray = list.filter(shouldRemove)
-                    if (stray.isNotEmpty()) {
-                        removed.addAll(stray)
-                        list.removeAll(stray.toSet())
-                    }
+                val stray = list.filterIsInstance<MainAPI>().filter(shouldRemove)
+                if (stray.isNotEmpty()) {
+                    removed.addAll(stray)
+                    removeFromListCompat(list, stray.toSet())
                 }
             }
 
             runCatching {
-                val mapField = APIHolder::class.java.declaredFields.firstOrNull {
-                    it.name == "apiMap" || MutableMap::class.java.isAssignableFrom(it.type)
-                }?.apply { isAccessible = true }
-                @Suppress("UNCHECKED_CAST")
-                val apiMap = mapField?.get(APIHolder) as? MutableMap<String, MainAPI>
-                if (apiMap != null) {
-                    synchronized(apiMap) {
-                        apiMap.entries.removeAll { shouldRemove(it.value) }
+                APIHolder::class.java.declaredFields.forEach { field ->
+                    if (MutableMap::class.java.isAssignableFrom(field.type)) {
+                        field.isAccessible = true
+                        @Suppress("UNCHECKED_CAST")
+                        val apiMap = field.get(APIHolder) as? MutableMap<Any?, Any?>
+                        if (apiMap != null) {
+                            synchronized(apiMap) {
+                                val keysToDrop = apiMap.entries
+                                    .filter { (it.value as? MainAPI)?.let(shouldRemove) == true }
+                                    .map { it.key }
+                                keysToDrop.forEach { apiMap.remove(it) }
+                            }
+                        }
                     }
                 }
             }
@@ -93,10 +117,9 @@ class MovieFoxPlugin : Plugin() {
     }
 
     override fun load(context: Context) {
-        // Jo external plugins (jaise Anime / KDrama) user ne alag se install kiye hain unhe safe rakhein
         val externalSnapshot = HashSet<MainAPI>().apply {
             readInternalLists().forEach { list ->
-                synchronized(list) { addAll(list) }
+                addAll(list.filterIsInstance<MainAPI>())
             }
         }
 
@@ -108,7 +131,7 @@ class MovieFoxPlugin : Plugin() {
 
         MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
 
-        // CloudStream ke main source picker mein SIRF MovieFox register karein
+        // One MovieFox MainAPI; supplied providers are resolved inside its server list.
         registerMainAPI(MovieFoxProvider())
 
         // Base & Google Drive / Gofile / Driveleech Extractors
@@ -232,4 +255,3 @@ class MovieFoxPlugin : Plugin() {
         mainHandler.postDelayed({ purgeExtraMainApis(externalSnapshot) }, 3000L)
     }
 }
-
