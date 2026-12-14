@@ -235,11 +235,88 @@ class MovieFoxProvider : MainAPI() {
         MovieFoxPlayerRouter.launch(context, MovieFoxSettingsDialog.getPreferredPlayer(context), url, headers)
     }
 
+    private fun isBundledPluginClassLoader(loader: ClassLoader?, selfLoader: ClassLoader?): Boolean {
+        var cur = loader
+        while (cur != null) {
+            if (cur == selfLoader) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun purgeExtraBundledMainApis() {
+        runCatching {
+            val selfLoader = this.javaClass.classLoader
+            val selfPlugin = this.sourcePlugin
+            val shouldRemove: (MainAPI) -> Boolean = { api ->
+                api !== this && api !is MovieFoxProvider && (
+                    isBundledPluginClassLoader(api.javaClass.classLoader, selfLoader) ||
+                        (!selfPlugin.isNullOrBlank() && api.sourcePlugin == selfPlugin)
+                    )
+            }
+
+            val lists = mutableListOf<MutableList<MainAPI>>(APIHolder.apis)
+            APIHolder::class.java.declaredFields.forEach { field ->
+                runCatching {
+                    field.isAccessible = true
+                    @Suppress("UNCHECKED_CAST")
+                    val candidate = field.get(APIHolder) as? MutableList<MainAPI>
+                    if (candidate != null && candidate !== APIHolder.apis) {
+                        lists.add(candidate)
+                    }
+                }
+            }
+
+            val removed = mutableSetOf<MainAPI>()
+            lists.forEach { list ->
+                synchronized(list) {
+                    val stray = list.filter(shouldRemove)
+                    if (stray.isNotEmpty()) {
+                        removed.addAll(stray)
+                        list.removeAll(stray.toSet())
+                    }
+                }
+            }
+
+            APIHolder::class.java.declaredFields.forEach { field ->
+                runCatching {
+                    if (MutableMap::class.java.isAssignableFrom(field.type)) {
+                        field.isAccessible = true
+                        @Suppress("UNCHECKED_CAST")
+                        val map = field.get(APIHolder) as? MutableMap<Any?, Any?>
+                        if (map != null) {
+                            synchronized(map) {
+                                val keysToDrop = map.entries
+                                    .filter { (it.value as? MainAPI)?.let(shouldRemove) == true }
+                                    .map { it.key }
+                                keysToDrop.forEach { map.remove(it) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val removeMapping = APIHolder::class.java.methods.firstOrNull {
+                it.name == "removePluginMapping" && it.parameterTypes.size == 1
+            }
+            removed.forEach { stray ->
+                runCatching { removeMapping?.invoke(APIHolder, stray) }
+            }
+        }
+    }
+
     init {
         runCatching {
             val dispatcher = app.baseClient.dispatcher
             if (dispatcher.maxRequestsPerHost < 60) dispatcher.maxRequestsPerHost = 60
             if (dispatcher.maxRequests < 240) dispatcher.maxRequests = 240
+        }
+        purgeExtraBundledMainApis()
+        runCatching {
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            mainHandler.post { purgeExtraBundledMainApis() }
+            mainHandler.postDelayed({ purgeExtraBundledMainApis() }, 600L)
+            mainHandler.postDelayed({ purgeExtraBundledMainApis() }, 2000L)
         }
     }
 
@@ -299,7 +376,13 @@ class MovieFoxProvider : MainAPI() {
         "primevideo" to "cs3_primevideo",
         "dudefilms" to "cs3_dudefilms",
         "disneyplus" to "cs3_disney_studio",
-        "kmmovies" to "cs3_kmmovies"
+        "kmmovies" to "cs3_kmmovies",
+        "movieshunt" to "cs3_movieshunt",
+        "cinevood" to "cs3_cinevood",
+        "cinevood2" to "cinevoodmirror",
+        "animedubhindi" to "cs3_animedubhindi",
+        "castle" to "castletv",
+        "moviebox" to "movieboxnative"
     )
 
     // Server 1: Prmovies Mirrors
@@ -6428,9 +6511,13 @@ class MovieFoxProvider : MainAPI() {
                                 // could add another 25–50 seconds to an expired request.
                                 // Use a standalone provider DEX when this row has
                                 // one; otherwise use its internal registry alias.
-                                val bridgeKey = if (MovieFoxCs3Bridge.hasProvider(lowKey)) lowKey
-                                    else smaliBridgeKeys[lowKey] ?: lowKey
-                                if (srvCount.get() == 0 && MovieFoxCs3Bridge.hasProvider(bridgeKey)) {
+                                val bridgeCandidates = listOfNotNull(
+                                    lowKey,
+                                    smaliBridgeKeys[lowKey],
+                                    "cs3_$lowKey"
+                                ).distinct()
+                                val bridgeKey = bridgeCandidates.firstOrNull { MovieFoxCs3Bridge.hasProvider(it) }
+                                if (srvCount.get() == 0 && bridgeKey != null) {
                                     MovieFoxCs3Bridge.load(bridgeKey, importedRequest(), emitSub, trackedEmitLink)
                                 }
                                 true
