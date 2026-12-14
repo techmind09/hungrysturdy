@@ -22,7 +22,7 @@ class MovieFoxPlugin : Plugin() {
 
         MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
 
-        // Main MovieFox Provider (All Core + CineStream + Nuvio Manifest Servers)
+        // One MovieFox MainAPI; supplied providers are resolved inside its server list.
         registerMainAPI(MovieFoxProvider())
         registerExtractorAPI(MovieFoxMasterHost())
         registerExtractorAPI(MovieFoxFibwatchExtractor())
