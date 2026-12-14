@@ -2224,10 +2224,14 @@ class MovieFoxProvider : MainAPI() {
             }
             val hdrs = mutableMapOf("User-Agent" to effectiveUa, "Referer" to referer)
             hdrs.putAll(extraHeaders)
+            val alreadyHasLang = serverLabel.split(Regex("[^A-Za-z]+")).any { normalizeAudioLanguage(it) != null }
+            val hlsAudioTag = if (!alreadyHasLang && linkType == ExtractorLinkType.M3U8) {
+                audioLanguageText(detectHlsAudioLanguages(targetUrl, hdrs)).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            } else ""
             emitLink(
                 newExtractorLink(
                     source = sourceTag,
-                    name = "$sourceTag [$serverLabel]",
+                    name = "$sourceTag [$serverLabel$hlsAudioTag]",
                     url = targetUrl,
                     type = linkType
                 ) {
@@ -2904,12 +2908,15 @@ class MovieFoxProvider : MainAPI() {
         arr: JSONArray?,
         kind: String,
         subjectId: String,
+        playData: JSONObject?,
+        subjectLangCodes: List<String>,
         lc: LinkContext,
         emitSub: (SubtitleFile) -> Unit,
         emitLink: (ExtractorLink) -> Unit
     ): Boolean {
         if (arr == null) return false
         var foundAny = false
+        val parentAudioTracks = aoneroomAudioTracks(sflixPlayerUrl, playData ?: JSONObject())
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             if (item.optBoolean("vipLocked", false)) continue
@@ -2926,8 +2933,6 @@ class MovieFoxProvider : MainAPI() {
                 item.safeStr("codec").ifBlank { item.safeStr("videoCodec") }
             }.trim()
             val codecTag = codec.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-            val apiAudioTracks = aoneroomAudioTracks(sflixPlayerUrl, item)
-            val audioTag = audioLanguageText(apiAudioTracks.labels).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
 
             val linkType = when {
                 kind == "DASH" || streamUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
@@ -2946,6 +2951,14 @@ class MovieFoxProvider : MainAPI() {
                 streamHeaders["Cookie"] = signCookie
             }
 
+            val itemAudioTracks = aoneroomAudioTracks(sflixPlayerUrl, item, playData ?: JSONObject())
+            val bundle = if (itemAudioTracks.files.isNotEmpty()) itemAudioTracks else parentAudioTracks
+            val hlsLangs = if (bundle.labels.isEmpty() && subjectLangCodes.isEmpty() && linkType == ExtractorLinkType.M3U8) {
+                detectHlsAudioLanguages(streamUrl, streamHeaders)
+            } else emptyList()
+            val mergedLangs = (bundle.labels + subjectLangCodes + hlsLangs).distinct()
+            val audioTag = audioLanguageText(mergedLangs).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+
             foundAny = true
             emitLink(
                 newExtractorLink(
@@ -2958,7 +2971,7 @@ class MovieFoxProvider : MainAPI() {
                     this.headers = streamHeaders
                     this.quality = maxRes
                     @Suppress("UNCHECKED_CAST")
-                    this.audioTracks = apiAudioTracks.files as List<Nothing>
+                    this.audioTracks = bundle.files as List<Nothing>
                 }
             )
             loadSflixCaptions(streamId, subjectId, emitSub)
@@ -2975,84 +2988,139 @@ class MovieFoxProvider : MainAPI() {
         val sStart = System.currentTimeMillis()
         val savedHost = ctxOrNull()?.let { MovieFoxSettingsDialog.getSflixHost(it) }
         val activeHost = if (!savedHost.isNullOrBlank() && savedHost in sflixDomains) savedHost else sflixDomains.first()
-        val searchUrl = "$activeHost/search-result?keyword=${safeEncode(lc.searchQueryTitle)}"
         val sHeaders = mapOf(
             "Referer" to "$activeHost/",
             "User-Agent" to effectiveUa,
             "Cookie" to sflixCookies
         )
 
-        val searchHtml = safeGetText(searchUrl, sHeaders, timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "sflix").orEmpty()
-        if (searchHtml.isBlank()) return
-        val doc = Jsoup.parse(searchHtml, activeHost)
+        data class SflixSubjectMatch(
+            val subjectId: String,
+            val detailPath: String,
+            val title: String,
+            val langCodes: List<String>,
+            val score: Int
+        )
 
-        val matchedPairs = mutableListOf<Pair<String, String>>()
-        val nuxtRaw = doc.selectFirst("script#__NUXT_DATA__")?.data().orEmpty()
-        if (nuxtRaw.isNotEmpty()) {
-            runCatching {
-                val arr = JSONArray(nuxtRaw)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    if (!obj.has("title") || !obj.has("detailPath")) continue
-                    val title = arr.optString(obj.optInt("title", -1)).trim()
-                    val path = arr.optString(obj.optInt("detailPath", -1)).trim()
-                    val sid = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { arr.optString(it) }.orEmpty()
-                    if (title.isNotEmpty() && path.isNotEmpty() && sid.isNotEmpty() && titleMatchesCandidate(title, lc.pageTitle)) {
-                        matchedPairs.add(sid to path)
+        val searchQueries = linkedSetOf<String>().apply {
+            add(lc.searchQueryTitle)
+            val extraDub = when (lc.langFilter) {
+                "TA" -> "${lc.searchQueryTitle} Tamil"
+                "TE" -> "${lc.searchQueryTitle} Telugu"
+                "ML" -> "${lc.searchQueryTitle} Malayalam"
+                "KN" -> "${lc.searchQueryTitle} Kannada"
+                else -> "${lc.searchQueryTitle} Hindi"
+            }
+            if (extraDub.isNotBlank() && !lc.searchQueryTitle.contains("hindi", true)) {
+                add(extraDub)
+            }
+        }.toList()
+
+        val matchedMap = LinkedHashMap<String, SflixSubjectMatch>()
+        supervisorScope {
+            searchQueries.map { qText ->
+                async(Dispatchers.IO) {
+                    val searchUrl = "$activeHost/search-result?keyword=${safeEncode(qText)}"
+                    val searchHtml = safeGetText(searchUrl, sHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "sflix").orEmpty()
+                    if (searchHtml.isBlank()) return@async emptyList<SflixSubjectMatch>()
+                    val doc = Jsoup.parse(searchHtml, activeHost)
+                    val out = mutableListOf<SflixSubjectMatch>()
+                    val nuxtRaw = doc.selectFirst("script#__NUXT_DATA__")?.data().orEmpty()
+                    if (nuxtRaw.isNotEmpty()) {
+                        runCatching {
+                            val arr = JSONArray(nuxtRaw)
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                if (!obj.has("title") || !obj.has("detailPath")) continue
+                                val title = arr.optString(obj.optInt("title", -1)).trim()
+                                val path = arr.optString(obj.optInt("detailPath", -1)).trim()
+                                val sid = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { arr.optString(it) }.orEmpty()
+                                val lanName = obj.optInt("lanName", -1).takeIf { it >= 0 }?.let { arr.optString(it) }.orEmpty()
+                                if (title.isNotEmpty() && path.isNotEmpty() && sid.isNotEmpty() && titleMatchesCandidate(title, lc.pageTitle)) {
+                                    val langSignal = "$title $lanName"
+                                    val lCodes = langSignal.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+                                    val exactBonus = if (normalizeTitleKey(title) == normalizeTitleKey(lc.pageTitle)) 4 else 0
+                                    val dubBonus = if (lCodes.isNotEmpty()) 3 else 0
+                                    out.add(SflixSubjectMatch(sid, path, title, lCodes, exactBonus + dubBonus))
+                                }
+                            }
+                        }.onFailure { MovieFoxSettingsDialog.logParsing("sflix", searchUrl, "NUXT_DATA", it) }
                     }
+                    out
                 }
-            }.onFailure { MovieFoxSettingsDialog.logParsing("sflix", searchUrl, "NUXT_DATA", it) }
+            }.awaitAll().flatten().forEach { match ->
+                matchedMap.putIfAbsent(match.subjectId, match)
+            }
         }
-        val uniqueMatches = matchedPairs.distinctBy { it.first }.take(3)
+
+        val uniqueMatches = matchedMap.values.sortedByDescending { it.score }.take(4)
         MovieFoxSettingsDialog.logSearch("sflix", lc.searchQueryTitle, uniqueMatches.size, System.currentTimeMillis() - sStart)
-        if (uniqueMatches.isEmpty()) return
 
         val se = if (lc.isTv) lc.season else 0
         val ep = if (lc.isTv) lc.episode else 0
+        val emittedLinks = CopyOnWriteArrayList<ExtractorLink>()
+        val trackedEmit: (ExtractorLink) -> Unit = { link ->
+            emittedLinks.add(link)
+            emitLink(link)
+        }
 
-        for ((subjectId, detailPath) in uniqueMatches) {
-            var any = false
-            for (domain in (listOf(activeHost) + sflixDomains).distinct()) {
-                val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
-                val codecQuery = if (preferH264) {
-                    "&supportCodecs%5Bhevc%5D=0&supportCodecs%5Bh264%5D=1"
-                } else {
-                    "&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                }
-                val baseQuery = "subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath" +
-                    "&streamSignType=1$codecQuery"
-                val detailType = if (lc.isTv) "/tv/detail" else "/movie/detail"
-                val referer = "$sflixPlayerUrl/spa/videoPlayPage/movies/$detailPath?id=$subjectId&type=$detailType&lang=en"
-                val webHeaders = mapOf(
-                    "User-Agent" to effectiveUa,
-                    "Referer" to referer,
-                    "Origin" to sflixPlayerUrl,
-                    "Accept" to "application/json",
-                    "Cookie" to sflixCookies,
-                    "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
-                    "x-request-lang" to "en",
-                    "x-vip-restrict" to "0",
-                    "x-no-high-risk-restrict" to "0"
-                )
+        if (uniqueMatches.isNotEmpty()) {
+            supervisorScope {
+                uniqueMatches.map { match ->
+                    async(Dispatchers.IO) {
+                        val (subjectId, detailPath, _, subjectLangCodes, _) = match
+                        for (domain in (listOf(activeHost) + sflixDomains).distinct()) {
+                            var anyOnDomain = false
+                            val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
+                            val codecQuery = if (preferH264) {
+                                "&supportCodecs%5Bhevc%5D=0&supportCodecs%5Bh264%5D=1"
+                            } else {
+                                "&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                            }
+                            val baseQuery = "subjectId=$subjectId&se=$se&ep=$ep&detailPath=$detailPath" +
+                                "&streamSignType=1$codecQuery"
+                            val detailType = if (lc.isTv) "/tv/detail" else "/movie/detail"
+                            val referer = "$sflixPlayerUrl/spa/videoPlayPage/movies/$detailPath?id=$subjectId&type=$detailType&lang=en"
+                            val webHeaders = mapOf(
+                                "User-Agent" to effectiveUa,
+                                "Referer" to referer,
+                                "Origin" to sflixPlayerUrl,
+                                "Accept" to "application/json",
+                                "Cookie" to sflixCookies,
+                                "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
+                                "x-request-lang" to "en",
+                                "x-vip-restrict" to "0",
+                                "x-no-high-risk-restrict" to "0"
+                            )
 
-                val playText = safeGetText("$domain/wefeed-h5api-bff/subject/play?$baseQuery", webHeaders, timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "sflix").orEmpty()
-                val playData = runCatching { JSONObject(playText).optJSONObject("data") }.getOrNull()
-                if (playData != null) {
-                    if (emitSflixArray(playData.optJSONArray("dash"), "DASH", subjectId, lc, emitSub, emitLink)) any = true
-                    if (emitSflixArray(playData.optJSONArray("hls"), "HLS", subjectId, lc, emitSub, emitLink)) any = true
-                    if (emitSflixArray(playData.optJSONArray("streams"), "MP4", subjectId, lc, emitSub, emitLink)) any = true
-                }
+                            val playText = safeGetText("$domain/wefeed-h5api-bff/subject/play?$baseQuery", webHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "sflix").orEmpty()
+                            val playData = runCatching { JSONObject(playText).optJSONObject("data") }.getOrNull()
+                            if (playData != null) {
+                                if (emitSflixArray(playData.optJSONArray("dash"), "DASH", subjectId, playData, subjectLangCodes, lc, emitSub, trackedEmit)) anyOnDomain = true
+                                if (emitSflixArray(playData.optJSONArray("hls"), "HLS", subjectId, playData, subjectLangCodes, lc, emitSub, trackedEmit)) anyOnDomain = true
+                                if (emitSflixArray(playData.optJSONArray("streams"), "MP4", subjectId, playData, subjectLangCodes, lc, emitSub, trackedEmit)) anyOnDomain = true
+                            }
 
-                if (!any) {
-                    val dlText = safeGetText("$domain/wefeed-h5api-bff/subject/download?$baseQuery", webHeaders, timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "sflix").orEmpty()
-                    val dlData = runCatching { JSONObject(dlText).optJSONObject("data") }.getOrNull()
-                    if (dlData != null && emitSflixArray(dlData.optJSONArray("downloads"), "DL", subjectId, lc, emitSub, emitLink)) {
-                        any = true
+                            if (!anyOnDomain) {
+                                val dlText = safeGetText("$domain/wefeed-h5api-bff/subject/download?$baseQuery", webHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "sflix").orEmpty()
+                                val dlData = runCatching { JSONObject(dlText).optJSONObject("data") }.getOrNull()
+                                if (dlData != null && emitSflixArray(dlData.optJSONArray("downloads"), "DL", subjectId, dlData, subjectLangCodes, lc, emitSub, trackedEmit)) {
+                                    anyOnDomain = true
+                                }
+                            }
+                            if (anyOnDomain) break
+                        }
                     }
-                }
-                if (any) break
+                }.awaitAll()
             }
-            if (any) break
+        }
+
+        // Also query Aoneroom BFF (which exposes `dubs` and multi-language subjects) if Sflix HTML search missed dubbed versions
+        val detectedLangs = emittedLinks.flatMap { link ->
+            link.name.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage)
+        }.distinct()
+        if (emittedLinks.isEmpty() || detectedLangs.size < 2) {
+            fetchFromAoneroomApp("sflix", "sflix", "Sflix", sflixPlayerUrl, lc, emitSub, emitLink)
         }
     }
 
@@ -3125,8 +3193,15 @@ class MovieFoxProvider : MainAPI() {
             "Referer" to "$activePlay4uBase/"
         )
 
-        var matched: P4uSearchItem? = null
-        for (qText in queries) {
+        val searchQueries = linkedSetOf<String>().apply {
+            addAll(queries.take(2))
+            if (!lc.searchQueryTitle.contains("hindi", true)) {
+                add("${lc.searchQueryTitle} Hindi")
+            }
+        }.toList()
+
+        val matchedItems = LinkedHashMap<String, P4uSearchItem>()
+        for (qText in searchQueries) {
             val searchUrl = "$activePlay4uBase/api/search.php?q=${safeEncode(qText)}&page=1&per_page=15"
             val searchJson = safeGetText(searchUrl, p4uHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = "play4u").orEmpty()
             if (searchJson.isBlank()) continue
@@ -3134,124 +3209,141 @@ class MovieFoxProvider : MainAPI() {
                 MovieFoxSettingsDialog.logParsing("play4u", searchUrl, "SEARCH_JSON", it)
             }.getOrNull() ?: continue
             val validItems = pageObj.items.filter { !it.watch.isNullOrBlank() && titleMatchesCandidate(it.title, lc.pageTitle) }
-            matched = validItems.firstOrNull { item ->
+            validItems.filter { item ->
                 val mt = item.media_type.orEmpty().lowercase()
                 if (lc.isTv) (mt.contains("tv") || mt.contains("series") || item.watch.orEmpty().contains("/series/"))
                 else (mt.contains("movie") || item.watch.orEmpty().contains("/watch/"))
+            }.forEach { item ->
+                matchedItems.putIfAbsent(item.watch.orEmpty(), item)
             }
-            if (matched != null) break
         }
-        MovieFoxSettingsDialog.logSearch("play4u", lc.searchQueryTitle, if (matched != null) 1 else 0, System.currentTimeMillis() - sStart)
-        if (matched == null) return
+        val selectedMatches = matchedItems.values.take(3)
+        MovieFoxSettingsDialog.logSearch("play4u", lc.searchQueryTitle, selectedMatches.size, System.currentTimeMillis() - sStart)
+        if (selectedMatches.isEmpty()) return
 
-        val watchPath = matched.watch.orEmpty()
-        var pageUrl = normalizeUrl(watchPath, activePlay4uBase)
-        var pageHtml = safeGetText(pageUrl, p4uHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L), retries = 1, sourceTag = "play4u").orEmpty()
-        if (pageHtml.isBlank()) return
-
-        var sealKey = p4uSealKeyRegex.find(pageHtml)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: p4uDefaultSealKey
         val streamHeaders = mapOf("Referer" to "$activePlay4uBase/", "Origin" to activePlay4uBase)
+        supervisorScope {
+            selectedMatches.map { matched ->
+                async(Dispatchers.IO) {
+                    val watchPath = matched.watch.orEmpty()
+                    var pageUrl = normalizeUrl(watchPath, activePlay4uBase)
+                    var pageHtml = safeGetText(pageUrl, p4uHeaders, timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L), retries = 1, sourceTag = "play4u").orEmpty()
+                    if (pageHtml.isBlank()) return@async
 
-        if (lc.isTv && !watchPath.contains("/watch/")) {
-            val series = p4uExtractVar(pageHtml, "__PA_SERIES__")?.let {
-                runCatching { parseJson<P4uSeriesPayload>(it) }.getOrNull()
-            }
-            val targetSeason = series?.seasons?.values?.firstOrNull { (it.number ?: 0) == lc.season }
-                ?: series?.seasons?.entries?.firstOrNull { it.key.filter { c -> c.isDigit() }.toIntOrNull() == lc.season }?.value
-            if (targetSeason == null) return
-            val epInfo = targetSeason.episodes?.values?.firstOrNull { it.number == lc.episode }
-                ?: targetSeason?.episodes?.entries?.firstOrNull { it.key.filter { c -> c.isDigit() }.toIntOrNull() == lc.episode }?.value
+                    val itemLangCodes = (matched.langs.orEmpty() + matched.title.orEmpty().split(Regex("[^A-Za-z]+")))
+                        .mapNotNull(::normalizeAudioLanguage)
+                        .distinct()
+                    var sealKey = p4uSealKeyRegex.find(pageHtml)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: p4uDefaultSealKey
 
-            val rawEpStream = listOfNotNull(epInfo?.hls, epInfo?.m3u8_url, epInfo?.url)
-                .map { p4uUnseal(it, sealKey).trim() }
-                .firstOrNull { it.isNotBlank() && (it.contains(".m3u8", true) || it.contains(".mp4", true) || it.startsWith("/")) }
+                    if (lc.isTv && !watchPath.contains("/watch/")) {
+                        val series = p4uExtractVar(pageHtml, "__PA_SERIES__")?.let {
+                            runCatching { parseJson<P4uSeriesPayload>(it) }.getOrNull()
+                        }
+                        val targetSeason = series?.seasons?.values?.firstOrNull { (it.number ?: 0) == lc.season }
+                            ?: series?.seasons?.entries?.firstOrNull { it.key.filter { c -> c.isDigit() }.toIntOrNull() == lc.season }?.value
+                            ?: return@async
+                        val epInfo = targetSeason.episodes?.values?.firstOrNull { it.number == lc.episode }
+                            ?: targetSeason.episodes?.entries?.firstOrNull { it.key.filter { c -> c.isDigit() }.toIntOrNull() == lc.episode }?.value
 
-            if (!rawEpStream.isNullOrBlank()) {
-                val streamUrl = normalizeUrl(rawEpStream, activePlay4uBase)
-                if (streamUrl.startsWith("http") && streamUrl.trimEnd('/') != activePlay4uBase.trimEnd('/')) {
-                    val topQ = epInfo?.qualities.orEmpty().mapNotNull {
-                        it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull()
-                    }.maxOrNull() ?: Qualities.P1080.value
-                    val audioLabel = epInfo?.languages.orEmpty().mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }
-                        .joinToString("/").ifBlank { "HLS" }
-                    dispatchEmbedOrDirect("Play4u", audioLabel, streamUrl, "$activePlay4uBase/", lc, emitSub, emitLink, topQ, streamHeaders)
-                    return
-                }
-            }
+                        val rawEpStream = listOfNotNull(epInfo?.hls, epInfo?.m3u8_url, epInfo?.url)
+                            .map { p4uUnseal(it, sealKey).trim() }
+                            .firstOrNull { it.isNotBlank() && (it.contains(".m3u8", true) || it.contains(".mp4", true) || it.startsWith("/")) }
 
-            // If episode links to a dedicated /watch/<viewkey> page, fetch it!
-            val epWatchTarget = epInfo?.watch?.takeIf { it.isNotBlank() }
-                ?: epInfo?.viewkey?.takeIf { it.isNotBlank() }?.let { "/watch/$it" }
-                ?: Jsoup.parse(pageHtml, pageUrl).select("a[href*=/watch/]").firstOrNull { a ->
-                    val txt = "${a.text()} ${a.attr("href")}"
-                    Regex("""(?i)(?:s0*${lc.season}\s*e0*${lc.episode}|episode\s*0*${lc.episode}\b|ep\s*0*${lc.episode}\b)""").containsMatchIn(txt)
-                }?.attr("href")
-            if (epWatchTarget.isNullOrBlank()) return
-            if (!epWatchTarget.isNullOrBlank()) {
-                val epWatchUrl = normalizeUrl(epWatchTarget, activePlay4uBase)
-                val epHtml = safeGetText(epWatchUrl, p4uHeaders + ("Referer" to pageUrl), timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L), retries = 1, sourceTag = "play4u").orEmpty()
-                if (epHtml.isBlank()) return
-                if (epHtml.isNotBlank()) {
-                    pageUrl = epWatchUrl
-                    pageHtml = epHtml
-                    sealKey = p4uSealKeyRegex.find(pageHtml)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: sealKey
-                }
-            }
-        }
+                        if (!rawEpStream.isNullOrBlank()) {
+                            val streamUrl = normalizeUrl(rawEpStream, activePlay4uBase)
+                            if (streamUrl.startsWith("http") && streamUrl.trimEnd('/') != activePlay4uBase.trimEnd('/')) {
+                                val topQ = epInfo?.qualities.orEmpty().mapNotNull {
+                                    it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull()
+                                }.maxOrNull() ?: Qualities.P1080.value
+                                val epCodes = epInfo?.languages.orEmpty().flatMap { listOfNotNull(it.name, it.code) }.mapNotNull(::normalizeAudioLanguage)
+                                val merged = (epCodes + itemLangCodes).distinct()
+                                val audioLabel = audioLanguageText(merged).ifBlank {
+                                    epInfo?.languages.orEmpty().mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }.joinToString(" / ").ifBlank { "HLS" }
+                                }
+                                dispatchEmbedOrDirect("Play4u", audioLabel, streamUrl, "$activePlay4uBase/", lc, emitSub, emitLink, topQ, streamHeaders)
+                                return@async
+                            }
+                        }
 
-        val playJson = p4uExtractVar(pageHtml, "__PA_PLAY__") ?: p4uExtractVar(pageHtml, "__PA_DATA__")
-        val play = playJson?.let { runCatching { parseJson<P4uPlayPayload>(it) }.getOrNull() }
-        var emitted = false
-        if (play != null && play.streams.isNotEmpty()) {
-            for (stream in play.streams) {
-                val unsealed = p4uUnseal(stream.m3u8_url, sealKey)
-                val link = if (unsealed.isNotBlank()) {
-                    normalizeUrl(unsealed, activePlay4uBase)
-                } else {
-                    val host = stream.domain_name?.takeIf { it.isNotBlank() }
-                    val path = stream.m3u8_path?.takeIf { it.startsWith("/") }
-                    if (host != null && path != null) "https://$host$path" else null
-                } ?: continue
+                        val epWatchTarget = epInfo?.watch?.takeIf { it.isNotBlank() }
+                            ?: epInfo?.viewkey?.takeIf { it.isNotBlank() }?.let { "/watch/$it" }
+                            ?: Jsoup.parse(pageHtml, pageUrl).select("a[href*=/watch/]").firstOrNull { a ->
+                                val txt = "${a.text()} ${a.attr("href")}"
+                                Regex("""(?i)(?:s0*${lc.season}\s*e0*${lc.episode}|episode\s*0*${lc.episode}\b|ep\s*0*${lc.episode}\b)""").containsMatchIn(txt)
+                            }?.attr("href")
+                        if (epWatchTarget.isNullOrBlank()) return@async
+                        val epWatchUrl = normalizeUrl(epWatchTarget, activePlay4uBase)
+                        val epHtml = safeGetText(epWatchUrl, p4uHeaders + ("Referer" to pageUrl), timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L), retries = 1, sourceTag = "play4u").orEmpty()
+                        if (epHtml.isBlank()) return@async
+                        pageUrl = epWatchUrl
+                        pageHtml = epHtml
+                        sealKey = p4uSealKeyRegex.find(pageHtml)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: sealKey
+                    }
 
-                val topQ = stream.qualities.orEmpty().mapNotNull {
-                    it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull()
-                }.maxOrNull() ?: Qualities.P1080.value
-                val audio = stream.languages.orEmpty().mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }.joinToString("/")
-                val label = buildString {
-                    append(stream.label?.takeIf { it.isNotBlank() } ?: "Play4u")
-                    if (audio.isNotBlank()) append(" · $audio")
-                }
-                emitted = true
-                dispatchEmbedOrDirect("Play4u", label, link, "$activePlay4uBase/", lc, emitSub, emitLink, topQ, streamHeaders)
-            }
-        }
+                    val playJson = p4uExtractVar(pageHtml, "__PA_PLAY__") ?: p4uExtractVar(pageHtml, "__PA_DATA__")
+                    val play = playJson?.let { runCatching { parseJson<P4uPlayPayload>(it) }.getOrNull() }
+                    val playItemCodes = play?.item?.languages.orEmpty().flatMap { listOfNotNull(it.name, it.code) }.mapNotNull(::normalizeAudioLanguage)
+                    var emitted = false
+                    if (play != null && play.streams.isNotEmpty()) {
+                        for (stream in play.streams) {
+                            val unsealed = p4uUnseal(stream.m3u8_url, sealKey)
+                            val link = if (unsealed.isNotBlank()) {
+                                normalizeUrl(unsealed, activePlay4uBase)
+                            } else {
+                                val host = stream.domain_name?.takeIf { it.isNotBlank() }
+                                val path = stream.m3u8_path?.takeIf { it.startsWith("/") }
+                                if (host != null && path != null) "https://$host$path" else null
+                            } ?: continue
 
-        if (!emitted) {
-            Regex("""["'](pa!~[A-Za-z0-9+/_=-]+)["']""").findAll(pageHtml).forEach { m ->
-                val unsealed = p4uUnseal(m.groupValues[1], sealKey).trim()
-                if (unsealed.isNotBlank()) {
-                    val full = normalizeUrl(unsealed, activePlay4uBase)
-                    if (full.startsWith("http") && (full.contains(".m3u8") || full.contains(".mp4"))) {
-                        emitted = true
-                        dispatchEmbedOrDirect("Play4u", "HLS", full, "$activePlay4uBase/", lc, emitSub, emitLink, Qualities.P1080.value, streamHeaders)
+                            val topQ = stream.qualities.orEmpty().mapNotNull {
+                                it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull()
+                            }.maxOrNull() ?: Qualities.P1080.value
+                            val streamCodes = stream.languages.orEmpty().flatMap { listOfNotNull(it.name, it.code) }.mapNotNull(::normalizeAudioLanguage)
+                            val mergedCodes = (streamCodes + playItemCodes + itemLangCodes).distinct()
+                            val audio = audioLanguageText(mergedCodes).ifBlank {
+                                stream.languages.orEmpty().mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }.joinToString(" / ")
+                            }
+                            val label = buildString {
+                                append(stream.label?.takeIf { it.isNotBlank() } ?: "Play4u")
+                                if (audio.isNotBlank()) append(" • $audio")
+                            }
+                            emitted = true
+                            dispatchEmbedOrDirect("Play4u", label, link, "$activePlay4uBase/", lc, emitSub, emitLink, topQ, streamHeaders)
+                        }
+                    }
+
+                    val fallbackAudio = audioLanguageText((playItemCodes + itemLangCodes).distinct())
+                        .takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+
+                    if (!emitted) {
+                        Regex("""["'](pa!~[A-Za-z0-9+/_=-]+)["']""").findAll(pageHtml).forEach { m ->
+                            val unsealed = p4uUnseal(m.groupValues[1], sealKey).trim()
+                            if (unsealed.isNotBlank()) {
+                                val full = normalizeUrl(unsealed, activePlay4uBase)
+                                if (full.startsWith("http") && (full.contains(".m3u8") || full.contains(".mp4"))) {
+                                    emitted = true
+                                    dispatchEmbedOrDirect("Play4u", "HLS$fallbackAudio", full, "$activePlay4uBase/", lc, emitSub, emitLink, Qualities.P1080.value, streamHeaders)
+                                }
+                            }
+                        }
+                    }
+                    if (!emitted) {
+                        Regex("""https?://[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*""").findAll(pageHtml).take(4).forEach { m ->
+                            val clean = m.value.replace("\\/", "/")
+                            emitted = true
+                            dispatchEmbedOrDirect("Play4u", "Stream$fallbackAudio", clean, "$activePlay4uBase/", lc, emitSub, emitLink, Qualities.P1080.value, streamHeaders)
+                        }
+                    }
+                    if (!emitted) {
+                        Jsoup.parse(pageHtml, pageUrl).select("iframe[src], iframe[data-src]").take(3).forEach { ifr ->
+                            val src = ifr.attr("data-src").ifBlank { ifr.attr("src") }.trim()
+                            if (src.startsWith("http")) {
+                                dispatchEmbedOrDirect("Play4u", "Embed$fallbackAudio", src, pageUrl, lc, emitSub, emitLink)
+                            }
+                        }
                     }
                 }
-            }
-        }
-        if (!emitted) {
-            Regex("""https?://[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*""").findAll(pageHtml).take(4).forEach { m ->
-                val clean = m.value.replace("\\/", "/")
-                emitted = true
-                dispatchEmbedOrDirect("Play4u", "Stream", clean, "$activePlay4uBase/", lc, emitSub, emitLink, Qualities.P1080.value, streamHeaders)
-            }
-        }
-        if (!emitted) {
-            Jsoup.parse(pageHtml, pageUrl).select("iframe[src], iframe[data-src]").take(3).forEach { ifr ->
-                val src = ifr.attr("data-src").ifBlank { ifr.attr("src") }.trim()
-                if (src.startsWith("http")) {
-                    dispatchEmbedOrDirect("Play4u", "Embed", src, pageUrl, lc, emitSub, emitLink)
-                }
-            }
+            }.awaitAll()
         }
     }
 
@@ -4166,36 +4258,51 @@ class MovieFoxProvider : MainAPI() {
         if (seed.isBlank()) return
 
         val encTitle = safeEncode(safeEncode(lc.searchQueryTitle))
-        val servers = listOf("myflixerzupcloud", "m4uhd", "hdmovie", "cdn", "superflix", "lamovie")
-        for (srv in servers) {
-            val apiUrl = if (!lc.isTv) {
-                "$csVideasyApi/$srv/sources-with-title?title=$encTitle&mediaType=movie&tmdbId=$tmdb&imdbId=${lc.imdbId}&enc=2&seed=$seed"
-            } else {
-                "$csVideasyApi/$srv/sources-with-title?title=$encTitle&mediaType=tv&tmdbId=$tmdb&episodeId=${lc.episode}&seasonId=${lc.season}&imdbId=${lc.imdbId}&enc=2&seed=$seed"
-            }
-            val encData = safeGetText(apiUrl, hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(8L), retries = 1, sourceTag = "videasy").orEmpty()
-            if (encData.isBlank()) continue
-            val decRes = runCatching {
-                app.post("$csMultiDecryptApi/dec-videasy", json = mapOf("text" to encData, "id" to tmdb, "seed" to seed), timeout = lc.reqTimeoutSec.coerceAtMost(8L))
-            }.getOrNull() ?: continue
-            if (!decRes.isSuccessful) continue
-            val resultObj = runCatching { JSONObject(decRes.text).optJSONObject("result") }.getOrNull() ?: continue
-            val sources = resultObj.optJSONArray("sources") ?: continue
-            for (i in 0 until sources.length()) {
-                val obj = sources.optJSONObject(i) ?: continue
-                val qLabel = obj.optString("quality", "1080p")
-                val srcUrl = obj.optString("url", "")
-                if (srcUrl.startsWith("http")) {
-                    dispatchEmbedOrDirect("Videasy", "${srv.replaceFirstChar { it.uppercase() }} $qLabel", srcUrl, "https://player.videasy.net/", lc, emitSub, emitLink, getQualityFromName(qLabel), hdrs)
+        val servers = listOf("myflixerzupcloud", "m4uhd", "hdmovie", "cdn", "superflix", "lamovie", "hindi")
+        supervisorScope {
+            servers.map { srv ->
+                async(Dispatchers.IO) {
+                    val apiUrl = if (!lc.isTv) {
+                        "$csVideasyApi/$srv/sources-with-title?title=$encTitle&mediaType=movie&tmdbId=$tmdb&imdbId=${lc.imdbId}&enc=2&seed=$seed"
+                    } else {
+                        "$csVideasyApi/$srv/sources-with-title?title=$encTitle&mediaType=tv&tmdbId=$tmdb&episodeId=${lc.episode}&seasonId=${lc.season}&imdbId=${lc.imdbId}&enc=2&seed=$seed"
+                    }
+                    val encData = safeGetText(apiUrl, hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(8L), retries = 1, sourceTag = "videasy").orEmpty()
+                    if (encData.isBlank()) return@async
+                    val decRes = runCatching {
+                        app.post("$csMultiDecryptApi/dec-videasy", json = mapOf("text" to encData, "id" to tmdb, "seed" to seed), timeout = lc.reqTimeoutSec.coerceAtMost(8L))
+                    }.getOrNull() ?: return@async
+                    if (!decRes.isSuccessful) return@async
+                    val resultObj = runCatching { JSONObject(decRes.text).optJSONObject("result") }.getOrNull() ?: return@async
+                    val sources = resultObj.optJSONArray("sources") ?: return@async
+                    for (i in 0 until sources.length()) {
+                        val obj = sources.optJSONObject(i) ?: continue
+                        val qLabel = obj.optString("quality", "1080p")
+                        val srcUrl = obj.optString("url", "")
+                        if (srcUrl.startsWith("http")) {
+                            val rawLang = listOf(
+                                obj.optString("lang"),
+                                obj.optString("language"),
+                                obj.optString("languageName"),
+                                obj.optString("label"),
+                                obj.optString("title"),
+                                if (srv.equals("hindi", true)) "Hindi" else ""
+                            ).filter { it.isNotBlank() }.joinToString(" ")
+                            val langCodes = rawLang.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+                            val langSuffix = audioLanguageText(langCodes).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                            val srvName = srv.replaceFirstChar { it.uppercase() }
+                            dispatchEmbedOrDirect("Videasy", "$srvName $qLabel$langSuffix", srcUrl, "https://player.videasy.net/", lc, emitSub, emitLink, getQualityFromName(qLabel), hdrs)
+                        }
+                    }
+                    resultObj.optJSONArray("subtitles")?.let { subs ->
+                        for (i in 0 until subs.length()) {
+                            val s = subs.optJSONObject(i) ?: continue
+                            val sUrl = s.optString("url", "")
+                            if (sUrl.startsWith("http")) emitSub(newSubtitleFile("Videasy • ${s.optString("language", "Sub")}", sUrl))
+                        }
+                    }
                 }
-            }
-            resultObj.optJSONArray("subtitles")?.let { subs ->
-                for (i in 0 until subs.length()) {
-                    val s = subs.optJSONObject(i) ?: continue
-                    val sUrl = s.optString("url", "")
-                    if (sUrl.startsWith("http")) emitSub(newSubtitleFile("Videasy • ${s.optString("language", "Sub")}", sUrl))
-                }
-            }
+            }.awaitAll()
         }
     }
 
@@ -4205,7 +4312,7 @@ class MovieFoxProvider : MainAPI() {
         val secretKey = String(secretBytes, Charsets.UTF_8).padEnd(32, '\u0000').toByteArray(Charsets.UTF_8)
 
         supervisorScope {
-            listOf(0, 1, 2, 4, 5, 6, 7).map { sr ->
+            (0..9).map { sr ->
                 async(Dispatchers.IO) {
                     val apiUrl = if (!lc.isTv) "$csVidzeeApi/api/server?id=$tmdb&sr=$sr" else "$csVidzeeApi/api/server?id=$tmdb&sr=$sr&ss=${lc.season}&ep=${lc.episode}"
                     val raw = safeGetText(apiUrl, mapOf("Referer" to "$csVidzeeApi/", "User-Agent" to effectiveUa), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "vidzee").orEmpty()
@@ -4240,7 +4347,22 @@ class MovieFoxProvider : MainAPI() {
                             }.getOrNull().orEmpty()
                         }
                         if (decUrl.startsWith("http")) {
-                            val label = "${obj.optString("name", "Srv")} (${obj.optString("lang", "Multi")})"
+                            val rawLang = listOf(
+                                obj.optString("lang"),
+                                obj.optString("language"),
+                                obj.optString("languageName"),
+                                obj.optString("label"),
+                                obj.optString("dub"),
+                                obj.optString("name")
+                            ).filter { it.isNotBlank() }.joinToString(" ")
+                            val langCodes = rawLang.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+                            val cleanLang = audioLanguageText(langCodes).ifBlank {
+                                obj.optString("lang").ifBlank { obj.optString("language") }.trim()
+                            }
+                            val srvLabel = obj.optString("name", "Srv $sr").trim()
+                            val label = if (cleanLang.isNotBlank() && !srvLabel.contains(cleanLang, true)) {
+                                "$srvLabel • $cleanLang"
+                            } else srvLabel
                             dispatchEmbedOrDirect("VidZee", label, decUrl, "$csVidzeeApi/", lc, emitSub, emitLink)
                         }
                     }
@@ -4508,10 +4630,15 @@ class MovieFoxProvider : MainAPI() {
             "audioTracks", "audio_tracks", "audioStreams", "audio_streams",
             "audios", "audio", "tracks", "alternateAudio", "alternate_audio",
             "audioLanguages", "audio_languages", "languageTracks", "language_tracks",
-            "dubbedAudio", "dubbed_audio", "languages", "dubs", "audioOptions", "audio_options"
+            "dubbedAudio", "dubbed_audio", "languages", "dubs", "dubbing",
+            "multiAudio", "multi_audio", "audioOptions", "audio_options"
         )
         val urlKeys = listOf("url", "audioUrl", "audio_url", "playUrl", "play_url", "src", "file", "streamUrl", "stream_url")
-        val labelKeys = listOf("label", "language", "languageName", "audioLanguage", "audio_language", "lang", "name", "code", "locale", "displayName")
+        val labelKeys = listOf(
+            "label", "language", "languageName", "audioLanguage", "audio_language",
+            "lanName", "lan", "dubLanguage", "dub_language", "audioLang", "audio_lang",
+            "lang", "name", "code", "locale", "displayName", "abbreviate"
+        )
 
         fun add(url: String?, label: String?) {
             val clean = url?.trim().orEmpty()
@@ -4579,6 +4706,32 @@ class MovieFoxProvider : MainAPI() {
         return AudioTrackBundle(files = files, labels = labels.toList())
     }
 
+    private val hlsAudioLangCache = ConcurrentHashMap<String, List<String>>()
+
+    private suspend fun detectHlsAudioLanguages(m3u8Url: String, headers: Map<String, String>): List<String> {
+        if (!m3u8Url.contains(".m3u8", true)) return emptyList()
+        hlsAudioLangCache[m3u8Url]?.let { return it }
+        val resolved = withTimeoutOrNull(2_200L) {
+            runCatching {
+                val res = app.get(m3u8Url, headers = headers, timeout = 3L)
+                if (res.code !in 200..299) return@runCatching emptyList()
+                val text = res.text.take(24_000)
+                if (!text.contains("TYPE=AUDIO", true)) return@runCatching emptyList()
+                val found = linkedSetOf<String>()
+                for (line in text.lineSequence()) {
+                    if (!line.startsWith("#EXT-X-MEDIA", true) || !line.contains("TYPE=AUDIO", true)) continue
+                    val nameAttr = Regex("NAME=\"([^\"]+)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1).orEmpty()
+                    val langAttr = Regex("LANGUAGE=\"([^\"]+)\"", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1).orEmpty()
+                    normalizeAudioLanguage(nameAttr)?.let { found.add(it) }
+                    normalizeAudioLanguage(langAttr)?.let { found.add(it) }
+                }
+                found.toList()
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+        hlsAudioLangCache[m3u8Url] = resolved
+        return resolved
+    }
+
     private suspend fun fetchFromAoneroomApp(
         appName: String,
         sourceKey: String,
@@ -4629,104 +4782,148 @@ class MovieFoxProvider : MainAPI() {
         val items = dataSearch.optJSONArray("items") ?: return
         MovieFoxSettingsDialog.logSearch(sourceKey, lc.searchQueryTitle, items.length(), System.currentTimeMillis() - sStart)
 
-        // Scan ALL returned items (not just first 3!) and rank exact title + matching subjectType first
+        // Collect all matching items across default search + Hindi/regional dubbed search
+        val rawItems = mutableListOf<JSONObject>()
+        for (i in 0 until items.length().coerceAtMost(20)) {
+            items.optJSONObject(i)?.let { rawItems.add(it) }
+        }
+        val extraDubQuery = when (lc.langFilter) {
+            "TA" -> "${lc.searchQueryTitle} Tamil"
+            "TE" -> "${lc.searchQueryTitle} Telugu"
+            "ML" -> "${lc.searchQueryTitle} Malayalam"
+            "KN" -> "${lc.searchQueryTitle} Kannada"
+            else -> "${lc.searchQueryTitle} Hindi"
+        }
+        if (extraDubQuery.isNotBlank() && !lc.searchQueryTitle.contains("hindi", true)) {
+            val dubRaw = runCatching {
+                app.post(
+                    "$base/wefeed-h5api-bff/subject/search",
+                    headers = hdrs,
+                    json = mapOf("keyword" to extraDubQuery, "page" to 1, "perPage" to 10, "subjectType" to wantType),
+                    timeout = lc.reqTimeoutSec.coerceAtMost(8L)
+                ).text
+            }.getOrNull().orEmpty()
+            val dubItems = runCatching {
+                val r = JSONObject(dubRaw)
+                (r.optJSONObject("data")?.optJSONObject("data") ?: r.optJSONObject("data"))?.optJSONArray("items")
+            }.getOrNull()
+            if (dubItems != null) {
+                for (i in 0 until dubItems.length().coerceAtMost(10)) {
+                    dubItems.optJSONObject(i)?.let { rawItems.add(it) }
+                }
+            }
+        }
+
         val candidates = mutableListOf<Pair<Int, JSONObject>>()
-        for (i in 0 until items.length().coerceAtMost(15)) {
-            val item = items.optJSONObject(i) ?: continue
+        val seenSids = HashSet<String>()
+        for (item in rawItems) {
+            val sid = item.optString("subjectId", "").ifBlank { item.optString("id", "") }.trim()
+            if (sid.isBlank() || !seenSids.add(sid)) continue
             val t = item.optString("title", "").ifBlank { item.optString("name", "") }
             if (!titleMatchesCandidate(t, lc.pageTitle)) continue
             val sType = item.optInt("subjectType", wantType)
             val exactBonus = if (normalizeTitleKey(t) == normalizeTitleKey(lc.pageTitle)) 4 else 0
             val typeBonus = if (sType == wantType) 2 else 0
-            candidates.add((exactBonus + typeBonus) to item)
+            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn("$t ${item.optString("lanName")}")) 3 else 0
+            candidates.add((exactBonus + typeBonus + dubBonus) to item)
         }
-        val ranked = candidates.sortedByDescending { it.first }.map { it.second }.take(3)
+        val ranked = candidates.sortedByDescending { it.first }.map { it.second }.take(4)
         if (ranked.isEmpty()) return
 
         val se = if (lc.isTv) lc.season else 0
         val ep = if (lc.isTv) lc.episode else 0
         val detailType = if (lc.isTv) "/tv/detail" else "/movie/detail"
 
-        for (item in ranked) {
-            val sid = item.optString("subjectId", "").ifBlank { item.optString("id", "") }.trim()
-            if (sid.isBlank()) continue
+        supervisorScope {
+            ranked.map { item ->
+                async(Dispatchers.IO) {
+                    val sid = item.optString("subjectId", "").ifBlank { item.optString("id", "") }.trim()
+                    if (sid.isBlank()) return@async
 
-            var detailPath = item.optString("detailPath", "").trim()
-            if (detailPath.isBlank()) {
-                val detailRaw = safeGetText(
-                    "https://h5.aoneroom.com/wefeed-h5-bff/web/post/list/subject?id=$sid",
-                    hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey
-                ).orEmpty()
-                detailPath = runCatching {
-                    JSONObject(detailRaw).optJSONObject("data")?.optJSONArray("items")?.optJSONObject(0)
-                        ?.optJSONObject("subject")?.optString("detailPath", "")
-                }.getOrNull().orEmpty()
-            }
-            if (detailPath.isBlank()) detailPath = slugify(lc.searchQueryTitle).orEmpty()
-
-            val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
-            val codecQuery = if (preferH264) {
-                "&supportCodecs%5Bhevc%5D=0&supportCodecs%5Bh264%5D=1"
-            } else {
-                "&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-            }
-            val params = "subjectId=$sid&se=$se&ep=$ep&detailPath=$detailPath" +
-                "&streamSignType=1$codecQuery"
-            val reqHdrs = hdrs + mapOf(
-                "Referer" to "$refererOrigin/spa/videoPlayPage/movies/$detailPath?id=$sid&type=$detailType&lang=en",
-                "Origin" to refererOrigin,
-                "Cookie" to sflixCookies
-            )
-
-            var gotStream = false
-            val playRaw = safeGetText("$base/wefeed-h5api-bff/subject/play?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
-            val playRoot = runCatching { JSONObject(playRaw) }.getOrNull()
-            val playData = playRoot?.optJSONObject("data")?.optJSONObject("data") ?: playRoot?.optJSONObject("data")
-            val sharedAudioTracks = aoneroomAudioTracks(refererOrigin, playData ?: JSONObject())
-            suspend fun handleArr(arr: JSONArray?, kindLabel: String) {
-                if (arr == null) return
-                for (idx in 0 until arr.length()) {
-                    val sObj = arr.optJSONObject(idx) ?: continue
-                    if (sObj.optBoolean("vipLocked", false)) continue
-                    val u = sObj.optString("url", "").trim()
-                    if (!u.startsWith("http")) continue
-                    gotStream = true
-                    val q = sObj.optString("resolutions", "")
-                        .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull()
-                        ?: sObj.optInt("resolution", 720).takeIf { it > 0 } ?: 720
-                    val codec = sObj.safeStr("codecName").ifBlank {
-                        sObj.safeStr("codec").ifBlank { sObj.safeStr("videoCodec") }
-                    }.trim()
-                    val codecTag = codec.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                    val signCookie = sObj.safeStr("signCookie")
-                    val signKey = sObj.safeStr("signHeaderKey", "X-MB-Token")
-                    val extraH = mutableMapOf("Origin" to refererOrigin, "Referer" to "$refererOrigin/")
-                    if (signCookie.isNotBlank()) {
-                        extraH[signKey] = signCookie
-                        extraH["Cookie"] = signCookie
+                    var detailPath = item.optString("detailPath", "").trim()
+                    if (detailPath.isBlank()) {
+                        val detailRaw = safeGetText(
+                            "https://h5.aoneroom.com/wefeed-h5-bff/web/post/list/subject?id=$sid",
+                            hdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey
+                        ).orEmpty()
+                        detailPath = runCatching {
+                            JSONObject(detailRaw).optJSONObject("data")?.optJSONArray("items")?.optJSONObject(0)
+                                ?.optJSONObject("subject")?.optString("detailPath", "")
+                        }.getOrNull().orEmpty()
                     }
-                    val audioTracks = aoneroomAudioTracks(refererOrigin, sObj, playData ?: JSONObject())
-                    val bundle = if (audioTracks.files.isNotEmpty()) audioTracks else sharedAudioTracks
-                    val audioLabel = audioLanguageText(bundle.labels).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                    dispatchEmbedOrDirect(
-                        sourceDisplay, "$kindLabel ${q}p$codecTag$audioLabel", u, "$refererOrigin/", lc,
-                        emitSub, emitLink, q, extraH,
-                        audioTracks = bundle.files
+                    if (detailPath.isBlank()) detailPath = slugify(lc.searchQueryTitle).orEmpty()
+
+                    val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
+                    val codecQuery = if (preferH264) {
+                        "&supportCodecs%5Bhevc%5D=0&supportCodecs%5Bh264%5D=1"
+                    } else {
+                        "&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                    }
+                    val params = "subjectId=$sid&se=$se&ep=$ep&detailPath=$detailPath" +
+                        "&streamSignType=1$codecQuery"
+                    val reqHdrs = hdrs + mapOf(
+                        "Referer" to "$refererOrigin/spa/videoPlayPage/movies/$detailPath?id=$sid&type=$detailType&lang=en",
+                        "Origin" to refererOrigin,
+                        "Cookie" to sflixCookies
                     )
+
+                    val itemTitleAndLang = "${item.optString("title")} ${item.optString("lanName")} ${item.optString("language")} ${item.optString("dubLanguage")}"
+                    val itemLangCodes = itemTitleAndLang.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+
+                    var gotStream = false
+                    val playRaw = safeGetText("$base/wefeed-h5api-bff/subject/play?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
+                    val playRoot = runCatching { JSONObject(playRaw) }.getOrNull()
+                    val playData = playRoot?.optJSONObject("data")?.optJSONObject("data") ?: playRoot?.optJSONObject("data")
+                    val sharedAudioTracks = aoneroomAudioTracks(refererOrigin, playData ?: JSONObject(), item)
+                    suspend fun handleArr(arr: JSONArray?, kindLabel: String) {
+                        if (arr == null) return
+                        for (idx in 0 until arr.length()) {
+                            val sObj = arr.optJSONObject(idx) ?: continue
+                            if (sObj.optBoolean("vipLocked", false)) continue
+                            val u = sObj.optString("url", "").trim()
+                            if (!u.startsWith("http")) continue
+                            gotStream = true
+                            val q = sObj.optString("resolutions", "")
+                                .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull()
+                                ?: sObj.optInt("resolution", 720).takeIf { it > 0 } ?: 720
+                            val codec = sObj.safeStr("codecName").ifBlank {
+                                sObj.safeStr("codec").ifBlank { sObj.safeStr("videoCodec") }
+                            }.trim()
+                            val codecTag = codec.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                            val signCookie = sObj.safeStr("signCookie")
+                            val signKey = sObj.safeStr("signHeaderKey", "X-MB-Token")
+                            val extraH = mutableMapOf("Origin" to refererOrigin, "Referer" to "$refererOrigin/")
+                            if (signCookie.isNotBlank()) {
+                                extraH[signKey] = signCookie
+                                extraH["Cookie"] = signCookie
+                            }
+                            val audioTracks = aoneroomAudioTracks(refererOrigin, sObj, playData ?: JSONObject(), item)
+                            val bundle = if (audioTracks.files.isNotEmpty()) audioTracks else sharedAudioTracks
+                            val hlsLangs = if (bundle.labels.isEmpty() && itemLangCodes.isEmpty()) {
+                                detectHlsAudioLanguages(u, extraH + mapOf("User-Agent" to effectiveUa))
+                            } else emptyList()
+                            val mergedLangs = (bundle.labels + itemLangCodes + hlsLangs).distinct()
+                            val audioLabel = audioLanguageText(mergedLangs).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                            dispatchEmbedOrDirect(
+                                sourceDisplay, "$kindLabel ${q}p$codecTag$audioLabel", u, "$refererOrigin/", lc,
+                                emitSub, emitLink, q, extraH,
+                                audioTracks = bundle.files
+                            )
+                        }
+                    }
+
+                    handleArr(playData?.optJSONArray("hls"), "HLS")
+                    handleArr(playData?.optJSONArray("dash"), "DASH")
+                    handleArr(playData?.optJSONArray("streams"), "MP4")
+
+                    if (!gotStream) {
+                        val dlRaw = safeGetText("$base/wefeed-h5api-bff/subject/download?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
+                        val dlRoot = runCatching { JSONObject(dlRaw) }.getOrNull()
+                        val dlData = dlRoot?.optJSONObject("data")?.optJSONObject("data") ?: dlRoot?.optJSONObject("data")
+                        handleArr(dlData?.optJSONArray("downloads"), "DL")
+                    }
                 }
-            }
-
-            handleArr(playData?.optJSONArray("hls"), "HLS")
-            handleArr(playData?.optJSONArray("dash"), "DASH")
-            handleArr(playData?.optJSONArray("streams"), "MP4")
-
-            if (!gotStream) {
-                val dlRaw = safeGetText("$base/wefeed-h5api-bff/subject/download?$params", reqHdrs, timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L), retries = 1, sourceTag = sourceKey).orEmpty()
-                val dlRoot = runCatching { JSONObject(dlRaw) }.getOrNull()
-                val dlData = dlRoot?.optJSONObject("data")?.optJSONObject("data") ?: dlRoot?.optJSONObject("data")
-                handleArr(dlData?.optJSONArray("downloads"), "DL")
-            }
-            if (gotStream) break
+            }.awaitAll()
         }
     }
 
@@ -4975,33 +5172,40 @@ class MovieFoxProvider : MainAPI() {
     private suspend fun fetchFromAniVortex(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
         try {
             val timeout = lc.reqTimeoutSec.coerceAtMost(10L)
-            var title: JSONObject? = null
+            val matchedTitles = LinkedHashMap<String, JSONObject>()
             for (query in searchTitleVariants(lc).take(2)) {
                 val found = MovieFoxAniApi.get("/api/v1/search", mapOf("q" to query, "include_adult" to "false", "limit" to "30"), timeout)
-                title = jsonObjects(found.optJSONArray("items")).firstOrNull {
+                jsonObjects(found.optJSONArray("items")).filter {
                     val contentType = it.optString("content_type").lowercase()
                     val series = contentType !in setOf("movie", "anime_movie")
                     series == lc.isTv && titleMatchesCandidate(it.optString("title"), lc.pageTitle)
+                }.forEach { item ->
+                    val itemId = item.optString("id").trim()
+                    if (itemId.isNotBlank()) matchedTitles.putIfAbsent(itemId, item)
                 }
-                if (title != null) break
+                if (matchedTitles.size >= 2) break
             }
-            val id = title?.optString("id")?.takeIf { it.isNotBlank() } ?: return
+            val selectedTitles = matchedTitles.values.take(2)
+            if (selectedTitles.isEmpty()) return
+            for (title in selectedTitles) {
+            val id = title.optString("id").takeIf { it.isNotBlank() } ?: continue
             val params = mutableMapOf("include_adult" to "false")
             if (lc.isTv) {
                 val watch = MovieFoxAniApi.get("/api/v1/titles/${safeEncode(id)}/watch", params, timeout)
-                val season = jsonObjects(watch.optJSONArray("seasons")).firstOrNull { it.optInt("season_number") == lc.season } ?: return
+                val season = jsonObjects(watch.optJSONArray("seasons")).firstOrNull { it.optInt("season_number") == lc.season } ?: continue
                 val episodes = MovieFoxAniApi.get("/api/v1/seasons/${safeEncode(season.getString("id"))}/episodes", params, timeout)
                 val ep = jsonObjects(episodes.optJSONArray("episodes")).firstOrNull {
                     it.optInt("episode_number") == lc.episode && it.optInt("season_number", lc.season) == lc.season
-                } ?: return
+                } ?: continue
                 params["episode_id"] = ep.getString("id")
             }
             val response = MovieFoxAniApi.get("/api/v1/titles/${safeEncode(id)}/playback", params, timeout)
-            val server = response.optJSONObject("server") ?: return
+            val server = response.optJSONObject("server") ?: continue
             val serverName = server.optString("name").ifBlank { server.optString("key", "Default") }
             for (language in jsonObjects(server.optJSONArray("languages"))) {
-                val languageName = language.optString("name").ifBlank { language.optString("code") }
-                val label = "$serverName $languageName".trim()
+                val rawLangName = language.optString("name").ifBlank { language.optString("code") }
+                val normalizedLang = normalizeAudioLanguage(rawLangName)?.let(::audioLanguageDisplayName) ?: rawLangName
+                val label = "$serverName $normalizedLang".trim()
                 val qualities = jsonObjects(language.optJSONObject("playback")?.optJSONArray("qualities"))
                 val downloads = jsonObjects(language.optJSONArray("download_options"))
                 // The supplied provider treats playback.qualities as HLS, even for
@@ -5020,86 +5224,146 @@ class MovieFoxProvider : MainAPI() {
                 if (url.startsWith("https://") || url.startsWith("http://"))
                     emitSub(newSubtitleFile(sub.optString("label").ifBlank { sub.optString("language", "Unknown") }, url))
             }
+            }
         } catch (e: CancellationException) { throw e
         } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("anivortex", "https://api.anivortex.in", e, "SIGNED_API") }
     }
 
     private suspend fun fetchFromMovieBoxMobile(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
-        val timeout = lc.reqTimeoutSec.coerceAtMost(7L)
-        var subject: JSONObject? = null
-        for (query in searchTitleVariants(lc).take(2)) {
-            val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/search/v2", body = JSONObject()
-                .put("page", 1).put("perPage", 20).put("keyword", query).put("restrictKid", 1), timeout = timeout)
-            val results = jsonObjects(data.optJSONArray("results"))
-            val candidates = jsonObjects(data.optJSONArray("subjects")) + results.flatMap { jsonObjects(it.optJSONArray("subjects")) } + results
-            subject = candidates.firstOrNull {
-                it.optString("subjectId").isNotBlank() && it.optInt("subjectType") == (if (lc.isTv) 2 else 1) &&
-                    titleMatchesCandidate(it.optString("title"), lc.pageTitle)
+        val timeout = lc.reqTimeoutSec.coerceAtMost(8L)
+        val wantType = if (lc.isTv) 2 else 1
+        val queries = linkedSetOf<String>().apply {
+            addAll(searchTitleVariants(lc).take(2))
+            val extraDubQuery = when (lc.langFilter) {
+                "TA" -> "${lc.searchQueryTitle} Tamil"
+                "TE" -> "${lc.searchQueryTitle} Telugu"
+                "ML" -> "${lc.searchQueryTitle} Malayalam"
+                "KN" -> "${lc.searchQueryTitle} Kannada"
+                else -> "${lc.searchQueryTitle} Hindi"
             }
-            if (subject != null) break
-        }
-        val id = subject?.optString("subjectId") ?: return
-        val params = mapOf("subjectId" to id, "se" to (if (lc.isTv) lc.season else 0).toString(), "ep" to (if (lc.isTv) lc.episode else 0).toString())
-        val emittedStreams = mutableListOf<JSONObject>()
-        for (endpoint in listOf("play-info/v2", "play-info")) {
-            try {
-                val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/$endpoint", params, timeout = timeout, alt = endpoint.endsWith("/v2"))
-                for (stream in jsonObjects(data.optJSONArray("streams"))) {
-                    val headers = apiHeaders(stream.optJSONObject("headers")).toMutableMap()
-                    val signedCookie = stream.optString("signCookie")
-                    if (signedCookie.isNotBlank()) headers["Cookie"] = signedCookie
-                    val url = movieFoxMovieBoxPolicyUrl(signedCookie) ?: stream.optString("url")
-                    if (lc.downloadOnly && (url.contains(".mpd", true) || url.contains(".m3u8", true) || stream.optString("format").uppercase() in setOf("DASH", "HLS"))) continue
-                    val before = lc.seenUrls.size
-                    val streamAudio = aoneroomAudioTracks(sflixPlayerUrl, stream)
-                    val streamAudioTag = audioLanguageText(streamAudio.labels).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                    emitApiVideo("MovieBox", stream.optString("codecName") + streamAudioTag, url, stream.optString("format"),
-                        stream.optString("resolutions").ifBlank { stream.optString("resolution") }, headers, lc, emitLink, streamAudio.files)
-                    if (lc.seenUrls.size > before) emittedStreams.add(stream)
+            if (extraDubQuery.isNotBlank() && !lc.searchQueryTitle.contains("hindi", true)) {
+                add(extraDubQuery)
+            }
+        }.toList()
+
+        val allCandidates = mutableListOf<JSONObject>()
+        supervisorScope {
+            queries.map { query ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/search/v2", body = JSONObject()
+                            .put("page", 1).put("perPage", 20).put("keyword", query).put("restrictKid", 1), timeout = timeout)
+                        val results = jsonObjects(data.optJSONArray("results"))
+                        jsonObjects(data.optJSONArray("subjects")) + results.flatMap { jsonObjects(it.optJSONArray("subjects")) } + results
+                    }.getOrDefault(emptyList())
                 }
-            } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", endpoint, e, "MOBILE_PLAY_INFO") }
-            if (emittedStreams.isNotEmpty()) break
+            }.awaitAll().flatten().let { allCandidates.addAll(it) }
         }
-        if (emittedStreams.isEmpty()) {
-            for (endpoint in listOf("resource/v2", "resource")) {
-                try {
-                    val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/$endpoint",
-                        mapOf("subjectId" to id, "page" to "1", "perPage" to "20", "resolution" to "1080", "all" to "0", "pagerMode" to "0"),
-                        timeout = timeout, alt = endpoint.endsWith("/v2"))
-                    var count = 0
-                    for (resource in jsonObjects(data.optJSONArray("list"))) {
-                        if (lc.isTv && (resource.optInt("se", -1) != lc.season || resource.optInt("ep", -1) != lc.episode)) continue
-                        var url = resource.optString("downloadUrl")
-                        if (url.isBlank()) {
-                            val sourceUrl = resource.optString("resourceLink").ifBlank { resource.optString("sourceUrl") }
-                            if (!sourceUrl.startsWith("https://") && !sourceUrl.startsWith("http://")) continue
-                            val sniff = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/sniff/config", mapOf("linkUrl" to sourceUrl, "subjectId" to id), timeout = timeout)
-                            url = sniff.optString("downloadUrl").ifBlank { sniff.optJSONObject("resource")?.optString("downloadUrl").orEmpty() }
-                        }
-                        val before = lc.seenUrls.size
-                        emitApiVideo("MovieBox", "Download ${resource.optString("codecName")}", url, "video",
-                            resource.optString("resolution", "1080"), apiHeaders(resource.optJSONObject("headers")), lc, emitLink)
-                        if (lc.seenUrls.size > before) count++
-                        if (count >= 3) break
+
+        val rankedSubjects = mutableListOf<Pair<Int, JSONObject>>()
+        val seenSubjectIds = HashSet<String>()
+        fun addSubjectCandidate(obj: JSONObject, bonus: Int = 0) {
+            val sid = obj.optString("subjectId").ifBlank { obj.optString("id") }.trim()
+            if (sid.isBlank() || !seenSubjectIds.add(sid)) return
+            val sType = obj.optInt("subjectType", wantType)
+            if (sType != wantType) return
+            val t = obj.optString("title").ifBlank { obj.optString("name") }
+            if (t.isNotBlank() && !titleMatchesCandidate(t, lc.pageTitle) && bonus == 0) return
+            val exactBonus = if (normalizeTitleKey(t) == normalizeTitleKey(lc.pageTitle)) 4 else 0
+            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn("$t ${obj.optString("lanName")} ${obj.optString("language")}")) 3 else 0
+            rankedSubjects.add((exactBonus + dubBonus + bonus) to obj)
+        }
+
+        for (cand in allCandidates) {
+            addSubjectCandidate(cand)
+            jsonObjects(cand.optJSONArray("dubs")).forEach { dubObj -> addSubjectCandidate(dubObj, bonus = 5) }
+            jsonObjects(cand.optJSONArray("subjectList")).forEach { subObj -> addSubjectCandidate(subObj, bonus = 4) }
+        }
+
+        val selectedSubjects = rankedSubjects.sortedByDescending { it.first }.map { it.second }.take(4)
+        if (selectedSubjects.isEmpty()) return
+
+        supervisorScope {
+            selectedSubjects.map { subject ->
+                async(Dispatchers.IO) {
+                    val id = subject.optString("subjectId").ifBlank { subject.optString("id") }.trim()
+                    if (id.isBlank()) return@async
+                    val subjLangSignal = "${subject.optString("title")} ${subject.optString("lanName")} ${subject.optString("language")} ${subject.optString("dubLanguage")}"
+                    val subjLangCodes = subjLangSignal.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+
+                    val params = mapOf("subjectId" to id, "se" to (if (lc.isTv) lc.season else 0).toString(), "ep" to (if (lc.isTv) lc.episode else 0).toString())
+                    val emittedStreams = mutableListOf<JSONObject>()
+                    for (endpoint in listOf("play-info/v2", "play-info")) {
+                        try {
+                            val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/$endpoint", params, timeout = timeout, alt = endpoint.endsWith("/v2"))
+                            val sharedAudio = aoneroomAudioTracks(sflixPlayerUrl, data, subject)
+                            for (stream in jsonObjects(data.optJSONArray("streams"))) {
+                                val headers = apiHeaders(stream.optJSONObject("headers")).toMutableMap()
+                                val signedCookie = stream.optString("signCookie")
+                                if (signedCookie.isNotBlank()) headers["Cookie"] = signedCookie
+                                val url = movieFoxMovieBoxPolicyUrl(signedCookie) ?: stream.optString("url")
+                                if (lc.downloadOnly && (url.contains(".mpd", true) || url.contains(".m3u8", true) || stream.optString("format").uppercase() in setOf("DASH", "HLS"))) continue
+                                val before = lc.seenUrls.size
+                                val streamAudio = aoneroomAudioTracks(sflixPlayerUrl, stream, data, subject)
+                                val bundle = if (streamAudio.files.isNotEmpty()) streamAudio else sharedAudio
+                                val hlsLangs = if (bundle.labels.isEmpty() && subjLangCodes.isEmpty()) {
+                                    detectHlsAudioLanguages(url, headers + mapOf("User-Agent" to effectiveUa, "Referer" to "$sflixPlayerUrl/"))
+                                } else emptyList()
+                                val mergedLangs = (bundle.labels + subjLangCodes + hlsLangs).distinct()
+                                val streamAudioTag = audioLanguageText(mergedLangs).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                                emitApiVideo("MovieBox", stream.optString("codecName") + streamAudioTag, url, stream.optString("format"),
+                                    stream.optString("resolutions").ifBlank { stream.optString("resolution") }, headers, lc, emitLink, bundle.files)
+                                if (lc.seenUrls.size > before) emittedStreams.add(stream)
+                            }
+                        } catch (e: CancellationException) { throw e
+                        } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", endpoint, e, "MOBILE_PLAY_INFO") }
+                        if (emittedStreams.isNotEmpty()) break
                     }
-                    if (count > 0) break
-                } catch (e: CancellationException) { throw e
-                } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", endpoint, e, "MOBILE_RESOURCE") }
-            }
-        }
-        for (stream in emittedStreams.take(2)) {
-            val streamId = stream.optString("id").ifBlank { stream.optString("streamId") }
-            if (streamId.isBlank()) continue
-            try {
-                val captions = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/get-stream-captions", mapOf("subjectId" to id, "streamId" to streamId), timeout = timeout)
-                for (sub in jsonObjects(captions.optJSONArray("extCaptions"))) {
-                    val url = sub.optString("url")
-                    if (url.startsWith("https://") || url.startsWith("http://")) emitSub(newSubtitleFile(
-                        sub.optString("lanName").ifBlank { sub.optString("language", "Unknown") }, url))
+                    if (emittedStreams.isEmpty()) {
+                        for (endpoint in listOf("resource/v2", "resource")) {
+                            try {
+                                val data = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/$endpoint",
+                                    mapOf("subjectId" to id, "page" to "1", "perPage" to "20", "resolution" to "1080", "all" to "0", "pagerMode" to "0"),
+                                    timeout = timeout, alt = endpoint.endsWith("/v2"))
+                                var count = 0
+                                for (resource in jsonObjects(data.optJSONArray("list"))) {
+                                    if (lc.isTv && (resource.optInt("se", -1) != lc.season || resource.optInt("ep", -1) != lc.episode)) continue
+                                    var url = resource.optString("downloadUrl")
+                                    if (url.isBlank()) {
+                                        val sourceUrl = resource.optString("resourceLink").ifBlank { resource.optString("sourceUrl") }
+                                        if (!sourceUrl.startsWith("https://") && !sourceUrl.startsWith("http://")) continue
+                                        val sniff = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/sniff/config", mapOf("linkUrl" to sourceUrl, "subjectId" to id), timeout = timeout)
+                                        url = sniff.optString("downloadUrl").ifBlank { sniff.optJSONObject("resource")?.optString("downloadUrl").orEmpty() }
+                                    }
+                                    val before = lc.seenUrls.size
+                                    val resAudio = aoneroomAudioTracks(sflixPlayerUrl, resource, data, subject)
+                                    val mergedLangs = (resAudio.labels + subjLangCodes).distinct()
+                                    val resAudioTag = audioLanguageText(mergedLangs).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                                    emitApiVideo("MovieBox", "Download ${resource.optString("codecName")}$resAudioTag", url, "video",
+                                        resource.optString("resolution", "1080"), apiHeaders(resource.optJSONObject("headers")), lc, emitLink, resAudio.files)
+                                    if (lc.seenUrls.size > before) count++
+                                    if (count >= 3) break
+                                }
+                                if (count > 0) break
+                            } catch (e: CancellationException) { throw e
+                            } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", endpoint, e, "MOBILE_RESOURCE") }
+                        }
+                    }
+                    for (stream in emittedStreams.take(2)) {
+                        val streamId = stream.optString("id").ifBlank { stream.optString("streamId") }
+                        if (streamId.isBlank()) continue
+                        try {
+                            val captions = MovieFoxMovieBoxApi.call("/wefeed-mobile-bff/subject-api/get-stream-captions", mapOf("subjectId" to id, "streamId" to streamId), timeout = timeout)
+                            for (sub in jsonObjects(captions.optJSONArray("extCaptions"))) {
+                                val url = sub.optString("url")
+                                if (url.startsWith("https://") || url.startsWith("http://")) emitSub(newSubtitleFile(
+                                    sub.optString("lanName").ifBlank { sub.optString("language", "Unknown") }, url))
+                            }
+                        } catch (e: CancellationException) { throw e
+                        } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", "captions", e, "MOBILE_SUBTITLES") }
+                    }
                 }
-            } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", "captions", e, "MOBILE_SUBTITLES") }
+            }.awaitAll()
         }
     }
 
@@ -5195,15 +5459,23 @@ class MovieFoxProvider : MainAPI() {
     }
 
     private suspend fun fetchFromCsMoviebox(lc: LinkContext, emitSub: (SubtitleFile) -> Unit, emitLink: (ExtractorLink) -> Unit) {
-        var emitted = false
-        val tracked: (ExtractorLink) -> Unit = { emitted = true; emitLink(it) }
+        val emittedLinks = CopyOnWriteArrayList<ExtractorLink>()
+        val tracked: (ExtractorLink) -> Unit = { link ->
+            emittedLinks.add(link)
+            emitLink(link)
+        }
         // Reserve time for the existing web fallback if mobile login or playback fails.
-        withTimeoutOrNull((lc.reqTimeoutSec * 600L).coerceAtLeast(4_000L)) {
+        withTimeoutOrNull((lc.reqTimeoutSec * 650L).coerceAtLeast(6_000L)) {
             try { fetchFromMovieBoxMobile(lc, emitSub, tracked)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { MovieFoxSettingsDialog.logSiteError("moviebox", "mobile-api", e, "FALLBACK_TO_WEB") }
         }
-        if (!emitted) fetchFromAoneroomApp("moviebox", "moviebox", "MovieBox", sflixPlayerUrl, lc, emitSub, emitLink)
+        val detectedLangs = emittedLinks.flatMap { link ->
+            link.name.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage)
+        }.distinct()
+        if (emittedLinks.isEmpty() || detectedLangs.size < 2) {
+            fetchFromAoneroomApp("moviebox", "moviebox", "MovieBox", sflixPlayerUrl, lc, emitSub, emitLink)
+        }
     }
 
     // Castle's current provider is not the Aoneroom/MovieBox API.  It uses a
@@ -5283,8 +5555,7 @@ class MovieFoxProvider : MainAPI() {
             "&lang=en-US&mode=1&packageName=$castlePackage&page=1&size=30"
         val search = castleGet(lc, searchUrl) ?: return
         val rows = search.optJSONArray("rows") ?: return
-        var best: JSONObject? = null
-        var bestScore = 0
+        val scoredRows = mutableListOf<Pair<Int, JSONObject>>()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             val title = row.optString("title", "")
@@ -5294,80 +5565,144 @@ class MovieFoxProvider : MainAPI() {
                 title.startsWith(lc.pageTitle, true) || lc.pageTitle.startsWith(title, true) -> 80
                 else -> 50
             }
-            if (score > bestScore) { best = row; bestScore = score }
+            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn(title)) 10 else 0
+            scoredRows.add((score + dubBonus) to row)
         }
-        val match = best ?: return
-        var castleId = match.optString("id", "").ifBlank { match.optString("redirectId", "") }
-        if (castleId.isBlank()) return
+        val matches = scoredRows.sortedByDescending { it.first }.map { it.second }.take(2)
+        if (matches.isEmpty()) return
 
         fun detailUrl(id: String) = "$castleBase/film-api/v1.9.9/movie?channel=$castleChannel&clientType=1&lang=en-US&movieId=$id&packageName=$castlePackage"
-        var detail = castleGet(lc, detailUrl(castleId)) ?: return
-        if (lc.isTv) {
-            val seasons = detail.optJSONArray("seasons")
-            for (i in 0 until (seasons?.length() ?: 0)) {
-                val season = seasons?.optJSONObject(i) ?: continue
-                if (season.optInt("number", -1) == lc.season) {
-                    season.optString("movieId", "").takeIf { it.isNotBlank() }?.let {
-                        castleId = it
-                        detail = castleGet(lc, detailUrl(it)) ?: detail
-                    }
-                    break
-                }
-            }
-        }
-        val episodes = detail.optJSONArray("episodes") ?: return
-        val episode = if (lc.isTv) {
-            (0 until episodes.length()).mapNotNull { episodes.optJSONObject(it) }
-                .firstOrNull { it.optInt("number", -1) == lc.episode }
-        } else episodes.optJSONObject(0)
-        val episodeId = episode?.optString("id", "").orEmpty()
-        if (episodeId.isBlank()) return
-
-        val tracks = mutableListOf<Pair<String, String>>()
-        val trackArray = episode?.optJSONArray("tracks")
-        var hasIndividual = false
-        for (i in 0 until (trackArray?.length() ?: 0)) if (trackArray?.optJSONObject(i)?.optBoolean("existIndividualVideo", false) == true) hasIndividual = true
-        for (i in 0 until (trackArray?.length() ?: 0)) {
-            val t = trackArray?.optJSONObject(i) ?: continue
-            if (hasIndividual || tracks.isEmpty()) tracks += t.optString("languageId", "") to
-                t.optString("languageName", "").ifBlank { t.optString("abbreviate", "") }
-        }
-        if (tracks.isEmpty()) tracks += "" to ""
-
         val videoUrl = "$castleBase/film-api/v2.0.1/movie/getVideo2?clientType=1&packageName=$castlePackage&channel=$castleChannel&lang=en-US"
-        val seen = HashSet<String>()
-        var subtitlesSent = false
+        val subtitlesSent = AtomicBoolean(false)
         val preferH264 = ctxOrNull()?.let { MovieFoxSettingsDialog.isPreferH264(it) } ?: true
-        val resolutions = if (preferH264) listOf(2, 1, 3) else listOf(3, 2, 1)
+        val resolutions = if (preferH264) listOf(2, 3, 1) else listOf(3, 2, 1)
         val qualityNames = mapOf(3 to "1080p", 2 to "720p", 1 to "480p")
-        // Offer each language at the preferred quality before requesting higher
-        // qualities, so the server deadline does not starve later languages.
-        for (resolution in resolutions) for ((languageId, languageName) in tracks) {
-            val data = castlePost(lc, videoUrl, mapOf(
-                "mode" to "1", "appMarket" to "GuanWang", "clientType" to "1", "woolUser" to "false",
-                "apkSignKey" to castleApkSignKey, "androidVersion" to "13", "movieId" to castleId,
-                "episodeId" to episodeId, "isNewUser" to "true", "resolution" to resolution.toString(),
-                "packageName" to castlePackage
-            ).toMutableMap().apply { if (languageId.isNotBlank()) put("languageId", languageId) }) ?: continue
-            val stream = data.optString("videoUrl", "").ifBlank { data.optString("url", "") }
-            if (!stream.startsWith("http") || !seen.add(stream)) continue
-            if (!subtitlesSent) {
-                val subs = data.optJSONArray("subtitles")
-                for (i in 0 until (subs?.length() ?: 0)) {
-                    val sub = subs?.optJSONObject(i) ?: continue
-                    val subUrl = sub.optString("url", "")
-                    if (subUrl.startsWith("http")) emitSub(newSubtitleFile("Castle • ${sub.optString("abbreviate", "Sub")}", subUrl))
+
+        for ((matchIdx, match) in matches.withIndex()) {
+            var castleId = match.optString("id", "").ifBlank { match.optString("redirectId", "") }
+            if (castleId.isBlank()) continue
+            val matchTitle = match.optString("title", "")
+            val matchTitleLangs = matchTitle.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+
+            var detail = castleGet(lc, detailUrl(castleId)) ?: continue
+            if (lc.isTv) {
+                val seasons = detail.optJSONArray("seasons")
+                for (i in 0 until (seasons?.length() ?: 0)) {
+                    val season = seasons?.optJSONObject(i) ?: continue
+                    if (season.optInt("number", -1) == lc.season) {
+                        season.optString("movieId", "").takeIf { it.isNotBlank() }?.let {
+                            castleId = it
+                            detail = castleGet(lc, detailUrl(it)) ?: detail
+                        }
+                        break
+                    }
                 }
-                subtitlesSent = true
             }
-            val audioTracks = aoneroomAudioTracks("$castleBase/", data)
-            val langLabel = languageName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-            val apiAudioLabel = audioLanguageText(audioTracks.labels).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-            dispatchEmbedOrDirect(
-                "Castle", "${qualityNames[resolution] ?: "${resolution}p"}$langLabel$apiAudioLabel", stream,
-                "$castleBase/", lc, emitSub, emitLink, qualityNames[resolution]?.removeSuffix("p")?.toInt() ?: 720,
-                mapOf("User-Agent" to castleUserAgent, "Referer" to "$castleBase/"), audioTracks.files
+            val episodes = detail.optJSONArray("episodes") ?: continue
+            val episode = if (lc.isTv) {
+                (0 until episodes.length()).mapNotNull { episodes.optJSONObject(it) }
+                    .firstOrNull { it.optInt("number", -1) == lc.episode }
+            } else episodes.optJSONObject(0)
+            val episodeId = episode?.optString("id", "").orEmpty()
+            if (episodeId.isBlank()) continue
+
+            // Collect ALL audio tracks regardless of existIndividualVideo so Hindi, English, Tamil, Telugu, etc. are never dropped!
+            val tracks = mutableListOf<Pair<String, String>>()
+            val seenTrackKeys = HashSet<String>()
+            fun collectTracksFromArray(arr: JSONArray?) {
+                if (arr == null) return
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i) ?: continue
+                    val lid = t.optString("languageId", "").ifBlank { t.optString("id", "") }.trim()
+                    val lname = t.optString("languageName", "")
+                        .ifBlank { t.optString("lanName", "") }
+                        .ifBlank { t.optString("name", "") }
+                        .ifBlank { t.optString("abbreviate", "") }
+                        .trim()
+                    val dedupKey = "${lid.lowercase(Locale.US)}|${lname.lowercase(Locale.US)}"
+                    if ((lid.isNotBlank() || lname.isNotBlank()) && seenTrackKeys.add(dedupKey)) {
+                        tracks += lid to lname
+                    }
+                }
+            }
+            collectTracksFromArray(episode?.optJSONArray("tracks"))
+            collectTracksFromArray(detail.optJSONArray("tracks"))
+            collectTracksFromArray(detail.optJSONArray("languages"))
+            if (tracks.isEmpty()) {
+                val fallbackLabel = audioLanguageText(matchTitleLangs)
+                tracks += "" to fallbackLabel
+            }
+
+            // Query all (resolution, language) combinations in parallel so every audio language resolves fast
+            data class CastleStreamResp(
+                val resolution: Int,
+                val languageName: String,
+                val streamUrl: String,
+                val data: JSONObject
             )
+
+            val responses = supervisorScope {
+                resolutions.flatMap { resCode ->
+                    tracks.map { (languageId, languageName) ->
+                        async(Dispatchers.IO) {
+                            val body = mutableMapOf<String, Any?>(
+                                "mode" to "1", "appMarket" to "GuanWang", "clientType" to "1", "woolUser" to "false",
+                                "apkSignKey" to castleApkSignKey, "androidVersion" to "13", "movieId" to castleId,
+                                "episodeId" to episodeId, "isNewUser" to "true", "resolution" to resCode.toString(),
+                                "packageName" to castlePackage
+                            )
+                            if (languageId.isNotBlank()) body["languageId"] = languageId
+                            val data = castlePost(lc, videoUrl, body) ?: return@async null
+                            val stream = data.optString("videoUrl", "").ifBlank { data.optString("url", "") }.trim()
+                            if (!stream.startsWith("http")) return@async null
+                            CastleStreamResp(resCode, languageName, stream, data)
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+
+            // Group by (resolution, streamUrl):
+            // - Distinct streamUrls per language become separate links (e.g. Castle [1080p • Hindi], Castle [1080p • English])
+            // - Shared multi-audio HLS streamUrls merge all language labels (e.g. Castle [1080p • Hindi / English / Tamil])
+            val grouped = linkedMapOf<Pair<Int, String>, MutableList<CastleStreamResp>>()
+            for (r in responses) {
+                grouped.getOrPut(r.resolution to r.streamUrl) { mutableListOf() }.add(r)
+            }
+
+            val castleHeaders = mapOf("User-Agent" to castleUserAgent, "Referer" to "$castleBase/")
+            for ((keyPair, group) in grouped) {
+                val (resCode, stream) = keyPair
+                val primary = group.first()
+                if (subtitlesSent.compareAndSet(false, true)) {
+                    val subs = primary.data.optJSONArray("subtitles")
+                    for (i in 0 until (subs?.length() ?: 0)) {
+                        val sub = subs?.optJSONObject(i) ?: continue
+                        val subUrl = sub.optString("url", "")
+                        if (subUrl.startsWith("http")) emitSub(newSubtitleFile("Castle • ${sub.optString("abbreviate", "Sub")}", subUrl))
+                    }
+                }
+                val audioTracks = aoneroomAudioTracks("$castleBase/", primary.data, detail)
+                val groupLangCodes = group.flatMap { item ->
+                    item.languageName.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage)
+                }
+                val hlsLangs = if (groupLangCodes.isEmpty() && audioTracks.labels.isEmpty() && matchTitleLangs.isEmpty()) {
+                    detectHlsAudioLanguages(stream, castleHeaders)
+                } else emptyList()
+                val allLangCodes = (groupLangCodes + audioTracks.labels + matchTitleLangs + hlsLangs).distinct()
+                val formattedLangs = audioLanguageText(allLangCodes)
+                    .ifBlank { group.mapNotNull { it.languageName.takeIf { n -> n.isNotBlank() } }.distinct().joinToString(" / ") }
+                val langLabel = formattedLangs.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                val qStr = qualityNames[resCode] ?: "${resCode}p"
+                val qVal = qStr.removeSuffix("p").toIntOrNull() ?: 720
+                dispatchEmbedOrDirect(
+                    "Castle", "$qStr$langLabel", stream,
+                    "$castleBase/", lc, emitSub, emitLink, qVal,
+                    castleHeaders, audioTracks.files
+                )
+            }
+
+            // If the primary match already had multiple audio tracks or emitted multi-audio links, no need to probe secondary match
+            if (matchIdx == 0 && (tracks.size > 1 || responses.isNotEmpty())) break
         }
     }
 
@@ -6134,37 +6469,58 @@ class MovieFoxProvider : MainAPI() {
 
             val versions = root.optJSONArray("versions") ?: root.optJSONObject("data")?.optJSONArray("versions")
             if (versions != null) {
-                for (i in 0 until versions.length().coerceAtMost(4)) {
+                for (i in 0 until versions.length().coerceAtMost(12)) {
                     val vObj = versions.optJSONObject(i) ?: continue
-                    val vName = vObj.optString("name", "ShowBox").take(28)
+                    val vName = vObj.optString("name", "ShowBox").take(36)
+                    val vLangRaw = listOf(
+                        vName,
+                        vObj.optString("lang"),
+                        vObj.optString("language"),
+                        vObj.optString("audio"),
+                        vObj.optString("dub")
+                    ).filter { it.isNotBlank() }.joinToString(" ")
+                    val vLangCodes = vLangRaw.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+                    val vLangSuffix = audioLanguageText(vLangCodes)
+                        .takeIf { it.isNotBlank() && !vName.contains(it, true) }
+                        ?.let { " • $it" }.orEmpty()
                     val linksObj = vObj.optJSONObject("links")
                     linksObj?.keys()?.forEach { qKey ->
                         val streamUrl = linksObj.optString(qKey, "").trim()
                         if (streamUrl.startsWith("http")) {
                             foundAny.set(true)
                             val qVal = getQualityFromName(qKey).takeIf { it > 0 } ?: Qualities.P1080.value
-                            dispatchEmbedOrDirect("ShowBox", "$vName $qKey", streamUrl, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
+                            dispatchEmbedOrDirect("ShowBox", "$vName $qKey$vLangSuffix", streamUrl, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
                         }
                     }
                     val directUrl = vObj.optString("url", "").trim()
                     if (directUrl.startsWith("http")) {
                         foundAny.set(true)
                         val qVal = getQualityFromName(vName).takeIf { it > 0 } ?: Qualities.P1080.value
-                        dispatchEmbedOrDirect("ShowBox", vName, directUrl, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
+                        dispatchEmbedOrDirect("ShowBox", "$vName$vLangSuffix", directUrl, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
                     }
                 }
             }
 
             val streamsArr = root.optJSONArray("streams") ?: root.optJSONArray("sources")
             if (streamsArr != null) {
-                for (i in 0 until streamsArr.length().coerceAtMost(6)) {
+                for (i in 0 until streamsArr.length().coerceAtMost(12)) {
                     val sObj = streamsArr.optJSONObject(i) ?: continue
                     val u = sObj.optString("url", "").trim()
                     if (u.startsWith("http")) {
                         foundAny.set(true)
                         val lbl = sObj.optString("quality").ifBlank { sObj.optString("title", "HD") }
+                        val sLangRaw = listOf(
+                            lbl,
+                            sObj.optString("lang"),
+                            sObj.optString("language"),
+                            sObj.optString("audio")
+                        ).filter { it.isNotBlank() }.joinToString(" ")
+                        val sLangCodes = sLangRaw.split(Regex("[^A-Za-z]+")).mapNotNull(::normalizeAudioLanguage).distinct()
+                        val sLangSuffix = audioLanguageText(sLangCodes)
+                            .takeIf { it.isNotBlank() && !lbl.contains(it, true) }
+                            ?.let { " • $it" }.orEmpty()
                         val qVal = getQualityFromName(lbl).takeIf { it > 0 } ?: Qualities.P1080.value
-                        dispatchEmbedOrDirect("ShowBox", lbl, u, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
+                        dispatchEmbedOrDirect("ShowBox", "$lbl$sLangSuffix", u, "https://www.showbox.media/", lc, emitSub, emitLink, qVal)
                     }
                 }
             }
