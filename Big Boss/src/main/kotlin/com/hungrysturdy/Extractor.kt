@@ -1,5 +1,8 @@
 package com.hungrysturdy
 
+import kotlin.text.isBlank
+import kotlin.text.isNotBlank
+
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import com.fasterxml.jackson.databind.JsonNode
@@ -8,7 +11,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.extractors.Filesim
 import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.fasterxml.jackson.databind.ObjectMapper
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -1066,7 +1069,7 @@ class RavokBuzz : ExtractorApi() {
                 )
             ).text.replace("\\/", "/")
 
-            val json = runCatchingCancellable { parseJson<JsonNode>(postRes) }.getOrNull()
+            val json = runCatchingCancellable { ObjectMapper().readTree(postRes) }.getOrNull()
             if (json != null) {
                 for (key in listOf("videoSource", "securedLink", "file", "url", "hls")) {
                     val v = json.path(key).asText("")
@@ -3528,5 +3531,6 @@ class BuzzheavierExtractor : ExtractorApi() {
         )
     }
 }
+
 
 
