@@ -1,5 +1,10 @@
 package com.hungrysturdy
 
+import kotlin.text.isBlank
+import kotlin.text.isNotBlank
+import kotlinx.coroutines.async
+import org.json.JSONTokener
+
 import android.net.Uri
 import android.util.Base64
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -71,21 +76,15 @@ class FlixtendedProvider : MainAPI() {
 
     private val sflixWebUa =
         "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
-    private val sflixUserCookies =
-        "sflix_i18n_lang=en; sflix_i18n_region=US; sflix_i18n_country=US; _ga=GA1.1.622965780.1794742147; " +
-            "sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; " +
-            "vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; " +
-            "dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724"
+    private val sflixApiDomains = listOf("https://h5-api.aoneroom.com", sflixMain)
     private val sflixReqHeaders = mapOf(
         "Referer" to "$sflixMain/",
         "User-Agent" to sflixWebUa,
-        "Cookie" to sflixUserCookies,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     )
     private val sflixPosterHeaders = mapOf(
         "Referer" to "$sflixMain/",
         "User-Agent" to sflixWebUa,
-        "Cookie" to sflixUserCookies,
         "Accept" to "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
     )
 
@@ -376,7 +375,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val playerUrl: String? = null,
         val sflixSubjectId: String? = null,
         val sflixDetailPath: String? = null,
-        val sflixDubsJson: String? = null
+        val sflixDubsJson: String? = null,
+        val sflixNeedsUnlock: Boolean = false
     ) {
         fun encode(): String {
             val json = JSONObject().apply {
@@ -396,6 +396,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 playerUrl?.let { put("playerUrl", it) }
                 sflixSubjectId?.let { put("sflixSubjectId", it) }
                 sflixDetailPath?.let { put("sflixDetailPath", it) }
+                if (sflixNeedsUnlock) put("sflixNeedsUnlock", true)
                 sflixDubsJson?.let { put("sflixDubsJson", it) }
             }.toString()
             return "flixtended://" + Base64.encodeToString(
@@ -407,7 +408,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         companion object {
             fun decode(raw: String): StreamPayload? {
                 return try {
-                    val trimmed = raw.trim()
+                    val trimmed = if (raw.trim().startsWith('"')) {
+                        (JSONTokener(raw).nextValue() as? String)?.trim() ?: return null
+                    } else raw.trim()
                     if (trimmed.startsWith("tmdb:", ignoreCase = true)) {
                         val parts = trimmed.split(":")
                         if (parts.size >= 3) {
@@ -462,6 +465,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         playerUrl = obj.optString("playerUrl", "").takeIf { it.isNotBlank() },
                         sflixSubjectId = obj.optString("sflixSubjectId", "").takeIf { it.isNotBlank() },
                         sflixDetailPath = obj.optString("sflixDetailPath", "").takeIf { it.isNotBlank() },
+                        sflixNeedsUnlock = obj.optBoolean("sflixNeedsUnlock", false),
                         sflixDubsJson = obj.optString("sflixDubsJson", "").takeIf { it.isNotBlank() }
                     ).takeIf { it.title.isNotBlank() }
                 } catch (cancelled: CancellationException) {
@@ -542,117 +546,96 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     }
 
     private fun normalizeSflixPoster(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("data:")) return null
-        val clean = trimmed.substringBefore("?x-oss-process=").substringBefore("?")
-        return when {
-            clean.startsWith("http://") || clean.startsWith("https://") -> clean
-            clean.startsWith("//") -> "https:$clean"
-            clean.startsWith("/") -> "$sflixMain$clean"
-            else -> "$sflixMain/$clean"
-        }
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("data:", true) } ?: return null
+        return runCatching { URI("$sflixMain/").resolve(value).toASCIIString() }.getOrNull()?.takeIf(::isWebUrl)
     }
 
-    private suspend fun fetchSflixDocument(url: String): Document? {
-        return runCatchingCancellable {
-            val res = app.get(url, headers = sflixReqHeaders)
-            if (res.code == 429 || res.text.contains("robot", true)) {
-                delay(1000L)
-                app.get(url, headers = sflixReqHeaders).document
-            } else {
-                res.document
+    internal var transport: suspend (String, Map<String, String>) -> SflixReply = { url, headers ->
+        val res = app.get(url, headers = headers, timeout = 10)
+        SflixReply(res.code, res.text, res.headers["cf-mitigated"], res.headers["Retry-After"])
+    }
+
+    internal suspend fun checkSite(): SflixStatus {
+        val url = "$sflixMain/"
+        return try {
+            val reply = transport(url, sflixReqHeaders)
+            reply.problem(url)?.let { return it }
+            val page = Jsoup.parse(reply.body, url)
+            if (page.selectFirst("a[href*='/detail/'], script#__NUXT_DATA__") != null)
+                SflixStatus("Site reachable", "Home responded. Playback depends on the title.", url, true)
+            else SflixStatus("Unexpected page", "The site responded without a catalogue. Open it to check.", url)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { SflixStatus("Check failed", "Check your network connection and retry.", url) }
+    }
+
+    private suspend fun fetchSflixDocument(url: String): Document {
+        val target = siteUrl(url) ?: throw ErrorLoadingException("Invalid Sflix page address.")
+        val reply = try { transport(target, sflixReqHeaders) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) {
+            SflixHealth.fail(SflixStatus("Network error", "Sflix did not respond. Check your connection and retry.", target))
+        }
+        reply.problem(target)?.let { SflixHealth.fail(it) }
+        if (reply.body.trim().isEmpty()) SflixHealth.fail(SflixStatus("Empty page", "Sflix returned no content. Try again later.", target))
+        return Jsoup.parse(reply.body, target)
+    }
+
+    private data class Card(val title: String, val path: String, val id: String, val type: TvType, val poster: String?, val year: Int?)
+    private fun nuxt(document: Document): JSONArray? =
+        document.selectFirst("script#__NUXT_DATA__, script[data-nuxt-data]")?.data()?.let {
+            runCatching { JSONArray(it) }.getOrNull()
+        }
+
+    private fun cards(document: Document): Map<String, Card> {
+        val arr = nuxt(document) ?: return emptyMap()
+        val result = linkedMapOf<String, Card>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (!obj.has("detailPath") || !obj.has("title")) continue
+            fun field(key: String): String {
+                val v = obj.opt(key)
+                return (if (v is Number) arr.opt(v.toInt()) else v)?.toString()?.trim().orEmpty()
+                    .takeUnless { it == "null" || it.contains("{movietitle}") }.orEmpty()
             }
-        }.getOrNull()
+            val path = slug(field("detailPath")) ?: continue
+            val title = field("title").takeIf { it.isNotEmpty() } ?: continue
+            val cover = arr.optJSONObject(obj.optInt("cover", -1)) ?: obj.optJSONObject("cover")
+            val poster = cover?.let { normalizeSflixPoster(arr.optString(it.optInt("url", -1), "").ifEmpty { it.optString("url", "") }) }
+            val id = field("subjectId").takeIf(::validId).orEmpty()
+            val type = if (field("subjectType") == "2") TvType.TvSeries else TvType.Movie
+            if (path !in result || (result[path]?.id.isNullOrEmpty() && id.isNotEmpty()))
+                result[path] = Card(title, path, id, type, poster, field("releaseDate").take(4).toIntOrNull())
+        }
+        return result
     }
 
-    private fun extractSflixNuxtPosterMap(document: Document): Map<String, String> {
-        val map = mutableMapOf<String, String>()
-        val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data() ?: return map
-        runCatchingCancellable {
-            val arr = JSONArray(nuxtRaw)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                if (obj.has("detailPath") && obj.has("cover")) {
-                    val pathIdx = obj.optInt("detailPath", -1)
-                    val coverIdx = obj.optInt("cover", -1)
-                    if (pathIdx >= 0 && coverIdx >= 0) {
-                        val path = arr.optString(pathIdx)
-                        val coverObj = arr.optJSONObject(coverIdx)
-                        val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                        if (path.isNotEmpty() && urlIdx >= 0) {
-                            val coverUrl = normalizeSflixPoster(arr.optString(urlIdx))
-                            if (!coverUrl.isNullOrEmpty()) map[path] = coverUrl
-                        }
-                    }
-                }
+    private fun result(item: Card): SearchResponse {
+        val href = "$sflixMain/detail/${item.path}"
+        return if (item.type == TvType.TvSeries) {
+            newTvSeriesSearchResponse(item.title, href, item.type) {
+                this.year = item.year
+                posterUrl = item.poster
+                posterHeaders = sflixPosterHeaders
             }
-        }
-        return map
-    }
-
-    private fun Element.toSflixSearchResult(posterMap: Map<String, String> = emptyMap()): SearchResponse? {
-        val rawHref = if (this.tagName() == "a") this.attr("href") else this.selectFirst("a")?.attr("href") ?: ""
-        if (rawHref.isEmpty() || !rawHref.contains("/detail/")) return null
-
-        val title = this.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()?.ifEmpty {
-            this.attr("title").removePrefix("go to ").removeSuffix(" detail page").trim()
-        } ?: return null
-
-        val detailSlug = rawHref.substringAfter("/detail/").substringBefore("?")
-        val href = when {
-            rawHref.startsWith("http") -> rawHref
-            rawHref.startsWith("//") -> "https:$rawHref"
-            rawHref.startsWith("/") -> "$sflixMain$rawHref"
-            else -> "$sflixMain/$rawHref"
-        }
-        val img = this.selectFirst("img.banner, .video-item-cover img, img")
-        val rawImgUrl = img?.let { it.attr("data-src").ifEmpty { it.attr("src") } }
-        val poster = normalizeSflixPoster(rawImgUrl) ?: posterMap[detailSlug]
-
-        return newMovieSearchResponse(title, href, TvType.TvSeries) {
-            this.posterUrl = poster
-            this.posterHeaders = sflixPosterHeaders
+        } else newMovieSearchResponse(item.title, href, item.type) {
+            this.year = item.year
+                posterUrl = item.poster
+            posterHeaders = sflixPosterHeaders
         }
     }
 
-    private fun extractSflixItemsFromNuxt(document: Document): List<SearchResponse> {
-        val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data() ?: return emptyList()
-        val results = mutableListOf<SearchResponse>()
-        val seenUrls = mutableSetOf<String>()
-
-        runCatchingCancellable {
-            val nuxtArr = JSONArray(nuxtRaw)
-            for (i in 0 until nuxtArr.length()) {
-                val obj = nuxtArr.optJSONObject(i) ?: continue
-                if (!obj.has("title") || !obj.has("detailPath")) continue
-                val titleIdx = obj.optInt("title", -1)
-                val pathIdx = obj.optInt("detailPath", -1)
-                if (titleIdx < 0 || pathIdx < 0) continue
-
-                val title = nuxtArr.optString(titleIdx).trim()
-                val detailPath = nuxtArr.optString(pathIdx).trim()
-                if (title.isEmpty() || detailPath.isEmpty() || title.contains("{movietitle}")) continue
-
-                val subjectId = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: ""
-                var poster: String? = null
-                val coverIdx = obj.optInt("cover", -1)
-                if (coverIdx >= 0) {
-                    val coverObj = nuxtArr.optJSONObject(coverIdx)
-                    val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                    if (urlIdx >= 0) poster = normalizeSflixPoster(nuxtArr.optString(urlIdx))
-                }
-
-                val itemUrl = if (subjectId.isNotEmpty()) "$sflixMain/detail/$detailPath?id=$subjectId" else "$sflixMain/detail/$detailPath"
-                if (seenUrls.add(itemUrl)) {
-                    results.add(newMovieSearchResponse(title, itemUrl, TvType.TvSeries) {
-                        this.posterUrl = poster
-                        this.posterHeaders = sflixPosterHeaders
-                    })
-                }
-            }
-        }
-        return results
+    private fun Element.toSflixSearchResult(index: Map<String, Card>): SearchResponse? {
+        val anchor = if (tagName() == "a") this else selectFirst("a[href]") ?: return null
+        val path = slug(anchor.attr("href")) ?: return null
+        val known = index[path]
+        val image = anchor.selectFirst("img.banner, .video-item-cover img, img")
+        val title = listOfNotNull(known?.title,
+            anchor.attr("title").replace(Regex("""(?i)^go to\s+|\s+detail page$"""), ""),
+            anchor.selectFirst(".subject-card-bottom h2, .video-name h3, h3.text, .video-name")?.text(),
+            image?.attr("alt")).map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.contains("{movietitle}") }
+            ?: return null
+        val poster = known?.poster ?: normalizeSflixPoster(image?.let { it.attr("data-src").ifEmpty { it.attr("src") } })
+        return result(Card(title, path, known?.id.orEmpty(), known?.type ?: TvType.Movie, poster, known?.year))
     }
 
     override suspend fun getMainPage(
@@ -680,13 +663,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         if (request.data.startsWith(sflixMain, ignoreCase = true)) {
             val targetUrl = if (page <= 1) request.data else "${request.data}${if (request.data.contains("?")) "&" else "?"}page=$page"
             val document = fetchSflixDocument(targetUrl)
-                ?: return newHomePageResponse(request.name, emptyList(), hasNext = false)
-            val nuxtPosters = extractSflixNuxtPosterMap(document)
+            val nuxtPosters = cards(document)
 
             if (request.data.trimEnd('/') == sflixMain) {
                 val homeLists = document.select("section.comp-box").mapNotNull { section ->
-                    val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim() ?: return@mapNotNull null
-                    val items = section.select("a.video-item").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
+                    val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim()?.dropWhile { !it.isLetterOrDigit() }?.ifEmpty { null } ?: return@mapNotNull null
+                    val items = section.select("a.video-item, a.subject-card, a[href*='/detail/']").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
                     if (items.isEmpty() || !FlixtendedSettingsStore.isHomeSectionEnabled(sectionTitle, settings)) null else HomePageList(sectionTitle, items)
                 }
                 if (document.select("section.comp-box").isNotEmpty()) {
@@ -696,7 +678,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
 
             var items = document.select("a.video-item, a[href*='/detail/']").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
-            if (items.isEmpty()) items = extractSflixItemsFromNuxt(document)
+            if (items.isEmpty()) items = nuxtPosters.values.map { result(it) }
 
             return newHomePageResponse(listOf(HomePageList(request.name, items)), hasNext = items.isNotEmpty())
         }
@@ -713,22 +695,30 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
-    override suspend fun search(query: String): List<SearchResponse> {
+    private suspend fun searchSflix(query: String): List<SearchResponse> {
+        val document = fetchSflixDocument("$sflixMain/search-result?keyword=${urlEncode(query)}")
+        val index = cards(document)
+        return document.select("a.video-item, a.subject-card, a[href*='/detail/']")
+            .mapNotNull { it.toSflixSearchResult(index) }.distinctBy { it.url }
+            .ifEmpty { index.values.map { result(it) } }
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> = coroutineScope {
         val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-
-        val liveMatches = fetchIptvChannels(searchQuery = q, mode = "all")
-
-        val encoded = urlEncode(q)
-        val movieUrl = "$tmdbBase/search/movie?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
-        val tvUrl = "$tmdbBase/search/tv?api_key=$tmdbApiKey&query=$encoded&include_adult=false"
-
-        val movies = app.get(movieUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
-            .mapNotNull { it.toSearchResponse(TvType.Movie) }
-        val tvShows = app.get(tvUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
-            .mapNotNull { it.toSearchResponse(TvType.TvSeries) }
-
-        return liveMatches + movies + tvShows
+        if (q.isEmpty()) return@coroutineScope emptyList()
+        val settings = FlixtendedSettingsStore.load()
+        fun branch(block: suspend () -> List<SearchResponse>) = async {
+            withTimeoutOrNull(8_000L) { runCatchingCancellable { block() }.getOrNull() }.orEmpty()
+        }
+        val live = branch { fetchIptvChannels(searchQuery = q, mode = "all") }
+        val titles = branch { if ("sflix_api" in settings.disabledProviders) emptyList() else searchSflix(q) }
+        fun tmdb(kind: String, type: TvType) = branch {
+            val url = "$tmdbBase/search/$kind?api_key=$tmdbApiKey&query=${urlEncode(q)}&include_adult=false"
+            app.get(url).parsedSafe<TmdbSearchResponse>()?.results.orEmpty().mapNotNull { it.toSearchResponse(type) }
+        }
+        val movies = tmdb("movie", TvType.Movie)
+        val shows = tmdb("tv", TvType.TvSeries)
+        (titles.await() + movies.await() + shows.await() + live.await()).distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -740,7 +730,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
         }
 
-        if (url.contains("sflix.film", ignoreCase = true)) {
+        if (url.contains("/detail/") && (siteUrl(url) != null || url.startsWith("http://sflix.film/"))) {
             return loadSflixDetail(url)
         }
 
@@ -950,17 +940,26 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         }.getOrDefault(0)
     }
 
-    private suspend fun loadSflixDetail(url: String): LoadResponse? {
-        val document = fetchSflixDocument(url) ?: return null
-        val nuxtPosters = extractSflixNuxtPosterMap(document)
+    private data class SflixDetails(
+        val pageUrl: String, val title: String, val poster: String?, val description: String?,
+        val ratingStr: String?, val year: Int?, val genres: List<String>, val actors: List<String>,
+        val recommendations: List<SearchResponse>, val subjectId: String, val path: String, val type: Int,
+        val trailer: String?, val dubs: JSONArray, val seasons: List<Pair<Int, Int>>, val unlock: Boolean
+    )
 
-        var title = document.selectFirst("h1.content-title")?.text()?.trim()
-            ?: document.selectFirst("h2.title")?.text()?.trim()
-            ?: return null
+    private suspend fun parseSflixDetail(url: String): SflixDetails {
+        val path = slug(url) ?: throw ErrorLoadingException("Open the title from Sflix search again.")
+        val pageUrl = "$sflixMain/detail/$path"
+        val document = fetchSflixDocument(pageUrl)
+        val nuxtPosters = cards(document)
+        val known = nuxtPosters[path]
+
+        var title = known?.title ?: document.selectFirst("h1.content-title, h1[itemprop=name], h2.title")?.text()?.trim().orEmpty()
+        if (title.isEmpty()) title = document.selectFirst("meta[property=og:title]")?.attr("content")
+            ?.removePrefix("SFlix | Watch ")?.removeSuffix(" Free Online in HD")?.trim().orEmpty()
         var poster = document.selectFirst("div.info-image img")?.let { normalizeSflixPoster(it.attr("data-src").ifEmpty { it.attr("src") }) }
             ?: normalizeSflixPoster(document.selectFirst("meta[property=og:image]")?.attr("content"))
-        var description = document.selectFirst("p.content-desc")?.text()?.trim()
-            ?: document.selectFirst("meta[property=og:description]")?.attr("content")
+        var description = document.selectFirst("p.content-desc")?.text()?.trim() ?: document.selectFirst("meta[property=og:description]")?.attr("content")
         var ratingStr = document.selectFirst("div.rate-num")?.text()?.let { Regex("""(\d+(\.\d+)?)""").find(it)?.groupValues?.get(1) }
 
         val labelTexts = document.select("div.content-label-desc > div").map { it.text().trim() }.filter { it.isNotEmpty() }
@@ -970,107 +969,118 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val actors = document.select("section.top-cast-warp a.star-item").mapNotNull { star -> star.selectFirst(".star-name")?.text()?.trim() }.distinct()
         val recommendations = document.select("section.more-like-warp a.video-item").mapNotNull { it.toSflixSearchResult(nuxtPosters) }
 
-        var subjectId = Regex("""[?&]id=(\d+)""").find(url)?.groupValues?.get(1) ?: ""
-        var detailPath = url.substringAfter("/detail/").substringBefore("?")
-        var subjectType = 1
+        var subjectId = known?.id.orEmpty().ifEmpty { idFrom(url) }
+        var needsUnlock = false
+        var detailPath = path
+        var subjectType = if (known?.type == TvType.TvSeries) 2 else 1
         var trailerUrl: String? = null
         val dubServers = JSONArray()
         val seasonDefs = mutableListOf<Pair<Int, Int>>()
 
-        val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data()
-        if (!nuxtRaw.isNullOrEmpty()) {
-            runCatchingCancellable {
-                val nuxtArr = JSONArray(nuxtRaw)
-                var rootObj: JSONObject? = null
-                for (i in 0 until nuxtArr.length()) {
-                    val obj = nuxtArr.optJSONObject(i) ?: continue
-                    if (obj.has("subject") && obj.has("resource")) {
-                        rootObj = obj
-                        break
-                    }
+        val nuxtArr = nuxt(document)
+        if (nuxtArr != null) {
+            val rootObj = (0 until nuxtArr.length()).asSequence().mapNotNull { nuxtArr.optJSONObject(it) }
+                .firstOrNull { obj ->
+                    val subject = nuxtArr.optJSONObject(obj.optInt("subject", -1))
+                    val candidate = subject?.let { slug(nuxtArr.optString(it.optInt("detailPath", -1), "")) }
+                    subject != null && (candidate == path || (candidate == null && obj.has("resource")))
+                }
+            val subjectObj = rootObj?.let { nuxtArr.optJSONObject(it.optInt("subject", -1)) }
+            needsUnlock = rootObj?.let { nuxtArr.optBoolean(it.optInt("adUnlockRequired", -1), false) } ?: false
+            if (rootObj != null && nuxtArr.optBoolean(rootObj.optInt("isForbid", -1), false))
+                SflixHealth.fail(SflixStatus("Title restricted", "This title is restricted by the site.", pageUrl))
+            if (subjectId.isEmpty()) subjectId = idFrom(document.selectFirst("link[rel=canonical]")?.attr("href").orEmpty())
+            if (subjectObj != null) {
+                subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
+                    val idVal = nuxtArr.optString(it)
+                    if (validId(idVal)) subjectId = idVal
+                }
+                subjectObj.optInt("subjectType", -1).takeIf { it >= 0 }?.let {
+                    subjectType = nuxtArr.optInt(it, subjectType)
+                }
+                subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
+                    val dp = nuxtArr.optString(it)
+                    slug(dp)?.let { detailPath = it }
+                }
+                subjectObj.optInt("title", -1).takeIf { it >= 0 }?.let {
+                    val t = nuxtArr.optString(it)
+                    if (t.isNotEmpty() && !t.contains("{movietitle}")) title = t
+                }
+                subjectObj.optInt("description", -1).takeIf { it >= 0 }?.let {
+                    val d = nuxtArr.optString(it)
+                    if (d.isNotEmpty()) description = d
+                }
+                subjectObj.optInt("imdbRatingValue", -1).takeIf { it >= 0 }?.let {
+                    val r = nuxtArr.optString(it)
+                    if (r.isNotEmpty()) ratingStr = r
+                }
+                subjectObj.optInt("genre", -1).takeIf { it >= 0 }?.let { idx ->
+                    val g = nuxtArr.optString(idx)
+                    if (g.isNotEmpty()) genres = g.split(",").map { it.trim() }
+                }
+                subjectObj.optInt("releaseDate", -1).takeIf { it >= 0 }?.let { idx ->
+                    val rd = nuxtArr.optString(idx)
+                    if (rd.length >= 4) year = rd.take(4).toIntOrNull() ?: year
+                }
+                subjectObj.optInt("cover", -1).takeIf { it >= 0 }?.let { coverIdx ->
+                    val coverObj = nuxtArr.optJSONObject(coverIdx)
+                    val urlIdx = coverObj?.optInt("url", -1) ?: -1
+                    if (urlIdx >= 0) poster = normalizeSflixPoster(nuxtArr.optString(urlIdx)) ?: poster
                 }
 
-                val subjectObj = rootObj?.optInt("subject", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                if (subjectObj != null) {
-                    subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
-                        val idVal = nuxtArr.optString(it)
-                        if (idVal.isNotEmpty()) subjectId = idVal
-                    }
-                    subjectObj.optInt("subjectType", -1).takeIf { it >= 0 }?.let {
-                        subjectType = nuxtArr.optInt(it, subjectType)
-                    }
-                    subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
-                        val dp = nuxtArr.optString(it)
-                        if (dp.isNotEmpty()) detailPath = dp
-                    }
-                    subjectObj.optInt("title", -1).takeIf { it >= 0 }?.let {
-                        val t = nuxtArr.optString(it)
-                        if (t.isNotEmpty() && !t.contains("{movietitle}")) title = t
-                    }
-                    subjectObj.optInt("description", -1).takeIf { it >= 0 }?.let {
-                        val d = nuxtArr.optString(it)
-                        if (d.isNotEmpty()) description = d
-                    }
-                    subjectObj.optInt("imdbRatingValue", -1).takeIf { it >= 0 }?.let {
-                        val r = nuxtArr.optString(it)
-                        if (r.isNotEmpty()) ratingStr = r
-                    }
-                    subjectObj.optInt("genre", -1).takeIf { it >= 0 }?.let { idx ->
-                        val g = nuxtArr.optString(idx)
-                        if (g.isNotEmpty()) genres = g.split(",").map { it.trim() }
-                    }
-                    subjectObj.optInt("releaseDate", -1).takeIf { it >= 0 }?.let { idx ->
-                        val rd = nuxtArr.optString(idx)
-                        if (rd.length >= 4) year = rd.take(4).toIntOrNull() ?: year
-                    }
-                    subjectObj.optInt("cover", -1).takeIf { it >= 0 }?.let { coverIdx ->
-                        val coverObj = nuxtArr.optJSONObject(coverIdx)
-                        val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                        if (urlIdx >= 0) poster = normalizeSflixPoster(nuxtArr.optString(urlIdx)) ?: poster
-                    }
+                val trailerObj = subjectObj.optInt("trailer", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
+                val videoAddrObj = trailerObj?.optInt("videoAddress", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
+                trailerUrl = videoAddrObj?.optInt("url", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optString(it) }?.takeIf { it.startsWith("http") }
 
-                    val trailerObj = subjectObj.optInt("trailer", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                    val videoAddrObj = trailerObj?.optInt("videoAddress", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                    trailerUrl = videoAddrObj?.optInt("url", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optString(it) }?.takeIf { it.startsWith("http") }
-
-                    val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
-                    if (dubsArr != null) {
-                        for (d in 0 until dubsArr.length()) {
-                            val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
-                            val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
-                            val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "MULTI"
-                            val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
-                            dubServers.put(JSONObject().apply {
-                                put("name", lanName)
-                                put("id", dubId)
-                                put("path", dubPath)
-                            })
-                        }
+                val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
+                if (dubsArr != null) {
+                    for (d in 0 until dubsArr.length()) {
+                        val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
+                        val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
+                        val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "Server ${d + 1}"
+                        val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
+                        dubServers.put(JSONObject().apply {
+                            put("name", lanName)
+                            put("id", dubId)
+                            put("path", dubPath)
+                        })
                     }
                 }
+            }
 
-                val resourceObj = rootObj?.optInt("resource", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                val seasonsArr = resourceObj?.optInt("seasons", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
-                if (seasonsArr != null) {
-                    for (s in 0 until seasonsArr.length()) {
-                        val seObj = nuxtArr.optJSONObject(seasonsArr.optInt(s, -1)) ?: continue
-                        val seasonNum = seObj.optInt("se", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, s + 1) } ?: (s + 1)
-                        val maxEp = seObj.optInt("maxEp", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, 1) } ?: 1
-                        if (subjectType == 2 || maxEp > 1 || seasonsArr.length() > 1) {
-                            seasonDefs.add((if (seasonNum <= 0) 1 else seasonNum) to maxEp)
-                        }
+            val resourceObj = rootObj?.optInt("resource", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
+            val seasonsArr = resourceObj?.optInt("seasons", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
+
+            if (seasonsArr != null) {
+                for (s in 0 until seasonsArr.length()) {
+                    val seObj = nuxtArr.optJSONObject(seasonsArr.optInt(s, -1)) ?: continue
+                    val seasonNum = seObj.optInt("se", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, s + 1) } ?: (s + 1)
+                    val maxEp = nuxtArr.optInt(seObj.optInt("maxEp", -1), 1).coerceIn(0, 2000)
+
+                    if (subjectType == 2 || maxEp > 1 || seasonsArr.length() > 1) {
+                        seasonDefs.add(seasonNum.coerceAtLeast(1) to maxEp)
                     }
                 }
             }
         }
+        if (title.isEmpty()) SflixHealth.fail(SflixStatus("Title unavailable", "No matching title metadata was returned. Reopen the title from search.", pageUrl))
+        if (poster.isNullOrEmpty()) poster = known?.poster
+        SflixHealth.record(when {
+            subjectId.isEmpty() -> SflixStatus("Missing title ID", "Open the title on Sflix or refresh its details.", pageUrl)
+            needsUnlock -> SflixStatus("Details loaded", "The website may ask you to unlock this title. Try playback first.", pageUrl, true)
+            else -> SflixStatus("Details loaded", "Title metadata is available. Playback has not been checked.", pageUrl, true)
+        })
+        return SflixDetails(pageUrl, title, poster, description, ratingStr, year, genres, actors,
+            recommendations, subjectId, detailPath, subjectType, trailerUrl, dubServers, seasonDefs, needsUnlock)
+    }
 
-        if (subjectId.isEmpty()) {
-            val canonicalHref = document.selectFirst("link[rel=canonical]")?.attr("href") ?: ""
-            subjectId = Regex("""[?&]id=(\d+)""").find(canonicalHref)?.groupValues?.get(1) ?: ""
-        }
-
+    private suspend fun loadSflixDetail(url: String): LoadResponse {
+        val (pageUrl, title, poster, description, ratingStr, year, genres, actors, recommendations,
+            subjectId, detailPath, subjectType, trailerUrl, dubServers, seasonDefs, needsUnlock) = parseSflixDetail(url)
         val isSeries = subjectType == 2 || seasonDefs.isNotEmpty()
-        val resolvedTmdbId = lookupTmdbMatch(title, isSeries, year)
+        val resolvedTmdbId = if (FlixtendedSettingsStore.load().enableTmdbEnrichment) {
+            withTimeoutOrNull(3_000L) { lookupTmdbMatch(title.substringBefore(" ["), isSeries, year) } ?: 0
+        } else 0
         val dubsStr = dubServers.takeIf { it.length() > 0 }?.toString()
 
         return if (isSeries) {
@@ -1078,6 +1088,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val activeSeasons = if (seasonDefs.isNotEmpty()) seasonDefs else listOf(1 to 1)
             for ((sNum, maxEp) in activeSeasons) {
                 for (ep in 1..maxEp.coerceAtLeast(1)) {
+                    if (episodes.size >= 5000) break
                     val payloadData = StreamPayload(
                         mediaType = "tv",
                         tmdbId = resolvedTmdbId,
@@ -1088,6 +1099,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                         genres = genres,
                         sflixSubjectId = subjectId.takeIf { it.isNotBlank() },
                         sflixDetailPath = detailPath.takeIf { it.isNotBlank() },
+                        sflixNeedsUnlock = needsUnlock,
                         sflixDubsJson = dubsStr
                     ).encode()
                     episodes.add(newEpisode(payloadData) {
@@ -1097,7 +1109,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                     })
                 }
             }
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.posterHeaders = sflixPosterHeaders
                 this.year = year
@@ -1118,9 +1130,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
                 genres = genres,
                 sflixSubjectId = subjectId.takeIf { it.isNotBlank() },
                 sflixDetailPath = detailPath.takeIf { it.isNotBlank() },
+                sflixNeedsUnlock = needsUnlock,
                 sflixDubsJson = dubsStr
             ).encode()
-            newMovieLoadResponse(title, url, TvType.Movie, moviePayloadData) {
+            newMovieLoadResponse(title, pageUrl, TvType.Movie, moviePayloadData) {
                 this.posterUrl = poster
                 this.posterHeaders = sflixPosterHeaders
                 this.year = year
@@ -1201,6 +1214,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val startedAt = SystemClock.elapsedRealtime()
         var firstLinkMs = 0L
         var accepted = 0
+        var filtered = 0
         val sources = linkedSetOf<String>()
         val sourceCounts = mutableMapOf<String, Int>()
         val seen = mutableSetOf<List<Any>>()
@@ -1217,7 +1231,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             val queue = Channel<ExtractorLink>(Channel.UNLIMITED)
             val consumer = launch {
                 for (link in queue) {
-                    if (!FlixtendedSettingsStore.shouldEmitLink(link.name, link.url, link.quality, settings)) continue
+                    if (!FlixtendedSettingsStore.shouldEmitLink(link.name, link.url, link.quality, settings)) {
+                        filtered++
+                        continue
+                    }
                     val key = listOf<Any>(link.url, link.referer, link.headers, link.quality, link.type, link.name)
                     if (!seen.add(key)) continue
                     val source = link.source.ifBlank { "Unknown" }
@@ -1299,6 +1316,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             }
             consumer.join()
         }
+        if (accepted == 0 && filtered > 0 && SflixHealth.last.ok &&
+            payload.sflixDetailPath?.let(::slug) == slug(SflixHealth.last.page) && payload.sflixDetailPath != null) {
+            SflixHealth.record(SflixStatus("Sources filtered", "Check your language, quality and file size filters in Link Filters.", SflixHealth.last.page))
+        }
         FlixtendedSettingsStore.recordRecentSearch(FlixtendedRecentSearch(
             title = payload.title, mediaType = payload.mediaType, firstLinkMs = firstLinkMs,
             totalLinks = accepted, sources = sources.toList()
@@ -1372,7 +1393,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun normalizeQualityLabel(raw: String?): String {
         val clean = raw?.trim()?.lowercase().orEmpty()
         return when {
-            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
+            clean.contains("2160") || clean.contains("4k") || clean.contains("uhd") -> "2160p"
             clean.contains("1080") || clean.contains("fhd") -> "1080p"
             clean.contains("720") || clean.contains("hd") -> "720p"
             clean.contains("480") || clean.contains("sd") -> "480p"
@@ -1669,211 +1690,179 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val webDomains = listOf(
-            "https://sflix.film",
-            "https://h5-api.aoneroom.com",
-            "https://movie-box.co",
-            "https://123moviesfree.club"
-        )
-
-        data class SflixServer(val label: String, val id: String, val path: String)
-        val servers = mutableListOf<SflixServer>()
-
-        var subjectId = payload.sflixSubjectId.orEmpty()
-        var detailPath = payload.sflixDetailPath.orEmpty()
-
-        if (!payload.sflixDubsJson.isNullOrBlank()) {
-            runCatchingCancellable {
-                val arr = JSONArray(payload.sflixDubsJson)
-                for (i in 0 until arr.length()) {
-                    val d = arr.optJSONObject(i) ?: continue
-                    val dId = d.optString("id")
-                    val dPath = d.optString("path").ifEmpty { detailPath }
-                    val dName = d.optString("name").ifEmpty { "MULTI" }
-                    if (dId.isNotEmpty() && servers.none { it.id == dId }) {
-                        servers.add(SflixServer(dName, dId, dPath))
-                    }
-                }
-            }
-        }
-
-        if (subjectId.isEmpty() || detailPath.isEmpty()) {
-            val searchUrl = "$sflixMain/search-result?keyword=${urlEncode(payload.title)}"
-            val searchDoc = fetchSflixDocument(searchUrl) ?: return false
-
-            data class SflixHit(val title: String, val url: String, val subjectId: String, val detailPath: String)
-            val hits = mutableListOf<SflixHit>()
-
-            for (a in searchDoc.select("a.video-item, a[href*='/detail/']")) {
-                val rawHref = a.attr("href")
-                if (rawHref.isBlank() || !rawHref.contains("/detail/")) continue
-                val t = a.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
-                    ?.ifEmpty { a.attr("title").removePrefix("go to ").removeSuffix(" detail page").trim() }
-                    .orEmpty()
-                if (t.isBlank()) continue
-                val fullUrl = if (rawHref.startsWith("http")) rawHref else "$sflixMain${if (rawHref.startsWith("/")) "" else "/"}$rawHref"
-                val dp = rawHref.substringAfter("/detail/").substringBefore("?")
-                val sid = Regex("""[?&]id=(\d+)""").find(rawHref)?.groupValues?.get(1).orEmpty()
-                hits.add(SflixHit(t, fullUrl, sid, dp))
-            }
-
-            if (hits.isEmpty()) {
-                val nuxtRaw = searchDoc.selectFirst("script#__NUXT_DATA__")?.data()
-                if (!nuxtRaw.isNullOrBlank()) {
-                    runCatchingCancellable {
-                        val arr = JSONArray(nuxtRaw)
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.optJSONObject(i) ?: continue
-                            if (!obj.has("title") || !obj.has("detailPath")) continue
-                            val tIdx = obj.optInt("title", -1)
-                            val pIdx = obj.optInt("detailPath", -1)
-                            if (tIdx < 0 || pIdx < 0) continue
-                            val t = arr.optString(tIdx).trim()
-                            val dp = arr.optString(pIdx).trim()
-                            if (t.isBlank() || dp.isBlank() || t.contains("{movietitle}")) continue
-                            val sid = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { arr.optString(it) }.orEmpty()
-                            val u = if (sid.isNotEmpty()) "$sflixMain/detail/$dp?id=$sid" else "$sflixMain/detail/$dp"
-                            hits.add(SflixHit(t, u, sid, dp))
-                        }
-                    }
-                }
-            }
-
-            val bestHit = hits.maxByOrNull { matchTitleScore(payload.title, it.title) } ?: return false
-            if (matchTitleScore(payload.title, bestHit.title) < 35.0) return false
-
-            val detailDoc = fetchSflixDocument(bestHit.url) ?: return false
-            subjectId = bestHit.subjectId
-            detailPath = bestHit.detailPath
-
-            val nuxtRaw = detailDoc.selectFirst("script#__NUXT_DATA__")?.data()
-            if (!nuxtRaw.isNullOrBlank()) {
-                runCatchingCancellable {
-                    val nuxtArr = JSONArray(nuxtRaw)
-                    var rootObj: JSONObject? = null
-                    for (i in 0 until nuxtArr.length()) {
-                        val obj = nuxtArr.optJSONObject(i) ?: continue
-                        if (obj.has("subject") && obj.has("resource")) {
-                            rootObj = obj
-                            break
-                        }
-                    }
-                    val subjectObj = rootObj?.optInt("subject", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                    if (subjectObj != null) {
-                        subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
-                            val v = nuxtArr.optString(it)
-                            if (v.isNotEmpty()) subjectId = v
-                        }
-                        subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
-                            val v = nuxtArr.optString(it)
-                            if (v.isNotEmpty()) detailPath = v
-                        }
-                        val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
-                        if (dubsArr != null) {
-                            for (d in 0 until dubsArr.length()) {
-                                val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
-                                val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
-                                val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "MULTI"
-                                val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
-                                servers.add(SflixServer(lanName, dubId, dubPath))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (subjectId.isNotEmpty() && servers.none { it.id == subjectId }) {
-            servers.add(0, SflixServer("EN", subjectId, detailPath))
-        }
-        if (servers.isEmpty()) return false
-
         val isSeries = payload.mediaType == "tv"
         val season = if (isSeries) (payload.season ?: 1).coerceAtLeast(1) else 0
         val episode = if (isSeries) (payload.episode ?: 1).coerceAtLeast(1) else 0
+        val existing = payload.sflixDetailPath?.let(::slug)
+        var defaultPath = existing.orEmpty()
+        var defaultId = payload.sflixSubjectId?.takeIf(::validId).orEmpty()
+        var dubsArr = payload.sflixDubsJson?.let { runCatching { JSONArray(it) }.getOrNull() }
+        var needsUnlock = payload.sflixNeedsUnlock
+        if (defaultPath.isEmpty() || defaultId.isEmpty()) {
+            val url = existing?.let { "$sflixMain/detail/$it" } ?: run {
+                val matches = searchSflix(payload.title)
+                val hit = matches.mapNotNull { item ->
+                    if ((item.type == TvType.TvSeries) != isSeries) return@mapNotNull null
+                    val year = (item as? MovieSearchResponse)?.year ?: (item as? TvSeriesSearchResponse)?.year
+                    if (payload.releaseYear != null && year != null && payload.releaseYear != year) return@mapNotNull null
+                    val score = matchTitleScore(payload.title, item.name.substringBefore(" ["))
+                    if (score < 65.0) return@mapNotNull null
+                    item.url to (score + (if (year != null && year == payload.releaseYear) 15 else 0) +
+                        (if (item.name.equals(payload.title, true)) 5 else 0))
+                }.maxByOrNull { it.second } ?: return false
+                hit.first
+            }
+            val details = parseSflixDetail(url)
+            defaultId = details.subjectId
+            defaultPath = details.path
+            dubsArr = details.dubs
+            needsUnlock = details.unlock
+        }
+        val detail = "$sflixMain/detail/$defaultPath"
 
-        var anyFound = false
-        val emittedUrls = mutableSetOf<String>()
+        data class ServerEntry(val label: String, val id: String, val path: String)
 
-        for (srv in servers) {
-            for (domain in webDomains) {
-                try {
-                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${srv.id}" +
-                        "&se=$season&ep=$episode&detailPath=${srv.path}" +
-                        "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                    val referer = "$sflixPlayerDomain/spa/videoPlayPage/movies/${srv.path}?id=${srv.id}&type=/movie/detail&lang=en"
-                    val webHeaders = mapOf(
-                        "User-Agent" to sflixWebUa,
-                        "Referer" to referer,
-                        "Origin" to sflixPlayerDomain,
-                        "Accept" to "application/json",
-                        "Cookie" to sflixUserCookies,
-                        "x-client-info" to """{"timezone":"Asia/Calcutta"}""",
-                        "x-request-lang" to "en",
-                        "x-vip-restrict" to "0",
-                        "x-no-high-risk-restrict" to "0"
-                    )
-
-                    val resp = app.get(playUrl, headers = webHeaders)
-                    if (resp.code != 200) continue
-                    val dataNode = mapper.readTree(resp.text).get("data") ?: continue
-
-                    suspend fun emitSflixItem(item: JsonNode, kind: String) {
-                        val streamUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return
-                        if (!emittedUrls.add(streamUrl)) return
-
-                        val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
-                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
-                        val resolutions = item.get("resolutions")?.asText().orEmpty()
-                        val streamId = item.get("id")?.asText() ?: srv.id
-
-                        val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
-                        val isHls = kind == "HLS" || streamUrl.contains(".m3u8", true)
-                        val maxRes = resolutions.split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 720
-                        val qLabel = normalizeQualityLabel("${maxRes}p")
-
-                        val streamHeaders = mutableMapOf(
-                            "Origin" to sflixPlayerDomain,
-                            "Referer" to "$sflixPlayerDomain/",
-                            "User-Agent" to sflixWebUa,
-                            "Accept" to "*/*"
-                        )
-                        if (signCookie != null) {
-                            streamHeaders[signHeaderKey] = signCookie
-                            streamHeaders["Cookie"] = signCookie
-                        }
-
-                        if (emitLink(
-                                callback = callback,
-                                sourceName = "Flixtended",
-                                streamName = shortServerTitle("Flixtended", srv.label, qLabel),
-                                url = streamUrl,
-                                isM3u8 = isHls,
-                                isDash = isDash,
-                                headers = streamHeaders,
-                                quality = parseQuality(qLabel)
-                            )
-                        ) {
-                            anyFound = true
-                        }
-
-                        loadSflixCaptions(streamId, srv.label, srv.id, subtitleCallback)
-                    }
-
-                    dataNode.get("dash")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "DASH") }
-                    dataNode.get("hls")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "HLS") }
-                    dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitSflixItem(it, "MP4") }
-
-                    if (anyFound) break
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    continue
+        val servers = mutableListOf<ServerEntry>()
+        if (defaultId.isNotEmpty()) {
+            val originalLabel = payload.title.substringAfterLast('[', "").removeSuffix("]").trim()
+                .takeIf { it.lowercase() in setOf("hindi", "english", "tamil", "telugu", "malayalam", "kannada", "korean", "japanese", "chinese", "spanish", "french", "turkish") }
+                ?: "Original"
+            servers.add(ServerEntry(originalLabel, defaultId, defaultPath))
+        }
+        if (dubsArr != null && dubsArr.length() > 0) {
+            for (i in 0 until dubsArr.length()) {
+                val d = dubsArr.optJSONObject(i) ?: continue
+                val dId = d.optString("id").takeIf(::validId) ?: continue
+                val dPath = slug(d.optString("path")) ?: defaultPath
+                val dName = d.optString("name").ifEmpty { "Dub ${i + 1}" }
+                if (dId.isNotEmpty() && servers.none { it.id == dId }) {
+                    servers.add(ServerEntry(dName, dId, dPath))
+                } else if (dId == defaultId && servers.isNotEmpty()) {
+                    servers[0] = ServerEntry(dName, dId, dPath)
                 }
             }
         }
 
-        return anyFound
+        if (servers.isEmpty()) SflixHealth.fail(SflixStatus("Missing title ID", "Reload the title from search or open it on Sflix.", detail))
+        val emittedUrls = linkedSetOf<String>()
+        val captions = linkedSetOf<Triple<String, String, String>>()
+        var issue: SflixStatus? = null
+        var hadJson = false
+        val unavailable = mutableSetOf<String>()
+        val finished = withTimeoutOrNull(22_000L) {
+            serversLoop@ for (server in servers) {
+                val before = emittedUrls.size
+                for (domain in sflixApiDomains) {
+                    if (domain in unavailable) continue
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
+                        "&se=$season&ep=$episode&detailPath=${URLEncoder.encode(server.path, "UTF-8")}" +
+                        "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                    val webHeaders = mapOf("Accept" to "application/json", "Referer" to detail,
+                        "Origin" to sflixMain, "x-request-lang" to "en")
+                    val reply = try { transport(playUrl, webHeaders) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) {
+                        issue = SflixStatus("Network error", "The playback service did not respond. Try again later.", detail)
+                        unavailable.add(domain)
+                        continue
+                    }
+                    val problem = reply.problem(detail)
+                    if (problem != null) {
+                        issue = problem
+                        if (problem.challenge || reply.code in listOf(401, 403, 429, 451)) break@serversLoop
+                        if (reply.code >= 500) unavailable.add(domain)
+                        continue
+                    }
+                    val root = runCatching { mapper.readTree(reply.body) }.getOrNull()
+                    if (root == null || !root.isObject) {
+                        issue = SflixStatus("Unexpected response", "Playback returned a web page instead of source data. Open the title on Sflix.", detail)
+                        unavailable.add(domain)
+                        continue
+                    }
+                    hadJson = true
+                    if (root.path("code").asInt() == 429) {
+                        issue = SflixStatus("Rate limited", "Wait before reloading the sources.", detail)
+                        break@serversLoop
+                    }
+                    if (root.path("code").asInt() in listOf(401, 403, 451)) {
+                        issue = SflixStatus("Access restricted", "The playback service requires access on the website.", detail)
+                        break@serversLoop
+                    }
+                    val dataNode = root.get("data")?.takeIf { it.isObject || it.isArray } ?: continue
+                    if (dataNode.path("vipLocked").asBoolean(false) || dataNode.path("limited").asBoolean(false)) {
+                        issue = SflixStatus("Access restricted", "Check this title's availability on the website.", detail)
+                        break@serversLoop
+                    }
+                    suspend fun emitStream(item: JsonNode, kind: String) {
+                        if (item.path("vipLocked").asBoolean(false)) return
+                        val streamUrl = (if (item.isTextual) item.asText() else item.path("url").asText("")).trim()
+                        if (!isWebUrl(streamUrl) || streamUrl in emittedUrls) return
+                        val resolutions = item.path("resolutions").let { if (it.isArray) it.joinToString(",") { n -> n.asText() } else it.asText("") }
+                        val streamId = item.path("id").asText("").takeIf(::validId)
+                        val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
+                        val isHls = kind == "HLS" || streamUrl.contains(".m3u8", true)
+                        val linkType = when {
+                            isDash -> ExtractorLinkType.DASH
+                            isHls -> ExtractorLinkType.M3U8
+                            else -> ExtractorLinkType.VIDEO
+                        }
+
+                        val maxRes = Regex("""(?<!\d)(\d{3,4})p?(?!\d)""").findAll(resolutions)
+                            .mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it in 144..8640 }
+                            .maxOrNull() ?: Qualities.Unknown.value
+                        val qualityLabel = if (maxRes == Qualities.Unknown.value) "Auto" else "${maxRes}p"
+                        val streamHeaders = mutableMapOf("Origin" to sflixPlayerDomain, "Referer" to "$sflixPlayerDomain/", "Accept" to "*/*")
+                        val signCookie = item.path("signCookie").asText("")
+                        if (signCookie.isNotEmpty() && signCookie.all { it.code in 32..126 }) {
+                            val key = item.path("signHeaderKey").asText("").ifEmpty { "X-MB-Token" }
+                            if (key.equals("X-MB-Token", true) || key.equals("Cookie", true)) streamHeaders[key] = signCookie
+                        }
+                        callback.invoke(
+                            newExtractorLink(
+                                source = name,
+                                name = shortServerTitle(name, server.label, qualityLabel) + " · $kind",
+                                url = streamUrl,
+                                type = linkType
+                            ) {
+                                this.referer = "$sflixPlayerDomain/"
+                                this.headers = streamHeaders
+                                this.quality = maxRes
+                            }
+                        )
+
+                        emittedUrls.add(streamUrl)
+                        if (streamId != null) captions.add(Triple(streamId, server.label, server.id))
+                    }
+                    if (dataNode.isArray) {
+                        for (item in dataNode) emitStream(item, "Video")
+                    } else {
+                        for ((key, kind) in listOf("hls" to "HLS", "streams" to "MP4", "dash" to "DASH", "sources" to "Video")) {
+                            val items = dataNode.get(key) ?: continue
+                            if (items.isArray) for (item in items) emitStream(item, kind)
+                            else emitStream(items, kind)
+                        }
+                    }
+                    if (emittedUrls.size > before) break
+                }
+                if (unavailable.size == sflixApiDomains.size) break
+            }
+            true
+        } ?: false
+        if (emittedUrls.isNotEmpty()) {
+            SflixHealth.record(SflixStatus("Sources returned", "${emittedUrls.size} links received. The player checks availability.", detail, true))
+            withTimeoutOrNull(3_000L) {
+                for ((id, label, subject) in captions.take(4)) loadSflixCaptions(id, label, subject, subtitleCallback)
+            }
+            return true
+        }
+        val status = when {
+            issue?.challenge == true || issue?.title in listOf("Rate limited", "Access restricted") -> issue!!
+            !finished -> SflixStatus("Playback timed out", "The source check timed out. Retry later or open this title on Sflix.", detail)
+            needsUnlock -> SflixStatus("Website unlock", "Sflix requests a website unlock. Open this title on Sflix to continue.", detail)
+            hadJson -> SflixStatus("No sources", "The site returned no playable links for this selection.", detail)
+            else -> issue ?: SflixStatus("Playback unavailable", "Try again later or open this title on Sflix.", detail)
+        }
+        SflixHealth.fail(status)
     }
 
     private suspend fun loadSflixCaptions(
@@ -3896,7 +3885,7 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private fun parseQuality(raw: String): Int {
         val clean = raw.lowercase()
         return when {
-            clean.contains("2160") || clean.contains("2021") || clean.contains("4k") -> Qualities.P2160.value
+            clean.contains("2160") || clean.contains("4k") -> Qualities.P2160.value
             clean.contains("1080") -> Qualities.P1080.value
             clean.contains("720") -> Qualities.P720.value
             clean.contains("480") -> Qualities.P480.value
@@ -3906,6 +3895,68 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
+}
+
+
+
+internal const val SFLIX_HOME = "https://sflix.film/"
+
+internal fun validId(id: String) = id.matches(Regex("[1-9][0-9]{0,24}"))
+internal fun idFrom(url: String) = Regex("""[?&](?:id|subjectId)=(\d+)(?:&|#|$)""")
+    .find(url)?.groupValues?.get(1)?.takeIf(::validId).orEmpty()
+
+internal fun isWebUrl(url: String): Boolean = runCatching {
+    val uri = URI(url)
+    uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null
+}.getOrDefault(false)
+
+internal fun siteUrl(raw: String): String? = runCatching {
+    val uri = URI(SFLIX_HOME).resolve(raw.trim())
+    if (uri.scheme != "https" || !uri.host.equals("sflix.film", true) ||
+        uri.port !in listOf(-1, 443) || uri.rawUserInfo != null) null else uri.toASCIIString()
+}.getOrNull()
+
+internal fun slug(value: String): String? {
+    val path = value.substringBefore('?').substringBefore('#').trim().trimEnd('/')
+    return path.substringAfter("/detail/").takeIf {
+        it.matches(Regex("""[\p{L}\p{N}_.~-]{1,300}""")) && it != "." && it != ".." && it != "null"
+    }
+}
+
+internal data class SflixStatus(
+    val title: String, val detail: String, val page: String = SFLIX_HOME,
+    val ok: Boolean = false, val challenge: Boolean = false,
+    val time: Long = System.currentTimeMillis()
+)
+
+internal data class SflixReply(
+    val code: Int, val body: String, val mitigated: String? = null, val retryAfter: String? = null
+) {
+    fun problem(page: String): SflixStatus? {
+        val head = body.take(20000)
+        val challenge = mitigated.equals("challenge", true) ||
+            (head.trimStart().startsWith("<") && head.contains("/cdn-cgi/challenge-platform/", true) &&
+                (head.contains("_cf_chl_opt") || head.contains("<title>Just a moment", true)))
+        val wait = retryAfter?.toIntOrNull()?.takeIf { it > 0 }?.let { "Retry in $it seconds." } ?: "Try again later."
+        return when {
+            challenge -> SflixStatus("Cloudflare verification", "Complete the check in CloudStream’s browser, then retry. A separate browser may use a different session.", page, challenge = true)
+            code == 429 -> SflixStatus("Rate limited", wait, page)
+            code in listOf(401, 403, 451) -> SflixStatus("Access restricted", "HTTP $code. Check access on the website.", page)
+            code == 404 -> SflixStatus("Page not found", "Refresh search and open the title again.", page)
+            code !in 200..299 -> SflixStatus("Service unavailable", "HTTP $code. $wait", page)
+            else -> null
+        }
+    }
+}
+
+internal object SflixHealth {
+    @Volatile var last = SflixStatus("Ready to check", "Check the catalogue connection or open Sflix to verify manually.")
+        private set
+    fun record(value: SflixStatus) { last = value }
+    fun fail(value: SflixStatus): Nothing {
+        record(value)
+        throw ErrorLoadingException("${value.title}. ${value.detail} Open Flixtended settings → Cloudflare & access.")
+    }
 }
 
 
