@@ -6318,7 +6318,7 @@ class MovieFoxProvider : MainAPI() {
                             langFilter = lc.langFilter,
                             style = lc.linkStyle,
                             actualAudioLabels = link.audioTracks.flatMap { track ->
-                                track.headers.entries
+                                track.headers.orEmpty().entries
                                     .filter { it.key.equals("X-Audio-Language", true) || it.key.equals("Audio-Language", true) || it.key.equals("Content-Language", true) }
                                     .map { it.value }
                             },
@@ -6488,4 +6488,3 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 }
-
