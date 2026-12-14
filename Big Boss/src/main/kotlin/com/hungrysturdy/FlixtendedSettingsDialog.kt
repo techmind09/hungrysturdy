@@ -1,5 +1,15 @@
 package com.hungrysturdy
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.text.DateFormat
+import java.util.Date
+
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ClipData
@@ -234,8 +244,8 @@ object FlixtendedSettingsStore {
     fun load(context: Context? = null): FlixtendedSettings {
         val raw = getPrefs(context)?.getString(KEY_SETTINGS_JSON, null) ?: run {
             val ctx = context ?: appContext ?: CloudStreamApp.context ?: return FlixtendedSettings()
-            val legacyUrl = ctx.getKey<String>("flixtended_scraper_url")
-            val legacyPoster = ctx.getKey<String>("flixtended_poster_base")?.substringAfterLast('/')
+            val legacyUrl = ctx.getKey("flixtended_scraper_url", String::class.java)
+            val legacyPoster = ctx.getKey("flixtended_poster_base", String::class.java)?.substringAfterLast('/')
             val migrated = FlixtendedSettings(
                 customScraperUrl = normalizeScraperUrl(legacyUrl.orEmpty()) ?: DEFAULT_SCRAPER_URL,
                 posterQuality = legacyPoster?.takeIf { it in listOf("w342", "w500", "w780", "original") } ?: "w500"
@@ -657,7 +667,8 @@ object FlixtendedSettingsStore {
 //    Zero androidx.* / XML dependencies — compiles cleanly in any .cs3 module
 // =========================================================================
 class FlixtendedSettingsDialog(
-    private val hostContext: Context
+    private val hostContext: Context,
+    private val provider: FlixtendedProvider
 ) : Dialog(hostContext, android.R.style.Theme_Material_NoActionBar) {
 
     private lateinit var settings: FlixtendedSettings
@@ -705,7 +716,11 @@ class FlixtendedSettingsDialog(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        rootContainer.fitsSystemWindows = true
+        try {
+            rootContainer.fitsSystemWindows = true
+        } catch (_: NoSuchMethodError) {
+            // CloudStream Desktop handles window insets in its host window.
+        }
         setContentView(rootContainer)
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window?.statusBarColor = bgDark
@@ -933,7 +948,13 @@ class FlixtendedSettingsDialog(
                 })
             })
 
-            // Section: Links
+            addSectionTitle("Connection")
+            val last = SflixHealth.last
+            addNavCard("☁", "Cloudflare & access", "Sflix · ${last.title} · Check connection") {
+                SflixPanel(hostContext, provider).show {
+                    if (isShowing) showMainScreen()
+                }
+            }
             addSectionTitle("Links")
             addNavCard("⚡", "Provider Toggles", "$enabled of $total link servers active · Live test") {
                 showProvidersScreen()
@@ -1097,6 +1118,18 @@ class FlixtendedSettingsDialog(
             testPermits.withPermit {
                 badge.text = "Testing…"
                 val start = SystemClock.elapsedRealtime()
+                if (provider.id == "sflix_api") {
+                    val result = withContext(Dispatchers.IO) {
+                        withTimeoutOrNull(12_000L) { this@FlixtendedSettingsDialog.provider.checkSite() }
+                            ?: SflixStatus("Timed out", "Retry later.")
+                    }
+                    if (!isShowing || !badge.isAttachedToWindow) return@withPermit
+                    badge.text = result.title
+                    badge.setTextColor(if (result.ok) greenText else textSecondary)
+                    badge.background = roundedBg(if (result.ok) greenBg else nestedCardDark, 10)
+                    SflixHealth.record(result.copy(page = SflixHealth.last.page))
+                    return@withPermit
+                }
                 val code = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(8_000L) {
                         try {
@@ -2000,6 +2033,160 @@ class FlixtendedSettingsDialog(
                 })
             })
         })
+    }
+}
+
+
+
+internal class SflixPanel(private val ctx: Context, private val provider: FlixtendedProvider) {
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ink = Color.parseColor("#0E111A")
+    private val card = Color.parseColor("#232B3D")
+    private val muted = Color.parseColor("#C0C7D3")
+    private val mint = Color.parseColor("#B4AAFF")
+    private val amber = Color.parseColor("#FFD090")
+    private val white = Color.WHITE
+    private var closed = false
+    private fun dp(size: Int) = (ctx.resources.displayMetrics.density * size + .5f).toInt()
+    private fun shape(fill: Int) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(14).toFloat()
+    }
+    private fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(null, Typeface.BOLD)
+        setPadding(0, dp(4), 0, dp(5))
+    }
+    private fun column() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private fun action(value: String, primary: Boolean = false, run: () -> Unit) =
+        label(value, 15f, if (primary) ink else white, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(50)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), shape(if (primary) amber else Color.parseColor("#49556C")))
+                addState(intArrayOf(android.R.attr.state_focused), shape(if (primary) white else Color.parseColor("#465671")))
+                addState(intArrayOf(), shape(if (primary) mint else card))
+            }
+            isFocusable = true
+            setOnClickListener { run() }
+        }
+
+    fun show(onClose: () -> Unit = {}) {
+        val last = SflixHealth.last
+        val page = siteUrl(last.page)?.takeIf { it.startsWith("${SFLIX_HOME}detail/") }?.substringBefore('?') ?: SFLIX_HOME
+        val content = column().apply {
+            setBackgroundColor(ink)
+            setPadding(dp(22), dp(22), dp(22), dp(16))
+        }
+        content.addView(label("SFLIX   /   CONNECTION", 12f, mint, true))
+        content.addView(label("Cloudflare & access", 24f, white, true))
+        content.addView(label("sflix.film", 14f, muted))
+        val summary = column().apply {
+            background = shape(card)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }
+        }
+        val stamp = label("", 11f, muted, true)
+        val heading = label("", 19f, white, true)
+        val detail = label("", 14f, white)
+        summary.addView(stamp)
+        summary.addView(heading)
+        summary.addView(detail)
+        fun display(status: SflixStatus) {
+            val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(status.time))
+            stamp.text = "LAST RESULT   ·   $time"
+            heading.text = status.title
+            heading.setTextColor(if (status.ok) mint else amber)
+            detail.text = status.detail
+        }
+        display(last)
+        content.addView(summary)
+        val probe = label("Checks the catalogue only. It won’t start a video.", 13f, muted)
+        lateinit var check: TextView
+        fun checkNow() {
+            if (closed || !check.isEnabled) return
+            check.isEnabled = false
+            check.text = "Checking…"
+            probe.text = "Contacting sflix.film"
+            scope.launch {
+                val result = withTimeoutOrNull(12_000L) { provider.checkSite() }
+                    ?: SflixStatus("Check timed out", "Check your connection and try again.")
+                main.post {
+                    if (!closed) {
+                        SflixHealth.record(result.copy(page = page))
+                        display(result)
+                        probe.text = if (result.ok) "Return to your title and retry playback." else "Checks the catalogue only."
+                        check.isEnabled = true
+                        check.text = "Check again"
+                    }
+                }
+            }
+        }
+        check = action("Check connection", !last.challenge) { checkNow() }
+        content.addView(check)
+        content.addView(probe)
+        content.addView(action("Open verification window", last.challenge) {
+            openVerification(page) { checkNow() }
+        })
+        content.addView(action(if (page.contains("/detail/")) "Open title in browser" else "Open Sflix in browser") {
+            openBrowser(page)
+        })
+        content.addView(label("Complete any check yourself, then return and retry the title. Browser sessions can differ. No cookies are copied by this panel.", 13f, muted).apply {
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        val scroll = ScrollView(ctx).apply { addView(content) }
+        AlertDialog.Builder(ctx).setView(scroll).setPositiveButton("Done", null)
+            .setOnDismissListener { closed = true; scope.cancel(); onClose() }.show()
+    }
+
+    private fun openBrowser(page: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            Toast.makeText(ctx, "No browser available. Open sflix.film manually.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("SetJavaScriptEnabled", "DEPRECATION")
+    private fun openVerification(page: String, onReturn: () -> Unit) {
+        var browser: WebView? = null
+        try {
+            val web = WebView(ctx)
+            browser = web
+            web.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                javaScriptCanOpenWindowsAutomatically = false
+            }
+            web.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = siteUrl(url) == null
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    request.isForMainFrame && siteUrl(request.url.toString()) == null
+            }
+            val dialog = AlertDialog.Builder(ctx)
+                .setTitle("Verify on sflix.film")
+                .setView(web)
+                .setPositiveButton("Done and check") { _, _ -> onReturn() }
+                .setNeutralButton("Browser") { _, _ -> openBrowser(page) }
+                .setNegativeButton("Cancel", null)
+                .setOnDismissListener {
+                    web.stopLoading()
+                    (web.parent as? ViewGroup)?.removeView(web)
+                    web.destroy()
+                }.show()
+            dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            web.loadUrl(page)
+        } catch (_: Exception) {
+            browser?.destroy()
+            openBrowser(page)
+        }
     }
 }
 
