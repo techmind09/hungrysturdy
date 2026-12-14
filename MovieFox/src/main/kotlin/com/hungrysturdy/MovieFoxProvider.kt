@@ -42,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
@@ -742,6 +743,21 @@ class MovieFoxProvider : MainAPI() {
         return (tmdbPoster to fallbackBanner)
     }
 
+    private fun serverEmojiFor(source: String): String {
+        val low = source.lowercase(Locale.US)
+        return when {
+            low.contains("4k") || low.contains("uhd") -> "💎"
+            low.contains("hdhub") || low.contains("vega") || low.contains("bolly") -> "🚀"
+            low.contains("castle") || low.contains("moviebox") || low.contains("showbox") -> "🍿"
+            low.contains("frame") || low.contains("vid") || low.contains("hexa") -> "⚡"
+            low.contains("anime") || low.contains("toon") -> "⛩️"
+            low.contains("drama") || low.contains("kisskh") -> "🎭"
+            low.contains("netflix") || low.contains("prime") || low.contains("disney") || low.contains("hotstar") -> "🌟"
+            low.contains("live") -> "📡"
+            else -> "🎬"
+        }
+    }
+
     private fun formatLinkLabel(
         source: String,
         rawName: String,
@@ -750,74 +766,165 @@ class MovieFoxProvider : MainAPI() {
         langFilter: String,
         style: String,
         actualAudioLabels: List<String> = emptyList(),
-        actualAudioTrackCount: Int = 0
+        actualAudioTrackCount: Int = 0,
+        titleOrigLang: String = "",
+        titleMatchAudio: Boolean = true
     ): String {
+        val ctx = ctxOrNull()
+        val preset = ctx?.let { MovieFoxSettingsDialog.getLinkPreset(it) } ?: "Detailed"
+        val showEmoji = (ctx?.let { MovieFoxSettingsDialog.isTagServerEmoji(it) } ?: true) && preset != "Phone"
+        val showVideoTech = ctx?.let { MovieFoxSettingsDialog.isTagVideoTech(it) } ?: true
+        val showAudioTech = ctx?.let { MovieFoxSettingsDialog.isTagAudioTech(it) } ?: true
+        val showLangs = ctx?.let { MovieFoxSettingsDialog.isTagLanguages(it) } ?: true
+        val showEdition = ctx?.let { MovieFoxSettingsDialog.isTagEdition(it) } ?: false
+        val showService = ctx?.let { MovieFoxSettingsDialog.isTagService(it) } ?: true
+        val showSize = ctx?.let { MovieFoxSettingsDialog.isTagFileSize(it) } ?: true
+
         val qTag = when {
             qualityVal >= 2160 -> "4K"
             qualityVal >= 1440 -> "1440p"
             qualityVal >= 1080 -> "1080p"
             qualityVal >= 720 -> "720p"
             qualityVal >= 480 -> "480p"
-            else -> ""
+            else -> "HD"
         }
+        val qLabel = if (showEmoji) when {
+            qualityVal >= 2160 -> "💎 4K UHD"
+            qualityVal >= 1440 -> "💎 1440p"
+            qualityVal >= 1080 -> "🔥 1080p"
+            qualityVal >= 720 -> "⚡ 720p"
+            qualityVal >= 480 -> "📺 480p"
+            else -> "🎬 HD"
+        } else qTag
+
         val typeTag = when (linkType) {
             ExtractorLinkType.M3U8 -> "HLS"
             ExtractorLinkType.DASH -> "DASH"
-            else -> "MP4"
+            else -> "Direct"
         }
-        val cleanDetail = rawName
+        val typeLabel = if (showEmoji) when (linkType) {
+            ExtractorLinkType.M3U8 -> "📡 HLS"
+            ExtractorLinkType.DASH -> "⚡ DASH"
+            else -> "🎞️ Direct"
+        } else typeTag
+
+        val combinedRaw = "$source $rawName"
+        val sizeMatch = Regex("""(?i)\b(\d+(?:\.\d+)?\s*(?:GB|MB))\b""").find(combinedRaw)?.groupValues?.get(1)?.uppercase(Locale.US)
+
+        val videoTechList = buildList {
+            if (combinedRaw.contains("REMUX", true)) add("BluRay REMUX")
+            else if (combinedRaw.contains("BluRay", true) || combinedRaw.contains("BDRip", true)) add("BluRay")
+            else if (combinedRaw.contains("WEB-DL", true) || combinedRaw.contains("WEBDL", true)) add("WEB-DL")
+            else if (combinedRaw.contains("WEBRip", true)) add("WEBRip")
+            if (combinedRaw.contains("IMAX", true)) add("IMAX")
+            if (Regex("""(?i)\b(Dolby[\s.]?Vision|DoVi|DV)\b""").containsMatchIn(combinedRaw)) add("Dolby Vision")
+            if (combinedRaw.contains("HDR10+", true)) add("HDR10+") else if (combinedRaw.contains("HDR", true)) add("HDR")
+            if (combinedRaw.contains("10bit", true) || combinedRaw.contains("10-bit", true)) add("10-Bit")
+        }.joinToString(" • ").takeIf { showVideoTech && it.isNotBlank() }
+
+        val audioTechList = buildList {
+            if (combinedRaw.contains("Atmos", true)) add("Atmos")
+            if (combinedRaw.contains("TrueHD", true)) add("TrueHD")
+            if (Regex("""(?i)\b(DDP|DD\+|EAC3)\b""").containsMatchIn(combinedRaw)) add("DD+ 5.1")
+            else if (Regex("""(?i)\b(AC3|DD5\.1)\b""").containsMatchIn(combinedRaw)) add("DD 5.1")
+            if (combinedRaw.contains("DTS", true)) add("DTS")
+        }.joinToString(" • ").takeIf { showAudioTech && it.isNotBlank() }
+
+        val editionTag = when {
+            !showEdition -> null
+            combinedRaw.contains("Extended", true) -> "Extended"
+            combinedRaw.contains("Director", true) -> "Director's Cut"
+            combinedRaw.contains("Remastered", true) -> "Remastered"
+            combinedRaw.contains("REPACK", true) -> "REPACK"
+            else -> null
+        }
+
+        val serviceTag = when {
+            !showService -> null
+            Regex("""(?i)\b(NF|Netflix)\b""").containsMatchIn(combinedRaw) -> "Netflix"
+            Regex("""(?i)\b(AMZN|Prime[\s.]?Video)\b""").containsMatchIn(combinedRaw) -> "Prime Video"
+            Regex("""(?i)\b(DSNP|Disney\+|Hotstar)\b""").containsMatchIn(combinedRaw) -> "Disney+ / Hotstar"
+            Regex("""(?i)\b(ATVP|Apple[\s.]?TV)\b""").containsMatchIn(combinedRaw) -> "Apple TV+"
+            else -> null
+        }
+
+        // Clean messy dot-separated release filenames & remove duplicate resolution tags
+        val rawDetail = rawName
             .removePrefix(source)
             .trim()
             .removePrefix("[")
             .removeSuffix("]")
-            .trim()
-            .ifBlank { typeTag }
-        val langTag = if (langFilter != "ALL" && !cleanDetail.contains(langFilter, true)) langFilter else ""
-        val namedAudio = (cleanDetail.split(Regex("[^A-Za-z]+")) + actualAudioLabels)
+            .replace(Regex("""(?i)\b(2160p|1440p|1080p|720p|480p|360p)\b"""), "")
+            .replace(Regex("""(?i)\.(mkv|mp4|avi)$"""), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim(' ', '-', '•', '|', '[', ']')
+        val isMessyFilename = rawDetail.count { it == '.' } >= 3 || rawDetail.length > 42
+        val cleanDetail = if (isMessyFilename) {
+            listOfNotNull(videoTechList, sizeMatch?.let { if (showEmoji) "💾 $it" else it }).joinToString(" • ").ifBlank { typeTag }
+        } else {
+            rawDetail.ifBlank { typeTag }
+        }
+
+        // All Audio + Title-Match Audio resolution
+        val detectedCodes = (combinedRaw.split(Regex("[^A-Za-z]+")) + actualAudioLabels)
             .mapNotNull(::normalizeAudioLanguage)
             .distinct()
-            .mapNotNull(::audioLanguageDisplayName)
-            .joinToString(" / ")
-        val audioTag = namedAudio.takeIf { it.isNotBlank() }
-            ?: "Multiple audio".takeIf { actualAudioTrackCount > 1 }
+            .toMutableList()
+        val titleCode = normalizeAudioLanguage(titleOrigLang)
+        val isDualHint = combinedRaw.contains("dual", true)
+        val isMultiHint = combinedRaw.contains("multi", true) || actualAudioTrackCount > 1
 
+        if (titleMatchAudio && titleCode != null) {
+            if (detectedCodes.isEmpty()) {
+                detectedCodes.add(titleCode)
+            } else if ((isDualHint || isMultiHint) && titleCode !in detectedCodes) {
+                detectedCodes.add(titleCode)
+            }
+        }
+        val namedAudio = detectedCodes.mapNotNull(::audioLanguageDisplayName).joinToString(" / ")
+        val audioDisplay = when {
+            !showLangs -> null
+            namedAudio.isNotBlank() && isMultiHint && detectedCodes.size == 1 -> "$namedAudio + Multi"
+            namedAudio.isNotBlank() && isDualHint && detectedCodes.size >= 2 -> "$namedAudio (Dual)"
+            namedAudio.isNotBlank() -> namedAudio
+            isMultiHint -> "Multi Audio"
+            isDualHint -> "Dual Audio"
+            else -> null
+        }
+
+        val sizePart = if (showSize && !sizeMatch.isNullOrBlank()) (if (showEmoji) "💾 $sizeMatch" else sizeMatch) else null
+        val audioPart = audioDisplay?.let { if (showEmoji) "🎧 $it" else it }
+        val srvHead = if (showEmoji) "${serverEmojiFor(source)} $source" else source
+
+        if (preset == "Original" || style == "Standard") {
+            val base = "$source [$qTag $typeTag]"
+            return if (audioPart != null) "$base • $audioPart" else base
+        }
+        if (preset == "TV") {
+            return listOfNotNull(srvHead, qLabel, videoTechList, audioTechList, audioPart, sizePart).joinToString(" • ")
+        }
         return when (style) {
-            "Enhanced" -> buildString {
-                append(source)
-                append(" • ")
-                append(cleanDetail)
-                if (qTag.isNotBlank() && !cleanDetail.contains(qTag, true)) append(" ⚡ $qTag")
-                if (langTag.isNotBlank()) append(" • $langTag")
-                if (audioTag != null && !cleanDetail.contains(audioTag, true)) append(" • 🎧 $audioTag")
+            "Neon Emoji" -> {
+                val l1 = listOfNotNull(srvHead, qLabel, sizePart).joinToString("  •  ")
+                val l2 = listOfNotNull(typeLabel, videoTechList, audioTechList, audioPart, serviceTag, editionTag).joinToString("  •  ")
+                if (l2.isNotBlank()) "$l1\n$l2" else l1
             }
-            "Multi-Line" -> buildString {
-                append("$source >> $cleanDetail")
-                val line2 = listOfNotNull(
-                    qTag.takeIf { it.isNotBlank() },
-                    typeTag,
-                    langTag.takeIf { it.isNotBlank() },
-                    audioTag?.let { "🎧 $it" }
-                ).joinToString(" • ")
-                if (line2.isNotBlank()) append("\n$line2")
+            "Cinema Card" -> {
+                val l1 = listOfNotNull(srvHead, qLabel, videoTechList ?: typeLabel).joinToString("  |  ")
+                val l2 = listOfNotNull(sizePart, audioTechList, audioPart, serviceTag, editionTag).joinToString("  •  ")
+                if (l2.isNotBlank()) "$l1\n$l2" else l1
             }
-            "Boxed" -> buildString {
-                append("[$source] [$cleanDetail]")
-                if (qTag.isNotBlank() && !cleanDetail.contains(qTag, true)) append(" [$qTag]")
-                append(" [$typeTag]")
-                if (langTag.isNotBlank()) append(" [$langTag]")
-                if (audioTag != null && !cleanDetail.contains(audioTag, true)) append(" [🎧 $audioTag]")
-            }
-            "Sleek" -> listOfNotNull(
-                source,
-                cleanDetail,
-                qTag.takeIf { it.isNotBlank() && !cleanDetail.contains(it, true) },
-                langTag.takeIf { it.isNotBlank() },
-                audioTag?.let { "🎧 $it" }
-            ).joinToString(" • ")
-            else -> {
-                val base = rawName.ifBlank { "$source [$cleanDetail]" }
-                if (audioTag != null && !base.contains(audioTag, true)) "$base • 🎧 $audioTag" else base
-            }
+            "Compact Emoji" -> listOfNotNull(srvHead, qLabel, typeLabel, sizePart, audioPart).joinToString(" • ")
+            "Classic" -> "$source  ${listOfNotNull(videoTechList, audioTechList, audioDisplay, serviceTag, editionTag, if (showSize) sizeMatch?.let { "[$it]" } else null).joinToString(" ")}\n$qTag"
+            "Emoji" -> listOfNotNull(
+                srvHead,
+                listOfNotNull(videoTechList, audioTechList, serviceTag, editionTag).joinToString(" | ").takeIf { it.isNotBlank() },
+                listOfNotNull(audioPart, sizePart, qLabel).joinToString(" | ").takeIf { it.isNotBlank() }
+            ).joinToString("\n")
+            "Multi-Line" -> "$srvHead ⟫ ${videoTechList ?: cleanDetail}\n${listOfNotNull(qLabel, audioTechList, sizePart, audioPart).joinToString(" • ")}"
+            "Boxed" -> listOfNotNull("[$srvHead]", "[$qLabel]", "[$typeLabel]", sizePart?.let { "[$it]" }, audioPart?.let { "[$it]" }).joinToString(" ")
+            "Sleek" -> listOfNotNull(srvHead, qTag, typeTag, sizePart, audioPart).joinToString(" • ")
+            else -> listOfNotNull(srvHead, videoTechList ?: cleanDetail, "⚡ $qTag", sizePart, audioPart).joinToString(" • ")
         }
     }
 
@@ -1135,13 +1242,15 @@ class MovieFoxProvider : MainAPI() {
         imdbId: String?,
         isTv: Boolean,
         season: Int = 1,
-        episode: Int = 1
+        episode: Int = 1,
+        origLang: String = ""
     ): String {
         return JSONObject().apply {
             put("url", url)
             put("title", title)
             if (!tmdbId.isNullOrBlank()) put("tmdbId", tmdbId)
             if (!imdbId.isNullOrBlank()) put("imdbId", imdbId)
+            if (origLang.isNotBlank()) put("origLang", origLang)
             put("isTv", isTv)
             put("season", season)
             put("episode", episode)
@@ -1269,10 +1378,17 @@ class MovieFoxProvider : MainAPI() {
             itemIsTv -> TvType.TvSeries
             else -> TvType.Movie
         }
+        val ctx = ctxOrNull()
+        val isHomeRow = requestUrlLower.isNotBlank()
+        val hideTitle = isHomeRow && (ctx?.let { MovieFoxSettingsDialog.isHidePosterTitles(it) } == true)
+        val displayCardName = if (hideTitle) " " else titleWithRating
+        val finalPoster = if (isAnime && ctx?.let { !MovieFoxSettingsDialog.isStyleAnimePosters(it) } == true) {
+            "$posterBase$pPath"
+        } else poster
         val resp = if (tvType != TvType.Movie) {
-            newTvSeriesSearchResponse(titleWithRating, detailUrl, tvType) { this.posterUrl = poster }
+            newTvSeriesSearchResponse(displayCardName, detailUrl, tvType) { this.posterUrl = finalPoster }
         } else {
-            newMovieSearchResponse(titleWithRating, detailUrl, TvType.Movie) { this.posterUrl = poster }
+            newMovieSearchResponse(displayCardName, detailUrl, TvType.Movie) { this.posterUrl = finalPoster }
         }
         val mediaKey = "${if (itemIsTv) "tv" else "mv"}_$id"
         val normTitle = normalizeTitleKey(title)
@@ -1832,8 +1948,10 @@ class MovieFoxProvider : MainAPI() {
             }
         }
 
+        val origLang = tmdbObj?.safeStr("original_language").orEmpty().lowercase(Locale.US)
+
         if (!isTv) {
-            return newMovieLoadResponse(title, url, TvType.Movie, encodeLoadData(url, title, tmdbId, imdbId, false)) {
+            return newMovieLoadResponse(title, url, TvType.Movie, encodeLoadData(url, title, tmdbId, imdbId, false, origLang = origLang)) {
                 trailerUrl?.let { addTrailer(it) }
                 this.posterUrl = poster
                 this.backgroundPosterUrl = banner ?: poster
@@ -1880,7 +1998,7 @@ class MovieFoxProvider : MainAPI() {
                         val ePlot = epObj.safeStr("overview")
                         val stillPath = epObj.safeStr("still_path")
                         val stillUrl = if (stillPath.startsWith("/")) "$posterBase$stillPath" else poster
-                        val epData = encodeLoadData("$cleanBaseUrl?season=$sNum&episode=$eNum", title, tmdbId, imdbId, true, sNum, eNum)
+                        val epData = encodeLoadData("$cleanBaseUrl?season=$sNum&episode=$eNum", title, tmdbId, imdbId, true, sNum, eNum, origLang)
                         episodes.add(newEpisode(epData) {
                             this.name = eTitle
                             this.season = sNum
@@ -1891,7 +2009,7 @@ class MovieFoxProvider : MainAPI() {
                     }
                 } else {
                     for (eNum in 1..epCount) {
-                        val epData = encodeLoadData("$cleanBaseUrl?season=$sNum&episode=$eNum", title, tmdbId, imdbId, true, sNum, eNum)
+                        val epData = encodeLoadData("$cleanBaseUrl?season=$sNum&episode=$eNum", title, tmdbId, imdbId, true, sNum, eNum, origLang)
                         episodes.add(newEpisode(epData) {
                             this.name = "Episode $eNum"
                             this.season = sNum
@@ -1905,7 +2023,7 @@ class MovieFoxProvider : MainAPI() {
         if (episodes.isEmpty()) {
             for (s in 1..2) {
                 for (e in 1..12) {
-                    val epData = encodeLoadData("$cleanBaseUrl?season=$s&episode=$e", title, tmdbId, imdbId, true, s, e)
+                    val epData = encodeLoadData("$cleanBaseUrl?season=$s&episode=$e", title, tmdbId, imdbId, true, s, e, origLang)
                     episodes.add(newEpisode(epData) {
                         this.name = "Episode $e"
                         this.season = s
@@ -1943,6 +2061,11 @@ class MovieFoxProvider : MainAPI() {
         val reqTimeoutSec: Long,
         val downloadOnly: Boolean,
         val langFilter: String,
+        val origLang: String,
+        val showAllAudio: Boolean,
+        val titleMatchAudio: Boolean,
+        val hideCam: Boolean,
+        val maxFileSizeGb: Int,
         val linkStyle: String,
         val skipSdhSubs: Boolean,
         val allow4k: Boolean,
@@ -4704,6 +4827,7 @@ class MovieFoxProvider : MainAPI() {
     private val hlsAudioLangCache = ConcurrentHashMap<String, List<String>>()
 
     private suspend fun detectHlsAudioLanguages(m3u8Url: String, headers: Map<String, String>): List<String> {
+        if (ctxOrNull()?.let { !MovieFoxSettingsDialog.isAutoHlsAudio(it) } == true) return emptyList()
         if (!m3u8Url.contains(".m3u8", true)) return emptyList()
         hlsAudioLangCache[m3u8Url]?.let { return it }
         val resolved = withTimeoutOrNull(2_200L) {
@@ -4819,7 +4943,7 @@ class MovieFoxProvider : MainAPI() {
             val sType = item.optInt("subjectType", wantType)
             val exactBonus = if (normalizeTitleKey(t) == normalizeTitleKey(lc.pageTitle)) 4 else 0
             val typeBonus = if (sType == wantType) 2 else 0
-            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn("$t ${item.optString("lanName")}")) 3 else 0
+            val dubBonus = if (Regex("""(?i)\b(hindi|english|tamil|telugu|dual|multi)\b""").containsMatchIn("$t ${item.optString("lanName")}")) 3 else 0
             candidates.add((exactBonus + typeBonus + dubBonus) to item)
         }
         val ranked = candidates.sortedByDescending { it.first }.map { it.second }.take(4)
@@ -5265,7 +5389,7 @@ class MovieFoxProvider : MainAPI() {
             val t = obj.optString("title").ifBlank { obj.optString("name") }
             if (t.isNotBlank() && !titleMatchesCandidate(t, lc.pageTitle) && bonus == 0) return
             val exactBonus = if (normalizeTitleKey(t) == normalizeTitleKey(lc.pageTitle)) 4 else 0
-            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn("$t ${obj.optString("lanName")} ${obj.optString("language")}")) 3 else 0
+            val dubBonus = if (Regex("""(?i)\b(hindi|english|tamil|telugu|dual|multi)\b""").containsMatchIn("$t ${obj.optString("lanName")} ${obj.optString("language")}")) 3 else 0
             rankedSubjects.add((exactBonus + dubBonus + bonus) to obj)
         }
 
@@ -5560,7 +5684,7 @@ class MovieFoxProvider : MainAPI() {
                 title.startsWith(lc.pageTitle, true) || lc.pageTitle.startsWith(title, true) -> 80
                 else -> 50
             }
-            val dubBonus = if (Regex("(?i)\b(hindi|english|tamil|telugu|dual|multi)\b").containsMatchIn(title)) 10 else 0
+            val dubBonus = if (Regex("""(?i)\b(hindi|english|tamil|telugu|dual|multi)\b""").containsMatchIn(title)) 10 else 0
             scoredRows.add((score + dubBonus) to row)
         }
         val matches = scoredRows.sortedByDescending { it.first }.map { it.second }.take(2)
@@ -6451,9 +6575,17 @@ class MovieFoxProvider : MainAPI() {
         ).distinct()
 
         for (epUrl in apiEndpoints) {
+            val debridTok = ctxOrNull()?.let { MovieFoxSettingsDialog.getDebridToken(it) }.orEmpty()
+            val showboxHdrs = buildMap {
+                put("Accept", "application/json")
+                put("Referer", "https://www.showbox.media/")
+                if (debridTok.isNotBlank()) {
+                    put("Cookie", if (debridTok.contains("=")) debridTok else "ui=$debridTok")
+                }
+            }
             val raw = safeGetText(
                 epUrl,
-                mapOf("Accept" to "application/json", "Referer" to "https://www.showbox.media/"),
+                showboxHdrs,
                 timeoutSec = lc.reqTimeoutSec.coerceAtMost(10L),
                 retries = 1,
                 sourceTag = "showbox"
@@ -6583,10 +6715,12 @@ class MovieFoxProvider : MainAPI() {
 
     private suspend fun fetchFromCsSubtitles(lc: LinkContext, emitSub: (SubtitleFile) -> Unit) {
         if (lc.imdbId.isBlank()) return
+        val wyzieKey = ctxOrNull()?.let { MovieFoxSettingsDialog.getWyzieApiKey(it) }.orEmpty()
+        val keyPart = if (wyzieKey.isNotBlank()) "&key=${safeEncode(wyzieKey)}" else ""
         val subUrl = if (lc.isTv) {
-            "$csWyzieSubsApi/search?id=${lc.imdbId}&season=${lc.season}&episode=${lc.episode}&source=all"
+            "$csWyzieSubsApi/search?id=${lc.imdbId}&season=${lc.season}&episode=${lc.episode}&source=all$keyPart"
         } else {
-            "$csWyzieSubsApi/search?id=${lc.imdbId}&source=all"
+            "$csWyzieSubsApi/search?id=${lc.imdbId}&source=all$keyPart"
         }
         val raw = safeGetText(subUrl, timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "subtitles").orEmpty()
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
@@ -6596,6 +6730,17 @@ class MovieFoxProvider : MainAPI() {
             val lang = item.optString("display").ifBlank { item.optString("language", "Sub") }
             if (u.startsWith("http")) emitSub(newSubtitleFile("WYZIE • $lang", u))
         }
+    }
+
+    private fun isCamOrTsRip(text: String): Boolean =
+        Regex("""(?i)\b(hdcam|camrip|cam|hdts|telesync|telecine|tsrip|predvd|dvdscr|screener|wp|workprint)\b""").containsMatchIn(text)
+
+    private fun exceedsMaxFileSizeGb(text: String, maxGb: Int): Boolean {
+        if (maxGb <= 0) return false
+        val m = Regex("""(?i)\b(\d+(?:\.\d+)?)\s*(GB|MB)\b""").find(text) ?: return false
+        val num = m.groupValues[1].toDoubleOrNull() ?: return false
+        val gb = if (m.groupValues[2].equals("MB", true)) num / 1024.0 else num
+        return gb > maxGb.toDouble()
     }
 
     // =========================================================================
@@ -6612,16 +6757,21 @@ class MovieFoxProvider : MainAPI() {
             if (data.isBlank()) return false
             val ctx = ctxOrNull()
             val langFilter = activeLanguageFilter()
-            val linkStyle = ctx?.let { MovieFoxSettingsDialog.getLinkAppearanceStyle(it) } ?: "Standard"
+            val linkStyle = ctx?.let { MovieFoxSettingsDialog.getLinkAppearanceStyle(it) } ?: "Neon Emoji"
             val skipSdhSubs = ctx?.let { MovieFoxSettingsDialog.isSkipSdhSubs(it) } ?: false
             val useSubCache = ctx?.let { MovieFoxSettingsDialog.isSubSessionCache(it) } ?: true
             val lowBufferMode = ctx?.let { MovieFoxSettingsDialog.isLowBufferMode(it) } ?: true
+            val showAllAudio = ctx?.let { MovieFoxSettingsDialog.isShowAllAudio(it) } ?: true
+            val titleMatchAudio = ctx?.let { MovieFoxSettingsDialog.isTitleMatchAudio(it) } ?: true
+            val hideCam = ctx?.let { MovieFoxSettingsDialog.isHideCam(it) } ?: false
+            val maxFileSizeGb = ctx?.let { MovieFoxSettingsDialog.getMaxFileSizeGb(it) } ?: 0
             val reqTimeoutSec = currentTimeoutSec(25L)
 
             var rawPageUrl = data
             var pageTitle = ""
             var tmdbId: String? = null
             var imdbId = ""
+            var origLang = ""
             var isTv = false
             var season = 1
             var episode = 1
@@ -6658,6 +6808,7 @@ class MovieFoxProvider : MainAPI() {
                     pageTitle = cleanDisplayTitle(parsedObj.safeStr("title"))
                     tmdbId = parsedObj.safeStr("tmdbId").takeIf { it.isNotBlank() }
                     imdbId = parsedObj.safeStr("imdbId")
+                    origLang = parsedObj.safeStr("origLang").lowercase(Locale.US)
                     isTv = parsedObj.optBoolean("isTv", false)
                     season = parsedObj.optInt("season", 1).coerceAtLeast(1)
                     episode = parsedObj.optInt("episode", 1).coerceAtLeast(1)
@@ -6687,6 +6838,11 @@ class MovieFoxProvider : MainAPI() {
                 reqTimeoutSec = reqTimeoutSec,
                 downloadOnly = ctx?.let { MovieFoxSettingsDialog.isDownloadOnly(it) } ?: false,
                 langFilter = langFilter,
+                origLang = origLang,
+                showAllAudio = showAllAudio,
+                titleMatchAudio = titleMatchAudio,
+                hideCam = hideCam,
+                maxFileSizeGb = maxFileSizeGb,
                 linkStyle = linkStyle,
                 skipSdhSubs = skipSdhSubs,
                 allow4k = ctx?.let { MovieFoxSettingsDialog.isQuality4kEnabled(it) } ?: true,
@@ -6721,6 +6877,9 @@ class MovieFoxProvider : MainAPI() {
             val seenSubUrls = ConcurrentHashMap.newKeySet<String>()
             val foundFlag = AtomicBoolean(false)
             val totalEmitted = AtomicInteger(0)
+            val firstLinkElapsedMs = AtomicLong(-1L)
+            val timedOutProviders = AtomicInteger(0)
+            val serverHitsMap = ConcurrentHashMap<String, Int>()
             // Keep codec-risky links separate. With Prefer H.264 enabled they
             // must not reach the host ExoPlayer: that is exactly where the
             // reported MediaCodec 4001 occurs. Users who deliberately want
@@ -6759,28 +6918,33 @@ class MovieFoxProvider : MainAPI() {
                         val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
                         val allowedMode = !(lc.downloadOnly && isStream)
                         val allowedQual = isQualityAllowed(lc, link.quality, link.name)
-                        val allowedLang = matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
-                        if (allowedMode && (allowedQual || isStream) && allowedLang) {
-                        val formattedName = formatLinkLabel(
-                            source = link.source,
-                            rawName = link.name,
-                            qualityVal = link.quality,
-                            linkType = link.type,
-                            langFilter = lc.langFilter,
-                            style = lc.linkStyle,
-                            actualAudioLabels = link.audioTracks.flatMap { track ->
-                                track.headers.orEmpty().entries
-                                    .filter { it.key.equals("X-Audio-Language", true) || it.key.equals("Audio-Language", true) || it.key.equals("Content-Language", true) }
-                                    .map { it.value }
-                            },
-                            actualAudioTrackCount = link.audioTracks.size
-                        )
-                        val styledLink = movieFoxPreparePlaybackLink(link, formattedName)
-                        synchronized(emitLock) {
-                            foundFlag.set(true)
-                            totalEmitted.incrementAndGet()
-                            callback(styledLink)
-                        }
+                        val allowedLang = if (lc.showAllAudio) true else matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
+                        val allowedCam = !(lc.hideCam && isCamOrTsRip("${link.name} ${link.url}"))
+                        val allowedSize = !exceedsMaxFileSizeGb(link.name, lc.maxFileSizeGb)
+                        if (allowedMode && (allowedQual || isStream) && allowedLang && allowedCam && allowedSize) {
+                            val formattedName = formatLinkLabel(
+                                source = link.source,
+                                rawName = link.name,
+                                qualityVal = link.quality,
+                                linkType = link.type,
+                                langFilter = lc.langFilter,
+                                style = lc.linkStyle,
+                                actualAudioLabels = link.audioTracks.flatMap { track ->
+                                    track.headers.orEmpty().entries
+                                        .filter { it.key.equals("X-Audio-Language", true) || it.key.equals("Audio-Language", true) || it.key.equals("Content-Language", true) }
+                                        .map { it.value }
+                                },
+                                actualAudioTrackCount = link.audioTracks.size,
+                                titleOrigLang = lc.origLang,
+                                titleMatchAudio = lc.titleMatchAudio
+                            )
+                            val styledLink = movieFoxPreparePlaybackLink(link, formattedName)
+                            synchronized(emitLock) {
+                                firstLinkElapsedMs.compareAndSet(-1L, (System.currentTimeMillis() - loadStartMs).coerceAtLeast(1L))
+                                foundFlag.set(true)
+                                totalEmitted.incrementAndGet()
+                                callback(styledLink)
+                            }
                         }
                     }
                 }
@@ -6814,13 +6978,15 @@ class MovieFoxProvider : MainAPI() {
                     })
                 }
                 orderedKeys.forEach { key ->
-                    // All enabled servers participate so every server appears in results
+                    if (MovieFoxSettingsDialog.isProviderTemporarilyPaused(ctx, key)) return@forEach
                     tasks.add(async(Dispatchers.IO) {
                         sem.withPermit {
                             val srvStart = System.currentTimeMillis()
                             val srvCount = AtomicInteger(0)
+                            val srvFirstMs = AtomicLong(-1L)
                             val trackedEmitLink: (ExtractorLink) -> Unit = { ex ->
                                 srvCount.incrementAndGet()
+                                srvFirstMs.compareAndSet(-1L, (System.currentTimeMillis() - srvStart).coerceAtLeast(1L))
                                 emitLink(ex)
                             }
                             val lowKey = key.lowercase()
@@ -6888,11 +7054,24 @@ class MovieFoxProvider : MainAPI() {
                                 true
                             }
                             val srvMs = System.currentTimeMillis() - srvStart
-                            if (completed == null) {
+                            val timedOut = (completed == null)
+                            if (timedOut) {
+                                timedOutProviders.incrementAndGet()
                                 MovieFoxSettingsDialog.logTimeout(key, lc.pageTitle, serverCapMs / 1000L, "SERVER_CAP")
                             } else {
                                 MovieFoxSettingsDialog.logLoadLink(key, lc.pageTitle, srvCount.get(), srvMs)
                             }
+                            if (srvCount.get() > 0) {
+                                serverHitsMap[key] = srvCount.get()
+                            }
+                            MovieFoxSettingsDialog.recordProviderRun(
+                                ctx = ctx,
+                                key = key,
+                                linksFound = srvCount.get(),
+                                latencyMs = srvMs,
+                                firstLinkMs = srvFirstMs.get(),
+                                timedOut = timedOut
+                            )
                         }
                         Unit
                     })
@@ -6912,7 +7091,9 @@ class MovieFoxProvider : MainAPI() {
                         qualityVal = link.quality,
                         linkType = link.type,
                         langFilter = lc.langFilter,
-                        style = lc.linkStyle
+                        style = lc.linkStyle,
+                        titleOrigLang = lc.origLang,
+                        titleMatchAudio = lc.titleMatchAudio
                     )
                     val styledLink = movieFoxPreparePlaybackLink(link, formattedName)
                     synchronized(emitLock) {
@@ -6924,12 +7105,26 @@ class MovieFoxProvider : MainAPI() {
             }
 
             val totalMs = System.currentTimeMillis() - loadStartMs
+            val topServers = serverHitsMap.entries
+                .sortedByDescending { it.value }
+                .take(4)
+                .joinToString(", ") { "${it.key} (${it.value})" }
+            MovieFoxSettingsDialog.recordRecentLinkSearch(
+                ctx = ctx,
+                title = lc.pageTitle.ifBlank { cleanPageUrl },
+                totalLinks = totalEmitted.get(),
+                firstLinkMs = firstLinkElapsedMs.get(),
+                totalMs = totalMs,
+                providersAsked = orderedKeys.size,
+                timedOutCount = timedOutProviders.get(),
+                topServers = topServers
+            )
             MovieFoxSettingsDialog.logLoadLink(
                 "MovieFox",
                 lc.pageTitle.ifBlank { cleanPageUrl },
                 totalEmitted.get(),
                 totalMs,
-                "servers=${orderedKeys.size}, lang=$langFilter, style=$linkStyle"
+                "servers=${orderedKeys.size}, lang=$langFilter, style=$linkStyle, allAudio=$showAllAudio"
             )
             foundFlag.get()
         } catch (e: CancellationException) {
