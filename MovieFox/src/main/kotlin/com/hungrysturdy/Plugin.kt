@@ -1,6 +1,10 @@
 package com.hungrysturdy
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
@@ -13,7 +17,89 @@ class MovieFoxPlugin : Plugin() {
         }
     }
 
+    private fun isBundledClassLoader(loader: ClassLoader?, pluginLoader: ClassLoader?): Boolean {
+        var cur = loader
+        while (cur != null) {
+            if (cur == pluginLoader) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun readInternalLists(): List<MutableList<MainAPI>> {
+        val lists = mutableListOf<MutableList<MainAPI>>(APIHolder.apis)
+        runCatching {
+            APIHolder::class.java.declaredFields.forEach { field ->
+                field.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                val candidate = field.get(APIHolder) as? MutableList<MainAPI>
+                if (candidate != null && candidate !== APIHolder.apis) {
+                    lists.add(candidate)
+                }
+            }
+        }
+        return lists
+    }
+
+    private fun purgeExtraMainApis(externalSnapshot: Set<MainAPI>) {
+        runCatching {
+            val myLoader = this.javaClass.classLoader
+            val myPluginFile = runCatching {
+                Plugin::class.java.getDeclaredField("__filename")
+                    .apply { isAccessible = true }
+                    .get(this) as? String
+            }.getOrNull()
+
+            val shouldRemove: (MainAPI) -> Boolean = { api ->
+                api !is MovieFoxProvider && (
+                    api !in externalSnapshot ||
+                        api.sourcePlugin.isNullOrBlank() ||
+                        (!myPluginFile.isNullOrBlank() && api.sourcePlugin == myPluginFile) ||
+                        isBundledClassLoader(api.javaClass.classLoader, myLoader)
+                    )
+            }
+
+            val removed = mutableSetOf<MainAPI>()
+            readInternalLists().forEach { list ->
+                synchronized(list) {
+                    val stray = list.filter(shouldRemove)
+                    if (stray.isNotEmpty()) {
+                        removed.addAll(stray)
+                        list.removeAll(stray.toSet())
+                    }
+                }
+            }
+
+            runCatching {
+                val mapField = APIHolder::class.java.declaredFields.firstOrNull {
+                    it.name == "apiMap" || MutableMap::class.java.isAssignableFrom(it.type)
+                }?.apply { isAccessible = true }
+                @Suppress("UNCHECKED_CAST")
+                val apiMap = mapField?.get(APIHolder) as? MutableMap<String, MainAPI>
+                if (apiMap != null) {
+                    synchronized(apiMap) {
+                        apiMap.entries.removeAll { shouldRemove(it.value) }
+                    }
+                }
+            }
+
+            val removeMapping = APIHolder::class.java.methods.firstOrNull {
+                it.name == "removePluginMapping" && it.parameterTypes.size == 1
+            }
+            removed.forEach { stray ->
+                runCatching { removeMapping?.invoke(APIHolder, stray) }
+            }
+        }
+    }
+
     override fun load(context: Context) {
+        // Jo external plugins (jaise Anime / KDrama) user ne alag se install kiye hain unhe safe rakhein
+        val externalSnapshot = HashSet<MainAPI>().apply {
+            readInternalLists().forEach { list ->
+                synchronized(list) { addAll(list) }
+            }
+        }
+
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
@@ -22,14 +108,14 @@ class MovieFoxPlugin : Plugin() {
 
         MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
 
-        // One MovieFox MainAPI; supplied providers are resolved inside its server list.
+        // CloudStream ke main source picker mein SIRF MovieFox register karein
         registerMainAPI(MovieFoxProvider())
+
+        // Base & Google Drive / Gofile / Driveleech Extractors
         registerExtractorAPI(MovieFoxMasterHost())
         registerExtractorAPI(MovieFoxFibwatchExtractor())
         registerExtractorAPI(MovieFoxXpassExtractor())
         registerExtractorAPI(MovieFoxCtgExtractor())
-
-        // Base & Google Drive / Gofile / Driveleech Extractors
         registerExtractorAPI(BaseJWPExtractor())
         registerExtractorAPI(GDriveExtractor())
         registerExtractorAPI(Gofile())
@@ -137,8 +223,13 @@ class MovieFoxPlugin : Plugin() {
         registerExtractorAPI(Vidtube())
         registerExtractorAPI(Modiplay())
         registerExtractorAPI(Iqsmartgames())
+
+        // Bundled payload DEXs se register hue extra MainAPIs ko turant aur lazy-load par hatayein
+        purgeExtraMainApis(externalSnapshot)
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post { purgeExtraMainApis(externalSnapshot) }
+        mainHandler.postDelayed({ purgeExtraMainApis(externalSnapshot) }, 1000L)
+        mainHandler.postDelayed({ purgeExtraMainApis(externalSnapshot) }, 3000L)
     }
 }
-
-
 
