@@ -113,6 +113,28 @@ object MovieFoxSettingsDialog {
     private const val KEY_SHUFFLE_HOME = "mf_shuffle_home_categories"
     private const val KEY_HOME_ORDER = "mf_home_order"
     private const val KEY_HOME_DISABLED = "mf_home_disabled"
+    private const val KEY_SHOW_ALL_AUDIO = "mf_show_all_audio"
+    private const val KEY_TITLE_MATCH_AUDIO = "mf_title_match_audio"
+    private const val KEY_AUTO_HLS_AUDIO = "mf_auto_hls_audio"
+    private const val KEY_HIDE_CAM = "mf_hide_cam_ts"
+    private const val KEY_MAX_FILE_SIZE_GB = "mf_max_file_size_gb"
+    private const val KEY_LINK_PRESET = "mf_link_preset"
+    private const val KEY_TAG_VIDEO_TECH = "mf_tag_video_tech"
+    private const val KEY_TAG_AUDIO_TECH = "mf_tag_audio_tech"
+    private const val KEY_TAG_LANGUAGES = "mf_tag_languages"
+    private const val KEY_TAG_EDITION = "mf_tag_edition"
+    private const val KEY_TAG_SERVICE = "mf_tag_service"
+    private const val KEY_TAG_FILE_SIZE = "mf_tag_file_size"
+    private const val KEY_TAG_SERVER_EMOJI = "mf_tag_server_emoji"
+    private const val KEY_HIDE_POSTER_TITLES = "mf_hide_poster_titles"
+    private const val KEY_STYLE_ANIME_POSTERS = "mf_style_anime_posters"
+    private const val KEY_POSTER_STYLE = "mf_poster_style"
+    private const val KEY_CUSTOM_POSTER_TMPL = "mf_custom_poster_tmpl"
+    private const val KEY_DEBRID_TOKEN = "mf_debrid_token"
+    private const val KEY_WYZIE_API_KEY = "mf_wyzie_api_key"
+    private const val KEY_PAUSE_FAILING = "mf_pause_failing_providers"
+    private const val KEY_PROVIDER_INSIGHTS = "mf_provider_insights_json"
+    private const val KEY_RECENT_SEARCHES = "mf_recent_searches_json"
 
     const val DEFAULT_POSTER_BADGE = "✦ MOVIEFOX PREMIUM"
     const val DEFAULT_POSTER_TITLE = "MOVIEFOX PREMIUM STUDIO"
@@ -272,12 +294,34 @@ object MovieFoxSettingsDialog {
         "VLC Player"
     )
 
+    val LINK_PRESET_OPTIONS = listOf(
+        "Detailed",
+        "Original",
+        "Phone",
+        "TV"
+    )
+
     val LINK_STYLE_OPTIONS = listOf(
-        "Standard",
+        "Neon Emoji",
+        "Cinema Card",
+        "Compact Emoji",
+        "Classic",
+        "Emoji",
         "Enhanced",
         "Multi-Line",
         "Boxed",
-        "Sleek"
+        "Sleek",
+        "Standard"
+    )
+
+    val POSTER_STYLE_OPTIONS = listOf(
+        "Original",
+        "Ratings bar",
+        "Rating boxes",
+        "Critics",
+        "Year, genre and score",
+        "Age rating",
+        "Custom"
     )
 
     val POSTER_PROVIDERS = listOf(
@@ -386,6 +430,35 @@ object MovieFoxSettingsDialog {
         val cfErrors: Int,
         val topIssues: List<Pair<String, Int>>
     )
+
+    data class ProviderInsightStat(
+        val key: String,
+        val tries: Int = 0,
+        val hits: Int = 0,
+        val totalLinks: Int = 0,
+        val firstLinkMs: Long = -1L,
+        val timeouts: Int = 0,
+        val consecutiveFails: Int = 0,
+        val lastUsedMs: Long = 0L
+    ) {
+        val hitRatePct: Int get() = if (tries <= 0) 0 else ((hits * 100) / tries).coerceIn(0, 100)
+        val avgLinks: Int get() = if (hits <= 0) 0 else (totalLinks / hits).coerceAtLeast(1)
+    }
+
+    data class RecentSearchStat(
+        val title: String,
+        val totalLinks: Int,
+        val firstLinkMs: Long,
+        val totalMs: Long,
+        val providersAsked: Int,
+        val timedOutCount: Int,
+        val topServers: String,
+        val timestampMs: Long
+    )
+
+    private val providerInsightMap = ConcurrentHashMap<String, ProviderInsightStat>()
+    private val recentLinkSearches = CopyOnWriteArrayList<RecentSearchStat>()
+    @Volatile private var insightsLoaded = false
 
     @Volatile
     private var appContext: Context? = null
@@ -2077,12 +2150,321 @@ object MovieFoxSettingsDialog {
     fun isUseWebViewCf(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_USE_WEBVIEW_CF, true)
     fun setUseWebViewCf(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_USE_WEBVIEW_CF, enabled).apply()
 
-    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, true)
+    fun isAutoOffDeadServers(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_OFF_DEAD, false)
     fun setAutoOffDeadServers(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_OFF_DEAD, enabled).apply()
 
     /** Avoid ExoPlayer decoder-init failures on HEVC/H.265 MKV links when an AVC fallback exists. */
     fun isPreferH264(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PREFER_H264, true)
     fun setPreferH264(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_PREFER_H264, enabled).apply()
+
+    fun isShowAllAudio(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHOW_ALL_AUDIO, true)
+    fun setShowAllAudio(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SHOW_ALL_AUDIO, enabled).apply()
+
+    fun isTitleMatchAudio(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TITLE_MATCH_AUDIO, true)
+    fun setTitleMatchAudio(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TITLE_MATCH_AUDIO, enabled).apply()
+
+    fun isAutoHlsAudio(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_HLS_AUDIO, true)
+    fun setAutoHlsAudio(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_HLS_AUDIO, enabled).apply()
+
+    fun isHideCam(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_HIDE_CAM, false)
+    fun setHideCam(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_HIDE_CAM, enabled).apply()
+
+    fun getMaxFileSizeGb(ctx: Context): Int = prefs(ctx).getInt(KEY_MAX_FILE_SIZE_GB, 0).coerceIn(0, 100)
+    fun setMaxFileSizeGb(ctx: Context, gb: Int) = prefs(ctx).edit().putInt(KEY_MAX_FILE_SIZE_GB, gb.coerceIn(0, 100)).apply()
+
+    fun getLinkPreset(ctx: Context): String =
+        prefs(ctx).getString(KEY_LINK_PRESET, LINK_PRESET_OPTIONS.first()) ?: LINK_PRESET_OPTIONS.first()
+    fun setLinkPreset(ctx: Context, preset: String) =
+        prefs(ctx).edit().putString(KEY_LINK_PRESET, preset).apply()
+
+    fun isTagVideoTech(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_VIDEO_TECH, true)
+    fun setTagVideoTech(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_VIDEO_TECH, enabled).apply()
+
+    fun isTagAudioTech(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_AUDIO_TECH, true)
+    fun setTagAudioTech(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_AUDIO_TECH, enabled).apply()
+
+    fun isTagLanguages(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_LANGUAGES, true)
+    fun setTagLanguages(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_LANGUAGES, enabled).apply()
+
+    fun isTagEdition(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_EDITION, false)
+    fun setTagEdition(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_EDITION, enabled).apply()
+
+    fun isTagService(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_SERVICE, true)
+    fun setTagService(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_SERVICE, enabled).apply()
+
+    fun isTagFileSize(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_FILE_SIZE, true)
+    fun setTagFileSize(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_FILE_SIZE, enabled).apply()
+
+    fun isTagServerEmoji(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_TAG_SERVER_EMOJI, true)
+    fun setTagServerEmoji(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_TAG_SERVER_EMOJI, enabled).apply()
+
+    fun resetLinkAppearance(ctx: Context) {
+        prefs(ctx).edit()
+            .putString(KEY_LINK_PRESET, "Detailed")
+            .putString(KEY_LINK_STYLE, "Neon Emoji")
+            .putBoolean(KEY_TAG_VIDEO_TECH, true)
+            .putBoolean(KEY_TAG_AUDIO_TECH, true)
+            .putBoolean(KEY_TAG_LANGUAGES, true)
+            .putBoolean(KEY_TAG_EDITION, false)
+            .putBoolean(KEY_TAG_SERVICE, true)
+            .putBoolean(KEY_TAG_FILE_SIZE, true)
+            .putBoolean(KEY_TAG_SERVER_EMOJI, true)
+            .apply()
+    }
+
+    fun isHidePosterTitles(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_HIDE_POSTER_TITLES, false)
+    fun setHidePosterTitles(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_HIDE_POSTER_TITLES, enabled).apply()
+
+    fun isStyleAnimePosters(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_STYLE_ANIME_POSTERS, true)
+    fun setStyleAnimePosters(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_STYLE_ANIME_POSTERS, enabled).apply()
+
+    fun getPosterStyle(ctx: Context): String =
+        prefs(ctx).getString(KEY_POSTER_STYLE, POSTER_STYLE_OPTIONS.first()) ?: POSTER_STYLE_OPTIONS.first()
+    fun setPosterStyle(ctx: Context, style: String) = prefs(ctx).edit().putString(KEY_POSTER_STYLE, style).apply()
+
+    fun getCustomPosterTemplate(ctx: Context): String = prefs(ctx).getString(KEY_CUSTOM_POSTER_TMPL, "").orEmpty()
+    fun setCustomPosterTemplate(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_CUSTOM_POSTER_TMPL, value.trim()).apply()
+
+    fun getDebridToken(ctx: Context): String = prefs(ctx).getString(KEY_DEBRID_TOKEN, "").orEmpty()
+    fun setDebridToken(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_DEBRID_TOKEN, value.trim()).apply()
+
+    fun getWyzieApiKey(ctx: Context): String = prefs(ctx).getString(KEY_WYZIE_API_KEY, "").orEmpty()
+    fun setWyzieApiKey(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_WYZIE_API_KEY, value.trim()).apply()
+
+    fun isPauseFailingProviders(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PAUSE_FAILING, false)
+    fun setPauseFailingProviders(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_PAUSE_FAILING, enabled).apply()
+
+    private fun ensureInsightsLoaded(ctx: Context?) {
+        if (insightsLoaded) return
+        val c = ctx ?: appContext ?: return
+        insightsLoaded = true
+        runCatching {
+            val raw = prefs(c).getString(KEY_PROVIDER_INSIGHTS, "{}").orEmpty()
+            val obj = JSONObject(raw)
+            obj.keys().forEach { k ->
+                val it = obj.optJSONObject(k) ?: return@forEach
+                providerInsightMap[k.lowercase(Locale.US)] = ProviderInsightStat(
+                    key = k.lowercase(Locale.US),
+                    tries = it.optInt("tries", 0),
+                    hits = it.optInt("hits", 0),
+                    totalLinks = it.optInt("totalLinks", 0),
+                    firstLinkMs = it.optLong("firstLinkMs", -1L),
+                    timeouts = it.optInt("timeouts", 0),
+                    consecutiveFails = it.optInt("fails", 0),
+                    lastUsedMs = it.optLong("last", 0L)
+                )
+            }
+        }
+        runCatching {
+            val raw = prefs(c).getString(KEY_RECENT_SEARCHES, "[]").orEmpty()
+            val arr = JSONArray(raw)
+            recentLinkSearches.clear()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                recentLinkSearches.add(
+                    RecentSearchStat(
+                        title = o.optString("title", "Title"),
+                        totalLinks = o.optInt("links", 0),
+                        firstLinkMs = o.optLong("firstMs", -1L),
+                        totalMs = o.optLong("totalMs", 0L),
+                        providersAsked = o.optInt("asked", 0),
+                        timedOutCount = o.optInt("timeouts", 0),
+                        topServers = o.optString("top", ""),
+                        timestampMs = o.optLong("ts", 0L)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun saveInsightsAsync(ctx: Context?) {
+        val c = ctx ?: appContext ?: return
+        runCatching {
+            val obj = JSONObject()
+            providerInsightMap.forEach { (k, v) ->
+                obj.put(k, JSONObject()
+                    .put("tries", v.tries)
+                    .put("hits", v.hits)
+                    .put("totalLinks", v.totalLinks)
+                    .put("firstLinkMs", v.firstLinkMs)
+                    .put("timeouts", v.timeouts)
+                    .put("fails", v.consecutiveFails)
+                    .put("last", v.lastUsedMs))
+            }
+            prefs(c).edit().putString(KEY_PROVIDER_INSIGHTS, obj.toString()).apply()
+        }
+    }
+
+    fun recordProviderRun(
+        ctx: Context?,
+        key: String,
+        linksFound: Int,
+        latencyMs: Long,
+        firstLinkMs: Long = -1L,
+        timedOut: Boolean = false
+    ) {
+        ensureInsightsLoaded(ctx)
+        val k = key.lowercase(Locale.US)
+        val now = System.currentTimeMillis()
+        val prev = providerInsightMap[k] ?: ProviderInsightStat(k)
+        val effectiveFirst = when {
+            firstLinkMs > 0L && prev.firstLinkMs > 0L -> (prev.firstLinkMs + firstLinkMs) / 2L
+            firstLinkMs > 0L -> firstLinkMs
+            linksFound > 0 && prev.firstLinkMs <= 0L -> latencyMs.coerceAtLeast(1L)
+            else -> prev.firstLinkMs
+        }
+        val updated = ProviderInsightStat(
+            key = k,
+            tries = prev.tries + 1,
+            hits = prev.hits + if (linksFound > 0) 1 else 0,
+            totalLinks = prev.totalLinks + linksFound.coerceAtLeast(0),
+            firstLinkMs = effectiveFirst,
+            timeouts = prev.timeouts + if (timedOut) 1 else 0,
+            consecutiveFails = if (linksFound > 0) 0 else prev.consecutiveFails + 1,
+            lastUsedMs = now
+        )
+        providerInsightMap[k] = updated
+        saveInsightsAsync(ctx)
+    }
+
+    fun isProviderTemporarilyPaused(ctx: Context?, key: String): Boolean {
+        val c = ctx ?: appContext ?: return false
+        if (!isPauseFailingProviders(c)) return false
+        ensureInsightsLoaded(c)
+        val st = providerInsightMap[key.lowercase(Locale.US)] ?: return false
+        return st.consecutiveFails >= 5 && (System.currentTimeMillis() - st.lastUsedMs) < 30 * 60 * 1000L
+    }
+
+    fun resumeAllPausedProviders(ctx: Context?) {
+        ensureInsightsLoaded(ctx)
+        providerInsightMap.keys.forEach { k ->
+            providerInsightMap[k]?.let { providerInsightMap[k] = it.copy(consecutiveFails = 0) }
+        }
+        saveInsightsAsync(ctx)
+    }
+
+    fun getProviderInsights(ctx: Context?): Map<String, ProviderInsightStat> {
+        ensureInsightsLoaded(ctx)
+        return providerInsightMap.toMap()
+    }
+
+    fun clearProviderInsights(ctx: Context?) {
+        providerInsightMap.clear()
+        val c = ctx ?: appContext ?: return
+        prefs(c).edit().remove(KEY_PROVIDER_INSIGHTS).apply()
+    }
+
+    fun recordRecentLinkSearch(
+        ctx: Context?,
+        title: String,
+        totalLinks: Int,
+        firstLinkMs: Long,
+        totalMs: Long,
+        providersAsked: Int,
+        timedOutCount: Int,
+        topServers: String
+    ) {
+        ensureInsightsLoaded(ctx)
+        val entry = RecentSearchStat(
+            title = title.ifBlank { "Untitled" },
+            totalLinks = totalLinks,
+            firstLinkMs = firstLinkMs,
+            totalMs = totalMs,
+            providersAsked = providersAsked,
+            timedOutCount = timedOutCount,
+            topServers = topServers,
+            timestampMs = System.currentTimeMillis()
+        )
+        recentLinkSearches.add(0, entry)
+        while (recentLinkSearches.size > 30) recentLinkSearches.removeAt(recentLinkSearches.lastIndex)
+        val c = ctx ?: appContext ?: return
+        runCatching {
+            val arr = JSONArray()
+            recentLinkSearches.forEach { r ->
+                arr.put(JSONObject()
+                    .put("title", r.title)
+                    .put("links", r.totalLinks)
+                    .put("firstMs", r.firstLinkMs)
+                    .put("totalMs", r.totalMs)
+                    .put("asked", r.providersAsked)
+                    .put("timeouts", r.timedOutCount)
+                    .put("top", r.topServers)
+                    .put("ts", r.timestampMs))
+            }
+            prefs(c).edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+        }
+    }
+
+    fun getRecentLinkSearches(ctx: Context?): List<RecentSearchStat> {
+        ensureInsightsLoaded(ctx)
+        return recentLinkSearches.toList()
+    }
+
+    fun clearRecentLinkSearches(ctx: Context?) {
+        recentLinkSearches.clear()
+        val c = ctx ?: appContext ?: return
+        prefs(c).edit().remove(KEY_RECENT_SEARCHES).apply()
+    }
+
+    fun exportSettingsJson(ctx: Context): String {
+        val root = JSONObject()
+        prefs(ctx).all.forEach { (k, v) ->
+            if (k == KEY_CF_COOKIES || k == KEY_PROVIDER_INSIGHTS || k == KEY_RECENT_SEARCHES) return@forEach
+            when (v) {
+                is Boolean, is Int, is Long, is String -> root.put(k, v)
+                is Set<*> -> root.put(k, JSONArray(v.filterIsInstance<String>()))
+            }
+        }
+        root.put("__mf_lang__", MovieFoxProvider.getPreferredLanguage(ctx))
+        return root.toString(2)
+    }
+
+    fun importSettingsJson(ctx: Context, rawJson: String): Int {
+        val obj = runCatching { JSONObject(rawJson.trim()) }.getOrNull() ?: return 0
+        val ed = prefs(ctx).edit()
+        var count = 0
+        obj.keys().forEach { k ->
+            val v = obj.opt(k) ?: return@forEach
+            if (k == "__mf_lang__" && v is String) {
+                MovieFoxProvider.setPreferredLanguage(ctx, v)
+                count++
+                return@forEach
+            }
+            when (v) {
+                is Boolean -> { ed.putBoolean(k, v); count++ }
+                is Int -> { ed.putInt(k, v); count++ }
+                is Long -> { ed.putLong(k, v); count++ }
+                is String -> { ed.putString(k, v); count++ }
+                is JSONArray -> {
+                    val set = mutableSetOf<String>()
+                    for (i in 0 until v.length()) v.optString(i).takeIf { it.isNotBlank() }?.let { set.add(it) }
+                    ed.putStringSet(k, set)
+                    count++
+                }
+            }
+        }
+        ed.apply()
+        return count
+    }
+
+    fun resetAllSettings(ctx: Context) {
+        prefs(ctx).edit().clear().apply()
+        MovieFoxProvider.setPreferredLanguage(ctx, "ALL")
+        providerInsightMap.clear()
+        recentLinkSearches.clear()
+        domainOverrideCache.clear()
+    }
+
+    private fun formatTimeAgo(tsMs: Long): String {
+        if (tsMs <= 0L) return "never"
+        val mins = ((System.currentTimeMillis() - tsMs).coerceAtLeast(0L) / 60_000L)
+        return when {
+            mins < 1L -> "just now"
+            mins < 60L -> "${mins}m ago"
+            mins < 1440L -> "${mins / 60L}h ago"
+            else -> "${mins / 1440L}d ago"
+        }
+    }
 
     fun getCustomBannerThumbnailUrl(ctx: Context): String = prefs(ctx).getString(KEY_BANNER_THUMB_URL, "") ?: ""
     fun setCustomBannerThumbnailUrl(ctx: Context, url: String) = prefs(ctx).edit().putString(KEY_BANNER_THUMB_URL, url.trim()).apply()
@@ -2879,6 +3261,7 @@ object MovieFoxSettingsDialog {
         private var providerStatusFilter = "All servers"
         private var logFilter = "ALL"
         private var healthSort = "Name"
+        private var insightTab = "Best"
         private var syncing = false
         private var testingAll = false
         private var providerAdapter: BaseAdapter? = null
@@ -3178,18 +3561,22 @@ object MovieFoxSettingsDialog {
             })
 
             val pillRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            fun miniPill(txt: String, hex: String) = label(txt, 8.8f, safeColor(hex), true).apply {
+            fun miniPill(txt: String, hex: String) = label(txt, 8.6f, safeColor(hex), true).apply {
+                isSingleLine = true
                 background = tintBadgeBg(hex, dpf(ctx, 8f), 46, 125)
-                setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
+                setPadding(dp(ctx, 6), dp(ctx, 3), dp(ctx, 6), dp(ctx, 3))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(ctx, 5)
+                    marginEnd = dp(ctx, 4)
                 }
             }
             pillRow.addView(miniPill("⚡ $enabledSrvs/${SERVERS.size}", "#38BDF8"))
             pillRow.addView(miniPill("🛡 $cfVerified/${cfServers.size}", "#34D399"))
             pillRow.addView(miniPill("🌐 $langCode", "#FBBF24"))
-            pillRow.addView(miniPill("♫ MULTI-AUDIO", "#22D3EE"))
-            textCol.addView(pillRow)
+            pillRow.addView(miniPill(if (isShowAllAudio(ctx)) "🎧 ALL AUDIO" else "🎧 $langCode", "#22D3EE"))
+            textCol.addView(HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(pillRow)
+            })
 
             overlay.addView(posterFrame)
             overlay.addView(textCol)
@@ -3206,11 +3593,13 @@ object MovieFoxSettingsDialog {
                         bottomMargin = dp(ctx, 4)
                     }
                 }
-                fun quickChip(txt: String, hex: String, onTap: () -> Unit) = label(txt, 10.5f, safeColor(hex), true).apply {
+                fun quickChip(txt: String, hex: String, onTap: () -> Unit) = label(txt, 10f, safeColor(hex), true).apply {
                     gravity = Gravity.CENTER
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
                     background = tintBadgeBg(hex, dpf(ctx, 12f), 34, 105)
-                    setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setPadding(dp(ctx, 6), dp(ctx, 8), dp(ctx, 6), dp(ctx, 8))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 1f).apply {
                         marginEnd = dp(ctx, 6)
                     }
                     interactive(this)
@@ -3218,8 +3607,8 @@ object MovieFoxSettingsDialog {
                     setOnClickListener { onTap() }
                 }
                 quickRow.addView(quickChip("⚡ Servers", "#38BDF8") { navigate("providers") })
-                quickRow.addView(quickChip("🛡 CF Shield", "#34D399") { navigate("cloudflare") })
-                quickRow.addView(quickChip("🌐 Lang", "#FBBF24") { navigate("language") })
+                quickRow.addView(quickChip("🛡 Shield", "#34D399") { navigate("cloudflare") })
+                quickRow.addView(quickChip("🎧 Audio", "#22D3EE") { navigate("subtitles") })
                 quickRow.addView(quickChip("🎨 Theme", "#C084FC") { navigate("theme") }.apply {
                     (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
                 })
@@ -3584,18 +3973,22 @@ object MovieFoxSettingsDialog {
                 "providers" -> "MovieFox Servers" to "${SERVERS.count { isServerEnabled(ctx, it.key) }} active • all sources stay inside MovieFox"
                 "order" -> "Provider Priority" to "Arrange request order for fastest links"
                 "extractors" -> "Sub-Servers & Hosts" to "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size} hosts active • Toggle GDFlix / HubCloud"
-                "filters" -> "Stream Filters" to "Quality caps, language & download mode"
-                "links" -> "Link Appearance" to "Customize source picker formatting"
+                "filters" -> "Stream Filters" to "Quality caps, CAM filter, file size & audio rules"
+                "links" -> "Link Appearance" to "Live preview, presets, emoji format & tag toggles"
                 "player" -> "Preferred Player" to "Default playback engine"
-                "repos" -> "Nuvio / Stremio Addons" to "External manifest.json stream sources"
+                "repos" -> "Stremio / Nuvio Addons" to "External manifest.json stream sources"
+                "debrid" -> "Febbox / Debrid Account" to "Token & API configuration for fast links"
                 "cloudflare" -> "Cloudflare Shield" to "Verify CF-protected domains only"
-                "posters" -> "Poster Gallery & Artwork" to "Unique home posters, TOP Posters, RPDB, OMDb & TMDB"
+                "posters" -> "Posters & Artwork" to "Live preview, rating badges, anime style & quality"
                 "sections" -> "Home Categories" to "${HOME_SECTIONS.size} clean rows • Live TV, Indian OTT & Catalog"
                 "language" -> "Content Language" to "19 Indian, Asian & Global languages"
-                "subtitles" -> "Subtitles" to "SDH filter & session subtitle cache"
-                "speed" -> "Speed & Failover" to "Parallelism, timeout & mirror host"
+                "subtitles" -> "Audio & Subtitles" to "All audio tracks, title-match audio & Wyzie API"
+                "speed" -> "Speed & Smart Loading" to "Parallel sliders, per-provider timeout & pause failing"
+                "insights" -> "Provider Insights" to "Real playback hit rates, fastest & problem servers"
+                "recent" -> "Recent Link Searches" to "First-link timing, link counts & top sources"
                 "health" -> "Server Health" to "Probe fixed domains • no automatic switching"
                 "logs" -> "Live Diagnostics" to "Real-time search, link & error logs"
+                "backup" -> "Backup & Restore" to "Export or restore your full MovieFox setup"
                 "theme" -> "Studio Theme" to "Choose your dark luxury accent"
                 else -> "MovieFox Studio" to "Ultra Core • ${SERVERS.count { isServerEnabled(ctx, it.key) }}/${SERVERS.size} active servers"
             }
@@ -3613,14 +4006,18 @@ object MovieFoxSettingsDialog {
                 "links" -> linkAppearance()
                 "player" -> player()
                 "repos" -> repositories()
+                "debrid" -> debridAccount()
                 "cloudflare" -> cloudflare()
                 "posters" -> posters()
                 "sections" -> homeSections()
                 "language" -> languages()
                 "subtitles" -> subtitles()
                 "speed" -> speed()
+                "insights" -> providerInsights()
+                "recent" -> recentSearches()
                 "health" -> health()
                 "logs" -> logs()
+                "backup" -> backupRestore()
                 "theme" -> themes()
                 else -> home()
             }
@@ -3635,6 +4032,9 @@ object MovieFoxSettingsDialog {
             val cfList = getCfProtectedServers(ctx)
             val cfDone = cfList.count { isDomainCfVerified(ctx, getEffectiveDomain(ctx, it)) }
             val enabledSrvs = SERVERS.count { isServerEnabled(ctx, it.key) }
+            val addonCount = getCs3Repos(ctx).count { it.enabled }
+            val insightsCount = getProviderInsights(ctx).values.count { it.hits > 0 }
+            val recentCount = getRecentLinkSearches(ctx).size
 
             section(p, "Streaming Engine", "#38BDF8")
             nav(p, "MovieFox Servers", "$enabledSrvs active • ${SERVERS.size} supplied sources in one list", "▦", "#38BDF8", "$enabledSrvs ON") {
@@ -3642,26 +4042,33 @@ object MovieFoxSettingsDialog {
                 navigate("providers")
             }
             nav(p, "Sub-Servers (GDFlix / Hosts)", "Separate toggles & live tester for GDFlix, HubCloud, VCloud, Pixeldrain & ${EXTRACTORS.size} hosts", "↗", "#818CF8", "${EXTRACTORS.count { isExtractorEnabled(ctx, it.key) }}/${EXTRACTORS.size}") { navigate("extractors") }
-            nav(p, "Link Filters", "4K/1080p/720p quality, download mode & auto-off", "≡", "#A855F7") { navigate("filters") }
-            nav(p, "Link Appearance", "Stream label styling in source picker", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
+            nav(p, "Link Filters", "4K/1080p/720p, hide CAM, max GB, H.264 & audio rules", "≡", "#A855F7") { navigate("filters") }
+            nav(p, "Link Appearance", "${getLinkPreset(ctx)} • ${getLinkAppearanceStyle(ctx)} • Emoji tags & live preview", "Aa", "#EC4899", getLinkAppearanceStyle(ctx)) { navigate("links") }
             nav(p, "Player", getPreferredPlayer(ctx), "▷", "#F59E0B") { navigate("player") }
+
+            section(p, "Account & Addons", "#A855F7")
+            nav(p, "Stremio / Nuvio Addons", "Add external Stremio stream/subtitle manifest addons", "🧩", "#34D399", if (addonCount > 0) "$addonCount ON" else "ADD") { navigate("repos") }
+            nav(p, "Febbox / Debrid Account", if (getDebridToken(ctx).isNotBlank()) "Token saved • ready for fast direct links" else "Paste Febbox / Debrid cookie or API token", "🔑", "#F59E0B", if (getDebridToken(ctx).isNotBlank()) "SET" else "") { navigate("debrid") }
 
             section(p, "Cloudflare Shield", "#10B981")
             nav(p, "Cloudflare Checks", "Verify only CF-protected websites (zero GitHub links)", "🛡", "#10B981", "$cfDone/${cfList.size}") { navigate("cloudflare") }
 
             section(p, "Catalog, Posters & Languages", "#F43F5E")
-            nav(p, "Poster Gallery & Artwork", "${getPosterProvider(ctx)} • ${getPosterQuality(ctx)} • Unique home posters", "▧", "#F43F5E", "4K") { navigate("posters") }
+            nav(p, "Poster Gallery & Artwork", "${getPosterStyle(ctx)} • ${getPosterProvider(ctx)} • ${getPosterQuality(ctx)}", "▧", "#F43F5E", "4K") { navigate("posters") }
             nav(p, "Home Categories", "Live TV, ZEE5, SonyLIV/SAB, Hotstar & ${HOME_SECTIONS.size} clean rows", "⌂", "#FB923C", "${getHomeSections(ctx).size}") { navigate("sections") }
             nav(p, "Content Language", "${languageName(MovieFoxProvider.getPreferredLanguage(ctx))} • 19 languages + Others", "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
-            nav(p, "Audio & Captions", "English • Hindi • Tamil • Telugu tracks + SDH filter", "♫", "#22D3EE", "MULTI") { navigate("subtitles") }
+            nav(p, "Audio & Captions", "Show all audio + Title-match audio + Wyzie subtitles", "♫", "#22D3EE", if (isShowAllAudio(ctx)) "ALL" else "FILTER") { navigate("subtitles") }
 
-            section(p, "Playback & Diagnostics", "#6C63FF")
-            nav(p, "Speed & Failover", "${getConcurrency(ctx)} parallel • ${getTimeoutSeconds(ctx)}s timeout", "ϟ", "#38BDF8") { navigate("speed") }
+            section(p, "Smart Loading & Diagnostics", "#6C63FF")
+            nav(p, "Speed & Failover", "${getConcurrency(ctx)} parallel • ${getTimeoutSeconds(ctx)}s timeout • visual sliders", "ϟ", "#38BDF8", "${getConcurrency(ctx)}x") { navigate("speed") }
+            nav(p, "Provider Insights", "Which providers actually deliver links, ranked live", "📊", "#10B981", if (insightsCount > 0) "$insightsCount LIVE" else "NEW") { navigate("insights") }
+            nav(p, "Recent Link Searches", "Time to first link, link counts & best sources per title", "🕒", "#818CF8", if (recentCount > 0) "$recentCount" else "") { navigate("recent") }
             nav(p, "Server Health", "Probe fixed domains • no automatic switching", "▥", "#34D399") { navigate("health") }
             nav(p, "Live Activity Logs", "Inspect search, link & error telemetry", "◷", "#94A3B8") { navigate("logs") }
 
-            section(p, "Personalization", "#C084FC")
+            section(p, "Personalization & Backup", "#C084FC")
             nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
+            nav(p, "Backup & Restore", "Copy your MovieFox settings or restore from JSON", "💾", "#38BDF8") { navigate("backup") }
         }
 
         private fun refreshProviderRows() {
@@ -3996,6 +4403,56 @@ object MovieFoxSettingsDialog {
             }
         }
 
+        private fun sliderCard(
+            parent: LinearLayout,
+            heading: String,
+            detail: String,
+            minVal: Int,
+            maxVal: Int,
+            step: Int,
+            currentVal: Int,
+            unitSuffix: String,
+            barHex: String,
+            onChange: (Int) -> Unit
+        ) {
+            val box = column().apply {
+                background = glassRowBg(false)
+                setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 8)
+                }
+            }
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val valTv = label("$currentVal$unitSuffix", 14f, safeColor(barHex), true)
+            topRow.addView(label(heading, 14f, fg, true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            topRow.addView(valTv)
+            box.addView(topRow)
+            box.addView(label(detail, 11.2f, muted).apply { setPadding(0, dp(ctx, 2), 0, dp(ctx, 8)) })
+            val steps = ((maxVal - minVal) / step).coerceAtLeast(1)
+            val sb = SeekBar(ctx).apply {
+                max = steps
+                progress = ((currentVal - minVal) / step).coerceIn(0, steps)
+                progressTintList = android.content.res.ColorStateList.valueOf(safeColor(barHex))
+                thumbTintList = android.content.res.ColorStateList.valueOf(safeColor(barHex))
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val v = (minVal + progress * step).coerceIn(minVal, maxVal)
+                        valTv.text = "$v$unitSuffix"
+                        if (fromUser) onChange(v)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            }
+            box.addView(sb)
+            parent.addView(box)
+        }
+
         private fun filters() {
             val p = scrollPage()
             section(p, "Resolution", "#38BDF8")
@@ -4004,13 +4461,29 @@ object MovieFoxSettingsDialog {
             toggle(p, "720p", "HD links", isQuality720Enabled(ctx)) { setQuality720Enabled(ctx, it) }
             toggle(p, "480p & below", "Lower resolution links", isQuality480Enabled(ctx)) { setQuality480Enabled(ctx, it) }
             note(p, "Adaptive streams and links with unknown quality may still appear.")
-            section(p, "Language", "#FBBF24")
+
+            section(p, "Quality & File Guards", "#F43F5E")
+            toggle(p, "Hide CAM / TS / Screener", "Filter out CAMRip, HDCAM, HDTS, Telesync & PreDVD rips", isHideCam(ctx)) { setHideCam(ctx, it) }
+            val maxGb = getMaxFileSizeGb(ctx)
+            nav(p, "Max file size limit", if (maxGb <= 0) "Unlimited (show all sizes)" else "Hide files larger than ${maxGb} GB", "💾", "#FB923C", if (maxGb <= 0) "OFF" else "${maxGb}GB") {
+                val opts = listOf("Unlimited", "2 GB", "4 GB", "8 GB", "15 GB", "25 GB", "50 GB")
+                val cur = if (maxGb <= 0) "Unlimited" else "$maxGb GB"
+                choose("Max file size", opts, cur) { sel ->
+                    setMaxFileSizeGb(ctx, if (sel == "Unlimited") 0 else sel.substringBefore(" ").toIntOrNull() ?: 0)
+                }
+            }
+
+            section(p, "Audio & Language Rules", "#FBBF24")
+            toggle(p, "Show all audio languages", "Keep Hindi, English, Tamil, Telugu, Dual & Multi-Audio links visible", isShowAllAudio(ctx)) { setShowAllAudio(ctx, it) }
+            toggle(p, "Title-match audio tagging", "Automatically tag streams with matched title language & dual pairs", isTitleMatchAudio(ctx)) { setTitleMatchAudio(ctx, it) }
             nav(p, "Preferred language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎", "#FBBF24") { navigate("language") }
             toggle(p, "Hindi providers only", "Limit requests to Hindi-compatible providers", isHindiOnly(ctx)) { setHindiOnly(ctx, it) }
-            section(p, "Link type", "#A855F7")
+
+            section(p, "Link Type & Playback", "#A855F7")
             toggle(p, "Download links only", "Prefer direct files and exclude HLS / DASH streams", isDownloadOnly(ctx)) { setDownloadOnly(ctx, it) }
-            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 and MKV links that trigger ExoPlayer 4001; turn off only for MX/VLC", isPreferH264(ctx)) { setPreferH264(ctx, it) }
-            section(p, "Provider health", "#10B981")
+            toggle(p, "Prefer H.264 / AVC", "Hide HEVC/H.265 and MKV links that trigger ExoPlayer 4001; turn off for MX/VLC", isPreferH264(ctx)) { setPreferH264(ctx, it) }
+
+            section(p, "Provider Health", "#10B981")
             toggle(p, "Disable failing providers", "Automatically turn off providers that fail or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
         }
 
@@ -4039,22 +4512,148 @@ object MovieFoxSettingsDialog {
             parent.addView(row)
         }
 
+        private fun buildLinkPreviewSamples(): List<String> {
+            val style = getLinkAppearanceStyle(ctx)
+            val preset = getLinkPreset(ctx)
+            val vTech = isTagVideoTech(ctx)
+            val aTech = isTagAudioTech(ctx)
+            val langs = isTagLanguages(ctx)
+            val edition = isTagEdition(ctx)
+            val service = isTagService(ctx)
+            val fSize = isTagFileSize(ctx)
+            val emoji = isTagServerEmoji(ctx) && preset != "Phone"
+
+            fun sample(srvIcon: String, srv: String, qual: String, qIcon: String, vidTags: String, audTags: String, langTxt: String, edTxt: String, svcTxt: String, sizeTxt: String, typeTxt: String): String {
+                val head = if (emoji) "$srvIcon $srv" else srv
+                val qPart = if (emoji) "$qIcon $qual" else qual
+                val vt = if (vTech && vidTags.isNotBlank()) vidTags else null
+                val at = if (aTech && audTags.isNotBlank()) audTags else null
+                val lt = if (langs && langTxt.isNotBlank()) (if (emoji) "🎧 $langTxt" else langTxt) else null
+                val et = if (edition && edTxt.isNotBlank()) edTxt else null
+                val st = if (service && svcTxt.isNotBlank()) svcTxt else null
+                val sz = if (fSize && sizeTxt.isNotBlank()) (if (emoji) "💾 $sizeTxt" else sizeTxt) else null
+
+                if (preset == "Original" || style == "Standard") return "$srv [$qual $typeTxt]" + (lt?.let { " • $it" } ?: "")
+                if (preset == "TV") return listOfNotNull(head, qPart, vt, at, lt, sz).joinToString(" • ")
+
+                return when (style) {
+                    "Neon Emoji" -> listOfNotNull(head, qPart, sz).joinToString("  •  ") + "\n" + listOfNotNull(if (emoji) "📡 $typeTxt" else typeTxt, vt, at, lt, st, et).joinToString("  •  ")
+                    "Cinema Card" -> listOfNotNull(head, qPart, vt ?: typeTxt).joinToString("  |  ") + "\n" + listOfNotNull(sz, at, lt, st, et).joinToString("  •  ")
+                    "Compact Emoji" -> listOfNotNull(head, qPart, if (emoji) "📡 $typeTxt" else typeTxt, sz, lt).joinToString(" • ")
+                    "Classic" -> "$srv  ${listOfNotNull(vt, at, lt, st, et, sz?.let { "[$it]" }).joinToString(" ")}\n$qual"
+                    "Emoji" -> "$head\n${listOfNotNull(vt, at, st, et).joinToString(" | ")}\n${listOfNotNull(lt, sz, qPart).joinToString(" | ")}"
+                    "Multi-Line" -> "$head ⟫ ${vt ?: typeTxt}\n${listOfNotNull(qPart, at, sz, lt).joinToString(" • ")}"
+                    "Boxed" -> listOfNotNull("[$head]", "[$qPart]", "[$typeTxt]", sz?.let { "[$it]" }, lt?.let { "[$it]" }).joinToString(" ")
+                    "Sleek" -> listOfNotNull(head, qual, typeTxt, sz, lt).joinToString(" • ")
+                    else -> listOfNotNull(head, vt ?: typeTxt, "⚡ $qual", sz, lt).joinToString(" • ")
+                }
+            }
+
+            return listOf(
+                sample("🚀", "HubCloud [FSL]", "4K UHD", "💎", "BluRay REMUX | IMAX | HEVC | HDR10+", "Atmos | TrueHD 7.1", "Hindi / English (Dual)", "Extended", "", "64.2 GB", "Direct"),
+                sample("💎", "4KHDHub [Pixeldrain]", "1080p", "🔥", "WEB-DL | 10-Bit | HEVC", "DD+ 5.1", "Hindi / English", "", "Netflix", "3.8 GB", "Direct"),
+                sample("⚡", "Videasy [Neon]", "720p", "⚡", "", "", "Hindi / English", "", "", "", "HLS")
+            )
+        }
+
         private fun linkAppearance() {
             val p = scrollPage()
-            note(p, "Choose how MovieFox formats stream names in the source picker.")
-            section(p, "Label Style", "#EC4899")
-            val descriptions = mapOf(
-                "Standard" to "Keep the original link name.\nHDHub4u [1080p HLS]",
-                "Enhanced" to "Add clear quality and language tags.\nHDHub4u • HLS ⚡ 1080p • HI",
-                "Multi-Line" to "Separate source and technical details.\nHDHub4u >> HLS\n1080p • HLS • HI",
-                "Boxed" to "Put each detail in crisp brackets.\n[HDHub4u] [HLS] [1080p] [HI]",
-                "Sleek" to "A minimal line separated by dots.\nHDHub4u • HLS • 1080p • HI"
+            section(p, "Live Source Picker Preview", "#38BDF8")
+            val previewBox = column().apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(safeColor("#0C101C"), safeColor("#080B14"))
+                ).apply {
+                    cornerRadius = dpf(ctx, 16f)
+                    setStroke(dp(ctx, 1), alphaColor(accentHex, 150))
+                }
+                setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 8)
+                }
+            }
+            buildLinkPreviewSamples().forEachIndexed { i, sampleText ->
+                previewBox.addView(label(sampleText, 11.4f, if (i == 0) fg else safeColor("#CBD5E1"), i == 0).apply {
+                    setPadding(0, dp(ctx, 5), 0, dp(ctx, 7))
+                })
+                if (i < 2) previewBox.addView(View(ctx).apply {
+                    background = ColorDrawable(safeColor("#1E263D"))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 1))
+                })
+            }
+            p.addView(previewBox)
+
+            section(p, "Presets", "#A855F7")
+            val presetDesc = mapOf(
+                "Detailed" to "Every tag with emojis, grouped cleanly on lines",
+                "Original" to "MovieFox classic single-line source names",
+                "Phone" to "No extra icons, clean compact text for phones",
+                "TV" to "One crisp line: picture, HDR, audio, language, size"
+            )
+            LINK_PRESET_OPTIONS.forEach { preset ->
+                val badge = when (preset) {
+                    "Detailed" -> "✨"
+                    "Phone" -> "📱"
+                    "TV" -> "📺"
+                    else -> "📄"
+                }
+                radioCard(p, preset, presetDesc[preset].orEmpty(), getLinkPreset(ctx) == preset, badge) {
+                    setLinkPreset(ctx, preset)
+                    when (preset) {
+                        "Detailed" -> {
+                            setTagVideoTech(ctx, true); setTagAudioTech(ctx, true); setTagLanguages(ctx, true)
+                            setTagService(ctx, true); setTagFileSize(ctx, true); setTagServerEmoji(ctx, true)
+                        }
+                        "Phone" -> {
+                            setTagServerEmoji(ctx, false); setTagEdition(ctx, false); setTagService(ctx, false)
+                            setTagLanguages(ctx, true); setTagFileSize(ctx, true)
+                        }
+                        "TV" -> {
+                            setTagServerEmoji(ctx, true); setTagVideoTech(ctx, true); setTagAudioTech(ctx, true)
+                            setTagLanguages(ctx, true); setTagFileSize(ctx, true)
+                        }
+                    }
+                    navigate("links")
+                }
+            }
+
+            section(p, "Emoji & Label Format", "#EC4899")
+            val styleMeta = mapOf(
+                "Neon Emoji" to ("✨" to "Clean server + emoji badges on 2 crisp lines"),
+                "Cinema Card" to ("🎬" to "Rich cinematic card with dividers & release tags"),
+                "Compact Emoji" to ("⚡" to "Single-line ultra-clean emoji format"),
+                "Classic" to ("🎞️" to "Release tags & quality line (StreamPlay Classic style)"),
+                "Emoji" to ("🔥" to "Every tag with its icon across multi-line blocks"),
+                "Enhanced" to ("💫" to "Clear quality, stream type and language tags"),
+                "Multi-Line" to ("📑" to "Separate server header and technical specs"),
+                "Boxed" to ("🏷️" to "Crisp bracketed tags with emoji accents"),
+                "Sleek" to ("💎" to "Minimalist dot-separated pro layout"),
+                "Standard" to ("📄" to "Original classic source label")
             )
             LINK_STYLE_OPTIONS.forEach { style ->
-                radioCard(p, style, descriptions[style].orEmpty(), getLinkAppearanceStyle(ctx) == style) {
+                val (badge, desc) = styleMeta[style] ?: ("🎬" to "")
+                radioCard(p, style, desc, getLinkAppearanceStyle(ctx) == style, badge) {
                     setLinkAppearanceStyle(ctx, style); navigate("links")
                 }
             }
+
+            section(p, "Tag Visibility", "#10B981")
+            toggle(p, "Server & Quality Emojis", "Show 🚀 💎 🔥 📡 icons on source cards", isTagServerEmoji(ctx)) { setTagServerEmoji(ctx, it); navigate("links") }
+            toggle(p, "Video & HDR Tech", "BluRay REMUX, WEB-DL, IMAX, Dolby Vision, HDR10+, 10-Bit", isTagVideoTech(ctx)) { setTagVideoTech(ctx, it); navigate("links") }
+            toggle(p, "Audio Tech", "Atmos, TrueHD, DD+ 5.1, DTS-HD, Dual Audio", isTagAudioTech(ctx)) { setTagAudioTech(ctx, it); navigate("links") }
+            toggle(p, "Languages & Title-Match Audio", "Hindi, English, Tamil, Telugu, Dual / Multi Audio", isTagLanguages(ctx)) { setTagLanguages(ctx, it); navigate("links") }
+            toggle(p, "Edition", "Extended, Director's Cut, Remastered, REPACK", isTagEdition(ctx)) { setTagEdition(ctx, it); navigate("links") }
+            toggle(p, "Streaming Service", "Netflix, Prime Video, Disney+, Hotstar, Apple TV+", isTagService(ctx)) { setTagService(ctx, it); navigate("links") }
+            toggle(p, "File Size", "Show 3.05 GB / 1.4 GB size tags when available", isTagFileSize(ctx)) { setTagFileSize(ctx, it); navigate("links") }
+
+            p.addView(action("Reset Link Appearance to Default", tintHex = accentHex) {
+                resetLinkAppearance(ctx)
+                safeToast(ctx, "Link appearance reset")
+                navigate("links")
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { topMargin = dp(ctx, 8) }
+            })
+            note(p, "A tag only appears when the source or title metadata mentions it. Changes apply to the next link search.")
         }
 
         private fun player() {
@@ -4113,7 +4712,7 @@ object MovieFoxSettingsDialog {
 
         private fun languages() {
             val p = scrollPage()
-            note(p, "Applies to home catalog discovery, search priority, and stream language filtering.")
+            note(p, "Applies to home catalog discovery, search priority, and audio preference.")
             val selected = MovieFoxProvider.getPreferredLanguage(ctx)
 
             section(p, "Primary & Global", "#38BDF8")
@@ -4155,22 +4754,126 @@ object MovieFoxSettingsDialog {
 
         private fun subtitles() {
             val p = scrollPage()
-            section(p, "Language", "#22D3EE")
-            nav(p, "Content language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎", "#22D3EE") { navigate("language") }
-            section(p, "Subtitle preferences", "#38BDF8")
-            toggle(p, "Skip SDH subtitles", "Filter tracks tagged for hearing-impaired viewers", isSkipSdhSubs(ctx)) { setSkipSdhSubs(ctx, it) }
-            toggle(p, "Session subtitle cache", "Reuse fetched subtitles while switching sources", isSubSessionCache(ctx)) { setSubSessionCache(ctx, it) }
+            section(p, "Audio Tracks & Title-Match", "#22D3EE")
+            toggle(p, "Show All Audio Languages", "Never hide Hindi, English, Tamil, Telugu, Dual or Multi-Audio streams", isShowAllAudio(ctx)) { setShowAllAudio(ctx, it) }
+            toggle(p, "Title-Match Audio Detection", "Match stream audio with title original language & resolve Dual Audio pairs", isTitleMatchAudio(ctx)) { setTitleMatchAudio(ctx, it) }
+            toggle(p, "Auto-Inspect HLS Audio Tracks", "Read #EXT-X-MEDIA audio languages inside HLS manifests automatically", isAutoHlsAudio(ctx)) { setAutoHlsAudio(ctx, it) }
+            nav(p, "Preferred Content Language", languageName(MovieFoxProvider.getPreferredLanguage(ctx)), "◎", "#FBBF24", MovieFoxProvider.getPreferredLanguage(ctx)) { navigate("language") }
+
+            section(p, "Subtitles & Wyzie API", "#38BDF8")
+            toggle(p, "Skip SDH Subtitles", "Filter tracks tagged for hearing-impaired viewers", isSkipSdhSubs(ctx)) { setSkipSdhSubs(ctx, it) }
+            toggle(p, "Session Subtitle Cache", "Reuse fetched subtitles while switching sources", isSubSessionCache(ctx)) { setSubSessionCache(ctx, it) }
+            val wyzieIn = input("Wyzie Subtitles API Key (optional)", getWyzieApiKey(ctx))
+            p.addView(wyzieIn)
+            p.addView(action("Save Wyzie Key", tintHex = accentHex) {
+                setWyzieApiKey(ctx, wyzieIn.text.toString())
+                safeToast(ctx, "Wyzie API key saved")
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)) })
+        }
+
+        private fun buildPosterStylePreviewRow(): LinearLayout {
+            val style = getPosterStyle(ctx)
+            val hideTitle = isHidePosterTitles(ctx)
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 10)
+                }
+            }
+            fun miniCard(titleTxt: String, badgeBottom: String, gradA: String, gradB: String): LinearLayout {
+                val wrap = column().apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
+                }
+                val box = FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 148))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(safeColor(gradA), safeColor(gradB), safeColor("#090C15"))
+                    ).apply {
+                        cornerRadius = dpf(ctx, 14f)
+                        setStroke(dp(ctx, 1), alphaColor(accentHex, 150))
+                    }
+                    clipToOutline = true
+                }
+                box.addView(label(titleTxt, 13f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                })
+                if (badgeBottom.isNotBlank()) {
+                    box.addView(label(badgeBottom, 9.2f, safeColor("#FDE68A"), true).apply {
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { setColor(alphaColor("#050810", 215)) }
+                        setPadding(dp(ctx, 6), dp(ctx, 4), dp(ctx, 6), dp(ctx, 4))
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                    })
+                }
+                wrap.addView(box)
+                if (!hideTitle) {
+                    wrap.addView(label(titleTxt, 10.5f, safeColor("#CBD5E1"), true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(ctx, 4), 0, 0)
+                    })
+                }
+                return wrap
+            }
+            val b1 = when (style) {
+                "Ratings bar" -> "IMDb 8.8  •  LB 4.2  •  🍅 87%"
+                "Rating boxes" -> "[8.8]  [4.2]  [87%]"
+                "Critics" -> "★ 8.8  •  MC 74  •  🍅 87%"
+                "Year, genre and score" -> "2010 • Sci-Fi • ★ 8.8"
+                "Age rating" -> "PG-13  •  4K UHD"
+                "Custom" -> "Custom RPDB / Overlay"
+                else -> ""
+            }
+            val b2 = when (style) {
+                "Ratings bar" -> "IMDb 9.5  •  🍅 96%  •  MC 87"
+                "Rating boxes" -> "[9.5]  [96%]  [87]"
+                "Critics" -> "★ 9.5  •  🍅 96%  •  MC 87"
+                "Year, genre and score" -> "2008 • Crime • ★ 9.5"
+                "Age rating" -> "TV-MA  •  4K HDR"
+                "Custom" -> "Custom RPDB / Overlay"
+                else -> ""
+            }
+            row.addView(miniCard("INCEPTION", b1, "#163554", "#0C1829"))
+            row.addView(miniCard("BREAKING BAD", b2, "#153D2C", "#0A1E17").apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+            })
+            return row
         }
 
         private fun posters() {
             val p = scrollPage()
             p.addView(buildUniquePosterHeroCard(showQuickBar = false))
 
-            section(p, "Unique Studio Poster & Custom Text", "#F43F5E")
+            section(p, "Live Poster Preview", "#38BDF8")
+            p.addView(buildPosterStylePreviewRow())
+
+            section(p, "Titles & Anime Styling", "#F59E0B")
+            toggle(p, "Hide titles under posters", "Keep home rows ultra-clean (search still shows titles)", isHidePosterTitles(ctx)) { setHidePosterTitles(ctx, it); navigate("posters") }
+            toggle(p, "Style anime posters too", "Apply selected poster style to Anime rows as well", isStyleAnimePosters(ctx)) { setStyleAnimePosters(ctx, it) }
+
+            section(p, "Poster Style", "#EC4899")
+            val styleDescs = mapOf(
+                "Original" to "Clean TMDB theatrical posters (default)",
+                "Ratings bar" to "IMDb, Letterboxd & Rotten Tomatoes bar (OpenPosterDB / TOP)",
+                "Rating boxes" to "Crisp IMDb & RT rating boxes (aioratings / RPDB)",
+                "Critics" to "IMDb, Metacritic & Rotten Tomatoes badges (RPDB)",
+                "Year, genre and score" to "With award banners & release metadata (Posters+)",
+                "Age rating" to "Clean artwork with age certification badge",
+                "Custom" to "Use your custom RPDB / TOP Posters / OMDb key below"
+            )
+            POSTER_STYLE_OPTIONS.forEach { st ->
+                radioCard(p, st, styleDescs[st].orEmpty(), getPosterStyle(ctx) == st) {
+                    setPosterStyle(ctx, st)
+                    navigate("posters")
+                }
+            }
+
+            section(p, "Unique Studio Poster & API Keys", "#F43F5E")
             val badgeIn = input("Top badge text", getUiPosterBadge(ctx))
             val titleIn = input("Unique poster headline", getUiPosterTitle(ctx))
             val subIn = input("Unique poster tagline", getUiPosterSubtitle(ctx))
-            val urlIn = input("Custom poster URL (Direct image / Google Photos / Drive)", getCustomBannerThumbnailUrl(ctx))
+            val urlIn = input("Custom studio poster URL (Direct / Photos / Drive)", getCustomBannerThumbnailUrl(ctx))
             val topKeyIn = input("TOP Posters API key (TP-...)", getTopPostersKey(ctx))
             val rpdbKeyIn = input("RPDB API key (t0-free-rpdb or your key)", getRpdbKey(ctx))
             val omdbKeyIn = input("OMDb API key", getOmdbKey(ctx))
@@ -4182,7 +4885,7 @@ object MovieFoxSettingsDialog {
             p.addView(rpdbKeyIn)
             p.addView(omdbKeyIn)
             val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            btnRow.addView(action("Apply Unique Poster", tintHex = accentHex) {
+            btnRow.addView(action("Apply Poster Settings", tintHex = accentHex) {
                 setUiPosterBadge(ctx, badgeIn.text.toString())
                 setUiPosterTitle(ctx, titleIn.text.toString())
                 setUiPosterSubtitle(ctx, subIn.text.toString())
@@ -4190,7 +4893,7 @@ object MovieFoxSettingsDialog {
                 setTopPostersKey(ctx, topKeyIn.text.toString())
                 setRpdbKey(ctx, rpdbKeyIn.text.toString())
                 setOmdbKey(ctx, omdbKeyIn.text.toString())
-                safeToast(ctx, "Unique poster updated")
+                safeToast(ctx, "Poster settings updated")
                 navigate("posters")
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1.3f).apply { marginEnd = dp(ctx, 8) } })
             btnRow.addView(action("Reset") {
@@ -4198,9 +4901,8 @@ object MovieFoxSettingsDialog {
                 setUiPosterTitle(ctx, DEFAULT_POSTER_TITLE)
                 setUiPosterSubtitle(ctx, DEFAULT_POSTER_SUBTITLE)
                 setCustomBannerThumbnailUrl(ctx, "")
-                setTopPostersKey(ctx, "")
-                setRpdbKey(ctx, "")
-                setOmdbKey(ctx, "")
+                setPosterStyle(ctx, "Original")
+                setHidePosterTitles(ctx, false)
                 navigate("posters")
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 0.7f) })
             p.addView(btnRow)
@@ -4263,20 +4965,43 @@ object MovieFoxSettingsDialog {
 
         private fun speed() {
             val p = scrollPage()
-            section(p, "Concurrency & Timeout", "#38BDF8")
-            nav(p, "Parallel requests", "${getConcurrency(ctx)} providers at once", "ϟ", "#38BDF8") {
-                choose("Parallel requests", (6..50 step 2).map { it.toString() }, getConcurrency(ctx).toString()) { setConcurrency(ctx, it.toInt()) }
-            }
-            nav(p, "Request timeout", "${getTimeoutSeconds(ctx)} seconds", "◷", "#FBBF24") {
-                choose("Request timeout", (10..60 step 5).map { "$it seconds" }, "${getTimeoutSeconds(ctx)} seconds") {
-                    setTimeoutSeconds(ctx, it.substringBefore(' ').toInt())
+            val ramGb = runCatching {
+                val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                val mi = android.app.ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(mi)
+                String.format(Locale.US, "%.1f GB memory", mi.totalMem / (1024.0 * 1024.0 * 1024.0))
+            }.getOrDefault("Android device")
+            val cores = Runtime.getRuntime().availableProcessors()
+            val devCard = column().apply {
+                background = bg("#102235", 16)
+                setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 6); bottomMargin = dp(ctx, 4)
                 }
             }
-            toggle(p, "Prioritize fast sources", "Try fast direct/HLS & manifest servers first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
-            toggle(p, "Disable failing providers", "Automatically turn off sources that fail", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
-            section(p, "Sflix Mirror", "#34D399")
+            devCard.addView(label("SMART LOADING HARDWARE PROFILE", 10f, safeColor("#38BDF8"), true))
+            devCard.addView(label("Detected: $ramGb • $cores CPU cores. Links appear in the player as soon as any server responds.", 11.4f, safeColor("#CBD5E1")).apply {
+                setPadding(0, dp(ctx, 4), 0, 0)
+            })
+            p.addView(devCard)
+
+            section(p, "Failing Providers", "#F59E0B")
+            toggle(p, "Pause failing providers", "Temporarily skip a provider for 30m if it fails 5 times in a row (resume anytime)", isPauseFailingProviders(ctx)) { setPauseFailingProviders(ctx, it) }
+            toggle(p, "Auto-disable dead servers", "Permanently toggle OFF servers that error or time out", isAutoOffDeadServers(ctx)) { setAutoOffDeadServers(ctx, it) }
+
+            section(p, "Parallel Requests & Time Limits", "#38BDF8")
+            sliderCard(
+                p, "Providers at once", "Higher finds links faster across all servers; lower is gentler on weak networks",
+                6, 50, 2, getConcurrency(ctx), "x", "#818CF8"
+            ) { setConcurrency(ctx, it) }
+            sliderCard(
+                p, "Per provider timeout", "How long each server may search before stopping (no premature timeouts)",
+                15, 60, 5, getTimeoutSeconds(ctx), "s", "#38BDF8"
+            ) { setTimeoutSeconds(ctx, it) }
+            toggle(p, "Prioritize fast sources", "Try fast direct/HLS & multi-audio servers first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
+
+            section(p, "Sflix & FliXtended Backends", "#34D399")
             nav(p, "Sflix host", getSflixHost(ctx), "⊞", "#34D399") { choose("Sflix host", SFLIX_HOSTS, getSflixHost(ctx)) { setSflixHost(ctx, it) } }
-            section(p, "FliXtended / FlixQuest", "#FBBF24")
             val flixtendedUrl = getFlixtendedApiUrl(ctx)
             nav(
                 p,
@@ -4285,7 +5010,220 @@ object MovieFoxSettingsDialog {
                 "FQ",
                 "#FBBF24"
             ) { editFlixtendedApi() }
-            note(p, "FliXtended's scraper backend is a separate API instance. Paste your own /api/v2 host from its deployment; no unknown mirror is auto-selected.")
+        }
+
+        private fun debridAccount() {
+            val p = scrollPage()
+            note(p, "Save your Febbox UI cookie or Debrid API token for faster high-bitrate streams on supported hosts.")
+            section(p, "Account Token / Cookie", "#F59E0B")
+            val tokIn = input("Paste Febbox ui cookie or Debrid token", getDebridToken(ctx))
+            p.addView(tokIn)
+            p.addView(action("Save Token", tintHex = accentHex) {
+                setDebridToken(ctx, tokIn.text.toString())
+                safeToast(ctx, "Token saved")
+                navigate("debrid")
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
+            p.addView(action("Clear Token") {
+                setDebridToken(ctx, "")
+                safeToast(ctx, "Token cleared")
+                navigate("debrid")
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
+            })
+        }
+
+        private fun providerInsights() {
+            val p = scrollPage()
+            note(p, "Learned from real playback on this device. Reliable providers deliver fastest; struggling ones are highlighted clearly.")
+
+            val tabRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 10)
+                }
+            }
+            listOf("Best", "Most links", "Fastest", "Problems").forEach { tab ->
+                val active = insightTab == tab
+                tabRow.addView(action(tab, tintHex = if (active) accentHex else null) {
+                    insightTab = tab
+                    navigate("insights")
+                }.apply {
+                    textSize = 10.8f
+                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f).apply { marginEnd = dp(ctx, 5) }
+                })
+            }
+            p.addView(tabRow)
+
+            val statsMap = getProviderInsights(ctx)
+            val rows = SERVERS.map { srv -> srv to (statsMap[srv.key.lowercase(Locale.US)] ?: ProviderInsightStat(srv.key)) }
+            val sorted = when (insightTab) {
+                "Most links" -> rows.sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.totalLinks }.thenBy { it.first.name })
+                "Fastest" -> rows.sortedWith(compareBy<Pair<ServerItem, ProviderInsightStat>> { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }.thenBy { it.first.name })
+                "Problems" -> rows.filter { it.second.timeouts > 0 || (it.second.tries > 0 && it.second.hits == 0) }
+                    .sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.timeouts }.thenByDescending { it.second.tries })
+                else -> rows.sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.hitRatePct }
+                    .thenByDescending { it.second.totalLinks }
+                    .thenBy { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }
+                    .thenBy { it.first.name })
+            }
+
+            if (sorted.isEmpty()) {
+                note(p, if (insightTab == "Problems") "Zero problem providers recorded yet!" else "Play a movie or episode to populate real Provider Insights.")
+            } else {
+                sorted.take(80).forEachIndexed { idx, (srv, st) ->
+                    val (badgeTxt, badgeHex, dotHex) = when {
+                        st.tries == 0 -> Triple("Not used yet", "#64748B", "#64748B")
+                        st.hits > 0 && st.hitRatePct >= 60 -> Triple("Reliable", "#10B981", "#10B981")
+                        st.timeouts > 0 && st.hits == 0 -> Triple("Timed out", "#F43F5E", "#F43F5E")
+                        else -> Triple("Works sometimes", "#F59E0B", "#F59E0B")
+                    }
+                    val detail = buildString {
+                        append("${st.hitRatePct}% hit • ${st.hits}/${st.tries} tries")
+                        if (st.firstLinkMs > 0) append(" • first ${String.format(Locale.US, "%.1fs", st.firstLinkMs / 1000.0)}")
+                        if (st.hits > 0) append(" • ~${st.avgLinks} links")
+                        if (st.timeouts > 0) append(" • ${st.timeouts} timeout${if (st.timeouts > 1) "s" else ""}")
+                        if (st.lastUsedMs > 0) append(" • ${formatTimeAgo(st.lastUsedMs)}")
+                    }
+                    val row = card()
+                    row.addView(label("${idx + 1}", 11.5f, muted, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 26), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    })
+                    row.addView(label("●", 11f, safeColor(dotHex), true).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 16), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    })
+                    copyColumn(row, srv.name, detail)
+                    row.addView(label(badgeTxt, 9.5f, safeColor(badgeHex), true).apply {
+                        background = tintBadgeBg(badgeHex, dpf(ctx, 8f), 42, 110)
+                        setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                    })
+                    p.addView(row)
+                }
+            }
+
+            val actRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            actRow.addView(action("Resume Paused") {
+                resumeAllPausedProviders(ctx)
+                safeToast(ctx, "All paused providers resumed")
+                navigate("insights")
+            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1f).apply { marginEnd = dp(ctx, 8) } })
+            actRow.addView(action("Reset Stats") {
+                clearProviderInsights(ctx)
+                safeToast(ctx, "Provider insights cleared")
+                navigate("insights")
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 42), 1f)
+            })
+            p.addView(actRow.apply { setPadding(0, dp(ctx, 8), 0, 0) })
+        }
+
+        private fun recentSearches() {
+            val p = scrollPage()
+            note(p, "Newest first. \"First link\" shows how fast the player had a stream ready to play.")
+            val list = getRecentLinkSearches(ctx)
+            if (list.isEmpty()) {
+                note(p, "No recent link searches yet. Open any movie or episode to record live timings.")
+            } else {
+                list.forEach { item ->
+                    val box = column().apply {
+                        background = glassRowBg(false)
+                        setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(ctx, 8)
+                        }
+                    }
+                    val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    top.addView(label(item.title, 14.5f, fg, true).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    top.addView(label(formatTimeAgo(item.timestampMs), 10.5f, muted))
+                    box.addView(top)
+
+                    val pills = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, dp(ctx, 8), 0, dp(ctx, 8))
+                    }
+                    fun pill(txt: String, hex: String) = label(txt, 10f, safeColor(hex), true).apply {
+                        background = tintBadgeBg(hex, dpf(ctx, 8f), 45, 115)
+                        setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
+                    }
+                    pills.addView(pill("${item.totalLinks} links", if (item.totalLinks > 0) "#10B981" else "#F43F5E"))
+                    if (item.firstLinkMs > 0) pills.addView(pill("first ${String.format(Locale.US, "%.1fs", item.firstLinkMs / 1000.0)}", "#818CF8"))
+                    pills.addView(pill("all ${String.format(Locale.US, "%.1fs", item.totalMs / 1000.0)}", "#94A3B8"))
+                    box.addView(pills)
+
+                    box.addView(label("${item.providersAsked} providers asked • ${item.timedOutCount} timed out", 11f, muted))
+                    if (item.topServers.isNotBlank()) {
+                        box.addView(label("Best: ${item.topServers}", 11.2f, safeColor("#CBD5E1")).apply {
+                            setPadding(0, dp(ctx, 3), 0, 0)
+                        })
+                    }
+                    p.addView(box)
+                }
+                p.addView(action("Clear history") {
+                    clearRecentLinkSearches(ctx)
+                    safeToast(ctx, "Recent search history cleared")
+                    navigate("recent")
+                }.apply {
+                    setTextColor(safeColor("#FCA5A5"))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 6) }
+                })
+            }
+        }
+
+        private fun backupRestore() {
+            val p = scrollPage()
+            note(p, "Export your entire MovieFox Studio configuration (themes, servers, audio, link appearance, posters & filters) to clipboard or restore it anytime.")
+
+            section(p, "Export Settings", "#38BDF8")
+            p.addView(action("📋 Copy Full Settings Backup (JSON)", tintHex = accentHex) {
+                val json = exportSettingsJson(ctx)
+                copyToClipboard(ctx, "MovieFox Settings Backup", json)
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 46)).apply { bottomMargin = dp(ctx, 8) } })
+
+            section(p, "Restore From Backup", "#10B981")
+            val jsonIn = EditText(ctx).apply {
+                hint = "Paste MovieFox JSON backup here..."
+                textSize = 11.5f
+                setTextColor(fg)
+                setHintTextColor(muted)
+                minLines = 4
+                maxLines = 6
+                gravity = Gravity.TOP or Gravity.START
+                background = GradientDrawable().apply {
+                    setColor(safeColor("#0F1320"))
+                    cornerRadius = dpf(ctx, 12f)
+                    setStroke(dp(ctx, 1), safeColor("#29324D"))
+                }
+                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 10)
+                }
+            }
+            p.addView(jsonIn)
+            p.addView(action("📥 Restore Backup", tintHex = "#059669") {
+                val pasted = jsonIn.text.toString().trim().ifBlank {
+                    val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cb?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                }
+                val n = importSettingsJson(ctx, pasted)
+                safeToast(ctx, if (n > 0) "Restored $n MovieFox settings!" else "Invalid backup JSON")
+                if (n > 0) navigate("home")
+            }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44)).apply { bottomMargin = dp(ctx, 8) } })
+
+            section(p, "Danger Zone", "#F43F5E")
+            p.addView(action("Reset All MovieFox Settings") {
+                confirm("Reset all settings?", "This restores every MovieFox option back to factory defaults.", "Reset All") {
+                    resetAllSettings(ctx)
+                    safeToast(ctx, "MovieFox settings reset to default")
+                    navigate("home")
+                }
+            }.apply {
+                setTextColor(safeColor("#FCA5A5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44))
+            })
         }
 
         private fun themes() {
