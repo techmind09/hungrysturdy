@@ -4101,24 +4101,24 @@ object MovieFoxSettingsDialog {
             nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
             nav(p, "Backup & Restore", "Copy your MovieFox settings or restore from JSON", "💾", "#38BDF8") { navigate("backup") }
 
-            section(p, "Community & Support", "#EC4899")
+            section(p, "HungrySturdy Hub", "#EC4899")
             nav(
                 p,
-                "MovieFox Community",
-                "t.me/moviefoxchat • Report broken sources & request fixes",
+                "HungrySturdy Community",
+                "t.me/moviefoxchat • Live updates, fixes & plugin drops",
                 "💬",
                 "#38BDF8",
-                "CHAT"
+                "HUB"
             ) {
                 com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
             }
             nav(
                 p,
-                "Support Development (UPI)",
-                "Optional UPI support • ${com.hungrysturdy.support.DonationManager.DEFAULT_UPI_ID} • ${com.hungrysturdy.support.DonationManager.DEFAULT_PAYEE_NAME}",
+                "Support HungrySturdy",
+                "Fuel faster updates & late-night builds • Optional",
                 "💖",
                 "#EC4899",
-                "UPI"
+                "FUEL"
             ) {
                 com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = true)
             }
