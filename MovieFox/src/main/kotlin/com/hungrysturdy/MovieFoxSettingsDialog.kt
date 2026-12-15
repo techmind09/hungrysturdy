@@ -136,9 +136,9 @@ object MovieFoxSettingsDialog {
     private const val KEY_PROVIDER_INSIGHTS = "mf_provider_insights_json"
     private const val KEY_RECENT_SEARCHES = "mf_recent_searches_json"
 
-    const val DEFAULT_POSTER_BADGE = "✦ MOVIEFOX PREMIUM"
-    const val DEFAULT_POSTER_TITLE = "MOVIEFOX PREMIUM STUDIO"
-    const val DEFAULT_POSTER_SUBTITLE = "MovieFox • Unified Sources • Playback Health"
+    const val DEFAULT_POSTER_BADGE = "✦ MOVIEFOX STUDIOS"
+    const val DEFAULT_POSTER_TITLE = "MovieFox Studios"
+    const val DEFAULT_POSTER_SUBTITLE = "Unified Sources • Rated Posters • Smart Shield"
 
     private val DEFAULT_POSTER_ICON_B64: String = buildString {
         append("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d")
@@ -2118,24 +2118,25 @@ object MovieFoxSettingsDialog {
 
     fun getUiPosterBadge(ctx: Context): String =
         prefs(ctx).getString(KEY_UI_POSTER_BADGE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved == "★ HUNGRYSTURDY SIGNATURE") DEFAULT_POSTER_BADGE else saved
+            if (saved.isBlank() || saved == "★ HUNGRYSTURDY SIGNATURE" || saved == "✦ MOVIEFOX PREMIUM") DEFAULT_POSTER_BADGE else saved
         }
     fun setUiPosterBadge(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_BADGE, value.trim()).apply()
 
     fun getUiPosterTitle(ctx: Context): String =
         prefs(ctx).getString(KEY_UI_POSTER_TITLE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved == "MOVIEFOX ULTRA CORE") DEFAULT_POSTER_TITLE else saved
+            if (saved.isBlank() || saved == "MOVIEFOX ULTRA CORE" || saved == "MOVIEFOX PREMIUM STUDIO") DEFAULT_POSTER_TITLE else saved
         }
     fun setUiPosterTitle(ctx: Context, value: String) =
         prefs(ctx).edit().putString(KEY_UI_POSTER_TITLE, value.trim()).apply()
 
     fun getUiPosterSubtitle(ctx: Context): String =
         prefs(ctx).getString(KEY_UI_POSTER_SUBTITLE, "").orEmpty().let { saved ->
-            if (saved.isBlank() || saved.matches(Regex("\\d+ Live Servers.*")) || saved.matches(Regex("\\d+ Active Servers.*")) || saved.contains("Zero-Duplicate 4K Catalog") || saved == DEFAULT_POSTER_SUBTITLE) {
+            if (saved.isBlank() || saved.matches(Regex("\\d+ Live Servers.*")) || saved.matches(Regex("\\d+ Active Servers.*")) || saved.contains("Zero-Duplicate 4K Catalog") || saved.contains("Catalog Rows") || saved == DEFAULT_POSTER_SUBTITLE) {
                 val active = SERVERS.count { isServerEnabled(ctx, it.key) }
-                val catalog = SERVERS.count { isImportedCatalogRow(it) }
-                "$active Active Servers • $catalog Catalog Rows • Smart CF Shield"
+                val rows = getHomeSections(ctx).size
+                val style = getPosterStyle(ctx)
+                "$active Active Servers • $rows Home Rows • $style"
             } else saved
         }
     fun setUiPosterSubtitle(ctx: Context, value: String) =
@@ -2219,7 +2220,7 @@ object MovieFoxSettingsDialog {
     fun setStyleAnimePosters(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_STYLE_ANIME_POSTERS, enabled).apply()
 
     fun getPosterStyle(ctx: Context): String =
-        prefs(ctx).getString(KEY_POSTER_STYLE, POSTER_STYLE_OPTIONS.first()) ?: POSTER_STYLE_OPTIONS.first()
+        prefs(ctx).getString(KEY_POSTER_STYLE, "Ratings bar") ?: "Ratings bar"
     fun setPosterStyle(ctx: Context, style: String) = prefs(ctx).edit().putString(KEY_POSTER_STYLE, style).apply()
 
     fun getCustomPosterTemplate(ctx: Context): String = prefs(ctx).getString(KEY_CUSTOM_POSTER_TMPL, "").orEmpty()
@@ -2234,9 +2235,20 @@ object MovieFoxSettingsDialog {
     fun isPauseFailingProviders(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PAUSE_FAILING, false)
     fun setPauseFailingProviders(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_PAUSE_FAILING, enabled).apply()
 
+    private fun resolveAnyContext(ctx: Context?): Context? {
+        if (ctx != null) {
+            if (appContext == null) appContext = ctx.applicationContext
+            return ctx.applicationContext
+        }
+        appContext?.let { return it }
+        return runCatching {
+            com.lagradost.cloudstream3.CloudStreamApp.context?.also { appContext = it.applicationContext }
+        }.getOrNull()
+    }
+
     private fun ensureInsightsLoaded(ctx: Context?) {
         if (insightsLoaded) return
-        val c = ctx ?: appContext ?: return
+        val c = resolveAnyContext(ctx) ?: return
         insightsLoaded = true
         runCatching {
             val raw = prefs(c).getString(KEY_PROVIDER_INSIGHTS, "{}").orEmpty()
@@ -2277,8 +2289,9 @@ object MovieFoxSettingsDialog {
         }
     }
 
+    @Synchronized
     private fun saveInsightsAsync(ctx: Context?) {
-        val c = ctx ?: appContext ?: return
+        val c = resolveAnyContext(ctx) ?: return
         runCatching {
             val obj = JSONObject()
             providerInsightMap.forEach { (k, v) ->
@@ -2295,6 +2308,13 @@ object MovieFoxSettingsDialog {
         }
     }
 
+    private fun canonicalServerKey(rawKey: String): String {
+        val clean = rawKey.trim().lowercase(Locale.US)
+        SERVERS.firstOrNull { it.key.equals(clean, true) }?.let { return it.key.lowercase(Locale.US) }
+        SERVERS.firstOrNull { it.name.equals(rawKey.trim(), true) }?.let { return it.key.lowercase(Locale.US) }
+        return clean
+    }
+
     fun recordProviderRun(
         ctx: Context?,
         key: String,
@@ -2303,28 +2323,31 @@ object MovieFoxSettingsDialog {
         firstLinkMs: Long = -1L,
         timedOut: Boolean = false
     ) {
-        ensureInsightsLoaded(ctx)
-        val k = key.lowercase(Locale.US)
+        val c = resolveAnyContext(ctx)
+        ensureInsightsLoaded(c)
+        val k = canonicalServerKey(key)
         val now = System.currentTimeMillis()
-        val prev = providerInsightMap[k] ?: ProviderInsightStat(k)
-        val effectiveFirst = when {
-            firstLinkMs > 0L && prev.firstLinkMs > 0L -> (prev.firstLinkMs + firstLinkMs) / 2L
-            firstLinkMs > 0L -> firstLinkMs
-            linksFound > 0 && prev.firstLinkMs <= 0L -> latencyMs.coerceAtLeast(1L)
-            else -> prev.firstLinkMs
+        synchronized(providerInsightMap) {
+            val prev = providerInsightMap[k] ?: ProviderInsightStat(k)
+            val effectiveFirst = when {
+                firstLinkMs > 0L && prev.firstLinkMs > 0L -> (prev.firstLinkMs + firstLinkMs) / 2L
+                firstLinkMs > 0L -> firstLinkMs
+                linksFound > 0 && prev.firstLinkMs <= 0L -> latencyMs.coerceAtLeast(1L)
+                else -> prev.firstLinkMs
+            }
+            val updated = ProviderInsightStat(
+                key = k,
+                tries = prev.tries + 1,
+                hits = prev.hits + if (linksFound > 0) 1 else 0,
+                totalLinks = prev.totalLinks + linksFound.coerceAtLeast(0),
+                firstLinkMs = effectiveFirst,
+                timeouts = prev.timeouts + if (timedOut) 1 else 0,
+                consecutiveFails = if (linksFound > 0) 0 else prev.consecutiveFails + 1,
+                lastUsedMs = now
+            )
+            providerInsightMap[k] = updated
         }
-        val updated = ProviderInsightStat(
-            key = k,
-            tries = prev.tries + 1,
-            hits = prev.hits + if (linksFound > 0) 1 else 0,
-            totalLinks = prev.totalLinks + linksFound.coerceAtLeast(0),
-            firstLinkMs = effectiveFirst,
-            timeouts = prev.timeouts + if (timedOut) 1 else 0,
-            consecutiveFails = if (linksFound > 0) 0 else prev.consecutiveFails + 1,
-            lastUsedMs = now
-        )
-        providerInsightMap[k] = updated
-        saveInsightsAsync(ctx)
+        saveInsightsAsync(c)
     }
 
     fun isProviderTemporarilyPaused(ctx: Context?, key: String): Boolean {
@@ -2377,7 +2400,7 @@ object MovieFoxSettingsDialog {
         )
         recentLinkSearches.add(0, entry)
         while (recentLinkSearches.size > 30) recentLinkSearches.removeAt(recentLinkSearches.lastIndex)
-        val c = ctx ?: appContext ?: return
+        val c = resolveAnyContext(ctx) ?: return
         runCatching {
             val arr = JSONArray()
             recentLinkSearches.forEach { r ->
@@ -3550,7 +3573,7 @@ object MovieFoxSettingsDialog {
                     bottomMargin = dp(ctx, 6)
                 }
             })
-            textCol.addView(label(titleTxt, 16.5f, Color.WHITE, true).apply {
+            textCol.addView(label(titleTxt, 15.2f, Color.WHITE, true).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
             })
@@ -3561,10 +3584,10 @@ object MovieFoxSettingsDialog {
             })
 
             val pillRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            fun miniPill(txt: String, hex: String) = label(txt, 8.6f, safeColor(hex), true).apply {
+            fun miniPill(txt: String, hex: String) = label(txt, 8.2f, safeColor(hex), true).apply {
                 isSingleLine = true
-                background = tintBadgeBg(hex, dpf(ctx, 8f), 46, 125)
-                setPadding(dp(ctx, 6), dp(ctx, 3), dp(ctx, 6), dp(ctx, 3))
+                background = tintBadgeBg(hex, dpf(ctx, 7f), 46, 125)
+                setPadding(dp(ctx, 5), dp(ctx, 2), dp(ctx, 5), dp(ctx, 2))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(ctx, 4)
                 }
@@ -4780,62 +4803,124 @@ object MovieFoxSettingsDialog {
                     bottomMargin = dp(ctx, 10)
                 }
             }
-            fun miniCard(titleTxt: String, badgeBottom: String, gradA: String, gradB: String): LinearLayout {
+
+            fun previewImageUrl(mediaType: String, tmdbId: Int, fallbackTmdbPath: String): String {
+                val topKey = getTopPostersKey(ctx)
+                val rpdbKey = getRpdbKey(ctx)
+                return when (style) {
+                    "Original" -> "https://image.tmdb.org/t/p/w342$fallbackTmdbPath"
+                    "Rating boxes", "Critics" -> {
+                        val k = rpdbKey.ifBlank { "t0-free-rpdb" }
+                        "https://api.ratingposterdb.com/$k/tmdb/poster-default/$mediaType-$tmdbId.jpg?fallback=true"
+                    }
+                    "Custom" -> {
+                        val tmpl = getCustomPosterTemplate(ctx)
+                        when {
+                            tmpl.startsWith("http") -> tmpl.replace("{tmdb_id}", tmdbId.toString()).replace("{type}", mediaType)
+                            topKey.isNotBlank() -> "https://api.top-posters.com/$topKey/tmdb/poster/$mediaType-$tmdbId.jpg"
+                            rpdbKey.isNotBlank() -> "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$mediaType-$tmdbId.jpg?fallback=true"
+                            else -> "https://openposterdb.com/t0-free-rpdb/tmdb/poster-default/$mediaType-$tmdbId.jpg?fallback=true"
+                        }
+                    }
+                    else -> {
+                        if (topKey.isNotBlank() && getPosterProvider(ctx).equals("TOP Posters", true)) {
+                            "https://api.top-posters.com/$topKey/tmdb/poster/$mediaType-$tmdbId.jpg"
+                        } else {
+                            "https://openposterdb.com/t0-free-rpdb/tmdb/poster-default/$mediaType-$tmdbId.jpg?fallback=true"
+                        }
+                    }
+                }
+            }
+
+            fun miniCard(
+                titleTxt: String,
+                badgeBottom: String,
+                mediaType: String,
+                tmdbId: Int,
+                tmdbPath: String,
+                gradA: String,
+                gradB: String
+            ): LinearLayout {
                 val wrap = column().apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 8) }
                 }
                 val box = FrameLayout(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 148))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 210))
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(safeColor(gradA), safeColor(gradB), safeColor("#090C15"))
                     ).apply {
                         cornerRadius = dpf(ctx, 14f)
-                        setStroke(dp(ctx, 1), alphaColor(accentHex, 150))
+                        setStroke(dp(ctx, 1), alphaColor(accentHex, 175))
                     }
                     clipToOutline = true
                 }
-                box.addView(label(titleTxt, 13f, Color.WHITE, true).apply {
+                val iv = ImageView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                box.addView(iv)
+                val fallbackTv = label(titleTxt, 12.5f, Color.WHITE, true).apply {
                     gravity = Gravity.CENTER
                     layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                }
+                box.addView(fallbackTv)
+                // MovieFox Studios corner tag
+                box.addView(label("MF STUDIOS", 7.8f, safeColor("#DDD6FE"), true).apply {
+                    background = tintBadgeBg(accentHex, dpf(ctx, 6f), 175, 220)
+                    setPadding(dp(ctx, 5), dp(ctx, 2), dp(ctx, 5), dp(ctx, 2))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(ctx, 6); marginEnd = dp(ctx, 6)
+                    }
                 })
                 if (badgeBottom.isNotBlank()) {
-                    box.addView(label(badgeBottom, 9.2f, safeColor("#FDE68A"), true).apply {
+                    box.addView(label(badgeBottom, 8.8f, safeColor("#FDE68A"), true).apply {
                         gravity = Gravity.CENTER
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
                         background = GradientDrawable().apply { setColor(alphaColor("#050810", 215)) }
-                        setPadding(dp(ctx, 6), dp(ctx, 4), dp(ctx, 6), dp(ctx, 4))
+                        setPadding(dp(ctx, 5), dp(ctx, 4), dp(ctx, 5), dp(ctx, 4))
                         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
                     })
+                }
+                val targetUrl = previewImageUrl(mediaType, tmdbId, tmdbPath)
+                val tmdbFallback = "https://image.tmdb.org/t/p/w342$tmdbPath"
+                scope.launch {
+                    val bmp = loadBitmapFromUrl(targetUrl) ?: loadBitmapFromUrl(tmdbFallback)
+                    if (bmp != null && dialog.isShowing) {
+                        iv.setImageBitmap(bmp)
+                        fallbackTv.visibility = View.GONE
+                    }
                 }
                 wrap.addView(box)
                 if (!hideTitle) {
                     wrap.addView(label(titleTxt, 10.5f, safeColor("#CBD5E1"), true).apply {
                         gravity = Gravity.CENTER
-                        setPadding(0, dp(ctx, 4), 0, 0)
+                        setPadding(0, dp(ctx, 5), 0, 0)
                     })
                 }
                 return wrap
             }
             val b1 = when (style) {
-                "Ratings bar" -> "IMDb 8.8  •  LB 4.2  •  🍅 87%"
+                "Ratings bar" -> "IMDb 8.8 • 🍅 87% • LB 4.2"
                 "Rating boxes" -> "[8.8]  [4.2]  [87%]"
-                "Critics" -> "★ 8.8  •  MC 74  •  🍅 87%"
+                "Critics" -> "★ 8.8 • MC 74 • 🍅 87%"
                 "Year, genre and score" -> "2010 • Sci-Fi • ★ 8.8"
-                "Age rating" -> "PG-13  •  4K UHD"
-                "Custom" -> "Custom RPDB / Overlay"
+                "Age rating" -> "PG-13 • ★ 8.8 • 4K"
+                "Custom" -> "Custom Rated Poster"
                 else -> ""
             }
             val b2 = when (style) {
-                "Ratings bar" -> "IMDb 9.5  •  🍅 96%  •  MC 87"
+                "Ratings bar" -> "IMDb 9.5 • 🍅 96% • MC 87"
                 "Rating boxes" -> "[9.5]  [96%]  [87]"
-                "Critics" -> "★ 9.5  •  🍅 96%  •  MC 87"
+                "Critics" -> "★ 9.5 • 🍅 96% • MC 87"
                 "Year, genre and score" -> "2008 • Crime • ★ 9.5"
-                "Age rating" -> "TV-MA  •  4K HDR"
-                "Custom" -> "Custom RPDB / Overlay"
+                "Age rating" -> "TV-MA • ★ 9.5 • 4K"
+                "Custom" -> "Custom Rated Poster"
                 else -> ""
             }
-            row.addView(miniCard("INCEPTION", b1, "#163554", "#0C1829"))
-            row.addView(miniCard("BREAKING BAD", b2, "#153D2C", "#0A1E17").apply {
+            row.addView(miniCard("INCEPTION", b1, "movie", 27205, "/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg", "#163554", "#0C1829"))
+            row.addView(miniCard("BREAKING BAD", b2, "series", 1396, "/ztkUQFLlC19CCMYHW9o1zWhJRNq.jpg", "#153D2C", "#0A1E17").apply {
                 (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
             })
             return row
@@ -4877,6 +4962,7 @@ object MovieFoxSettingsDialog {
             val topKeyIn = input("TOP Posters API key (TP-...)", getTopPostersKey(ctx))
             val rpdbKeyIn = input("RPDB API key (t0-free-rpdb or your key)", getRpdbKey(ctx))
             val omdbKeyIn = input("OMDb API key", getOmdbKey(ctx))
+            val customTmplIn = input("Custom poster URL template ({type}, {tmdb_id}, {imdb_id})", getCustomPosterTemplate(ctx))
             p.addView(badgeIn)
             p.addView(titleIn)
             p.addView(subIn)
@@ -4884,6 +4970,7 @@ object MovieFoxSettingsDialog {
             p.addView(topKeyIn)
             p.addView(rpdbKeyIn)
             p.addView(omdbKeyIn)
+            p.addView(customTmplIn)
             val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(action("Apply Poster Settings", tintHex = accentHex) {
                 setUiPosterBadge(ctx, badgeIn.text.toString())
@@ -4893,6 +4980,7 @@ object MovieFoxSettingsDialog {
                 setTopPostersKey(ctx, topKeyIn.text.toString())
                 setRpdbKey(ctx, rpdbKeyIn.text.toString())
                 setOmdbKey(ctx, omdbKeyIn.text.toString())
+                setCustomPosterTemplate(ctx, customTmplIn.text.toString())
                 safeToast(ctx, "Poster settings updated")
                 navigate("posters")
             }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 44), 1.3f).apply { marginEnd = dp(ctx, 8) } })
@@ -5035,67 +5123,142 @@ object MovieFoxSettingsDialog {
 
         private fun providerInsights() {
             val p = scrollPage()
-            note(p, "Learned from real playback on this device. Reliable providers deliver fastest; struggling ones are highlighted clearly.")
+            val statsMap = getProviderInsights(ctx)
+            val allRows = SERVERS.map { srv -> srv to (statsMap[srv.key.lowercase(Locale.US)] ?: ProviderInsightStat(srv.key)) }
+            val triedCount = allRows.count { it.second.tries > 0 }
+            val totalHits = allRows.sumOf { it.second.hits }
+            val totalLinks = allRows.sumOf { it.second.totalLinks }
+            val reliableCount = allRows.count { it.second.hits > 0 && it.second.hitRatePct >= 50 }
+            val timeoutCount = allRows.sumOf { it.second.timeouts }
 
+            // Summary KPI card
+            val kpiCard = column().apply {
+                background = glassRowBg(highlightAccent = totalHits > 0)
+                setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 6); bottomMargin = dp(ctx, 10)
+                }
+            }
+            val kpiHead = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            kpiHead.addView(label("LIVE SERVER HIT SUMMARY", 10f, safeColor("#38BDF8"), true).apply {
+                letterSpacing = 0.08f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            kpiHead.addView(label("↻ Refresh", 10.5f, safeColor(accentHex), true).apply {
+                setPadding(dp(ctx, 8), dp(ctx, 2), dp(ctx, 4), dp(ctx, 2))
+                setOnClickListener { navigate("insights") }
+            })
+            kpiCard.addView(kpiHead)
+            kpiCard.addView(label(
+                if (triedCount == 0) "Play any movie or episode — hits & link counts record live even if you pick a stream early."
+                else "$totalHits hits • $totalLinks links delivered across $triedCount tried servers",
+                12.5f, fg, true
+            ).apply { setPadding(0, dp(ctx, 5), 0, dp(ctx, 8)) })
+
+            val kpiPills = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            fun kPill(txt: String, hex: String) = label(txt, 9.5f, safeColor(hex), true).apply {
+                isSingleLine = true
+                background = tintBadgeBg(hex, dpf(ctx, 8f), 45, 115)
+                setPadding(dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) }
+            }
+            kpiPills.addView(kPill("🎯 $totalHits Hits", "#10B981"))
+            kpiPills.addView(kPill("🔗 $totalLinks Links", "#38BDF8"))
+            kpiPills.addView(kPill("✓ $reliableCount Reliable", "#A78BFA"))
+            kpiPills.addView(kPill("⏱ $timeoutCount Timeouts", "#F43F5E"))
+            kpiCard.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(kpiPills) })
+            p.addView(kpiCard)
+
+            // Crisp single-line filter tabs (no vertical wrapping or clipping!)
             val tabRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(ctx, 10)
                 }
             }
-            listOf("Best", "Most links", "Fastest", "Problems").forEach { tab ->
-                val active = insightTab == tab
-                tabRow.addView(action(tab, tintHex = if (active) accentHex else null) {
-                    insightTab = tab
-                    navigate("insights")
-                }.apply {
-                    textSize = 10.8f
-                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f).apply { marginEnd = dp(ctx, 5) }
+            val tabs = listOf("Best", "Most Hits", "Fastest", "Problems")
+            tabs.forEachIndexed { idx, tab ->
+                val active = insightTab == tab || (insightTab == "Most links" && tab == "Most Hits")
+                tabRow.addView(label(tab, 10.5f, if (active) Color.WHITE else safeColor("#D6D3FF"), true).apply {
+                    gravity = Gravity.CENTER
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(ctx, 6), dp(ctx, 8), dp(ctx, 6), dp(ctx, 8))
+                    background = if (active) neonGradBtn(accentHex, dpf(ctx, 12f)) else GradientDrawable().apply {
+                        setColor(safeColor("#1E2338"))
+                        cornerRadius = dpf(ctx, 12f)
+                        setStroke(1, alphaColor(accentHex, 85))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f).apply {
+                        marginEnd = if (idx < tabs.lastIndex) dp(ctx, 5) else 0
+                    }
+                    interactive(this)
+                    attachPressAnim(this)
+                    setOnClickListener {
+                        insightTab = tab
+                        navigate("insights")
+                    }
                 })
             }
             p.addView(tabRow)
 
-            val statsMap = getProviderInsights(ctx)
-            val rows = SERVERS.map { srv -> srv to (statsMap[srv.key.lowercase(Locale.US)] ?: ProviderInsightStat(srv.key)) }
             val sorted = when (insightTab) {
-                "Most links" -> rows.sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.totalLinks }.thenBy { it.first.name })
-                "Fastest" -> rows.sortedWith(compareBy<Pair<ServerItem, ProviderInsightStat>> { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }.thenBy { it.first.name })
-                "Problems" -> rows.filter { it.second.timeouts > 0 || (it.second.tries > 0 && it.second.hits == 0) }
-                    .sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.timeouts }.thenByDescending { it.second.tries })
-                else -> rows.sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.hitRatePct }
-                    .thenByDescending { it.second.totalLinks }
-                    .thenBy { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }
-                    .thenBy { it.first.name })
+                "Most Hits", "Most links" -> allRows.sortedWith(
+                    compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.totalLinks }
+                        .thenByDescending { it.second.hits }
+                        .thenByDescending { it.second.tries }
+                        .thenBy { it.first.name.lowercase(Locale.US) }
+                )
+                "Fastest" -> allRows.sortedWith(
+                    compareBy<Pair<ServerItem, ProviderInsightStat>> { if (it.second.firstLinkMs > 0) 0 else 1 }
+                        .thenBy { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }
+                        .thenByDescending { it.second.hits }
+                        .thenBy { it.first.name.lowercase(Locale.US) }
+                )
+                "Problems" -> allRows.filter { it.second.timeouts > 0 || (it.second.tries > 0 && it.second.hits == 0) }
+                    .sortedWith(compareByDescending<Pair<ServerItem, ProviderInsightStat>> { it.second.timeouts }
+                        .thenByDescending { it.second.tries }
+                        .thenBy { it.first.name.lowercase(Locale.US) })
+                else -> allRows.sortedWith(
+                    compareByDescending<Pair<ServerItem, ProviderInsightStat>> { if (it.second.hits > 0) 2 else if (it.second.tries > 0) 1 else 0 }
+                        .thenByDescending { it.second.hits }
+                        .thenByDescending { it.second.totalLinks }
+                        .thenByDescending { it.second.hitRatePct }
+                        .thenBy { if (it.second.firstLinkMs > 0) it.second.firstLinkMs else Long.MAX_VALUE }
+                        .thenBy { it.first.name.lowercase(Locale.US) }
+                )
             }
 
             if (sorted.isEmpty()) {
                 note(p, if (insightTab == "Problems") "Zero problem providers recorded yet!" else "Play a movie or episode to populate real Provider Insights.")
             } else {
-                sorted.take(80).forEachIndexed { idx, (srv, st) ->
+                sorted.forEachIndexed { idx, (srv, st) ->
                     val (badgeTxt, badgeHex, dotHex) = when {
                         st.tries == 0 -> Triple("Not used yet", "#64748B", "#64748B")
-                        st.hits > 0 && st.hitRatePct >= 60 -> Triple("Reliable", "#10B981", "#10B981")
-                        st.timeouts > 0 && st.hits == 0 -> Triple("Timed out", "#F43F5E", "#F43F5E")
-                        else -> Triple("Works sometimes", "#F59E0B", "#F59E0B")
+                        st.hits > 0 && st.hitRatePct >= 50 -> Triple("🔥 ${st.hits} hit • ${st.totalLinks} links", "#10B981", "#10B981")
+                        st.hits > 0 -> Triple("⚡ ${st.hits} hit • ${st.totalLinks} links", "#F59E0B", "#F59E0B")
+                        st.timeouts > 0 -> Triple("⏱ Timed out", "#F43F5E", "#F43F5E")
+                        else -> Triple("0 links", "#94A3B8", "#F59E0B")
                     }
                     val detail = buildString {
                         append("${st.hitRatePct}% hit • ${st.hits}/${st.tries} tries")
-                        if (st.firstLinkMs > 0) append(" • first ${String.format(Locale.US, "%.1fs", st.firstLinkMs / 1000.0)}")
-                        if (st.hits > 0) append(" • ~${st.avgLinks} links")
+                        if (st.totalLinks > 0) append(" • ${st.totalLinks} links")
+                        if (st.firstLinkMs > 0) append(" • ${String.format(Locale.US, "%.1fs", st.firstLinkMs / 1000.0)}")
                         if (st.timeouts > 0) append(" • ${st.timeouts} timeout${if (st.timeouts > 1) "s" else ""}")
                         if (st.lastUsedMs > 0) append(" • ${formatTimeAgo(st.lastUsedMs)}")
                     }
-                    val row = card()
-                    row.addView(label("${idx + 1}", 11.5f, muted, true).apply {
+                    val row = card(highlightAccent = st.hits > 0)
+                    row.addView(label("${idx + 1}", 11f, muted, true).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(ctx, 26), ViewGroup.LayoutParams.WRAP_CONTENT)
                     })
-                    row.addView(label("●", 11f, safeColor(dotHex), true).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 16), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    row.addView(label("●", 10.5f, safeColor(dotHex), true).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(ctx, 15), ViewGroup.LayoutParams.WRAP_CONTENT)
                     })
                     copyColumn(row, srv.name, detail)
-                    row.addView(label(badgeTxt, 9.5f, safeColor(badgeHex), true).apply {
+                    row.addView(label(badgeTxt, 9.2f, safeColor(badgeHex), true).apply {
+                        isSingleLine = true
                         background = tintBadgeBg(badgeHex, dpf(ctx, 8f), 42, 110)
-                        setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                        setPadding(dp(ctx, 7), dp(ctx, 4), dp(ctx, 7), dp(ctx, 4))
                     })
                     p.addView(row)
                 }
