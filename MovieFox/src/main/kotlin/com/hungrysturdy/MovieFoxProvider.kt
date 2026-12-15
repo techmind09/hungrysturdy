@@ -700,10 +700,74 @@ class MovieFoxProvider : MainAPI() {
         return "https://image.tmdb.org/t/p/$sizeSlug"
     }
 
+    private fun resolveRatedPosterUrl(
+        tmdbId: String?,
+        imdbId: String?,
+        isTv: Boolean,
+        tmdbFallback: String?,
+        isAnime: Boolean = false
+    ): String? {
+        val ctx = ctxOrNull()
+        val style = ctx?.let { MovieFoxSettingsDialog.getPosterStyle(it) } ?: "Ratings bar"
+        if (style == "Original") return tmdbFallback
+        if (isAnime && ctx?.let { !MovieFoxSettingsDialog.isStyleAnimePosters(it) } == true) return tmdbFallback
+
+        val type = if (isTv) "series" else "movie"
+        val cleanTmdb = tmdbId?.trim()?.takeIf { it.toIntOrNull() != null }
+        val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt") }
+        val provider = ctx?.let { MovieFoxSettingsDialog.getPosterProvider(it) }.orEmpty()
+        val topKey = ctx?.let { MovieFoxSettingsDialog.getTopPostersKey(it) }.orEmpty()
+        val rpdbKey = ctx?.let { MovieFoxSettingsDialog.getRpdbKey(it) }.orEmpty()
+        val omdbKey = ctx?.let { MovieFoxSettingsDialog.getOmdbKey(it) }.orEmpty()
+        val customTmpl = ctx?.let { MovieFoxSettingsDialog.getCustomPosterTemplate(it) }.orEmpty()
+
+        // 1. Custom URL template if configured
+        if (style == "Custom" && customTmpl.startsWith("http")) {
+            val resolved = customTmpl
+                .replace("{type}", type)
+                .replace("{tmdb_id}", cleanTmdb.orEmpty())
+                .replace("{imdb_id}", cleanImdb.orEmpty())
+            if (!resolved.contains("{")) return resolved
+        }
+
+        // 2. Explicit user API keys take priority when configured
+        if (provider.equals("TOP Posters", true) && topKey.isNotBlank()) {
+            if (cleanImdb != null) return "https://api.top-posters.com/$topKey/imdb/poster/$cleanImdb.jpg"
+            if (cleanTmdb != null) return "https://api.top-posters.com/$topKey/tmdb/poster/$type-$cleanTmdb.jpg"
+        }
+        if (provider.equals("RPDB", true) && rpdbKey.isNotBlank()) {
+            if (cleanImdb != null) return "https://api.ratingposterdb.com/$rpdbKey/imdb/poster-default/$cleanImdb.jpg?fallback=true"
+            if (cleanTmdb != null) return "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$type-$cleanTmdb.jpg?fallback=true"
+        }
+        if (provider.equals("OMDb", true) && omdbKey.isNotBlank() && cleanImdb != null) {
+            return "https://img.omdbapi.com/?apikey=$omdbKey&i=$cleanImdb"
+        }
+
+        // 3. Free out-of-the-box rating posters (OpenPosterDB & RPDB free tier with ?fallback=true)
+        return when (style) {
+            "Rating boxes", "Critics" -> {
+                val k = rpdbKey.ifBlank { "t0-free-rpdb" }
+                when {
+                    cleanImdb != null -> "https://api.ratingposterdb.com/$k/imdb/poster-default/$cleanImdb.jpg?fallback=true"
+                    cleanTmdb != null -> "https://api.ratingposterdb.com/$k/tmdb/poster-default/$type-$cleanTmdb.jpg?fallback=true"
+                    else -> tmdbFallback
+                }
+            }
+            "Ratings bar", "Year, genre and score", "Age rating", "Custom" -> {
+                when {
+                    cleanImdb != null -> "https://openposterdb.com/t0-free-rpdb/imdb/poster-default/$cleanImdb.jpg?fallback=true"
+                    cleanTmdb != null -> "https://openposterdb.com/t0-free-rpdb/tmdb/poster-default/$type-$cleanTmdb.jpg?fallback=true"
+                    else -> tmdbFallback
+                }
+            }
+            else -> tmdbFallback
+        }
+    }
+
     private fun resolvePosterAndBanner(
         tmdbId: String?, isTv: Boolean, tmdbPosterPath: String?, tmdbBackdropPath: String?, imdbId: String?
     ): Pair<String?, String?> {
-        val provider = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterProvider(it) } ?: "TMDB"
+        val provider = ctxOrNull()?.let { MovieFoxSettingsDialog.getPosterProvider(it) } ?: "TOP Posters"
         val cleanImdb = imdbId?.trim().orEmpty()
         val tmdbPoster = tmdbPosterPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbPosterBase()}$it" }
         val tmdbBackdrop = tmdbBackdropPath?.takeIf { it.startsWith("/") }?.let { "${currentTmdbBackdropBase()}$it" }
@@ -712,35 +776,25 @@ class MovieFoxProvider : MainAPI() {
         val idType = if (isTv) "series" else "movie"
         val cleanTmdb = tmdbId?.trim()?.takeIf { it.toIntOrNull() != null }
         val topKey = ctx?.let { MovieFoxSettingsDialog.getTopPostersKey(it) }.orEmpty()
-        val rpdbKey = ctx?.let { MovieFoxSettingsDialog.getRpdbKey(it) }.orEmpty()
-        val omdbKey = ctx?.let { MovieFoxSettingsDialog.getOmdbKey(it) }.orEmpty()
-        if (provider.equals("TOP Posters", true) && topKey.isNotBlank()) {
-            val poster = if (cleanImdb != null && cleanImdb.startsWith("tt"))
-                "https://api.top-posters.com/$topKey/imdb/poster/$cleanImdb.jpg"
-            else cleanTmdb?.let { "https://api.top-posters.com/$topKey/tmdb/poster/$idType-$it.jpg" }
-            val banner = cleanTmdb?.let { "https://api.top-posters.com/$topKey/tmdb/banner/$idType-$it.jpg" }
-            if (poster != null) return poster to (banner ?: tmdbBackdrop)
-        }
-        if (provider.equals("RPDB", true) && rpdbKey.isNotBlank() && cleanTmdb != null) {
-            val poster = "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$idType-$cleanTmdb.jpg"
-            return poster to (tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
-                "https://images.metahub.space/background/medium/$it/img"
-            })
-        }
-        if (provider.equals("OMDb", true) && omdbKey.isNotBlank() && cleanImdb.startsWith("tt")) {
-            val poster = "https://img.omdbapi.com/?apikey=$omdbKey&i=$cleanImdb"
-            return poster to (tmdbBackdrop ?: "https://images.metahub.space/background/medium/$cleanImdb/img")
-        }
 
-        if ((provider.equals("Cinemeta", true) || provider.equals("Stremio", true)) && cleanImdb.startsWith("tt")) {
-            val metahubPoster = "https://images.metahub.space/poster/medium/$cleanImdb/img"
-            val metahubBanner = "https://images.metahub.space/background/medium/$cleanImdb/img"
-            return (metahubPoster to (tmdbBackdrop ?: metahubBanner))
+        val ratedPoster = resolveRatedPosterUrl(tmdbId, imdbId, isTv, tmdbPoster)
+        val banner = when {
+            provider.equals("TOP Posters", true) && topKey.isNotBlank() && cleanTmdb != null ->
+                "https://api.top-posters.com/$topKey/tmdb/banner/$idType-$cleanTmdb.jpg"
+            (provider.equals("Cinemeta", true) || provider.equals("Stremio", true)) && cleanImdb.startsWith("tt") ->
+                tmdbBackdrop ?: "https://images.metahub.space/background/medium/$cleanImdb/img"
+            else -> tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
+                "https://images.metahub.space/background/medium/$it/img"
+            }
         }
-        val fallbackBanner = tmdbBackdrop ?: cleanImdb.takeIf { it.startsWith("tt") }?.let {
-            "https://images.metahub.space/background/medium/$it/img"
+        val finalPoster = if ((provider.equals("Cinemeta", true) || provider.equals("Stremio", true)) && cleanImdb.startsWith("tt") &&
+            (ctx?.let { MovieFoxSettingsDialog.getPosterStyle(it) } ?: "Ratings bar") == "Original"
+        ) {
+            "https://images.metahub.space/poster/medium/$cleanImdb/img"
+        } else {
+            ratedPoster ?: tmdbPoster
         }
-        return (tmdbPoster to fallbackBanner)
+        return (finalPoster to banner)
     }
 
     private fun serverEmojiFor(source: String): String {
@@ -896,14 +950,12 @@ class MovieFoxProvider : MainAPI() {
         val audioPart = audioDisplay?.let { if (showEmoji) "🎧 $it" else it }
         val srvHead = if (showEmoji) "${serverEmojiFor(source)} $source" else source
 
-        if (preset == "Original" || style == "Standard") {
-            val base = "$source [$qTag $typeTag]"
-            return if (audioPart != null) "$base • $audioPart" else base
-        }
-        if (preset == "TV") {
-            return listOfNotNull(srvHead, qLabel, videoTechList, audioTechList, audioPart, sizePart).joinToString(" • ")
-        }
-        return when (style) {
+        val rawFormatted = if (preset == "Original" || style == "Standard") {
+            val base = "$source [$typeTag]"
+            if (audioPart != null) "$base • $audioPart" else base
+        } else if (preset == "TV") {
+            listOfNotNull(srvHead, qLabel, videoTechList, audioTechList, audioPart, sizePart).joinToString(" • ")
+        } else when (style) {
             "Neon Emoji" -> {
                 val l1 = listOfNotNull(srvHead, qLabel, sizePart).joinToString("  •  ")
                 val l2 = listOfNotNull(typeLabel, videoTechList, audioTechList, audioPart, serviceTag, editionTag).joinToString("  •  ")
@@ -914,18 +966,25 @@ class MovieFoxProvider : MainAPI() {
                 val l2 = listOfNotNull(sizePart, audioTechList, audioPart, serviceTag, editionTag).joinToString("  •  ")
                 if (l2.isNotBlank()) "$l1\n$l2" else l1
             }
-            "Compact Emoji" -> listOfNotNull(srvHead, qLabel, typeLabel, sizePart, audioPart).joinToString(" • ")
-            "Classic" -> "$source  ${listOfNotNull(videoTechList, audioTechList, audioDisplay, serviceTag, editionTag, if (showSize) sizeMatch?.let { "[$it]" } else null).joinToString(" ")}\n$qTag"
+            "Compact Emoji" -> listOfNotNull(srvHead, typeLabel, sizePart, audioPart).joinToString(" • ")
+            "Classic" -> "$source  ${listOfNotNull(videoTechList, audioTechList, audioDisplay, serviceTag, editionTag, if (showSize) sizeMatch?.let { "[$it]" } else null).joinToString(" ")}"
             "Emoji" -> listOfNotNull(
                 srvHead,
                 listOfNotNull(videoTechList, audioTechList, serviceTag, editionTag).joinToString(" | ").takeIf { it.isNotBlank() },
-                listOfNotNull(audioPart, sizePart, qLabel).joinToString(" | ").takeIf { it.isNotBlank() }
+                listOfNotNull(audioPart, sizePart).joinToString(" | ").takeIf { it.isNotBlank() }
             ).joinToString("\n")
-            "Multi-Line" -> "$srvHead ⟫ ${videoTechList ?: cleanDetail}\n${listOfNotNull(qLabel, audioTechList, sizePart, audioPart).joinToString(" • ")}"
-            "Boxed" -> listOfNotNull("[$srvHead]", "[$qLabel]", "[$typeLabel]", sizePart?.let { "[$it]" }, audioPart?.let { "[$it]" }).joinToString(" ")
-            "Sleek" -> listOfNotNull(srvHead, qTag, typeTag, sizePart, audioPart).joinToString(" • ")
-            else -> listOfNotNull(srvHead, videoTechList ?: cleanDetail, "⚡ $qTag", sizePart, audioPart).joinToString(" • ")
+            "Multi-Line" -> "$srvHead ⟫ ${videoTechList ?: cleanDetail}\n${listOfNotNull(typeLabel, audioTechList, sizePart, audioPart).joinToString(" • ")}"
+            "Boxed" -> listOfNotNull("[$srvHead]", "[$typeLabel]", sizePart?.let { "[$it]" }, audioPart?.let { "[$it]" }).joinToString(" ")
+            "Sleek" -> listOfNotNull(srvHead, typeTag, sizePart, audioPart).joinToString(" • ")
+            else -> listOfNotNull(srvHead, videoTechList ?: cleanDetail, sizePart, audioPart).joinToString(" • ")
         }
+
+        // CloudStream automatically appends the resolution (e.g. " 4K", " 1080p", " 720p") at the end of link.name.
+        // Strip any trailing duplicate quality token so we never see "4K 4K" or "720p 720p".
+        return rawFormatted
+            .replace(Regex("""(?i)\s*[•|/-]?\s*\b(2160p|1440p|1080p|720p|480p|360p|4K|UHD)\b\s*$"""), "")
+            .trim()
+            .ifBlank { srvHead }
     }
 
     private fun isSdhSubtitle(sub: SubtitleFile): Boolean {
@@ -1349,15 +1408,6 @@ class MovieFoxProvider : MainAPI() {
         val pPath = item.safeStr("poster_path")
         // Enforce valid premium poster artwork — never show blank or broken thumbnails!
         if (pPath.isBlank() || !pPath.startsWith("/") || pPath.length < 8) return null
-        val poster = homePosterUrl(id, itemIsTv, pPath, posterBase)
-        val popularity = item.optDouble("popularity", 0.0)
-        // TMDB sometimes omits a vote for fresh trailer entries. Keep the poster
-        // grid visually consistent with a small deterministic MovieFox editorial
-        // score; real TMDB scores always win when present.
-        val rating = item.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-            ?: movieFoxEditorialRating(title)
-        val titleWithRating = "$title  ★ ${String.format(Locale.US, "%.1f", rating)}"
-
         val genreIds = mutableSetOf<Int>()
         item.optJSONArray("genre_ids")?.let { arr ->
             for (g in 0 until arr.length()) genreIds.add(arr.optInt(g, -1))
@@ -1365,6 +1415,15 @@ class MovieFoxProvider : MainAPI() {
         val origLang = item.safeStr("original_language").lowercase(Locale.US)
         val isAnime = requestUrlLower.contains("/anime") || (16 in genreIds && origLang == "ja")
         val isDrama = requestUrlLower.contains("/drama/") || requestUrlLower.contains("/dramas/") || (itemIsTv && origLang in setOf("ko", "zh") && 16 !in genreIds)
+
+        val poster = homePosterUrl(id, itemIsTv, pPath, posterBase, isAnime)
+        val popularity = item.optDouble("popularity", 0.0)
+        // TMDB sometimes omits a vote for fresh trailer entries. Keep the poster
+        // grid visually consistent with a small deterministic MovieFox editorial
+        // score; real TMDB scores always win when present.
+        val rating = item.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+            ?: movieFoxEditorialRating(title)
+        val titleWithRating = "$title  ★ ${String.format(Locale.US, "%.1f", rating)}"
 
         val detailUrl = when {
             isAnime -> "$mainUrl/anime/anime-$id"
@@ -1395,23 +1454,9 @@ class MovieFoxProvider : MainAPI() {
         return TmdbCardCandidate(mediaKey, pPath.lowercase(Locale.US), normTitle, popularity, resp)
     }
 
-    private fun homePosterUrl(id: Int, isTv: Boolean, tmdbPath: String, tmdbBase: String): String {
-        val ctx = ctxOrNull()
-        val type = if (isTv) "series" else "movie"
-        val provider = ctx?.let { MovieFoxSettingsDialog.getPosterProvider(it) }.orEmpty()
-        return when {
-            provider.equals("TOP Posters", true) -> {
-                val key = ctx?.let { MovieFoxSettingsDialog.getTopPostersKey(it) }.orEmpty()
-                if (key.isNotBlank()) "https://api.top-posters.com/$key/tmdb/poster/$type-$id.jpg"
-                else "$tmdbBase$tmdbPath"
-            }
-            provider.equals("RPDB", true) -> {
-                val key = ctx?.let { MovieFoxSettingsDialog.getRpdbKey(it) }.orEmpty()
-                if (key.isNotBlank()) "https://api.ratingposterdb.com/$key/tmdb/poster-default/$type-$id.jpg"
-                else "$tmdbBase$tmdbPath"
-            }
-            else -> "$tmdbBase$tmdbPath"
-        }
+    private fun homePosterUrl(id: Int, isTv: Boolean, tmdbPath: String, tmdbBase: String, isAnime: Boolean = false): String {
+        val fallback = "$tmdbBase$tmdbPath"
+        return resolveRatedPosterUrl(id.toString(), null, isTv, fallback, isAnime) ?: fallback
     }
 
     private fun parseTmdbSearchItem(
@@ -6756,6 +6801,7 @@ class MovieFoxProvider : MainAPI() {
         return try {
             if (data.isBlank()) return false
             val ctx = ctxOrNull()
+            MovieFoxSettingsDialog.bindContext(ctx)
             val langFilter = activeLanguageFilter()
             val linkStyle = ctx?.let { MovieFoxSettingsDialog.getLinkAppearanceStyle(it) } ?: "Neon Emoji"
             val skipSdhSubs = ctx?.let { MovieFoxSettingsDialog.isSkipSdhSubs(it) } ?: false
@@ -6969,6 +7015,27 @@ class MovieFoxProvider : MainAPI() {
 
             val concurrency = (ctx?.let { MovieFoxSettingsDialog.getConcurrency(it) } ?: 24).coerceIn(6, 50)
             val sem = Semaphore(concurrency)
+            val recordedRecent = AtomicBoolean(false)
+            fun flushRecentSearch() {
+                if (!recordedRecent.compareAndSet(false, true)) return
+                val totalMs = System.currentTimeMillis() - loadStartMs
+                val topServers = serverHitsMap.entries
+                    .sortedByDescending { it.value }
+                    .take(4)
+                    .joinToString(", ") { "${it.key} (${it.value})" }
+                MovieFoxSettingsDialog.recordRecentLinkSearch(
+                    ctx = ctx,
+                    title = lc.pageTitle.ifBlank { cleanPageUrl },
+                    totalLinks = totalEmitted.get(),
+                    firstLinkMs = firstLinkElapsedMs.get(),
+                    totalMs = totalMs,
+                    providersAsked = orderedKeys.size,
+                    timedOutCount = timedOutProviders.get(),
+                    topServers = topServers
+                )
+            }
+
+            try {
             supervisorScope {
                 val tasks = mutableListOf<Deferred<Unit>>()
                 if (lc.imdbId.isNotBlank()) {
@@ -6984,14 +7051,18 @@ class MovieFoxProvider : MainAPI() {
                             val srvStart = System.currentTimeMillis()
                             val srvCount = AtomicInteger(0)
                             val srvFirstMs = AtomicLong(-1L)
+                            val srvRecorded = AtomicBoolean(false)
+                            var srvCompleted: Boolean? = null
                             val trackedEmitLink: (ExtractorLink) -> Unit = { ex ->
                                 srvCount.incrementAndGet()
                                 srvFirstMs.compareAndSet(-1L, (System.currentTimeMillis() - srvStart).coerceAtLeast(1L))
+                                serverHitsMap[key] = srvCount.get()
                                 emitLink(ex)
                             }
                             val lowKey = key.lowercase()
                             val serverCapMs = serverTimeoutCap(lowKey, reqTimeoutSec)
-                            val completed = withTimeoutOrNull(serverCapMs) {
+                            try {
+                                srvCompleted = withTimeoutOrNull(serverCapMs) {
                                 when (lowKey) {
                                     "hdhub4u" -> fetchFromHdhub4u(lc, emitSub, trackedEmitLink)
                                     "4khdhub" -> fetchFrom4kHdHub(lc, emitSub, trackedEmitLink)
@@ -7053,30 +7124,37 @@ class MovieFoxProvider : MainAPI() {
                                 }
                                 true
                             }
-                            val srvMs = System.currentTimeMillis() - srvStart
-                            val timedOut = (completed == null)
-                            if (timedOut) {
-                                timedOutProviders.incrementAndGet()
-                                MovieFoxSettingsDialog.logTimeout(key, lc.pageTitle, serverCapMs / 1000L, "SERVER_CAP")
-                            } else {
-                                MovieFoxSettingsDialog.logLoadLink(key, lc.pageTitle, srvCount.get(), srvMs)
+                            } finally {
+                                if (srvRecorded.compareAndSet(false, true)) {
+                                    val srvMs = System.currentTimeMillis() - srvStart
+                                    val timedOut = (srvCompleted == null && srvCount.get() == 0 && srvMs >= serverCapMs - 500L)
+                                    if (timedOut) {
+                                        timedOutProviders.incrementAndGet()
+                                        MovieFoxSettingsDialog.logTimeout(key, lc.pageTitle, serverCapMs / 1000L, "SERVER_CAP")
+                                    } else {
+                                        MovieFoxSettingsDialog.logLoadLink(key, lc.pageTitle, srvCount.get(), srvMs)
+                                    }
+                                    if (srvCount.get() > 0) {
+                                        serverHitsMap[key] = srvCount.get()
+                                    }
+                                    MovieFoxSettingsDialog.recordProviderRun(
+                                        ctx = ctx,
+                                        key = key,
+                                        linksFound = srvCount.get(),
+                                        latencyMs = srvMs,
+                                        firstLinkMs = srvFirstMs.get(),
+                                        timedOut = timedOut
+                                    )
+                                }
                             }
-                            if (srvCount.get() > 0) {
-                                serverHitsMap[key] = srvCount.get()
-                            }
-                            MovieFoxSettingsDialog.recordProviderRun(
-                                ctx = ctx,
-                                key = key,
-                                linksFound = srvCount.get(),
-                                latencyMs = srvMs,
-                                firstLinkMs = srvFirstMs.get(),
-                                timedOut = timedOut
-                            )
                         }
                         Unit
                     })
                 }
                 tasks.awaitAll()
+            }
+            } finally {
+                flushRecentSearch()
             }
 
             // Only expose codec-risky links when the user explicitly disables
@@ -7105,20 +7183,7 @@ class MovieFoxProvider : MainAPI() {
             }
 
             val totalMs = System.currentTimeMillis() - loadStartMs
-            val topServers = serverHitsMap.entries
-                .sortedByDescending { it.value }
-                .take(4)
-                .joinToString(", ") { "${it.key} (${it.value})" }
-            MovieFoxSettingsDialog.recordRecentLinkSearch(
-                ctx = ctx,
-                title = lc.pageTitle.ifBlank { cleanPageUrl },
-                totalLinks = totalEmitted.get(),
-                firstLinkMs = firstLinkElapsedMs.get(),
-                totalMs = totalMs,
-                providersAsked = orderedKeys.size,
-                timedOutCount = timedOutProviders.get(),
-                topServers = topServers
-            )
+            flushRecentSearch()
             MovieFoxSettingsDialog.logLoadLink(
                 "MovieFox",
                 lc.pageTitle.ifBlank { cleanPageUrl },
