@@ -1,37 +1,41 @@
-<div align="center">
+# Hungry Sturdy CloudStream Repository
 
-# 🇮🇳 Hungry Sturdy Extensions & Education Repository 🎬
+Hungry Sturdy is a community CloudStream repository for Hindi, English, and regional entertainment. It brings the project’s provider modules into one place so a CloudStream user can add the repository once and keep its extensions together.
 
+## Add the repository
 
-  [Paste Cloudstream Repository]({
-  "name": "Hungry Birds Extensions",
-  "description": "Everyone Cloudstream Plugins",
-  "manifestVersion": 2,
-  "repositoryUrl": "https://github.com/techmind09/hungrysturdy/blob/main/repo.json")
+In CloudStream, open **Settings → Extensions → Add repository** and paste this shortcut:
 
-  
-**The Ultimate Non-SNon-Stoption for Streaming Education,*Desiecially curated for the Desi audience! 🍿
+```text
+https://raw.githubusercontent.com/techmind09/hungrysturdy/main/repo.json
+```
 
-</div>
+The repository manifest is available at [repo.json](repo.json), and the generated plugin list is published from the [builds](https://github.com/techmind09/hungrysturdy/tree/builds) branch.
 
----
+## What is included
 
-## 🌟 Introduction
+- **MovieFox** for a broad movie and series catalogue with multilingual discovery.
+- **Sflix** tools for film and series browsing.
+- **GokuHD** and anime-focused providers.
+- **K-Drama and regional drama** providers.
+- Shared extractors and multi-source helpers used by the bundled extensions.
 
-Welcome to the **Sturdyfishstick Extensions Repository**! This repository provides a collection of the best and most reliable extensions for your streaming app, focusing heavily Education Contents language media. 
+Provider availability depends on the upstream site and can change over time. Use the extensions only for content you are allowed to access, and report broken links through the repository issue tracker.
 
-Our flagship provider, **Watch Movies**, is built to give you a seamless streaming experience without the hassle of dead links.
+## Build locally
 
----
+This is a Gradle-based CloudStream project. From the repository root, run:
 
-## 🔥 Flagship Provider: Sturdyfishstick
+```bash
+./gradlew make
+```
 
-**MovieFox** is your all-in-one multilingual provider. 
-- **Author:** Techmind 09
-- **Version:** 1
-- **SizVersin:** 250Kb
-- **Supported Content:** Education,
-- **Primary Language:** Hindi🇳🇪 Or English🇱🇷
-- **Description:** A Multilingual provider and a non-stop solution for streaming all your favorite content in one place.
+On Windows, use `gradlew.bat make`. The generated plugin artifacts and `plugins.json` are published by the repository build workflow.
 
----
+## Project links
+
+- [Source code](https://github.com/techmind09/hungrysturdy)
+- [Issue tracker](https://github.com/techmind09/hungrysturdy/issues)
+- [Repository manifest](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/repo.json)
+
+Hungry Sturdy is an independent community project and is not affiliated with CloudStream.
