@@ -21,6 +21,12 @@ class MovieFoxPlugin : Plugin() {
 
     init {
         openSettings = { ctx: Context ->
+            showSupportSettings(ctx)
+        }
+    }
+
+    private fun showSupportSettings(ctx: Context) {
+        com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox") {
             MovieFoxSettingsDialog.show(ctx)
         }
     }
@@ -94,9 +100,7 @@ class MovieFoxPlugin : Plugin() {
                     false
                 } else {
                     val src = api.sourcePlugin
-                    src.isNullOrBlank() ||
-                        (!movieFoxSourcePlugin.isNullOrBlank() && src == movieFoxSourcePlugin) ||
-                        src.contains("MovieFox", ignoreCase = true) ||
+                    (!movieFoxSourcePlugin.isNullOrBlank() && src == movieFoxSourcePlugin) ||
                         isBundledClassLoader(api.javaClass.classLoader, myLoader)
                 }
             }
@@ -158,10 +162,16 @@ class MovieFoxPlugin : Plugin() {
     }
 
     override fun load(context: Context) {
+        val pluginFile = runCatching {
+            Plugin::class.java.getDeclaredField("__filename")
+                .apply { isAccessible = true }
+                .get(this) as? String
+        }.getOrNull()
+        com.hungrysturdy.support.CommunitySupport.install(context, "MovieFox", pluginFile)
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
-            MovieFoxSettingsDialog.show(ctx)
+            showSupportSettings(ctx)
         }
 
         MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
