@@ -12,8 +12,8 @@ import java.math.BigDecimal
 /** Payment handoff only; never treats launching an app as payment confirmation. */
 object DonationManager {
     const val DEFAULT_UPI_ID = "7409811853@nyes"
-    const val DEFAULT_PAYEE_NAME = "Hungry Sturdy"
-    const val DEFAULT_NOTE = "Voluntary support for plugin development"
+    const val DEFAULT_PAYEE_NAME = "HungrySturdy"
+    const val DEFAULT_NOTE = "Voluntary support for HungrySturdy plugins"
     const val TELEGRAM_URL = "https://t.me/moviefoxchat"
     val DEFAULT_PRESETS = listOf(21, 51, 101, 251)
 
@@ -33,7 +33,7 @@ object DonationManager {
     }
 
     fun buildUpiUri(options: Options = Options(), amount: BigDecimal? = null): Uri {
-        require(options.upiId.matches(Regex("[A-Za-z0-9._-]+@[A-Za-z0-9.-]+"))) { "Invalid UPI ID" }
+        require(options.upiId.matches(Regex("[A-Za-z0-9._-]+@[A-Za-z0-9.-]+"))) { "Invalid HungrySturdy ID" }
         require(options.payeeName.isNotBlank()) { "Payee name required" }
         require(amount == null || (amount.signum() > 0 && amount.stripTrailingZeros().scale() <= 2)) { "Invalid amount" }
         return Uri.Builder().scheme("upi").authority("pay")
@@ -59,23 +59,26 @@ object DonationManager {
     }
 
     fun openTelegram(context: Context): String =
-        open(context, Uri.parse(TELEGRAM_URL), "Telegram group URL", TELEGRAM_URL, "Opening Telegram…")
+        open(context, Uri.parse(TELEGRAM_URL), "Telegram group URL", TELEGRAM_URL, "Opening HungrySturdy Telegram…")
 
     fun launchUpi(context: Context, options: Options, amount: BigDecimal): String {
         val uri = buildUpiUri(options, amount)
-        return open(context, uri, "UPI ID", options.upiId,
-            "Continue in your UPI app. Payment is not verified here.")
+        return open(
+            context,
+            uri,
+            "HungrySturdy ID",
+            options.upiId,
+            "Opening your payment app for HungrySturdy…"
+        )
     }
 
     private fun open(context: Context, uri: Uri, label: String, fallback: String, message: String): String {
         return try {
-            // Start directly: Android's resolver handles multiple apps and throws
-            // when none can handle this URI, without package-visibility queries.
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             message
         } catch (_: ActivityNotFoundException) {
-            if (copyToClipboard(context, label, fallback)) "No compatible app found. $label copied."
-            else "No compatible app found. Use $fallback manually."
+            if (copyToClipboard(context, label, fallback)) "No payment app found. $label copied."
+            else "No payment app found. Use $fallback manually."
         } catch (_: SecurityException) {
             if (copyToClipboard(context, label, fallback)) "Unable to open app. $label copied."
             else "Unable to open app. Use $fallback manually."
