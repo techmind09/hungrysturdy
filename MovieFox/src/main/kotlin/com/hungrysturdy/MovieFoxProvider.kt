@@ -1338,12 +1338,6 @@ class MovieFoxProvider : MainAPI() {
         val response: SearchResponse
     )
 
-    /** Stable local fallback for new titles that do not have a TMDB vote yet. */
-    private fun movieFoxEditorialRating(title: String): Double {
-        val bucket = Math.floorMod(title.trim().lowercase(Locale.US).hashCode(), 23)
-        return (6.8 + bucket / 10.0).coerceIn(6.8, 9.0)
-    }
-
     /** Convert TMDB credits into Cloudstream's clickable actor chips. */
     private fun parseTmdbActors(detail: JSONObject?): List<Actor> {
         val cast = detail?.optJSONObject("credits")?.optJSONArray("cast") ?: return emptyList()
@@ -1418,12 +1412,6 @@ class MovieFoxProvider : MainAPI() {
 
         val poster = homePosterUrl(id, itemIsTv, pPath, posterBase, isAnime)
         val popularity = item.optDouble("popularity", 0.0)
-        // TMDB sometimes omits a vote for fresh trailer entries. Keep the poster
-        // grid visually consistent with a small deterministic MovieFox editorial
-        // score; real TMDB scores always win when present.
-        val rating = item.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-            ?: movieFoxEditorialRating(title)
-        val titleWithRating = "$title  ★ ${String.format(Locale.US, "%.1f", rating)}"
 
         val detailUrl = when {
             isAnime -> "$mainUrl/anime/anime-$id"
@@ -1440,7 +1428,7 @@ class MovieFoxProvider : MainAPI() {
         val ctx = ctxOrNull()
         val isHomeRow = requestUrlLower.isNotBlank()
         val hideTitle = isHomeRow && (ctx?.let { MovieFoxSettingsDialog.isHidePosterTitles(it) } == true)
-        val displayCardName = if (hideTitle) " " else titleWithRating
+        val displayCardName = if (hideTitle) " " else title
         val finalPoster = if (isAnime && ctx?.let { !MovieFoxSettingsDialog.isStyleAnimePosters(it) } == true) {
             "$posterBase$pPath"
         } else poster
