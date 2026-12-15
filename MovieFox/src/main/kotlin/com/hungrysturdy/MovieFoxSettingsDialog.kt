@@ -2922,9 +2922,11 @@ object MovieFoxSettingsDialog {
     }
 
     fun getSflixHost(ctx: Context): String =
-        prefs(ctx).getString(KEY_SFLIX_HOST, SFLIX_HOSTS.first()) ?: SFLIX_HOSTS.first()
+        prefs(ctx).getString(KEY_SFLIX_HOST, SFLIX_HOSTS.first())
+            ?.takeIf { it in SFLIX_HOSTS }
+            ?: SFLIX_HOSTS.first()
     fun setSflixHost(ctx: Context, host: String) =
-        prefs(ctx).edit().putString(KEY_SFLIX_HOST, host).apply()
+        prefs(ctx).edit().putString(KEY_SFLIX_HOST, host.takeIf { it in SFLIX_HOSTS } ?: SFLIX_HOSTS.first()).apply()
 
     /**
      * Optional FlixQuest Scraper API v2 instance used by FliXtended.  The
@@ -2951,8 +2953,11 @@ object MovieFoxSettingsDialog {
         // MediaCodec 4001 is a device/codec failure, not a provider HTTP error.
         // Prefer the external software-capable player for new installs; users can
         // still explicitly switch back to ExoPlayer in the Player screen.
-        prefs(ctx).getString(KEY_PLAYER, "MX Player") ?: "MX Player"
-    fun setPreferredPlayer(ctx: Context, player: String) = prefs(ctx).edit().putString(KEY_PLAYER, player).apply()
+        prefs(ctx).getString(KEY_PLAYER, "MX Player")
+            ?.takeIf { it in PLAYER_OPTIONS }
+            ?: "MX Player"
+    fun setPreferredPlayer(ctx: Context, player: String) =
+        prefs(ctx).edit().putString(KEY_PLAYER, player.takeIf { it in PLAYER_OPTIONS } ?: "MX Player").apply()
 
     fun isExtractorEnabled(ctx: Context, key: String): Boolean =
         prefs(ctx).getBoolean("$KEY_EXT_PREFIX${key.lowercase()}", true)
@@ -2988,10 +2993,10 @@ object MovieFoxSettingsDialog {
     fun isDownloadOnly(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DOWNLOAD_ONLY, false)
     fun setDownloadOnly(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_DOWNLOAD_ONLY, enabled).apply()
 
-    fun getConcurrency(ctx: Context): Int = prefs(ctx).getInt(KEY_CONCURRENCY, 24)
+    fun getConcurrency(ctx: Context): Int = prefs(ctx).getInt(KEY_CONCURRENCY, 24).coerceIn(2, 50)
     fun setConcurrency(ctx: Context, value: Int) = prefs(ctx).edit().putInt(KEY_CONCURRENCY, value.coerceIn(2, 50)).apply()
 
-    fun getTimeoutSeconds(ctx: Context): Int = prefs(ctx).getInt(KEY_TIMEOUT_SEC, 25)
+    fun getTimeoutSeconds(ctx: Context): Int = prefs(ctx).getInt(KEY_TIMEOUT_SEC, 25).coerceIn(10, 60)
     fun setTimeoutSeconds(ctx: Context, sec: Int) = prefs(ctx).edit().putInt(KEY_TIMEOUT_SEC, sec.coerceIn(10, 60)).apply()
 
     fun isShuffleHomeCategories(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHUFFLE_HOME, false)
@@ -3876,6 +3881,9 @@ object MovieFoxSettingsDialog {
                 openCfBypassWindow(ctx, srv.name, domain) { if (dialog.isShowing) refreshProviderRows() }
             }
             button("Open diagnostic logs") { navigate("logs") }
+            button("Report on Telegram (MovieFox Chat)") {
+                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
+            }
             button("Close") { }
             popup = presentPopup(box)
         }
@@ -4092,6 +4100,28 @@ object MovieFoxSettingsDialog {
             section(p, "Personalization & Backup", "#C084FC")
             nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
             nav(p, "Backup & Restore", "Copy your MovieFox settings or restore from JSON", "💾", "#38BDF8") { navigate("backup") }
+
+            section(p, "Community & Support", "#EC4899")
+            nav(
+                p,
+                "MovieFox Community",
+                "t.me/moviefoxchat • Report broken sources & request fixes",
+                "💬",
+                "#38BDF8",
+                "CHAT"
+            ) {
+                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
+            }
+            nav(
+                p,
+                "Support Development (UPI)",
+                "Optional UPI support • ${com.hungrysturdy.support.DonationManager.DEFAULT_UPI_ID} • ${com.hungrysturdy.support.DonationManager.DEFAULT_PAYEE_NAME}",
+                "💖",
+                "#EC4899",
+                "UPI"
+            ) {
+                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = true)
+            }
         }
 
         private fun refreshProviderRows() {
@@ -5649,6 +5679,11 @@ object MovieFoxSettingsDialog {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
+            })
+            p.addView(action("💬 Report Issue on Telegram", tintHex = "#2563EB") {
+                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
+            }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
             p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") }.apply {
