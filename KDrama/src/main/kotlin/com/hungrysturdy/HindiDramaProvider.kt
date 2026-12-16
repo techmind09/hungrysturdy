@@ -2130,6 +2130,9 @@ class HindiDramaProvider : MainAPI() {
     // ---------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page == 1) com.lagradost.cloudstream3.CloudStreamApp.context?.let {
+            com.hungrysturdy.support.CommunitySupport.onProviderOpened(it, "HindiDrama")
+        }
         if (request.data.startsWith("dashreels://", ignoreCase = true)) {
             val tabId = request.data.substringAfter("dashreels://").trim()
             return getDashReelsMainPage(tabId, request.name)
@@ -6645,5 +6648,3 @@ class HindiDramaProvider : MainAPI() {
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, Charsets.UTF_8.name())
 }
-
-
