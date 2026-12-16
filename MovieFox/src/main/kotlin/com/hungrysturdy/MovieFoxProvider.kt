@@ -1,3 +1,4 @@
+
 package com.hungrysturdy
 
 import android.content.Context
@@ -961,7 +962,7 @@ class MovieFoxProvider : MainAPI() {
             listOfNotNull(srvHead, qLabel, videoTechList, audioTechList, audioPart, sizePart).joinToString(" • ")
         } else when (style) {
             "Neon Emoji" -> {
-                val l1 = listOfNotNull(srvHead, qLabel, sizePart).joinToString("  •  ")
+                val l1 = listOfNotNull(srvHead, audioPart, qLabel, sizePart).joinToString("  •  ")
                 val l2 = listOfNotNull(typeLabel, videoTechList, audioTechList, audioPart, serviceTag, editionTag).joinToString("  •  ")
                 if (l2.isNotBlank()) "$l1\n$l2" else l1
             }
@@ -971,7 +972,7 @@ class MovieFoxProvider : MainAPI() {
                 if (l2.isNotBlank()) "$l1\n$l2" else l1
             }
             "Compact Emoji" -> listOfNotNull(srvHead, typeLabel, sizePart, audioPart).joinToString(" • ")
-            "Classic" -> "$source  ${listOfNotNull(videoTechList, audioTechList, audioDisplay, serviceTag, editionTag, if (showSize) sizeMatch?.let { "[$it]" } else null).joinToString(" ")}"
+            "Classic" -> "$source  ${listOfNotNull(audioDisplay, qTag, videoTechList, audioTechList, serviceTag, editionTag, if (showSize) sizeMatch?.let { "[$it]" } else null).joinToString(" ")}"
             "Emoji" -> listOfNotNull(
                 srvHead,
                 listOfNotNull(videoTechList, audioTechList, serviceTag, editionTag).joinToString(" | ").takeIf { it.isNotBlank() },
@@ -979,7 +980,7 @@ class MovieFoxProvider : MainAPI() {
             ).joinToString("\n")
             "Multi-Line" -> "$srvHead ⟫ ${videoTechList ?: cleanDetail}\n${listOfNotNull(typeLabel, audioTechList, sizePart, audioPart).joinToString(" • ")}"
             "Boxed" -> listOfNotNull("[$srvHead]", "[$typeLabel]", sizePart?.let { "[$it]" }, audioPart?.let { "[$it]" }).joinToString(" ")
-            "Sleek" -> listOfNotNull(srvHead, typeTag, sizePart, audioPart).joinToString(" • ")
+            "Sleek" -> listOfNotNull(srvHead, audioDisplay, qTag, typeTag, sizePart).joinToString(" • ")
             else -> listOfNotNull(srvHead, videoTechList ?: cleanDetail, sizePart, audioPart).joinToString(" • ")
         }
 
