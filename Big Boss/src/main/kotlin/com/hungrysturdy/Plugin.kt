@@ -9,9 +9,13 @@ class HungrySturdyPlugin : Plugin() {
     override fun load(context: Context) {
         DlhdLocalProxy.appContext = context.applicationContext
         FlixtendedSettingsStore.initialize(context)
+        com.hungrysturdy.support.CommunitySupport.install(context, "Flixtended")
+
         val provider = FlixtendedProvider()
         openSettings = { settingsContext ->
-            FlixtendedSettingsDialog(settingsContext, provider).show()
+            com.hungrysturdy.support.CommunitySupport.show(settingsContext, "Flixtended") {
+                FlixtendedSettingsDialog(settingsContext, provider).show()
+            }
         }
 
         // Main Providers
@@ -118,5 +122,3 @@ class HungrySturdyPlugin : Plugin() {
         registerExtractorAPI(BuzzheavierExtractor())
     }
 }
-
-
