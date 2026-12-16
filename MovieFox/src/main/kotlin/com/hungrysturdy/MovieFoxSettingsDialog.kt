@@ -500,7 +500,8 @@ object MovieFoxSettingsDialog {
         "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "play4u", "hindidrama", "dramaverse", "katdrama",
         "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch",
         "zdkserials", "ringz", "kmmovies", "multimovies", "cinetv", "desiserials",
-        "movy", "movielinkbd", "movieslinkbd", "hicine")
+        "movy", "movielinkbd", "movieslinkbd", "hicine", "filmseli", "hdmoviestime",
+        "kdhindidubbed", "kdramasmaza", "yodesitv")
 
     fun isAutoMirrors(ctx: Context?): Boolean {
         val c = ctx ?: appContext ?: return true
@@ -5683,3 +5684,4 @@ object MovieFoxSettingsDialog {
         }
     }
 }
+
