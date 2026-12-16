@@ -925,8 +925,7 @@ class MovieFoxProvider : MainAPI() {
         }
 
         // All Audio + Title-Match Audio resolution
-        val detectedCodes = (combinedRaw.split(Regex("[^A-Za-z]+")) + actualAudioLabels)
-            .mapNotNull(::normalizeAudioLanguage)
+        val detectedCodes = (audioLanguageCodes(combinedRaw) + actualAudioLabels.flatMap(::audioLanguageCodes))
             .distinct()
             .toMutableList()
         val titleCode = normalizeAudioLanguage(titleOrigLang)
@@ -953,11 +952,17 @@ class MovieFoxProvider : MainAPI() {
 
         val sizePart = if (showSize && !sizeMatch.isNullOrBlank()) (if (showEmoji) "💾 $sizeMatch" else sizeMatch) else null
         val audioPart = audioDisplay?.let { if (showEmoji) "🎧 $it" else it }
-        val srvHead = if (showEmoji) "${serverEmojiFor(source)} $source" else source
+        val displaySource = when {
+            Regex("(?i)\\bfsl\\s*2\\b").containsMatchIn(combinedRaw) -> "FSL 2"
+            Regex("(?i)\\bfsl\\b").containsMatchIn(combinedRaw) -> "FSL"
+            combinedRaw.contains("gdflix", true) -> "GDFlix"
+            combinedRaw.contains("gdrive", true) || combinedRaw.contains("google drive", true) -> "Google Drive"
+            else -> source
+        }
+        val srvHead = if (showEmoji) "${serverEmojiFor(displaySource)} $displaySource" else displaySource
 
         val rawFormatted = if (preset == "Original" || style == "Standard") {
-            val base = "$source [$typeTag]"
-            if (audioPart != null) "$base • $audioPart" else base
+            listOfNotNull(displaySource, audioDisplay, qTag, typeTag).joinToString(" • ")
         } else if (preset == "TV") {
             listOfNotNull(srvHead, qLabel, videoTechList, audioTechList, audioPart, sizePart).joinToString(" • ")
         } else when (style) {
@@ -1041,6 +1046,12 @@ class MovieFoxProvider : MainAPI() {
         if (langFilter == "ALL" || langFilter == "OTHER") return true
         val low = text.lowercase(Locale.getDefault())
         if (low.contains("multi") || low.contains("dual") || low.contains("all audio")) return true
+        val codes = audioLanguageCodes(text)
+        if (codes.isNotEmpty()) {
+            return if (langFilter == "SOUTH") codes.any { it in setOf("TA", "TE", "ML", "KN") }
+                else if (langFilter == "ASIAN") codes.any { it in setOf("KO", "JA", "ZH", "TH", "VI", "ID", "TL") }
+                else langFilter in codes
+        }
 
         val hasHindi = Regex("""\b(hindi|hin|hi|bollywood|hindidubbed)\b""").containsMatchIn(low)
         val hasEnglish = Regex("""\b(english|eng|en|hollywood)\b""").containsMatchIn(low)
@@ -1106,7 +1117,7 @@ class MovieFoxProvider : MainAPI() {
 
     private fun currentTimeoutSec(defaultSec: Long = 25L): Long {
         val ctx = ctxOrNull() ?: return defaultSec
-        return MovieFoxSettingsDialog.getTimeoutSeconds(ctx).toLong().coerceIn(10L, 60L)
+        return MovieFoxSettingsDialog.getTimeoutSeconds(ctx).toLong().coerceIn(10L, 120L)
     }
 
     private fun serverTimeoutCap(key: String, timeoutSec: Long): Long {
@@ -1114,7 +1125,7 @@ class MovieFoxProvider : MainAPI() {
         // A provider may need one search request plus a detail/redirect request.
         // Keep the user's setting as the normal budget, but never cut a provider
         // off before its first bounded retry can finish.
-        return requested.coerceIn(45_000L, 90_000L)
+        return requested.coerceIn(45_000L, 180_000L)
     }
 
     private fun directHeaders(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
@@ -1139,12 +1150,12 @@ class MovieFoxProvider : MainAPI() {
             MovieFoxMirrorPolicy.mirrorHeaders(extraHeaders, url, current) else extraHeaders
         var failureCode = 0
         val managed = MovieFoxSettingsDialog.canRecoverWebsite(sourceTag, current)
-        val requestSec = timeoutSec.coerceIn(10L, 60L)
+        val requestSec = timeoutSec.coerceIn(10L, 120L)
         // Automatic mirror recovery used to hard-stop every managed site at 6s.
         // That made healthy but slower hosts look dead, especially on mobile data.
         // Keep it bounded, but allow the normal request timeout and retry budget.
         val managedBudgetMs = (requestSec * 1000L * (retries.coerceAtLeast(1) + 1L) + 1_500L)
-            .coerceAtMost(90_000L)
+            .coerceAtMost(300_000L)
         val body = if (managed) withTimeoutOrNull(managedBudgetMs) {
             fetchTextOnce(current, currentHeaders, requestSec, retries.coerceAtLeast(1), sourceTag, useCloudflareBypass) { failureCode = it }
         } else fetchTextOnce(current, currentHeaders, requestSec, retries, sourceTag, useCloudflareBypass) { failureCode = it }
@@ -1171,9 +1182,9 @@ class MovieFoxProvider : MainAPI() {
         for (attempt in 0 until maxAttempts) {
             val start = System.currentTimeMillis()
             try {
-                val requestBudgetMs = (timeoutSec.coerceIn(10L, 60L) * 1000L + 1_500L)
+                val requestBudgetMs = (timeoutSec.coerceIn(10L, 120L) * 1000L + 1_500L)
                 val res = withTimeoutOrNull(requestBudgetMs) {
-                    var response = app.get(url, headers = headers, timeout = timeoutSec.coerceIn(10L, 60L))
+                    var response = app.get(url, headers = headers, timeout = timeoutSec.coerceIn(10L, 120L))
                     // Retry a challenge response through CloudflareKiller. This is
                     // response-driven, so ordinary API requests never use the killer.
                     val cfMarkedSource = sourceTag.lowercase() in cfServerKeys || sourceTag.equals("master", true)
@@ -1181,7 +1192,7 @@ class MovieFoxProvider : MainAPI() {
                         (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
                     if (allowCfBypass) {
                         response = mutexFor(url).withLock {
-                            app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec.coerceIn(10L, 60L))
+                            app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec.coerceIn(10L, 120L))
                         }
                     }
                     response
@@ -4786,8 +4797,22 @@ class MovieFoxProvider : MainAPI() {
         }
     }
 
+    private fun audioLanguageCodes(raw: String): List<String> {
+        val aliases = mapOf(
+            "hin" to "HI", "eng" to "EN", "tam" to "TA", "tel" to "TE",
+            "mal" to "ML", "kan" to "KN", "ben" to "BN", "mar" to "MR",
+            "pan" to "PA", "guj" to "GU", "kor" to "KO", "jpn" to "JA",
+            "chi" to "ZH", "zho" to "ZH", "spa" to "ES", "fra" to "FR",
+            "fre" to "FR", "deu" to "DE", "ger" to "DE", "ara" to "AR",
+            "rus" to "RU", "tur" to "TR", "por" to "PT", "ita" to "IT",
+            "pol" to "PL", "tgl" to "TL", "tha" to "TH", "vie" to "VI", "ind" to "ID"
+        )
+        return raw.lowercase(Locale.US).split(Regex("[^a-z]+"))
+            .mapNotNull { token -> aliases[token] ?: normalizeAudioLanguage(token) }.distinct()
+    }
+
     private fun audioLanguageText(labels: List<String>): String = labels
-        .mapNotNull(::normalizeAudioLanguage)
+        .flatMap(::audioLanguageCodes)
         .distinct()
         .mapNotNull(::audioLanguageDisplayName)
         .joinToString(" / ")
@@ -7053,7 +7078,14 @@ class MovieFoxProvider : MainAPI() {
                         val isStream = link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH
                         val allowedMode = !(lc.downloadOnly && isStream)
                         val allowedQual = isQualityAllowed(lc, link.quality, link.name)
-                        val allowedLang = if (lc.showAllAudio) true else matchesLanguageFilter("${link.name} ${link.source}", lc.langFilter)
+                        val trackLabels = link.audioTracks.flatMap { track ->
+                            track.headers.orEmpty().entries
+                                .filter { it.key.equals("X-Audio-Language", true) || it.key.equals("Audio-Language", true) || it.key.equals("Content-Language", true) }
+                                .map { it.value }
+                        }
+                        val allowedLang = lc.showAllAudio || matchesLanguageFilter(
+                            "${link.name} ${link.source} ${trackLabels.joinToString(" ")}", lc.langFilter
+                        )
                         val allowedCam = !(lc.hideCam && isCamOrTsRip("${link.name} ${link.url}"))
                         val allowedSize = !exceedsMaxFileSizeGb(link.name, lc.maxFileSizeGb)
                         if (allowedMode && (allowedQual || isStream) && allowedLang && allowedCam && allowedSize) {
@@ -7064,11 +7096,7 @@ class MovieFoxProvider : MainAPI() {
                                 linkType = link.type,
                                 langFilter = lc.langFilter,
                                 style = lc.linkStyle,
-                                actualAudioLabels = link.audioTracks.flatMap { track ->
-                                    track.headers.orEmpty().entries
-                                        .filter { it.key.equals("X-Audio-Language", true) || it.key.equals("Audio-Language", true) || it.key.equals("Content-Language", true) }
-                                        .map { it.value }
-                                },
+                                actualAudioLabels = trackLabels,
                                 actualAudioTrackCount = link.audioTracks.size,
                                 titleOrigLang = lc.origLang,
                                 titleMatchAudio = lc.titleMatchAudio
