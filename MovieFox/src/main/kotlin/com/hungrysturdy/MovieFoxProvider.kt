@@ -1677,6 +1677,9 @@ class MovieFoxProvider : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page == 1) com.lagradost.cloudstream3.CloudStreamApp.context?.let {
+            com.hungrysturdy.support.CommunitySupport.onProviderOpened(it, "MovieFox")
+        }
         val ctx = ctxOrNull()
         val langFilter = activeLanguageFilter()
 
