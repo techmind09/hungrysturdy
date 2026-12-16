@@ -8,9 +8,11 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
         GokuHdSettings.init(context)
-
+        com.hungrysturdy.support.CommunitySupport.install(context, "Anime")
         openSettings = { ctx ->
-            GokuHdSettingsDialog(ctx).show()
+            com.hungrysturdy.support.CommunitySupport.show(ctx, "Anime") {
+                GokuHdSettingsDialog(ctx).show()
+            }
         }
 
         // Main Providers
