@@ -366,7 +366,8 @@ class MovieFoxProvider : MainAPI() {
         "json_joya9tv", "json_cinemaluxe", "json_srmovies", "json_movies4u2",
         "json_tokyoinsider", "json_watchulz", "json_kissanime", "json_theanimeworld",
         "json_moviebox", "json_xdmovies", "json_hianime", "json_lux", "json_movieshub",
-        "json_moviezwap", "json_tamilmv", "json_tamilblasters", "json_filmyzilla"
+        "json_moviezwap", "json_tamilmv", "json_tamilblasters", "json_filmyzilla",
+        "filmseli", "hdmoviestime", "kdhindidubbed", "kdramasmaza", "yodesitv", "desiserials"
     )
     private val csAnimesaltApi = "https://animesalt.cx"
     private val csToonstreamApi = "https://toonstream.us"
@@ -2840,35 +2841,54 @@ class MovieFoxProvider : MainAPI() {
         if (lc.searchQueryTitle.isBlank()) return
         val sStart = System.currentTimeMillis()
         val q = safeEncode(lc.searchQueryTitle)
-        val searchHtml = safeGetText("$hindiDramaBase/search.php?q=$q", mapOf("Referer" to "$hindiDramaBase/"), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama").orEmpty()
-        if (searchHtml.isBlank()) return
-
-        val searchDoc = Jsoup.parse(searchHtml, hindiDramaBase)
-        val matchedUrl = searchDoc.select(".grid .card a, .ac a.it").firstOrNull { anchor ->
-            val t = anchor.selectFirst("h3, .t")?.text()?.trim().orEmpty().ifEmpty { anchor.attr("title").trim() }
-            titleMatchesCandidate(t, lc.pageTitle)
-        }?.attr("href")?.let { normalizeUrl(it, hindiDramaBase) }
+        val domains = MovieFoxSettingsDialog.getAllCandidateDomains(
+            ctxOrNull(), "hindidrama",
+            listOf("https://kdhindidubbed.cfd", "https://kdramasmaza.net", "https://www.desiserial.su", "https://yodesitv.org.in")
+        ).take(6)
+        var activeBase = hindiDramaBase
+        var matchedUrl: String? = null
+        for (domain in domains) {
+            val html = safeGetText(
+                "$domain/search.php?q=$q",
+                mapOf("Referer" to "$domain/"),
+                timeoutSec = lc.reqTimeoutSec.coerceAtMost(12L), retries = 1, sourceTag = "hindidrama",
+                useCloudflareBypass = true
+            ).orEmpty()
+            if (html.isBlank()) continue
+            val searchDoc = Jsoup.parse(html, domain)
+            val hit = searchDoc.select(".grid .card a, .ac a.it, a.card[href], article a[href]").firstOrNull { anchor ->
+                val t = anchor.selectFirst("h3, .t, .card h3")?.text()?.trim().orEmpty()
+                    .ifEmpty { anchor.attr("title").trim() }.ifEmpty { anchor.text().trim() }
+                titleMatchesCandidate(t, lc.pageTitle)
+            }?.attr("href")?.let { normalizeUrl(it, domain) }
+            if (hit != null) {
+                activeBase = domain
+                matchedUrl = hit
+                MovieFoxSettingsDialog.updateActiveDomain(ctxOrNull(), "hindidrama", domain)
+                break
+            }
+        }
         MovieFoxSettingsDialog.logSearch("hindidrama", lc.searchQueryTitle, if (matchedUrl != null) 1 else 0, System.currentTimeMillis() - sStart)
         if (matchedUrl == null) return
 
-        val detailHtml = safeGetText(matchedUrl, mapOf("Referer" to "$hindiDramaBase/"), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama").orEmpty()
+        val detailHtml = safeGetText(matchedUrl, mapOf("Referer" to "$activeBase/"), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama", useCloudflareBypass = true).orEmpty()
         if (detailHtml.isBlank()) return
         val detailDoc = Jsoup.parse(detailHtml, matchedUrl)
 
         var watchPageUrl = matchedUrl
         if (lc.isTv) {
-            val epLink = detailDoc.select(".eplist ul li a, a[href*='/hindi-dubbed/watch-']").firstOrNull { a ->
+            val epLink = detailDoc.select(".eplist ul li a, a[href*='/hindi-dubbed/watch-'], a[href*='/hindi-dubbed-online/watch-']").firstOrNull { a ->
                 val epNum = Regex("""(?:Episode|Ep|E|e)\s*(\d+)""").find(a.text())?.groupValues?.get(1)?.toIntOrNull()
                     ?: Regex("""-e(\d+)""").find(a.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
                 epNum == lc.episode
             }?.attr("href")
             if (!epLink.isNullOrBlank()) {
-                watchPageUrl = normalizeUrl(epLink, hindiDramaBase)
+                watchPageUrl = normalizeUrl(epLink, activeBase)
             }
         }
 
         val pageHtml = if (watchPageUrl == matchedUrl) detailHtml else {
-            safeGetText(watchPageUrl, mapOf("Referer" to matchedUrl), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama").orEmpty()
+            safeGetText(watchPageUrl, mapOf("Referer" to matchedUrl), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama", useCloudflareBypass = true).orEmpty()
         }
         if (pageHtml.isBlank()) return
         val doc = Jsoup.parse(pageHtml, watchPageUrl)
@@ -2877,9 +2897,9 @@ class MovieFoxProvider : MainAPI() {
             ?: Regex("""["']((?:https?:\\?/\\?/[^"'\s<>]+)?\\?/embed\\?/[^"'\s<>]+)["']""")
                 .find(pageHtml)?.groupValues?.get(1)?.replace("\\/", "/")
 
-        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) normalizeUrl(internalEmbedSrc, hindiDramaBase) else watchPageUrl
+        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) normalizeUrl(internalEmbedSrc, activeBase) else watchPageUrl
         val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
-            safeGetText(playerPageUrl, mapOf("Referer" to watchPageUrl), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama").orEmpty()
+            safeGetText(playerPageUrl, mapOf("Referer" to watchPageUrl), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "hindidrama", useCloudflareBypass = true).orEmpty()
         } else {
             pageHtml
         }
@@ -2895,8 +2915,8 @@ class MovieFoxProvider : MainAPI() {
                 ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
 
             if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
-                val fullUrl = normalizeUrl(rawUrl, hindiDramaBase)
-                if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
+                val fullUrl = normalizeUrl(rawUrl, activeBase)
+                if (!fullUrl.contains("/hindi-dubbed/watch-")) {
                     serverList[fullUrl] = sName
                 }
             }
@@ -2905,7 +2925,16 @@ class MovieFoxProvider : MainAPI() {
         playerDoc.select("iframe").forEach { el ->
             val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
             if (src.isNotEmpty() && !src.startsWith("about:")) {
-                serverList.putIfAbsent(normalizeUrl(src, hindiDramaBase), "Embed")
+                serverList.putIfAbsent(normalizeUrl(src, activeBase), "Embed")
+            }
+        }
+
+        // HindiDrama's current player writes its real providers to a JS object
+        // instead of data-src attributes. Read those URLs so the player keeps
+        // working after the site's front-end migration.
+        Regex("""(?s)(?:var\s+)?sources\s*=\s*\{(.*?)\}""").find(playerHtml)?.groupValues?.getOrNull(1)?.let { body ->
+            Regex("""["']?\d+["']?\s*:\s*["'](https?://[^"']+)["']""").findAll(body).forEach { match ->
+                serverList.putIfAbsent(match.groupValues[1].replace("\\/", "/"), "Player")
             }
         }
 
@@ -6323,23 +6352,23 @@ class MovieFoxProvider : MainAPI() {
                     if (sHtml.isBlank()) continue
                     domainResponded = true
                     val sDoc = Jsoup.parse(sHtml, dom)
-                    val cards = sDoc.select("div.card-grid a[href], article h3 a, article h2 a, article > a, div > article > a, a[rel=bookmark], div.latest-movies a[href], div.post-cards a[href], figure a[href], h2.entry-title a, h3.entry-title a")
+                    val cards = sDoc.select("div.card-grid a[href], a.card[href], article h3 a, article h2 a, article > a, div > article > a, a[rel=bookmark], div.latest-movies a[href], div.post-cards a[href], figure a[href], h2.entry-title a, h3.entry-title a, a.pdf-vtitle[href], article.pdf-vcard[data-href]")
                     matchHref = cards.firstOrNull { el ->
                         val t = el.attr("title").ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.ifBlank { el.text() }
-                        val href = el.attr("href")
+                        val href = el.attr("href").ifBlank { el.attr("data-href") }
                         href.isNotBlank() && titleMatchesCandidate(t, lc.pageTitle) &&
                             (!lc.isTv || !t.contains("Season", true) || Regex("""(?i)(?:Season|S)\s*0*${lc.season}\b""").containsMatchIn(t))
-                    }?.attr("href")?.let { normalizeUrl(it, dom) }
+                    }?.let { it.attr("href").ifBlank { it.attr("data-href") } }?.let { normalizeUrl(it, dom) }
                         ?: (if (geminiSite) null else cards.firstOrNull { el ->
                             val t = el.attr("title").ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.ifBlank { el.text() }
-                            el.attr("href").isNotBlank() && titleMatchesCandidate(t, lc.pageTitle)
-                        })?.attr("href")?.let { normalizeUrl(it, dom) }
+                            el.attr("href").ifBlank { el.attr("data-href") }.isNotBlank() && titleMatchesCandidate(t, lc.pageTitle)
+                        })?.let { it.attr("href").ifBlank { it.attr("data-href") } }?.let { normalizeUrl(it, dom) }
                     if (!matchHref.isNullOrBlank()) break
                 }
                 if (!matchHref.isNullOrBlank()) break
             }
             if (matchHref.isNullOrBlank()) {
-                if (domainResponded && key != "cinevood") return // Site is live, just doesn't have this title; don't hammer dead fallback mirrors!
+                if (domainResponded && key !in setOf("cinevood", "desiserials", "yodesitv")) return // Site is live, just doesn't have this title; don't hammer dead fallback mirrors!
                 continue
             }
             MovieFoxSettingsDialog.updateActiveDomain(ctxOrNull(), key, dom)
@@ -7092,7 +7121,11 @@ class MovieFoxProvider : MainAPI() {
                                     in jsonGenericServerKeys -> fetchFromGenericMirrorSite(
                                         lowKey,
                                         lowKey.removePrefix("json_").replace('_', ' ').replaceFirstChar { it.uppercase() },
-                                        listOf("/?s={q}", "/search/{q}", "/search?q={q}"),
+                                        if (lowKey == "desiserials" || lowKey == "yodesitv") {
+                                            listOf("/search.php?s={q}", "/?s={q}", "/search/{q}", "/search?q={q}")
+                                        } else {
+                                            listOf("/?s={q}", "/search/{q}", "/search?q={q}", "/search.php?q={q}")
+                                        },
                                         lc,
                                         emitSub,
                                         trackedEmitLink
