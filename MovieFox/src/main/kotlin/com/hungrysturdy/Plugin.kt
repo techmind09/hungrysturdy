@@ -1,3 +1,4 @@
+
 package com.hungrysturdy
 
 import android.app.Activity
@@ -21,7 +22,7 @@ class MovieFoxPlugin : Plugin() {
 
     init {
         openSettings = { ctx: Context ->
-            showSupportSettings(ctx)
+            MovieFoxSettingsDialog.show(ctx)
         }
     }
 
@@ -171,7 +172,7 @@ class MovieFoxPlugin : Plugin() {
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
-            showSupportSettings(ctx)
+            MovieFoxSettingsDialog.show(ctx)
         }
 
         MovieFoxCs3Bridge.extractors().forEach { registerExtractorAPI(it) }
