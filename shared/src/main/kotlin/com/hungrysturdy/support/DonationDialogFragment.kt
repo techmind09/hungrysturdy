@@ -155,16 +155,6 @@ object DonationDialogFragment {
             14)
         (root.getChildAt(root.childCount - 1).layoutParams as LinearLayout.LayoutParams).height = dp(2)
 
-        val tabs = LinearLayout(host).apply {
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = panel("#131E30", line = "#2E3C58", radius = 16)
-        }
-        val communityTab = action("Community", height = 42)
-        val supportTab = action("Support", height = 42)
-        tabs.addView(communityTab, LinearLayout.LayoutParams(0, -2, 1f))
-        tabs.addView(supportTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
-        root.add(tabs, 15)
-
         val community = column()
         val support = column()
         root.add(community)
@@ -176,27 +166,39 @@ object DonationDialogFragment {
         fun showSupport(donate: Boolean) {
             community.visibility = if (donate) View.GONE else View.VISIBLE
             support.visibility = if (donate) View.VISIBLE else View.GONE
-            communityTab.background = panel(if (donate) "#131E30" else "#37466A",
-                line = if (donate) "#131E30" else "#6D83BA", radius = 13)
-            supportTab.background = panel(if (donate) "#37466A" else "#131E30",
-                line = if (donate) "#6D83BA" else "#131E30", radius = 13)
-            communityTab.setTextColor(tint(if (donate) "#9DAFC9" else "#FFFFFF"))
-            supportTab.setTextColor(tint(if (donate) "#FFFFFF" else "#9DAFC9"))
             feedback.text = ""
             scroll.post { scroll.scrollTo(0, 0) }
         }
-        communityTab.setOnClickListener { showSupport(false) }
-        supportTab.setOnClickListener { showSupport(true) }
-
-        community.add(text("COMMUNITY  /  HELP DESK", 10f, "#7FDCF4", true), 20)
-        community.add(text("Better plugins.\nTogether.", 28f, "#FFFFFF", true), 8)
-        community.add(text("Report broken sources, request fixes and stay connected with " + pluginName + ".", 14f, "#B9C8DD"), 11)
-        val helpCard = card()
-        helpCard.add(text("GET HELP WITH", 10f, "#A6B7D4", true))
-        helpCard.add(text("✦   Broken sources", 14f, "#F1F5FC", true), 12)
-        helpCard.add(text("✦   Plugin requests", 14f, "#F1F5FC", true), 8)
-        helpCard.add(text("✦   Updates & discussion", 14f, "#F1F5FC", true), 8)
-        community.add(helpCard, 19)
+        community.add(View(host).apply {
+            background = IndiaEmblem()
+            contentDescription = "India"
+        }, 20)
+        (community.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = dp(88)
+            height = dp(88)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        community.add(text("Need help with a plugin?", 23f, "#FFFFFF", true).apply {
+            gravity = Gravity.CENTER
+        }, 17)
+        community.add(text("Join " + pluginName + ".", 22f, "#59C3F7", true).apply {
+            gravity = Gravity.CENTER
+        }, 3)
+        community.add(text("Report broken sources, share bug reports, request plugin fixes or ask the community for help.", 14f, "#B9C8DD").apply {
+            gravity = Gravity.CENTER
+        }, 12)
+        val topics = LinearLayout(host)
+        topics.addView(text("♧  Broken Sources", 12f, "#D8E6FA", true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(43)
+            background = panel("#1D2940")
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        topics.addView(text("✦  Plugin Requests", 12f, "#D8E6FA", true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(43)
+            background = panel("#1D2940")
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+        community.add(topics, 18)
         community.add(action("➤   Join Telegram Group   ↗", "#27B0E8", "#168AC8", "#58C4EE", 56).apply {
             contentDescription = "Join MovieFox Telegram group"
             setOnClickListener { feedback.text = DonationManager.openTelegram(host) }
@@ -288,6 +290,9 @@ object DonationDialogFragment {
         support.add(text("Confirm the recipient and amount in your UPI app.", 11f, "#94A9C5").apply {
             gravity = Gravity.CENTER
         }, 10)
+        support.add(action("←  Back to community", height = 44).apply {
+            setOnClickListener { showSupport(false) }
+        }, 12)
 
         root.add(feedback, 9)
         if (settings != null) root.add(action("Plugin settings", height = 44).apply {
@@ -310,7 +315,7 @@ object DonationDialogFragment {
                 val metrics = host.resources.displayMetrics
                 setLayout(minOf((metrics.widthPixels * .94f).toInt(), dp(440)), -2)
             }
-            if (startOnSupport) supportTab.requestFocus() else communityTab.requestFocus()
+            if (startOnSupport) pay.requestFocus() else community.getChildAt(5).requestFocus()
         }
         return dialog
     }
