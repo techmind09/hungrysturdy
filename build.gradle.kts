@@ -27,13 +27,14 @@ subprojects {
     apply(plugin = "com.lagradost.cloudstream3.gradle")
 
     cloudstream {
-        setRepo(System.getenv("GITHUB_REPOSITORY") ?: "https://github.com/techmind09/sturdy-fishstick")
+        setRepo(System.getenv("GITHUB_REPOSITORY") ?: "https://github.com/techmind09/hungrysturdy")
         authors = listOf("techmind09")
     }
 
     android {
-        namespace = "com.sturdyfishstick.animedekho"
+        namespace = "com.hungrysturdy"
         compileSdk = 36
+        sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
         defaultConfig {
             minSdk = 21
         }
@@ -67,9 +68,9 @@ subprojects {
         implementation("com.squareup.okhttp3:okhttp:4.12.0")
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
         implementation("org.mozilla:rhino:1.8.1")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
         implementation("androidx.annotation:annotation:1.10.0")
         implementation("androidx.browser:browser:1.8.0")
-        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
     }
 }
 
