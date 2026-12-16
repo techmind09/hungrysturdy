@@ -3017,8 +3017,8 @@ object MovieFoxSettingsDialog {
     fun getConcurrency(ctx: Context): Int = prefs(ctx).getInt(KEY_CONCURRENCY, 24).coerceIn(2, 50)
     fun setConcurrency(ctx: Context, value: Int) = prefs(ctx).edit().putInt(KEY_CONCURRENCY, value.coerceIn(2, 50)).apply()
 
-    fun getTimeoutSeconds(ctx: Context): Int = prefs(ctx).getInt(KEY_TIMEOUT_SEC, 25).coerceIn(10, 60)
-    fun setTimeoutSeconds(ctx: Context, sec: Int) = prefs(ctx).edit().putInt(KEY_TIMEOUT_SEC, sec.coerceIn(10, 60)).apply()
+    fun getTimeoutSeconds(ctx: Context): Int = prefs(ctx).getInt(KEY_TIMEOUT_SEC, 60).coerceIn(10, 120)
+    fun setTimeoutSeconds(ctx: Context, sec: Int) = prefs(ctx).edit().putInt(KEY_TIMEOUT_SEC, sec.coerceIn(10, 120)).apply()
 
     fun isShuffleHomeCategories(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHUFFLE_HOME, false)
     fun setShuffleHomeCategories(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_SHUFFLE_HOME, enabled).apply()
@@ -5110,7 +5110,7 @@ object MovieFoxSettingsDialog {
             ) { setConcurrency(ctx, it) }
             sliderCard(
                 p, "Per provider timeout", "How long each server may search before stopping (no premature timeouts)",
-                15, 60, 5, getTimeoutSeconds(ctx), "s", "#38BDF8"
+                15, 120, 5, getTimeoutSeconds(ctx), "s", "#38BDF8"
             ) { setTimeoutSeconds(ctx, it) }
             toggle(p, "Prioritize fast sources", "Try fast direct/HLS & multi-audio servers first", isLowBufferMode(ctx)) { setLowBufferMode(ctx, it) }
 
