@@ -70,6 +70,9 @@ class WatchDramaProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        if (page == 1) com.lagradost.cloudstream3.CloudStreamApp.context?.let {
+            com.hungrysturdy.support.CommunitySupport.onProviderOpened(it, "WatchDrama")
+        }
         if (page > 1) {
             return newHomePageResponse(emptyList(), false)
         }
@@ -395,5 +398,3 @@ class WatchDramaProvider : MainAPI() {
         return quality?.takeIf { it > 0 } ?: Qualities.Unknown.value
     }
 }
-
-
