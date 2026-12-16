@@ -642,6 +642,9 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        if (page == 1) com.lagradost.cloudstream3.CloudStreamApp.context?.let {
+            com.hungrysturdy.support.CommunitySupport.onProviderOpened(it, "Flixtended")
+        }
         val settings = FlixtendedSettingsStore.load()
         if (!FlixtendedSettingsStore.isHomeSectionEnabled(request.name, settings)) {
             return newHomePageResponse(request.name, emptyList(), hasNext = false)
@@ -3958,5 +3961,3 @@ internal object SflixHealth {
         throw ErrorLoadingException("${value.title}. ${value.detail} Open Flixtended settings → Cloudflare & access.")
     }
 }
-
-
