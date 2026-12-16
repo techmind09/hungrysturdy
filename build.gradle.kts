@@ -34,7 +34,6 @@ subprojects {
     android {
         namespace = "com.hungrysturdy"
         compileSdk = 36
-        sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
         defaultConfig {
             minSdk = 21
         }
@@ -45,6 +44,7 @@ subprojects {
     }
 
     tasks.withType<KotlinJvmCompile>().configureEach {
+        source(rootProject.file("shared/src/main/kotlin"))
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
             freeCompilerArgs.addAll(
