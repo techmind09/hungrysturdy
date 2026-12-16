@@ -329,6 +329,9 @@ class GokuHDProvider : MainAPI() {
     // MAIN PAGE (GokuHD + ToonPlay + Animesalt + AnimeDekho + AnimeDubHindi)
     // =========================================================================
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page == 1) com.lagradost.cloudstream3.CloudStreamApp.context?.let {
+            com.hungrysturdy.support.CommunitySupport.onProviderOpened(it, "GokuHD")
+        }
         ensureRemoteDomainsSynced()
 
         // 1. ToonPlay sections
