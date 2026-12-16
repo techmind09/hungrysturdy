@@ -167,7 +167,7 @@ class MovieFoxPlugin : Plugin() {
                 .apply { isAccessible = true }
                 .get(this) as? String
         }.getOrNull()
-        com.hungrysturdy.support.CommunitySupport.install(context, "MovieFox", pluginFile)
+        com.hungrysturdy.support.CommunitySupport.install(context, "MovieFox")
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
