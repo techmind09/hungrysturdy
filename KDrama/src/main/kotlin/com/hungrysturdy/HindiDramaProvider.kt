@@ -152,8 +152,8 @@ class HindiDramaProvider : MainAPI() {
         "$katMainUrl/category/colombian-drama" to "Colombian Drama",
         "$katMainUrl/category/philippines-drama" to "Philippines Drama",
         "$playDramaMainUrl/shorts-drama" to "Shorts Drama",
-        "$playDramaMainUrl/search?lang=Hindi" to "PlayDrama - Hindi Dubbed",
-        "$playDramaMainUrl/search?lang=Bangla" to "PlayDrama - Bangla Dubbed",
+        "$playDramaMainUrl/series?lang=Hindi" to "PlayDrama - Hindi Dubbed",
+        "$playDramaMainUrl/series?lang=Bangla" to "PlayDrama - Bangla Dubbed",
         "dashreels://popular" to "DashReels - Popular",
         "dashreels://top" to "DashReels - Top Rank",
         "dashreels://new" to "DashReels - New",
@@ -1028,12 +1028,16 @@ class HindiDramaProvider : MainAPI() {
         isMovieHint: Boolean = false,
         isShortReelHint: Boolean = false
     ): SearchResponse? {
-        val rawHref = attr("href").trim()
+        val rawHref = attr("href").ifBlank { attr("data-href") }
+            .ifBlank { selectFirst("a.pdf-vthumb[href], a.pdf-vtitle[href]")?.attr("href").orEmpty() }
+            .trim()
         if (rawHref.isBlank() || rawHref == "#" || rawHref.startsWith("javascript:")) return null
 
         val baseHref = fixPlayDramaUrl(rawHref)
         val href = if (isShortReelHint && !baseHref.contains("#shortreel")) "$baseHref#shortreel" else baseHref
-        val rawTitle = selectFirst("div.card-title-bottom")?.text()?.trim()
+        val rawTitle = selectFirst("a.pdf-vtitle")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: selectFirst("div.card-title-bottom")?.text()?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: selectFirst("img")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
             ?: attr("title").trim().takeIf { it.isNotBlank() }
@@ -1044,18 +1048,18 @@ class HindiDramaProvider : MainAPI() {
         }
 
         val cleanTitle = cleanPlayDramaDisplayTitle(rawTitle)
-        val dubBadge = selectFirst("span.badge-dub-orange")?.text()?.trim()
+        val dubBadge = selectFirst(".pdf-vbadge-tl, span.badge-dub-orange")?.text()?.trim()
         val displayTitle = if (!dubBadge.isNullOrBlank() && !cleanTitle.contains(dubBadge, ignoreCase = true)) {
             "$cleanTitle [$dubBadge]"
         } else {
             cleanTitle
         }
 
-        val imgEl = selectFirst("img")
+        val imgEl = selectFirst(".pdf-vthumb img, img")
         val posterUrl = fixPlayDramaUrlNull(
             imgEl?.attr("src")?.takeIf { it.isNotBlank() } ?: imgEl?.attr("data-src")
         )
-        val epText = selectFirst("div.overlay-episodes-text")?.text()?.trim().orEmpty()
+        val epText = selectFirst(".pdf-vbadge-br, div.overlay-episodes-text")?.text()?.trim().orEmpty()
         val ratingText = selectFirst("div.overlay-rating-tag")?.text()?.trim()
         val isMovie = isMovieHint || epText.equals("Movie", ignoreCase = true)
 
@@ -1087,12 +1091,11 @@ class HindiDramaProvider : MainAPI() {
 
         val isShortReelHint = baseUrl.contains("/shorts-drama", ignoreCase = true)
         val doc = app.get(url, headers = playDramaHeaders).document
-        val items = doc.select("a.movie-card-item")
+        val items = doc.select("article.pdf-vcard, a.movie-card-item")
             .mapNotNull { it.toPlayDramaSearchResponse(isMovieHint, isShortReelHint) }
             .distinctBy { it.url.substringBefore("#") }
 
-        val hasNext = doc.selectFirst("a.page-link[rel=next], a[href*='page=${page + 1}']") != null
-            || items.size >= 12
+        val hasNext = doc.selectFirst("a.page-link[rel=next], a.pdf-pill-btn.primary[href*='page=${page + 1}']") != null
         return items to hasNext
     }
 
@@ -1196,7 +1199,7 @@ class HindiDramaProvider : MainAPI() {
 
         // 2) Fallback: /search?q= HTML page
         val doc = app.get("$playDramaMainUrl/search?q=$encoded", headers = playDramaHeaders).document
-        return doc.select("a.movie-card-item")
+        return doc.select("article.pdf-vcard, a.movie-card-item")
             .mapNotNull { it.toPlayDramaSearchResponse() }
             .distinctBy { it.url }
     }
@@ -1404,7 +1407,30 @@ class HindiDramaProvider : MainAPI() {
             }
         }
 
-        // 2) Fallback: HTML cards (a.ep-card-row / dt-ep-card-title / ?ep= links)
+        // Current watch pages expose episode pills, including non-consecutive episode numbers.
+        if (parsedEpisodes.isEmpty()) {
+            doc.select("#pdfEpStrip a.pdf-ep-pill[href*='ep=']").forEach { link ->
+                val href = fixPlayDramaUrl(link.attr("href"))
+                val epNum = Regex("""[?&]ep=(\d+)""").find(href)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: return@forEach
+                val epPayload = JSONObject().apply {
+                    put("playDramaUrl", href)
+                    put("title", pureName)
+                    put("year", year ?: 0)
+                    put("isSeries", true)
+                    put("isShortReel", isShortReel)
+                    put("season", seasonNum)
+                    put("episode", epNum)
+                }.toString()
+                parsedEpisodes.add(newEpisode(epPayload) {
+                    this.name = "$displayTitle Episode $epNum"
+                    this.episode = epNum
+                    this.posterUrl = fallbackEpPoster
+                })
+            }
+        }
+
+        // Legacy watch pages use episode cards.
         if (parsedEpisodes.isEmpty()) {
             val epCards = doc.select("a.ep-card-row")
                 .ifEmpty { doc.select("a[href*='?ep=']:not(.btn-dt-watch-online)") }
@@ -1733,6 +1759,33 @@ class HindiDramaProvider : MainAPI() {
         var activeUrl = cleanPageUrl
         var html = res.text
         var doc = res.document
+
+        // New watch pages put the playable URL in their player iframe and og:video.
+        val playerUrl = doc.selectFirst("iframe[src*='/player/']")?.attr("src")
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("meta[property=og:video]")?.attr("content")
+        if (!playerUrl.isNullOrBlank()) {
+            val playerUri = android.net.Uri.parse(fixPlayDramaUrl(playerUrl))
+            val streamUrl = playerUri.getQueryParameter("url")?.trim()
+            val streamHost = streamUrl?.let { android.net.Uri.parse(it).host?.lowercase() }
+            if (!streamUrl.isNullOrBlank() && streamHost != null &&
+                (streamHost == "playdramaflix.com" || streamHost.endsWith(".playdramaflix.com")) &&
+                isDirectPlayDramaStream(streamUrl) && !isPlayDramaDecoyMedia(streamUrl)) {
+                val playerOrigin = playerUri.scheme + "://" + playerUri.host
+                if (emitLink(
+                        callback = callback,
+                        streamName = "PlayDramaFlix" +
+                            (if (langHint.isNullOrBlank()) "" else " [$langHint]") + " - Direct",
+                        url = streamUrl,
+                        isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true),
+                        headers = mapOf(
+                            "User-Agent" to playDramaUserAgent,
+                            "Referer" to "$playerOrigin/player/",
+                            "Origin" to playerOrigin
+                        )
+                    )) return true
+            }
+        }
 
         val epNumFromUrl = targetEpNum
             ?: Regex("""[?&]ep=(\d+)""").find(cleanPageUrl)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -2190,9 +2243,9 @@ class HindiDramaProvider : MainAPI() {
 
         // Match shared categories (Latest Added, Korean Drama, Chinese Drama) with PlayDramaFlix
         val matchedPlayDramaUrl = when (request.data) {
-            "$mainUrl/" -> "$playDramaMainUrl/all"
-            "$mainUrl/Korean" -> "$playDramaMainUrl/category/korean-drama"
-            "$mainUrl/Chinese" -> "$playDramaMainUrl/category/chinese-drama"
+            "$mainUrl/" -> "$playDramaMainUrl/series"
+            "$mainUrl/Korean" -> "$playDramaMainUrl/series?cat=korean-drama"
+            "$mainUrl/Chinese" -> "$playDramaMainUrl/series?cat=chinese-drama"
             else -> null
         }
 
