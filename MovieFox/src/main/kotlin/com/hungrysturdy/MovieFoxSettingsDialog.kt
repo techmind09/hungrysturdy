@@ -988,8 +988,9 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://new18.hdhub4u.cl/")
         ),
         ServerItem(
-            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.one/", "#38BDF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true
+            "4khdhub", "4KHDHub", "4K/HDR", "https://4khdhub.lol/", "#38BDF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://4khdhub.one/"),
         ),
         ServerItem(
             "castle", "Castle", "HI/MULTI/HD", "https://castleapp.me/", "#A855F7",
@@ -997,7 +998,7 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://castleapp.me/")
         ),
         ServerItem(
-            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamoviez.cv/", "#FACC15",
+            "vegamovies", "VegaMovies", "FSL/PXL", "https://vegamoviee.co.in/", "#FACC15",
             false, true, "Movies", "⚡ MF", requiresCf = true,
             mirrorUrls = listOf("https://vegamoviez.cv/")
         ),
@@ -1007,14 +1008,14 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://bollymasala.biz/", "https://new1.bollyflix.tours/", "https://bollyflix.frl/", "https://bollyflix.yoga/")
         ),
         ServerItem(
-            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://themoviesflix.talk/", "#22D3EE",
+            "themoviesflix", "TheMoviesFlix", "4K/1080p", "https://moviesflixmax.com/", "#22D3EE",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/")
+            mirrorUrls = listOf("https://moviesflixpro.co.in/", "https://moviesflixhd.buzz/", "https://themoviesflix.eat/", "https://themoviesflix.xin/", "https://moviesflixmax.com/")
         ),
         ServerItem(
-            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.press/", "#F59E0B",
+            "prmovies", "Prmovies", "HI/M3U8", "https://prmovies.institute/", "#F59E0B",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://prmovies.press/", "https://prmovies.style/")
+            mirrorUrls = listOf("https://prmovies.institute/", "https://prmovies.press/", "https://prmovies.style/", "https://prmovies.mba/")
         ),
         ServerItem(
             "moviesdrive", "MoviesDrive", "DRIVE/HI", "https://new6.moviesdrive.cyou/", "#34D399",
@@ -1022,13 +1023,14 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://new5.moviesdrive.cyou/", "https://new6.moviesdrive.cyou/")
         ),
         ServerItem(
-            "movies4u", "Movies4u", "DUAL/HD", "https://new2.movies4u.garden/", "#FB923C",
+            "movies4u", "Movies4u", "DUAL/HD", "https://new11.movies4u.garden/", "#FB923C",
             false, true, "Movies", "⚡ MF", requiresCf = true,
-            mirrorUrls = listOf("https://movis4u.shop/", "https://movies4u.courses/")
+            mirrorUrls = listOf("https://new2.movies4u.garden/", "https://movis4u.shop/", "https://movies4u.courses/")
         ),
         ServerItem(
-            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.my/", "#818CF8",
-            false, true, "Movies", "⚡ MF", requiresCf = true
+            "uhdmovies", "UHDMovies", "4K/REMUX", "https://uhdmovies.forum/", "#818CF8",
+            false, true, "Movies", "⚡ MF", requiresCf = true,
+            mirrorUrls = listOf("https://uhdmovies.my/"),
         ),
         ServerItem(
             "moviesmod", "MoviesMod", "1080p/HI", "https://moviesmods.cyou/", "#EC4899",
@@ -1054,7 +1056,7 @@ object MovieFoxSettingsDialog {
         ServerItem(
             "moviebox", "MovieBox", "MULTI/HD", "https://apig.inmoviebox.com/", "#FB7185",
             false, true, "Series", "⚡ MF", requiresCf = false,
-            mirrorUrls = emptyList()
+            mirrorUrls = listOf("https://moviebox01.com/")
         ),
         ServerItem(
             "videasy", "Videasy", "HLS/MP4", "https://player.videasy.net/", "#38BDF8",
@@ -1084,7 +1086,10 @@ object MovieFoxSettingsDialog {
         ServerItem(
             "hindidrama", "HindiDrama", "K-DRA/HI", "https://hindidrama.net/", "#EC4899",
             false, true, "AsianDrama", "⚡ MF", requiresCf = false,
-            mirrorUrls = listOf("https://hindidrama.org/")
+            mirrorUrls = listOf(
+                "https://hindidrama.org/", "https://kdhindidubbed.cfd/", "https://kdramasmaza.net/",
+                "https://www.desiserial.su/", "https://yodesitv.org.in/"
+            )
         ),
         ServerItem(
             "dramaverse", "DramaVerse", "K-DRAMA", "https://mydverse.com/", "#A855F7",
@@ -1130,10 +1135,15 @@ object MovieFoxSettingsDialog {
             mirrorUrls = listOf("https://api.tmdb.org/3/")),
         ServerItem("netflixmirror", "Netflix Mirror", "SMALI/CS3", "https://net89.cc/", "#EF4444", false, true, "Movies", "CS3", requiresCf = true),
         ServerItem("cinetv", "CineTV", "SMALI/API", "https://filmin.ajfysu.com/", "#F59E0B", false, true, "Movies", "SMALI", requiresCf = true),
-        ServerItem("desiserials", "Desi Serials", "SMALI", "https://www.desi-serials.to/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
-            mirrorUrls = listOf("https://flow.tvlogy.to/")),
-        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://sxcce.dpdns.org/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false),
-        ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://net52.cc/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true),
+        ServerItem("desiserials", "Desi Serials", "SMALI/WEB", "https://www.desiserial.su/", "#EC4899", false, true, "Series", "SMALI", requiresCf = true,
+            mirrorUrls = listOf(
+                "https://www.desi-serials.to/", "https://yodeserial.co/", "https://desiserials.si/",
+                "https://yodesitv.org.in/", "https://flow.tvlogy.to/"
+            )),
+        ServerItem("sonyliv", "SonyLIV", "SMALI/API", "https://www.sonyliv.com/", "#0EA5E9", false, true, "Series", "SMALI", requiresCf = false,
+            mirrorUrls = listOf("https://sxcce.dpdns.org/")),
+        ServerItem("netmirror", "NetMirror", "SMALI/CS3", "https://netmirror.fast/", "#6366F1", false, true, "Movies", "CS3", requiresCf = true,
+            mirrorUrls = listOf("https://netmirror.movie/", "https://net52.cc/")),
         ServerItem("justplay", "JustPlay", "SMALI", "https://www.themoviedb.org/", "#14B8A6", false, true, "Movies", "CATALOG", requiresCf = false),
         ServerItem("movy", "Movy", "SMALI/CS3", "https://www.movy.sx/", "#8B5CF6", false, true, "Movies", "CS3", requiresCf = true,
             mirrorUrls = listOf("https://api.wecollege.net/")),
@@ -1141,7 +1151,8 @@ object MovieFoxSettingsDialog {
         ServerItem("dudefilms", "Dudefilms", "SMALI/CS3", "https://v3-cinemeta.strem.io/", "#64748B", false, true, "Movies", "CS3", requiresCf = false),
         ServerItem("movielinkbd", "MovieLinkBD", "CS3", "https://movielinkbd.com/", "#F97316", false, true, "Movies", "SMALI", requiresCf = true,
             mirrorUrls = listOf("https://movielinkbd.com/")),
-        ServerItem("hotstarmirror", "Hotstar Mirror", "SMALI", "https://net89.cc/", "#F59E0B", false, true, "Series", "SMALI", requiresCf = true),
+        ServerItem("hotstarmirror", "Hotstar Mirror", "SMALI", "https://www.hotstar.com/in/home", "#F59E0B", false, true, "Series", "SMALI", requiresCf = true,
+            mirrorUrls = listOf("https://net89.cc/")),
         ServerItem("movieslinkbd", "MoviesLinkBD", "SMALI", "https://movielinkbd.com/", "#FB7185", false, true, "Movies", "SMALI", requiresCf = true,
             mirrorUrls = listOf("https://utdyd7.movielinkbd.de/")),
         ServerItem("hicine", "HiCine", "SMALI", "https://hicine.help/", "#10B981", false, true, "Movies", "SMALI", requiresCf = true,
@@ -1152,7 +1163,15 @@ object MovieFoxSettingsDialog {
         ServerItem("hdplay4u", "HDPlay4u", "CS3", "https://hdplay4u.tv/", "#38BDF8", false, true, "Movies", "CS3"),
         ServerItem("animedubhindi", "AnimeDubHindi", "CS3", "https://www.animedubhindi.link/", "#818CF8", false, true, "Anime", "CS3"),
         ServerItem("india4movies", "India4Movies", "CS3", "https://go4.india4movies.click/", "#34D399", false, true, "Movies", "CS3"),
-        ServerItem("cinevood2", "CineVood 2", "CS3", "https://1cinevood.best/", "#FB7185", false, true, "Movies", "CS3")
+        ServerItem("cinevood2", "CineVood 2", "CS3", "https://1cinevood.best/", "#FB7185", false, true, "Movies", "CS3"),
+
+        // Newly reported web sources. The provider uses conservative selectors
+        // and a short resolver budget so a dead site cannot block MovieFox.
+        ServerItem("filmseli", "FilmSeli", "WEB/GENERIC", "https://filmseli.com/", "#FB7185", false, true, "Movies", "WEB", requiresCf = true),
+        ServerItem("hdmoviestime", "HDMoviesTime", "WEB/GENERIC", "https://hdmoviestime.com/", "#38BDF8", false, true, "Movies", "WEB", requiresCf = true),
+        ServerItem("kdhindidubbed", "KDHindiDubbed", "WEB/GENERIC", "https://kdhindidubbed.cfd/", "#A855F7", false, true, "AsianDrama", "WEB", requiresCf = true),
+        ServerItem("kdramasmaza", "KDramaSmaza", "WEB/GENERIC", "https://kdramasmaza.net/", "#EC4899", false, true, "AsianDrama", "WEB", requiresCf = true),
+        ServerItem("yodesitv", "YoDesiTV", "WEB/GENERIC", "https://yodesitv.org.in/", "#F59E0B", false, true, "Series", "WEB", requiresCf = true)
     )
 
     /**
@@ -1219,7 +1238,8 @@ object MovieFoxSettingsDialog {
                 "zdkserials", "ringz", "movies4u", "multimovies", "hindmoviez", "allmovieland",
                 "netflixmirror", "desiserials", "movy", "primevideo", "dudefilms", "movielinkbd",
                 "hdhub4u", "hotstarmirror", "moviesdrive", "movieslinkbd", "disneyplus",
-                "hdplay4u", "animedubhindi"
+                "hdplay4u", "animedubhindi", "filmseli", "hdmoviestime", "kdhindidubbed",
+                "kdramasmaza", "yodesitv"
             ))
         }
 
@@ -3881,9 +3901,6 @@ object MovieFoxSettingsDialog {
                 openCfBypassWindow(ctx, srv.name, domain) { if (dialog.isShowing) refreshProviderRows() }
             }
             button("Open diagnostic logs") { navigate("logs") }
-            button("Report on Telegram (MovieFox Chat)") {
-                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
-            }
             button("Close") { }
             popup = presentPopup(box)
         }
@@ -4100,28 +4117,6 @@ object MovieFoxSettingsDialog {
             section(p, "Personalization & Backup", "#C084FC")
             nav(p, "Studio Color Theme", "7 dark luxury palettes", "◐", "#A78BFA", theme.name) { navigate("theme") }
             nav(p, "Backup & Restore", "Copy your MovieFox settings or restore from JSON", "💾", "#38BDF8") { navigate("backup") }
-
-            section(p, "HungrySturdy Hub", "#EC4899")
-            nav(
-                p,
-                "HungrySturdy Community",
-                "t.me/moviefoxchat • Live updates, fixes & plugin drops",
-                "💬",
-                "#38BDF8",
-                "HUB"
-            ) {
-                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
-            }
-            nav(
-                p,
-                "Support HungrySturdy",
-                "Fuel faster updates & late-night builds • Optional",
-                "💖",
-                "#EC4899",
-                "FUEL"
-            ) {
-                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = true)
-            }
         }
 
         private fun refreshProviderRows() {
@@ -5681,11 +5676,6 @@ object MovieFoxSettingsDialog {
             p.addView(action("Copy logs") { copyToClipboard(ctx, "MovieFox activity", entries.joinToString("\n")) }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
             })
-            p.addView(action("💬 Report Issue on Telegram", tintHex = "#2563EB") {
-                com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox", startOnSupport = false)
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 6) }
-            })
             p.addView(action("Clear logs") { clearDiagnosticLogs(); navigate("logs") }.apply {
                 setTextColor(safeColor("#FCA5A5"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42))
@@ -5693,4 +5683,3 @@ object MovieFoxSettingsDialog {
         }
     }
 }
-
