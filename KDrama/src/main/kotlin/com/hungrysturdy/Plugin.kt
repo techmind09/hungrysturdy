@@ -19,6 +19,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
+        com.hungrysturdy.support.CommunitySupport.install(context, "KDrama")
         // Provider
         registerMainAPI(HindiDramaProvider())
         registerMainAPI(WatchDramaProvider())
@@ -27,7 +28,9 @@ class Plugin : Plugin() {
         openSettings = { ctx ->
             val activity = ctx as? Activity
             if (activity != null && !activity.isFinishing) {
-                showDashReelsSettingsDialog(activity)
+                com.hungrysturdy.support.CommunitySupport.show(activity, "KDrama") {
+                    showDashReelsSettingsDialog(activity)
+                }
             }
         }
 
@@ -221,4 +224,5 @@ private fun showDashReelsSettingsDialog(activity: Activity) {
         }
         .show()
 }
+
 
