@@ -380,6 +380,7 @@ class MovieFoxProvider : MainAPI() {
         "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "cinevood",
         "hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
         "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "dramaverse", "katdrama",
+        "filmseli", "hdmoviestime", "kdhindidubbed", "kdramasmaza", "yodesitv", "desiserials",
         "animeworld", "toonstream", "animesalt", "hindidrama", "sflix", "play4u"
     )
 
@@ -1107,7 +1108,10 @@ class MovieFoxProvider : MainAPI() {
 
     private fun serverTimeoutCap(key: String, timeoutSec: Long): Long {
         val requested = timeoutSec * 1000L
-        return requested.coerceIn(30_000L, 60_000L)
+        // A provider may need one search request plus a detail/redirect request.
+        // Keep the user's setting as the normal budget, but never cut a provider
+        // off before its first bounded retry can finish.
+        return requested.coerceIn(45_000L, 90_000L)
     }
 
     private fun directHeaders(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
@@ -1132,9 +1136,15 @@ class MovieFoxProvider : MainAPI() {
             MovieFoxMirrorPolicy.mirrorHeaders(extraHeaders, url, current) else extraHeaders
         var failureCode = 0
         val managed = MovieFoxSettingsDialog.canRecoverWebsite(sourceTag, current)
-        val body = if (managed) withTimeoutOrNull(6_000L) {
-            fetchTextOnce(current, currentHeaders, timeoutSec.coerceAtMost(6L), 1, sourceTag, useCloudflareBypass) { failureCode = it }
-        } else fetchTextOnce(current, currentHeaders, timeoutSec, retries, sourceTag, useCloudflareBypass) { failureCode = it }
+        val requestSec = timeoutSec.coerceIn(10L, 60L)
+        // Automatic mirror recovery used to hard-stop every managed site at 6s.
+        // That made healthy but slower hosts look dead, especially on mobile data.
+        // Keep it bounded, but allow the normal request timeout and retry budget.
+        val managedBudgetMs = (requestSec * 1000L * (retries.coerceAtLeast(1) + 1L) + 1_500L)
+            .coerceAtMost(90_000L)
+        val body = if (managed) withTimeoutOrNull(managedBudgetMs) {
+            fetchTextOnce(current, currentHeaders, requestSec, retries.coerceAtLeast(1), sourceTag, useCloudflareBypass) { failureCode = it }
+        } else fetchTextOnce(current, currentHeaders, requestSec, retries, sourceTag, useCloudflareBypass) { failureCode = it }
         if (managed && body == null && failureCode == 0) failureCode = -2
         if (body != null || !MovieFoxMirrorPolicy.retryable(failureCode, current)) return body
         val alternate = MovieFoxSettingsDialog.recoverWebsiteRequest(sourceTag, current) ?: return null
@@ -1152,20 +1162,32 @@ class MovieFoxProvider : MainAPI() {
         failure: (Int) -> Unit = {}
     ): String? {
         val headers = directHeaders(url, extraHeaders)
-        val maxAttempts = retries.coerceAtLeast(1) + 1
+        // `retries` means additional attempts. The old condition returned after
+        // the first HTTP error when retries=1, so most providers never retried.
+        val maxAttempts = retries.coerceIn(0, 3) + 1
         for (attempt in 0 until maxAttempts) {
             val start = System.currentTimeMillis()
             try {
-                var res = app.get(url, headers = headers, timeout = timeoutSec)
-                // Retry a challenge response through CloudflareKiller. This is
-                // response-driven, so ordinary API requests never use the killer.
-                val cfMarkedSource = sourceTag.lowercase() in cfServerKeys || sourceTag.equals("master", true)
-                val allowCfBypass = (useCloudflareBypass || (cfMarkedSource && res.code in listOf(403, 503))) &&
-                    (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
-                if (allowCfBypass) {
-                    res = mutexFor(url).withLock {
-                        app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec)
+                val requestBudgetMs = (timeoutSec.coerceIn(10L, 60L) * 1000L + 1_500L)
+                val res = withTimeoutOrNull(requestBudgetMs) {
+                    var response = app.get(url, headers = headers, timeout = timeoutSec.coerceIn(10L, 60L))
+                    // Retry a challenge response through CloudflareKiller. This is
+                    // response-driven, so ordinary API requests never use the killer.
+                    val cfMarkedSource = sourceTag.lowercase() in cfServerKeys || sourceTag.equals("master", true)
+                    val allowCfBypass = (useCloudflareBypass || (cfMarkedSource && response.code in listOf(403, 503))) &&
+                        (ctxOrNull()?.let { MovieFoxSettingsDialog.isUseWebViewCf(it) } ?: true)
+                    if (allowCfBypass) {
+                        response = mutexFor(url).withLock {
+                            app.get(url, headers = headers, interceptor = killerFor(url), timeout = timeoutSec.coerceIn(10L, 60L))
+                        }
                     }
+                    response
+                }
+                if (res == null) {
+                    MovieFoxSettingsDialog.logTimeout(sourceTag, url, timeoutSec, "attempt=${attempt + 1}")
+                    failure(-2)
+                    if (attempt < maxAttempts - 1) { delay(250L * (attempt + 1)); continue }
+                    return null
                 }
                 val ms = System.currentTimeMillis() - start
                 if (res.code in 200..299) {
@@ -1174,34 +1196,33 @@ class MovieFoxProvider : MainAPI() {
                     MovieFoxSettingsDialog.reportServerStatus(sourceTag, "RESPONSE OK", true, res.code, ms, url)
                     return body
                 }
-                if (attempt >= retries.coerceAtLeast(1) - 1) {
+                val retryableCode = res.code == 408 || res.code == 425 || res.code == 429 || res.code >= 500
+                if (!retryableCode || attempt >= maxAttempts - 1) {
                     val statusTag = if (res.code in listOf(403, 503)) "CF ${res.code}" else "HTTP ${res.code}"
                     MovieFoxSettingsDialog.reportServerStatus(sourceTag, statusTag, false, res.code, ms, url)
                     failure(res.code)
                     return null
                 }
+                delay(250L * (attempt + 1))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val cls = e.javaClass.simpleName
                 val isDnsError = cls.contains("UnknownHost", true)
-                val isTransientSocket = cls.contains("ConnectException", true) || cls.contains("SocketException", true)
-                if (isDnsError || (!isTransientSocket && attempt >= retries.coerceAtLeast(1) - 1) || attempt == maxAttempts - 1) {
-                    val isTimeout = e.message?.contains("timeout", true) == true ||
-                        cls.contains("Timeout", true) ||
-                        cls.contains("InterruptedIO", true)
-                    if (isTimeout) {
-                        MovieFoxSettingsDialog.logTimeout(sourceTag, url, timeoutSec, "attempt=${attempt + 1}")
-                    } else {
-                        logError(sourceTag, url, e, "attempt=${attempt + 1}")
-                    }
-                    failure(if (isTimeout) -2 else -1)
-                    return null
+                val isTimeout = e.message?.contains("timeout", true) == true ||
+                    cls.contains("Timeout", true) || cls.contains("InterruptedIO", true)
+                val isTransientNetwork = cls.contains("ConnectException", true) ||
+                    cls.contains("SocketException", true) || cls.contains("Connection", true) ||
+                    cls.contains("EOF", true) || isTimeout
+                if (!isDnsError && isTransientNetwork && attempt < maxAttempts - 1) {
+                    delay(250L * (attempt + 1))
+                    continue
                 }
-                delay(200L)
-                continue
+                if (isTimeout) MovieFoxSettingsDialog.logTimeout(sourceTag, url, timeoutSec, "attempt=${attempt + 1}")
+                else logError(sourceTag, url, e, "attempt=${attempt + 1}")
+                failure(if (isTimeout) -2 else -1)
+                return null
             }
-            delay(200L)
         }
         return null
     }
@@ -6382,11 +6403,15 @@ class MovieFoxProvider : MainAPI() {
                 sourceTag = key,
                 useCloudflareBypass = true
             ).orEmpty()
-            if (pHtml.isBlank()) return
+            // Search pages and detail pages can be served by different edges.
+            // If the detail request fails, continue with the next mirror instead
+            // of abandoning the whole provider after a successful search hit.
+            if (pHtml.isBlank()) continue
             val pDoc = Jsoup.parse(pHtml, matchHref)
 
             if (geminiSite) {
                 val links = geminiDownloadLinks(pDoc, matchHref, lc)
+                if (links.isEmpty()) continue
                 for ((label, href) in links.take(8)) {
                     withTimeoutOrNull(12_000L) {
                         val selectedEpisode = lc.isTv && Regex("""(?i)(?:\bs\d+\s*e|\bepisode[\s-]*|\bep[\s-]*|\be)0*${lc.episode}\b""").containsMatchIn(label)
@@ -6420,6 +6445,7 @@ class MovieFoxProvider : MainAPI() {
             val directOnes = seasonFiltered.filter { isDirectOrExtractorHost(it.second) }.take(4)
             val wrapperOnes = seasonFiltered.filterNot { isDirectOrExtractorHost(it.second) }.take(3)
             val finalBatch = (directOnes + wrapperOnes).distinctBy { it.second }.take(5)
+            if (finalBatch.isEmpty()) continue
 
             supervisorScope {
                 finalBatch.map { (txt, href) ->
@@ -6430,6 +6456,9 @@ class MovieFoxProvider : MainAPI() {
                     }
                 }.awaitAll()
             }
+            // Keep trying a second mirror when this page had no usable link.
+            // A successful resolver task will emit links and the outer provider
+            // timeout will stop remaining work naturally.
             return
         }
     }
