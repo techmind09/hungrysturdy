@@ -74,7 +74,7 @@ private class IndiaEmblem : Drawable() {
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** Native dialog shared by all extensions. */
+/** One polished, resource-free dialog for every Hungry Sturdy extension. */
 object DonationDialogFragment {
     fun create(
         host: Activity,
@@ -83,201 +83,234 @@ object DonationDialogFragment {
         startOnSupport: Boolean = false,
         settings: (() -> Unit)? = null
     ): AlertDialog {
-        fun dp(v: Int) = (v * host.resources.displayMetrics.density + 0.5f).toInt()
-        fun color(v: String) = Color.parseColor(v)
-        fun shape(a: String, b: String = a, stroke: String = "#34415C", radius: Int = 16) =
-            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color(a), color(b))).apply {
+        fun dp(value: Int) = (value * host.resources.displayMetrics.density + .5f).toInt()
+        fun tint(hex: String) = Color.parseColor(hex)
+        fun panel(fill: String, end: String = fill, line: String = "#35425E", radius: Int = 18) =
+            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(tint(fill), tint(end))).apply {
                 cornerRadius = dp(radius).toFloat()
-                setStroke(dp(1), color(stroke))
+                setStroke(dp(1), tint(line))
+            }
+        fun text(value: String, size: Float, color: String = "#F8FAFF", weight: Boolean = false) =
+            TextView(host).apply {
+                this.text = value
+                textSize = size
+                setTextColor(tint(color))
+                includeFontPadding = false
+                setLineSpacing(dp(3).toFloat(), 1f)
+                if (weight) setTypeface(typeface, Typeface.BOLD)
             }
         fun column() = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-        fun label(value: String, size: Float, tint: String = "#EDF2FC", bold: Boolean = false) =
-            TextView(host).apply {
-                text = value
-                textSize = size
-                setTextColor(color(tint))
-                gravity = Gravity.CENTER
-                setLineSpacing(dp(3).toFloat(), 1f)
-                if (bold) setTypeface(typeface, Typeface.BOLD)
-            }
-        fun button(value: String, a: String = "#202C42", b: String = a, stroke: String = "#34415C") =
-            Button(host).apply {
-                text = value
-                textSize = 14f
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, Typeface.BOLD)
-                minHeight = dp(48)
-                minimumWidth = 0
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = RippleDrawable(ColorStateList.valueOf(color("#448DD8FF")),
-                    StateListDrawable().apply {
-                        addState(intArrayOf(android.R.attr.state_focused), shape(a, b, "#A8CFFF"))
-                        addState(intArrayOf(), shape(a, b, stroke))
-                    }, null)
-                stateListAnimator = null
-            }
-        fun LinearLayout.item(view: View, gap: Int = 0) {
+        fun LinearLayout.add(view: View, gap: Int = 0) {
             addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
         }
+        fun action(
+            label: String,
+            fill: String = "#1D2940",
+            end: String = fill,
+            line: String = "#35425E",
+            height: Int = 52
+        ) = text(label, 14f, "#FFFFFF", true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(height)
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = RippleDrawable(ColorStateList.valueOf(tint("#55FFFFFF")),
+                StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), panel(fill, end, "#B4CDFF", 16))
+                    addState(intArrayOf(), panel(fill, end, line, 16))
+                }, null)
+        }
+        fun card() = column().apply {
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = panel("#1D2940", "#192438", "#35445F", 18)
+        }
         val root = column().apply {
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = shape("#202B45", "#101824", "#405071", 26)
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = panel("#202A45", "#0D1627", "#43516E", 26)
         }
-        val scroll = ScrollView(host).apply { isVerticalScrollBarEnabled = false; addView(root) }
+        val scroll = ScrollView(host).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(root)
+        }
         val dialog = AlertDialog.Builder(host).setView(scroll).create()
+
         val header = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(label("▶", 18f, "#B6C8FF", true).apply {
-            background = shape("#302D54", stroke = "#63588C", radius = 14)
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        header.addView(column().apply {
-            item(label("HUNGRY STURDY", 10f, "#A99CFF", true).apply { gravity = Gravity.START })
-            item(label(pluginName, 16f, "#FFFFFF", true).apply { gravity = Gravity.START }, 2)
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
-        header.addView(button("×").apply {
-            textSize = 22f
-            contentDescription = "Close"
-            setOnClickListener { dialog.dismiss() }
-        }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        root.item(header)
-        val emblem = View(host).apply {
+        header.addView(View(host).apply {
             background = IndiaEmblem()
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            contentDescription = "India"
+        }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        header.addView(column().apply {
+            add(text("HUNGRY STURDY", 10f, "#9DAFFC", true))
+            add(text(pluginName, 18f, "#FFFFFF", true), 3)
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(11) })
+        header.addView(action("×", "#25314A", height = 42).apply {
+            textSize = 22f
+            contentDescription = "Close support"
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        root.add(header)
+        root.add(View(host).apply { background = panel("#7280F7", "#2EADE4", "#7280F7", 2) },
+            14)
+        (root.getChildAt(root.childCount - 1).layoutParams as LinearLayout.LayoutParams).height = dp(2)
+
+        val tabs = LinearLayout(host).apply {
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = panel("#131E30", line = "#2E3C58", radius = 16)
         }
-        root.addView(emblem, LinearLayout.LayoutParams(dp(84), dp(84)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            topMargin = dp(20)
-        })
+        val communityTab = action("Community", height = 42)
+        val supportTab = action("Support", height = 42)
+        tabs.addView(communityTab, LinearLayout.LayoutParams(0, -2, 1f))
+        tabs.addView(supportTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
+        root.add(tabs, 15)
 
         val community = column()
         val support = column()
-        root.item(community)
-        root.item(support)
-        val status = label("", 12f, "#A9B9D2").apply {
+        root.add(community)
+        root.add(support)
+        val feedback = text("", 12f, "#A9D8EF").apply {
+            gravity = Gravity.CENTER
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val supportButton = button("♥  Support Development (UPI)", "#7068FF", "#514DD0", "#8C82FF")
-        val back = button("←  Community")
-        fun select(donate: Boolean) {
+        fun showSupport(donate: Boolean) {
             community.visibility = if (donate) View.GONE else View.VISIBLE
             support.visibility = if (donate) View.VISIBLE else View.GONE
-            status.text = ""
+            communityTab.background = panel(if (donate) "#131E30" else "#37466A",
+                line = if (donate) "#131E30" else "#6D83BA", radius = 13)
+            supportTab.background = panel(if (donate) "#37466A" else "#131E30",
+                line = if (donate) "#6D83BA" else "#131E30", radius = 13)
+            communityTab.setTextColor(tint(if (donate) "#9DAFC9" else "#FFFFFF"))
+            supportTab.setTextColor(tint(if (donate) "#FFFFFF" else "#9DAFC9"))
+            feedback.text = ""
             scroll.post { scroll.scrollTo(0, 0) }
         }
-        community.item(label("Need help with a plugin?", 23f, "#FFFFFF", true), 16)
-        community.item(label("Join the community.", 21f, "#44C3F2", true), 3)
-        community.item(label("Report broken sources, request fixes and connect with other users on Telegram.", 14f, "#B8C5DB"), 10)
-        val topics = LinearLayout(host)
-        topics.addView(label("●  Broken sources", 12f, "#B9DDF4", true).apply {
-            background = shape("#1C293D")
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        topics.addView(label("◆  Plugin requests", 12f, "#D1C6FF", true).apply {
-            background = shape("#1C293D")
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-        community.item(topics, 16)
-        community.item(button("➤  Join Telegram Group", "#28AAE3", "#168BC7", "#46BCEA").apply {
-            setOnClickListener { status.text = DonationManager.openTelegram(host) }
-        }, 16)
-        community.item(supportButton, 9)
-        supportButton.setOnClickListener { select(true) }
+        communityTab.setOnClickListener { showSupport(false) }
+        supportTab.setOnClickListener { showSupport(true) }
 
-        support.item(label("Support $pluginName?", 23f, "#FFFFFF", true), 16)
-        support.item(label("Optional UPI support", 21f, "#A39AFF", true), 3)
-        support.item(label("Help keep the plugins updated. Every contribution is optional.", 14f, "#B8C5DB"), 10)
-        support.item(column().apply {
-            background = shape("#1C283C", "#182235")
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            item(label("UPI ID  ·  INR", 11f, "#A99CFF", true))
-            item(label(options.upiId, 18f, "#FFFFFF", true).apply { setTextIsSelectable(true) }, 5)
-            item(label(options.payeeName, 12f, "#A9B9D2"), 3)
-        }, 16)
-        val input = EditText(host).apply {
-            hint = "Custom amount (₹)"
-            contentDescription = "Amount in rupees"
+        community.add(text("COMMUNITY  /  HELP DESK", 10f, "#7FDCF4", true), 20)
+        community.add(text("Better plugins.\nTogether.", 28f, "#FFFFFF", true), 8)
+        community.add(text("Report broken sources, request fixes and stay connected with " + pluginName + ".", 14f, "#B9C8DD"), 11)
+        val helpCard = card()
+        helpCard.add(text("GET HELP WITH", 10f, "#A6B7D4", true))
+        helpCard.add(text("✦   Broken sources", 14f, "#F1F5FC", true), 12)
+        helpCard.add(text("✦   Plugin requests", 14f, "#F1F5FC", true), 8)
+        helpCard.add(text("✦   Updates & discussion", 14f, "#F1F5FC", true), 8)
+        community.add(helpCard, 19)
+        community.add(action("➤   Join Telegram Group   ↗", "#27B0E8", "#168AC8", "#58C4EE", 56).apply {
+            contentDescription = "Join MovieFox Telegram group"
+            setOnClickListener { feedback.text = DonationManager.openTelegram(host) }
+        }, 17)
+        community.add(text("t.me/moviefoxchat", 11f, "#8FA8C9").apply { gravity = Gravity.CENTER }, 8)
+        community.add(action("♥   Support Development", "#7568F7", "#514BD0", "#9587FF", 54).apply {
+            setOnClickListener { showSupport(true) }
+        }, 14)
+
+        support.add(text("SUPPORT  /  INDIA", 10f, "#B7A8FF", true), 20)
+        support.add(text("Keep the stories\ncoming.", 27f, "#FFFFFF", true), 8)
+        support.add(text("A small contribution helps maintain every plugin. Supporting is completely optional.", 14f, "#B9C8DD"), 10)
+        val payee = card()
+        payee.add(text("UPI  ·  INR", 10f, "#A9A4FF", true))
+        payee.add(text(options.upiId, 19f, "#FFFFFF", true).apply { setTextIsSelectable(true) }, 9)
+        payee.add(text(options.payeeName, 12f, "#A9BCD3"), 5)
+        support.add(payee, 16)
+        support.add(text("CHOOSE AMOUNT", 10f, "#A9BCD3", true), 17)
+
+        val amountInput = EditText(host).apply {
+            hint = "Enter custom amount in ₹"
+            contentDescription = "Donation amount in rupees"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(12))
             setSingleLine(true)
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setHintTextColor(color("#91A0BA"))
-            textSize = 16f
-            minHeight = dp(48)
-            background = shape("#131E30")
+            setHintTextColor(tint("#8699B4"))
+            textSize = 17f
+            minHeight = dp(50)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = panel("#121D30", line = "#435475", radius = 14)
         }
-        val pay = button("Continue to UPI", "#7068FF", "#514DD0", "#8C82FF")
-        val chips = mutableListOf<Pair<Int, Button>>()
-        support.item(label("CHOOSE AN AMOUNT", 11f, "#A9B9D2", true), 14)
-        val presets = options.presets.filter { it > 0 }.distinct().take(4)
+        val pay = action("Choose an amount", "#7568F7", "#514BD0", "#9587FF", 54)
+        val chips = mutableListOf<Pair<Int, TextView>>()
+        val presets = options.presets.filter { it > 0 }.distinct().take(6)
         presets.chunked(if (host.resources.configuration.screenWidthDp >= 360) 4 else 2).forEach { values ->
             val row = LinearLayout(host)
             values.forEachIndexed { index, value ->
-                val chip = button("₹" + value).apply {
+                val chip = action("₹" + value, height = 46).apply {
                     textSize = 13f
-                    setOnClickListener { input.setText(value.toString()); input.setSelection(input.text.length) }
+                    contentDescription = "Select ₹" + value
+                    setOnClickListener { amountInput.setText(value.toString()); amountInput.setSelection(amountInput.text.length) }
                 }
                 chips.add(value to chip)
-                row.addView(chip, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(5) })
+                row.addView(chip, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = dp(6)
+                })
             }
-            support.item(row, 7)
+            support.add(row, 8)
         }
-        support.item(input, 9)
-        fun refresh() {
-            val raw = input.text.toString()
+        support.add(amountInput, 10)
+        fun refreshAmount() {
+            val raw = amountInput.text.toString()
             val amount = DonationManager.amount(raw)
             pay.isEnabled = amount != null
-            pay.alpha = if (amount == null) 0.5f else 1f
-            pay.text = if (amount == null) "Continue to UPI" else "♥  Support ₹" + amount.stripTrailingZeros().toPlainString() + "  ↗"
-            input.error = if (raw.isNotBlank() && amount == null) "Enter a positive amount with up to 2 decimals" else null
+            pay.alpha = if (amount == null) .55f else 1f
+            pay.text = if (amount == null) "Choose an amount"
+                else "♥   Support ₹" + amount.stripTrailingZeros().toPlainString() + "   ↗"
+            amountInput.error = if (raw.isNotBlank() && amount == null)
+                "Enter a positive amount with up to 2 decimals" else null
             chips.forEach { (value, chip) ->
                 val selected = amount?.compareTo(value.toBigDecimal()) == 0
-                chip.text = (if (selected) "✓ " else "") + "₹" + value
-                chip.background = RippleDrawable(ColorStateList.valueOf(color("#448DD8FF")),
-                    shape(if (selected) "#34376C" else "#202C42", stroke = if (selected) "#9B8FFF" else "#34415C"), null)
+                chip.text = (if (selected) "✓  " else "") + "₹" + value
+                chip.background = panel(if (selected) "#47437D" else "#1D2940",
+                    line = if (selected) "#A79BFF" else "#35425E", radius = 14)
             }
         }
-        input.addTextChangedListener(object : TextWatcher {
+        amountInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh()
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refreshAmount()
             override fun afterTextChanged(s: Editable?) {}
         })
-        options.initialAmount?.takeIf { it > 0 }?.let { input.setText(it.toString()) }
-        refresh()
+        options.initialAmount?.takeIf { it > 0 }?.let { amountInput.setText(it.toString()) }
+        refreshAmount()
         pay.setOnClickListener {
-            DonationManager.amount(input.text.toString())?.let { amount ->
-                status.text = try { DonationManager.launchUpi(host, options, amount) }
-                catch (_: IllegalArgumentException) { "Invalid payment details. Contact the Telegram group." }
+            DonationManager.amount(amountInput.text.toString())?.let { amount ->
+                feedback.text = try { DonationManager.launchUpi(host, options, amount) }
+                catch (_: IllegalArgumentException) { "Invalid UPI details. Ask for help in Telegram." }
             }
         }
-        support.item(pay, 10)
-        val actions = LinearLayout(host)
-        actions.addView(button("Copy UPI ID").apply {
+        support.add(pay, 13)
+        support.add(action("Copy UPI ID", height = 44).apply {
             setOnClickListener {
-                status.text = if (DonationManager.copyToClipboard(host, "UPI ID", options.upiId))
-                    "UPI ID copied." else "Unable to copy. Use the ID shown above."
+                feedback.text = if (DonationManager.copyToClipboard(host, "UPI ID", options.upiId))
+                    "UPI ID copied." else "Unable to copy. Use the ID above."
             }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(back, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-        back.setOnClickListener { select(false) }
-        support.item(actions, 8)
-        support.item(label("Confirm the recipient and amount in your UPI app.", 12f, "#A9B9D2"), 8)
-        root.item(status, 5)
-        if (settings != null) root.item(button("Plugin settings").apply {
+        }, 8)
+        support.add(text("Confirm the recipient and amount in your UPI app.", 11f, "#94A9C5").apply {
+            gravity = Gravity.CENTER
+        }, 10)
+
+        root.add(feedback, 9)
+        if (settings != null) root.add(action("Plugin settings", height = 44).apply {
             setOnClickListener { dialog.dismiss(); settings() }
-        }, 12)
-        root.item(button("Maybe later", "#172236").apply { setOnClickListener { dialog.dismiss() } }, 10)
-        root.item(label("Hungry Sturdy  ·  Community support", 11f, "#91A0BA"), 12)
-        select(startOnSupport)
+        }, 13)
+        root.add(text("Maybe later", 13f, "#94A9C5", true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(40)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }, 9)
+        showSupport(startOnSupport)
         dialog.setCanceledOnTouchOutside(true)
         dialog.setOnShowListener {
             dialog.window?.apply {
                 setBackgroundDrawableResource(android.R.color.transparent)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 val metrics = host.resources.displayMetrics
-                setLayout(minOf((metrics.widthPixels * 0.94f).toInt(), dp(480)), -2)
+                setLayout(minOf((metrics.widthPixels * .94f).toInt(), dp(440)), -2)
             }
-            if (startOnSupport) pay.requestFocus() else supportButton.requestFocus()
+            if (startOnSupport) supportTab.requestFocus() else communityTab.requestFocus()
         }
         return dialog
     }
