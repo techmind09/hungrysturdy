@@ -6,7 +6,6 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -17,9 +16,10 @@ object CommunitySupport {
     const val TELEGRAM_URL = DonationManager.TELEGRAM_URL
     const val UPI_ID = DonationManager.DEFAULT_UPI_ID
     private const val PREFS = "hungrysturdy_community_support"
-    private const val INTRO_SEEN = "intro_seen_v1"
+    private const val INTERVAL_MS = 12L * 60 * 60 * 1000
     private var installed = false
     private var activeDialog = WeakReference<AlertDialog>(null)
+    private var activeActivity = WeakReference<Activity>(null)
 
     private fun activity(context: Context): Activity? {
         var current = context
@@ -32,40 +32,53 @@ object CommunitySupport {
         return current as? Activity
     }
 
-    /** One introduction across all installed modules, on the next usable Activity. */
+    /** Track the host Activity. Provider home requests decide when to show the introduction. */
     fun install(context: Context, pluginName: String) {
         Handler(Looper.getMainLooper()).post {
             val app = context.applicationContext as? Application ?: return@post
             if (installed) return@post
             installed = true
+            activity(context)?.let { activeActivity = WeakReference(it) }
+            app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityResumed(activity: Activity) { activeActivity = WeakReference(activity) }
+                override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {}
+                override fun onActivityStarted(activity: Activity) {}
+                override fun onActivityPaused(activity: Activity) {}
+                override fun onActivityStopped(activity: Activity) {}
+                override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {}
+                override fun onActivityDestroyed(activity: Activity) {
+                    if (activeActivity.get() === activity) activeActivity.clear()
+                }
+            })
+        }
+    }
+
+    /** Show after twelve hours of first use, then at most once per twelve hours. */
+    fun onProviderOpened(context: Context, pluginName: String) {
+        Handler(Looper.getMainLooper()).post {
+            val app = context.applicationContext as? Application ?: return@post
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(INTRO_SEEN, false)) return@post
-            fun introduce(host: Activity) {
-                host.window.decorView.post {
-                    if (!host.isFinishing && !host.isDestroyed &&
-                        !prefs.getBoolean(INTRO_SEEN, false)) {
-                        if (showNow(host, pluginName, null)) {
-                            prefs.edit().putBoolean(INTRO_SEEN, true).apply()
-                        }
+            val key = pluginName.lowercase()
+            val firstKey = "first_open_v3_" + key
+            val shownKey = "last_shown_v3_" + key
+            val now = System.currentTimeMillis()
+            var firstOpen = prefs.getLong(firstKey, 0L)
+            if (firstOpen == 0L || firstOpen > now) {
+                firstOpen = now
+                prefs.edit().putLong(firstKey, now).apply()
+            }
+            val lastShown = prefs.getLong(shownKey, 0L)
+            if (now - firstOpen < INTERVAL_MS ||
+                (lastShown > 0L && now - lastShown < INTERVAL_MS)) return@post
+            val host = activity(context) ?: activeActivity.get() ?: return@post
+            host.window.decorView.post {
+                val current = System.currentTimeMillis()
+                if (!host.isFinishing && !host.isDestroyed &&
+                    current - prefs.getLong(shownKey, 0L) >= INTERVAL_MS) {
+                    if (showNow(host, pluginName, null)) {
+                        prefs.edit().putLong(shownKey, current).apply()
                     }
                 }
-            }
-            val current = activity(context)
-            if (current != null && !current.isFinishing && !current.isDestroyed) {
-                introduce(current)
-            } else {
-                app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-                    override fun onActivityResumed(activity: Activity) {
-                        app.unregisterActivityLifecycleCallbacks(this)
-                        introduce(activity)
-                    }
-                    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-                    override fun onActivityStarted(activity: Activity) {}
-                    override fun onActivityPaused(activity: Activity) {}
-                    override fun onActivityStopped(activity: Activity) {}
-                    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-                    override fun onActivityDestroyed(activity: Activity) {}
-                })
             }
         }
     }
