@@ -188,15 +188,15 @@ object DonationDialogFragment {
             gravity = Gravity.CENTER
         }, 12)
         val topics = LinearLayout(host)
-        topics.addView(text("♧  Broken Sources", 12f, "#D8E6FA", true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(43)
-            background = panel("#1D2940")
+        topics.addView(action("♧  Broken Sources", height = 43).apply {
+            textSize = 12f
+            contentDescription = "Report broken sources in Telegram"
+            setOnClickListener { feedback.text = DonationManager.openTelegram(host) }
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        topics.addView(text("✦  Plugin Requests", 12f, "#D8E6FA", true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(43)
-            background = panel("#1D2940")
+        topics.addView(action("✦  Plugin Requests", height = 43).apply {
+            textSize = 12f
+            contentDescription = "Request a plugin in Telegram"
+            setOnClickListener { feedback.text = DonationManager.openTelegram(host) }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
         community.add(topics, 18)
         community.add(action("➤   Join Telegram Group   ↗", "#27B0E8", "#168AC8", "#58C4EE", 56).apply {
