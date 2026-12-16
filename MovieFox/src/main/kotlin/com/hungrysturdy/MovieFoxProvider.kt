@@ -367,7 +367,8 @@ class MovieFoxProvider : MainAPI() {
         "json_tokyoinsider", "json_watchulz", "json_kissanime", "json_theanimeworld",
         "json_moviebox", "json_xdmovies", "json_hianime", "json_lux", "json_movieshub",
         "json_moviezwap", "json_tamilmv", "json_tamilblasters", "json_filmyzilla",
-        "filmseli", "hdmoviestime", "kdhindidubbed", "kdramasmaza", "yodesitv", "desiserials"
+        "filmseli", "hdmoviestime", "kdhindidubbed", "kdramasmaza", "yodesitv", "desiserials",
+        "sonyliv", "hotstarmirror"
     )
     private val csAnimesaltApi = "https://animesalt.cx"
     private val csToonstreamApi = "https://toonstream.us"
@@ -381,6 +382,7 @@ class MovieFoxProvider : MainAPI() {
         "hdhub4u", "4khdhub", "vegamovies", "bollyflix", "themoviesflix", "prmovies",
         "moviesdrive", "movies4u", "uhdmovies", "moviesmod", "dramaverse", "katdrama",
         "filmseli", "hdmoviestime", "kdhindidubbed", "kdramasmaza", "yodesitv", "desiserials",
+        "sonyliv", "hotstarmirror",
         "animeworld", "toonstream", "animesalt", "hindidrama", "sflix", "play4u"
     )
 
@@ -6373,7 +6375,14 @@ class MovieFoxProvider : MainAPI() {
                     if (sHtml.isBlank()) continue
                     domainResponded = true
                     val sDoc = Jsoup.parse(sHtml, dom)
-                    val cards = sDoc.select("div.card-grid a[href], a.card[href], article h3 a, article h2 a, article > a, div > article > a, a[rel=bookmark], div.latest-movies a[href], div.post-cards a[href], figure a[href], h2.entry-title a, h3.entry-title a, a.pdf-vtitle[href], article.pdf-vcard[data-href]")
+                    val cards = sDoc.select(
+                        "div.card-grid a[href], a.card[href], article h3 a, article h2 a, article > a, " +
+                            "div > article > a, a[rel=bookmark], div.latest-movies a[href], div.post-cards a[href], " +
+                            "figure a[href], h2.entry-title a, h3.entry-title a, h2 a[href], h3 a[href], " +
+                            ".entry-title a[href], .post-title a[href], .td-module-title a[href], " +
+                            ".listing-item a[href], a[href*='/episode/'], a[href*='video-episode'], " +
+                            "a.pdf-vtitle[href], article.pdf-vcard[data-href]"
+                    )
                     matchHref = cards.firstOrNull { el ->
                         val t = el.attr("title").ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }.ifBlank { el.text() }
                         val href = el.attr("href").ifBlank { el.attr("data-href") }
@@ -6423,17 +6432,47 @@ class MovieFoxProvider : MainAPI() {
                 return
             }
 
-            // Collect BOTH direct extractor hosts AND intermediate episode/archive wrapper links!
-            val candidateLinks = pDoc.select("a[href]")
-                .filter { a ->
-                    val txt = a.text().trim()
-                    !txt.contains("Zip", true) && !txt.contains("Batch", true)
+            // Collect direct hosts, archive wrappers, iframes and inline media.
+            // Several of the newer sites do not expose a normal download anchor:
+            // they put the player in an external iframe or a data-* attribute.
+            // The old `a[href]`-only parser therefore returned a successful search
+            // page but zero playback links.
+            val candidateLinks = pDoc.select(
+                "a[href], iframe[src], iframe[data-src], video[src], video source[src], " +
+                    "source[src], [data-src], [data-url], [data-embed], [data-video]"
+            ).mapNotNull { el ->
+                val txt = el.text().trim()
+                if (txt.contains("Zip", true) || txt.contains("Batch", true)) return@mapNotNull null
+                val rawHref = listOf("href", "data-src", "src", "data-url", "data-embed", "data-video")
+                    .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotBlank() } }
+                    ?: return@mapNotNull null
+                val href = normalizeUrl(rawHref, matchHref)
+                if (!href.startsWith("http") || href == matchHref || isJunkCandidateUrl(href)) return@mapNotNull null
+                val isFrameOrMedia = el.tagName().equals("iframe", true) ||
+                    el.tagName().equals("video", true) || el.tagName().equals("source", true)
+                val sameOrigin = runCatching {
+                    URI(href).host.equals(URI(dom).host, true)
+                }.getOrDefault(true)
+                val likelyPlayerAnchor = Regex("(?i)(watch|play|stream|player|embed|episode|server|online)").containsMatchIn("$txt $href")
+                val accepted = isDirectOrExtractorHost(href) || isIntermediateWrapperHost(href) ||
+                    href.contains(".m3u8", true) || href.contains(".mp4", true) || href.contains(".mpd", true) ||
+                    (isFrameOrMedia && !sameOrigin) || (!sameOrigin && likelyPlayerAnchor)
+                if (accepted) txt to href else null
+            }.distinctBy { it.second }
+
+            // Some players publish a direct HLS/DASH URL only inside a script.
+            // Emit those before trying wrapper extractors so playback can start
+            // even when the page has no visible server button.
+            val inlineMedia = Regex(
+                """https?://[^"'\s<>\\]+(?:\.m3u8|\.mp4|\.mpd)(?:\?[^"'\s<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            ).findAll(pHtml).map { it.value.replace("\\/", "/") }.distinct().take(6).toList()
+            if (inlineMedia.isNotEmpty()) {
+                inlineMedia.forEach { media ->
+                    dispatchEmbedOrDirect(displayTag, "Direct", media, matchHref, lc, emitSub, emitLink)
                 }
-                .map { a -> a.text().trim() to a.attr("href").trim() }
-                .filter { (_, href) ->
-                    href.startsWith("http") && (isDirectOrExtractorHost(href) || isIntermediateWrapperHost(href))
-                }
-                .distinctBy { it.second }
+                return
+            }
 
             val seasonFiltered = if (lc.isTv) {
                 candidateLinks.filter { (txt, _) ->
@@ -7150,10 +7189,15 @@ class MovieFoxProvider : MainAPI() {
                                     in jsonGenericServerKeys -> fetchFromGenericMirrorSite(
                                         lowKey,
                                         lowKey.removePrefix("json_").replace('_', ' ').replaceFirstChar { it.uppercase() },
-                                        if (lowKey == "desiserials" || lowKey == "yodesitv") {
-                                            listOf("/search.php?s={q}", "/?s={q}", "/search/{q}", "/search?q={q}")
-                                        } else {
-                                            listOf("/?s={q}", "/search/{q}", "/search?q={q}", "/search.php?q={q}")
+                                        when (lowKey) {
+                                            "desiserials", "yodesitv", "kdhindidubbed", "kdramasmaza" ->
+                                                listOf("/search.php?s={q}", "/?s={q}", "/search/{q}", "/search?q={q}", "/?search={q}")
+                                            "sonyliv" ->
+                                                listOf("/search?q={q}", "/search?query={q}", "/?q={q}")
+                                            "hotstarmirror" ->
+                                                listOf("/in/search?q={q}", "/in/search?query={q}", "/search?q={q}", "/?q={q}")
+                                            else ->
+                                                listOf("/?s={q}", "/search/{q}", "/search?q={q}", "/search.php?q={q}")
                                         },
                                         lc,
                                         emitSub,
