@@ -501,7 +501,7 @@ object MovieFoxSettingsDialog {
         "animeworld", "animesalt", "toonstream", "cinevood", "hindmoviez", "skymovies", "mlsbd", "zinkmovies", "zeefliz4k", "fibwatch",
         "zdkserials", "ringz", "kmmovies", "multimovies", "cinetv", "desiserials",
         "movy", "movielinkbd", "movieslinkbd", "hicine", "filmseli", "hdmoviestime",
-        "kdhindidubbed", "kdramasmaza", "yodesitv")
+        "kdhindidubbed", "kdramasmaza", "yodesitv", "sonyliv", "hotstarmirror")
 
     fun isAutoMirrors(ctx: Context?): Boolean {
         val c = ctx ?: appContext ?: return true
