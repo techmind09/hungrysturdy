@@ -1,18 +1,18 @@
 {
   "name": "Hungry Sturdy MovieFox",
   "description": "MovieFox Nuvio provider backed by the Hungry Sturdy deployment",
-  "version": "1.0.0",
-  "providers": [
+  "version": "1.0.1",
+  "scrapers": [
     {
       "id": "moviefox",
       "name": "MovieFox",
       "description": "MovieFox multi-source streams",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "techmind09",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/moviefox.js",
       "enabled": true,
-      "formats": ["mp4", "mkv", "hls", "dash"],
+      "formats": ["mp4", "mkv", "m3u8", "hls", "dash"],
       "contentLanguage": ["hi", "en", "multi"]
     }
   ]
