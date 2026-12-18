@@ -1,4 +1,4 @@
-version = 10
+version = 11
 
 cloudstream {
     description = "KDrama - Indian Others Web Series"
