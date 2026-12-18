@@ -118,7 +118,7 @@ object CommunitySupport {
             dialog.show()
             activeDialog = WeakReference(dialog)
             true
-        } catch (_: android.view.WindowManager.BadTokenException) {
+        } catch (_: RuntimeException) {
             false
         }
     }
