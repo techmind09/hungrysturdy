@@ -132,3 +132,33 @@ Hungry Sturdy is an independent community project and is not affiliated with Clo
 [Source](https://github.com/techmind09/hungrysturdy) · [Builds](https://github.com/techmind09/hungrysturdy/tree/builds) · [Issues](https://github.com/techmind09/hungrysturdy/issues) · [CloudStream](https://github.com/recloudstream/cloudstream)
 
 </div>
+
+
+## Nuvio plugin repository
+
+Hungry Sturdy also publishes a Nuvio-compatible MovieFox scraper. Nuvio reads the repository manifest from the raw repository root.
+
+### Install in Nuvio
+
+1. Open **Nuvio → Settings → Media → Plugins**.
+2. Enable **plugin providers globally**.
+3. Add this repository URL:
+
+   https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/
+
+4. Install the repository and enable **MovieFox** under Providers.
+
+### Available plugins
+
+| Plugin | Platform | Description |
+| :--- | :--- | :--- |
+| **MovieFox** | Nuvio scraper | Movie and TV streams through the Hungry Sturdy MovieFox deployment. |
+| **MovieFox** | CloudStream extension | Movie and series discovery with language filters, provider controls and playback preferences. |
+| **Anime** | CloudStream extension | Anime and cartoon sources, including GokuHD. |
+| **KDrama** | CloudStream extension | HindiDrama and WatchDrama sources for drama discovery. |
+| **Big Boss** | CloudStream extension | Series-focused Hindi and regional sources. |
+| **Multi / Multi2** | CloudStream source collections | Additional provider collections kept for development and reuse. |
+
+Nuvio files: [manifest.json](./manifest.json) · [MovieFox provider](./providers/moviefox.js)
+
+The Nuvio scraper uses a Promise-based getStreams function and returns normalized stream objects. Provider availability depends on the upstream source, title, region and source health.
