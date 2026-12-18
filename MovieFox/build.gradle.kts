@@ -1,3 +1,7 @@
+import com.lagradost.cloudstream3.TvType
+
+// MovieFox plugin metadata (Cloudstream 3 DSL)
+// Maintains compatibility with existing providers while keeping catalog filters standard.
 version = 30
 
 // Tracked upstream/source notes for maintainers (keep out of UI description)
