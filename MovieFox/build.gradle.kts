@@ -1,8 +1,7 @@
-version = 31
+version = 32
 cloudstream {
-    description = "MovieFox - Indian Hindi & English movies and web series"
+    description = "MovieFox Studio - Hindi & English Movies and Web Series | Server Controls, Playback Preferences and Diagnostics"
     authors = listOf("hungrysturdy")
-    // Keep legacy resource pack references intact so provider context initializes cleanly.
     requiresResources = false
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
