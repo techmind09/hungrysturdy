@@ -1,6 +1,6 @@
-version = 32
+version = 33
 cloudstream {
-    description = "MovieFox Studio - Hindi & English Movies and Web Series | Server Controls, Playback Preferences and Diagnostics"
+    description = "MovieFox Studio | Hindi & English Movies and Series • Server Manager • Playback Preferences • Diagnostics"
     authors = listOf("hungrysturdy")
     requiresResources = false
     status = 1
