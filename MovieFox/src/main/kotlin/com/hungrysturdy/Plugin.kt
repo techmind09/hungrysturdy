@@ -17,6 +17,7 @@ class MovieFoxPlugin : Plugin() {
 
     companion object {
         private val lifecycleHooked = AtomicBoolean(false)
+        private var foregroundActivity = java.lang.ref.WeakReference<Activity>(null)
     }
 
     init {
@@ -26,8 +27,28 @@ class MovieFoxPlugin : Plugin() {
     }
 
     private fun showSupportSettings(ctx: Context) {
-        com.hungrysturdy.support.CommunitySupport.show(ctx, "MovieFox") {
-            MovieFoxSettingsDialog.show(ctx)
+        Handler(Looper.getMainLooper()).post {
+            var current: Context? = ctx
+            var host: Activity? = null
+            repeat(16) {
+                if (current is Activity) host = current as? Activity
+                val wrapper = current as? android.content.ContextWrapper
+                val next = wrapper?.baseContext
+                current = if (host != null || next === current) null else next
+            }
+            val activity = host ?: foregroundActivity.get()
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                runCatching {
+                    android.widget.Toast.makeText(ctx, "MovieFox settings require an active Android screen.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                return@post
+            }
+            runCatching { MovieFoxSettingsDialog.show(activity) }.onFailure {
+                android.util.Log.e("MovieFox", "Unable to open settings", it)
+                runCatching {
+                    android.widget.Toast.makeText(activity, "Could not open MovieFox settings.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -142,8 +163,8 @@ class MovieFoxPlugin : Plugin() {
     }
 
     private fun installLifecycleGuard(context: Context) {
-        if (!lifecycleHooked.compareAndSet(false, true)) return
         val app = context.applicationContext as? Application ?: return
+        if (!lifecycleHooked.compareAndSet(false, true)) return
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 purgeExtraMainApis()
@@ -152,12 +173,15 @@ class MovieFoxPlugin : Plugin() {
                 purgeExtraMainApis()
             }
             override fun onActivityResumed(activity: Activity) {
+                foregroundActivity = java.lang.ref.WeakReference(activity)
                 purgeExtraMainApis()
             }
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
+            override fun onActivityDestroyed(activity: Activity) {
+                if (foregroundActivity.get() === activity) foregroundActivity.clear()
+            }
         })
     }
 
