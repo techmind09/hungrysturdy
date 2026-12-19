@@ -1,25 +1,11 @@
-version = 7
+version = 8
+
 cloudstream {
-    description = "Big Boss- Indian Hindi+Others Web Series"
+    description = "Big Boss Hub | Indian Reality Shows • Hindi Episodes and Web Series"
     authors = listOf("hungrysturdy")
     requiresResources = false
-
-    /**
-    * Status int as the following:
-    * 0: Down
-    * 1: Ok
-    * 2: Slow
-    * 3: Beta only
-    * */
-    status = 1 // will be 3 if unspecified
-
-    // List of video source types. Users are able to filter for extensions in a given category.
-    // You can find a list of available types here:
-    // https://recloudstream.github.io/cloudstream/html/app/com.lagradost.cloudstream3/-tv-type/index.html
-    tvTypes = listOf(
-        "Series"
-    )
+    status = 1
+    tvTypes = listOf("TvSeries")
     language = "hi"
-
     iconUrl = "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png"
 }
