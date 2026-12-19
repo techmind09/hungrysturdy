@@ -162,12 +162,7 @@ class MovieFoxPlugin : Plugin() {
     }
 
     override fun load(context: Context) {
-        val pluginFile = runCatching {
-            Plugin::class.java.getDeclaredField("__filename")
-                .apply { isAccessible = true }
-                .get(this) as? String
-        }.getOrNull()
-        com.hungrysturdy.support.CommunitySupport.install(context, "MovieFox", pluginFile)
+        com.hungrysturdy.support.CommunitySupport.install(context, "MovieFox")
         MovieFoxSettingsDialog.bindContext(context)
         MovieFoxCs3Bridge.bind(context)
         openSettings = { ctx: Context ->
