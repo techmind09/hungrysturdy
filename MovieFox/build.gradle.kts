@@ -1,4 +1,4 @@
-version = 30
+version = 31
 cloudstream {
     description = "MovieFox - Indian Hindi & English movies and web series"
     authors = listOf("hungrysturdy")
