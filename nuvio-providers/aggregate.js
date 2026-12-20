@@ -3,9 +3,9 @@ const { resolve, canonicalIdentity } = require('./resolver');
 
 // Return the first available sources promptly while the remaining searches warm the cache.
 function createAggregate({ search = resolve, entries = providers, firstWait = 14000,
-  grace = 1200, concurrency = 8, ttl = 90000, emptyTtl = 2000 } = {}) {
+  grace = 1200, concurrency = 4, ttl = 90000, emptyTtl = 2000 } = {}) {
   const cache = new Map();
-  const priority = ['sflix', 'hdhub4u', 'eclkarnis', 'eclfyron', 'eclesvyl', 'vegamovies', 'rogmovies', 'play4u'];
+  const priority = ['hdhub4u', 'sflix', 'vegamovies', 'rogmovies', 'play4u', 'kmmovies', 'india4movies', 'prmovies', 'eclkarnis', 'eclfyron', 'eclesvyl'];
   const ordered = [...entries].sort(([a], [b]) => {
     const rank = id => { const i = priority.indexOf(id); return i < 0 ? priority.length : i; };
     return rank(a) - rank(b);
@@ -22,8 +22,9 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 14
     const first = new Promise(done => { notify = done; });
     const job = { results: [], first, finished: false, until: Date.now() + ttl };
     let next = 0, found = false;
+    const searchUntil = Date.now() + 25000;
     async function worker() {
-      while (next < ordered.length) {
+      while (next < ordered.length && Date.now() < searchUntil) {
         const index = next++;
         try {
           const streams = await search(ordered[index][0], identity);
