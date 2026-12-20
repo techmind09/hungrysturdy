@@ -895,16 +895,23 @@ class GokuHDProvider : MainAPI() {
                     async { searchAnimeDekhoOnly(cleanQuery) },
                     async { searchAnimeDubHindiOnly(cleanQuery) }
                 )
-                jobs.awaitAll().flatten().distinctBy { it.url }
+                jobs.awaitAll().flatten().dedupeSearchResults()
             }
         } else {
             (searchGokuHDOnly(cleanQuery) +
                 searchToonPlayOnly(cleanQuery) +
                 searchAnimesaltDirect(cleanQuery) +
                 searchAnimeDekhoOnly(cleanQuery) +
-                searchAnimeDubHindiOnly(cleanQuery)).distinctBy { it.url }
+                searchAnimeDubHindiOnly(cleanQuery)).dedupeSearchResults()
         }
     }
+
+    /** Keep the first/highest-priority source for a title so parallel mirrors do not
+     * flood CloudStream search with identical cards (for example three Solo Leveling
+     * posters from the same catalog). */
+    private fun List<SearchResponse>.dedupeSearchResults(): List<SearchResponse> =
+        distinctBy { it.url.substringBefore('#') }
+            .distinctBy { "${it.name.trim().lowercase()}|${it.type}" }
 
     // =========================================================================
     // LOAD (Routes cleanly to GokuHD / ToonPlay / Animesalt / AnimeDekho / AnimeDubHindi)

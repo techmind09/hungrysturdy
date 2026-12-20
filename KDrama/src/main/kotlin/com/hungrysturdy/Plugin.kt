@@ -26,8 +26,11 @@ class Plugin : Plugin() {
 
         // Plugin Settings (DashReels VIP / Trial Token via standard AlertDialog)
         openSettings = { ctx ->
-            val activity = ctx as? Activity
-            if (activity != null && !activity.isFinishing) {
+            // CloudStream may provide a ContextWrapper instead of the Activity.
+            // Resolve the host before opening the settings dialog so the gear icon
+            // works consistently on desktop and Android hosts.
+            val activity = findActivity(ctx)
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
                 com.hungrysturdy.support.CommunitySupport.show(activity, "KDrama") {
                     showDashReelsSettingsDialog(activity)
                 }
@@ -128,6 +131,15 @@ class Plugin : Plugin() {
         registerExtractorAPI(SwVidMolyExtractor())
         registerExtractorAPI(VidMolyToExtractor())
     }
+}
+
+private fun findActivity(context: Context): Activity? {
+    var current: Context? = context
+    repeat(12) {
+        if (current is Activity) return current
+        current = (current as? android.content.ContextWrapper)?.baseContext
+    }
+    return null
 }
 
 object DashReelsSettingsKeys {

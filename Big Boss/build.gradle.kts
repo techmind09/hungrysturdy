@@ -1,4 +1,4 @@
-version = 8
+version = 9
 
 cloudstream {
     description = "Big Boss Hub | Indian Reality Shows • Hindi Episodes and Web Series"

@@ -7,6 +7,13 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
+        // Multi2 has no separate provider preferences. Expose the same polished
+        // support card from its gear icon instead of leaving the plugin without
+        // a settings action in CloudStream's extensions list.
+        openSettings = { ctx ->
+            Multi2Donation.open(ctx, "Multi2")
+        }
+
         // Main Providers
         registerMainAPI(SflixProvider())
         registerMainAPI(HindiDramaProvider())
