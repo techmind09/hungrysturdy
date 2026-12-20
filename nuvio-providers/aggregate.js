@@ -2,12 +2,19 @@ const { providers } = require('./config');
 const { resolve } = require('./resolver');
 
 async function allStreams(identity) {
-  const results = await Promise.allSettled(providers.map(([id]) => Promise.race([
-    resolve(id, identity),
-    new Promise(done => { const timer = setTimeout(() => done([]), 55000); timer.unref(); })
-  ])));
+  const results = new Array(providers.length);
+  const deadline = process.env.RENDER || process.env.VERCEL ? 25000 : 55000;
+  let timer;
+  const tasks = providers.map(([id], index) => resolve(id, identity)
+    .then(streams => { results[index] = streams; }).catch(() => {}));
+  try {
+    await Promise.race([
+      Promise.all(tasks),
+      new Promise(done => { timer = setTimeout(done, deadline); timer.unref(); })
+    ]);
+  } finally { clearTimeout(timer); }
   const seen = new Set();
-  return results.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(s => {
+  return results.filter(Boolean).flat().filter(s => {
     if (!s.url || seen.has(s.url)) return false;
     seen.add(s.url);
     return true;

@@ -1,4 +1,10 @@
 const { parseIdentity } = require('./identity');
+let tmdbContextResolver;
+let imdbContextResolver;
+function setContextResolvers(tmdb, imdb) {
+  tmdbContextResolver = tmdb;
+  imdbContextResolver = imdb;
+}
 
 async function getJson(url, timeout = 12000) {
   const response = await fetch(url, { signal: AbortSignal.timeout(timeout), headers: { Accept: 'application/json' } });
@@ -10,6 +16,11 @@ async function resolveMetadata(identity) {
   const { type, id, season, episode } = identity;
   let meta;
   const tmdb = /^tmdb:(movie|series):(\d+)$/.exec(id);
+  if (tmdb && tmdbContextResolver) {
+    const ctx = await tmdbContextResolver(type, id);
+    if (ctx?.title) return { type, title: ctx.title, altTitles: [], year: ctx.year || null,
+      imdbId: ctx.imdbId || null, tmdbId: tmdb[2], season, episode };
+  }
   if (id.startsWith('vega:')) {
     let source;
     try { source = new URL(Buffer.from(id.slice(5), 'base64url').toString('utf8')); }
@@ -36,8 +47,14 @@ async function resolveMetadata(identity) {
     const data = await getJson(`${base.replace(/\/$/, '')}/meta/${type}/${encodeURIComponent(id)}.json`, 45000);
     meta = data.meta;
   } else {
-    const data = await getJson(`https://v3-cinemeta.strem.io/meta/${type}/${encodeURIComponent(id)}.json`);
-    meta = data.meta;
+    const lookup = getJson(`https://v3-cinemeta.strem.io/meta/${type}/${encodeURIComponent(id)}.json`)
+      .then(data => { if (!data.meta?.name) throw Error('Missing metadata'); return data.meta; });
+    const alternatives = [lookup];
+    if (imdbContextResolver) alternatives.push(Promise.resolve().then(() => imdbContextResolver(type, id)).then(ctx => {
+      if (!ctx?.title) throw Error('Missing metadata');
+      return { id, name: ctx.title, releaseInfo: ctx.year, imdb_id: id, moviedb_id: ctx.tmdbId };
+    }));
+    try { meta = await Promise.any(alternatives); } catch { return null; }
   }
   if (!meta || !meta.name || (meta.id && meta.id !== id)) return null;
   const year = String(meta.releaseInfo || meta.year || '').match(/\b(?:19|20)\d{2}\b/)?.[0] || null;
@@ -46,4 +63,4 @@ async function resolveMetadata(identity) {
     tmdbId: tmdb ? tmdb[2] : meta.moviedb_id || null, season, episode };
 }
 
-module.exports = { resolveMetadata };
+module.exports = { resolveMetadata, setContextResolvers };
