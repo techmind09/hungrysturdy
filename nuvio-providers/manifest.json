@@ -1,0 +1,255 @@
+{
+  "name": "HungrySturdy Providers",
+  "version": "1.1.0",
+  "description": "Individual HungrySturdy movie and TV providers with title matching",
+  "scrapers": [
+    {
+      "id": "vegamovies",
+      "name": "VegaMovies",
+      "description": "VegaMovies via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vegamovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "rogmovies",
+      "name": "RogMovies",
+      "description": "RogMovies via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/rogmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "hdhub4u",
+      "name": "HDHub4u",
+      "description": "HDHub4u via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdhub4u.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "play4u",
+      "name": "Play4u",
+      "description": "Play4u via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/play4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ]
+    },
+    {
+      "id": "sflix",
+      "name": "Sflix",
+      "description": "Sflix via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/sflix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mpd"
+      ]
+    },
+    {
+      "id": "kmmovies",
+      "name": "KMMovies",
+      "description": "KMMovies via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kmmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "india4movies",
+      "name": "India4Movies",
+      "description": "India4Movies via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/india4movies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "prmovies",
+      "name": "Prmovies",
+      "description": "Prmovies via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/prmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "watchdrama",
+      "name": "WatchDrama",
+      "description": "WatchDrama via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/watchdrama.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ]
+    },
+    {
+      "id": "katdrama",
+      "name": "KatDrama",
+      "description": "KatDrama via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/katdrama.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimoviesdrive",
+      "name": "MoviesDrive",
+      "description": "MoviesDrive via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimoviesdrive.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimovies4u",
+      "name": "Movies4u",
+      "description": "Movies4u via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimovies4u.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimovieshunt",
+      "name": "MoviesHunt",
+      "description": "MoviesHunt via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimovieshunt.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desicinedoze",
+      "name": "Cinedoze",
+      "description": "Cinedoze via HungrySturdy resolver",
+      "version": "1.1.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desicinedoze.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    }
+  ]
+}

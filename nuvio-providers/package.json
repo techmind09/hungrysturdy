@@ -1,0 +1,18 @@
+{
+  "name": "hungrysturdy-nuvio-providers",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Individual HungrySturdy Nuvio providers and local resolver",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "smoke": "node test/live-smoke.js",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  }
+}

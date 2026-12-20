@@ -138,3 +138,12 @@ Contributions are welcome. Describe the change and the checks you performed in y
 Independent project. Use sources only for content you are authorized to access.
 
 </div>
+
+
+## HungrySturdy Nuvio provider pack
+
+The [local provider pack](./nuvio-providers/README.md) exposes individual movie and series sources, title matching and a Stremio stream addon for compatible catalogs.
+
+Run `nuvio-providers/start.cmd` with Node.js 22 or newer, then add `http://127.0.0.1:7001/manifest.json` in Nuvio Plugins. For compatible Stremio catalogs, install the catalog separately and add `http://127.0.0.1:7001/stremio/manifest.json` as the stream addon.
+
+The server must remain running. Provider availability and actual playback depend on upstream hosts. See the pack README for tested scope and limitations.
