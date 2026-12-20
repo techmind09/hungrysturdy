@@ -34,3 +34,12 @@ test('empty searches time out and duplicate URLs are removed', async () => {
   });
   assert.deepEqual(await hanging({ id: '2' }), []);
 });
+
+test('a hanging provider does not prevent later providers from being searched', async () => {
+  const aggregate = createAggregate({
+    entries: [['hang'], ['available']], concurrency: 1, providerWait: 10,
+    firstWait: 100, grace: 1,
+    search: id => id === 'hang' ? new Promise(() => {}) : Promise.resolve([{ url: 'https://example.org/available' }])
+  });
+  assert.equal((await aggregate({ id: '3' }))[0].url, 'https://example.org/available');
+});

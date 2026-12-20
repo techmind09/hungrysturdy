@@ -1,19 +1,14 @@
 const cheerio = require('cheerio');
 const { getSearchVariants, scoreCandidate, resolveHubCloud } = require('./matcher');
 const { resolveMirror } = require('../../mirrors');
+const { firstSuccessful } = require('../../concurrency');
 
 const MAIN_URL = 'https://go4.india4movies.click';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 function headers(referer = `${MAIN_URL}/`) {
@@ -212,11 +207,11 @@ async function searchOnce(query, trace = null) {
     `${MAIN_URL}/?s=${encodeURIComponent(query)}`,
   ];
 
-  for (const url of urls) {
+  return (await firstSuccessful(urls, 2, async url => {
     try {
       const res = await fetchWithTimeout(url, { headers: headers() }, 8500);
       if (trace) trace.searchStatus = res.status;
-      if (!res.ok) continue;
+      if (!res.ok) return null;
       const $ = cheerio.load(await res.text());
       const items = [];
       $('div.posts-wrapper article, article.post, article').each((_, el) => {
@@ -237,8 +232,8 @@ async function searchOnce(query, trace = null) {
     } catch (e) {
       if (trace) trace.searchError = e.message;
     }
-  }
-  return [];
+    return null;
+  })) || [];
 }
 
 async function processPost(match, { type, episode }, out, seen, trace = null) {
@@ -350,12 +345,12 @@ async function getStreamsForTitle({ type, title, year, season = null, episode = 
   const variants = getSearchVariants(title);
   const allFound = new Map();
 
-  for (const q of variants) {
-    const items = await searchOnce(q, trace);
-    for (const it of items) {
-      if (!allFound.has(it.url)) allFound.set(it.url, it);
-    }
-    if (allFound.size > 0) break;
+  const items = await firstSuccessful(variants, 2, async q => {
+    const hits = await searchOnce(q, trace);
+    return hits.length ? hits : null;
+  });
+  for (const it of items || []) {
+    if (!allFound.has(it.url)) allFound.set(it.url, it);
   }
 
   const candidates = [...allFound.values()];

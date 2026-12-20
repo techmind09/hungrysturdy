@@ -1,6 +1,7 @@
 const cheerio = require('cheerio');
 const { getSearchVariants, scoreCandidate } = require('./matcher');
 const { resolveMirror, mediaUrl } = require('../../mirrors');
+const { firstSuccessful } = require('../../concurrency');
 
 const FIREBASE_URL = 'https://cloudstreampluginhelper-default-rtdb.firebaseio.com/.json';
 const MIRROR_DOMAINS = [
@@ -21,13 +22,7 @@ let activeDomain = 'https://prmovies.com.cv';
 let fbCheckedAt = 0;
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function refreshFirebaseMirror() {
@@ -74,9 +69,9 @@ function isCfOrInvalid(status, body, requirePrmoviesHtml = false) {
   return false;
 }
 
-async function fetchSingle(url, referer = null, requirePrmoviesHtml = false, trace = null) {
+async function fetchSingle(url, referer = null, requirePrmoviesHtml = false, trace = null, timeoutMs = 7000) {
   try {
-    const res = await fetchWithTimeout(url, { headers: browserHeaders(referer), redirect: 'follow' }, 7000);
+    const res = await fetchWithTimeout(url, { headers: browserHeaders(referer), redirect: 'follow' }, timeoutMs);
     const text = await res.text();
     if (trace) trace.lastAttempt = `${new URL(url).host}:${res.status}`;
     if (res.ok && !isCfOrInvalid(res.status, text, requirePrmoviesHtml)) return text;
@@ -96,15 +91,14 @@ async function getPageWithMirrors(pathOrUrl, referer = null, requirePrmoviesHtml
   const suffix = matched ? pathOrUrl.slice(matched.length) : pathOrUrl;
   const candidates = [...new Set([activeDomain, ...MIRROR_DOMAINS])];
 
-  for (const domain of candidates) {
-    const html = await fetchSingle(`${domain}${suffix}`, referer, requirePrmoviesHtml, trace);
-    if (html) {
-      activeDomain = domain;
-      if (trace) trace.workingDomain = domain;
-      return html;
-    }
-  }
-  return null;
+  const result = await firstSuccessful(candidates, 3, async domain => {
+    const html = await fetchSingle(`${domain}${suffix}`, referer, requirePrmoviesHtml, trace, 4500);
+    return html ? { domain, html } : null;
+  });
+  if (!result) return null;
+  activeDomain = result.domain;
+  if (trace) trace.workingDomain = result.domain;
+  return result.html;
 }
 
 function fixUrl(href, base = activeDomain) {

@@ -1,7 +1,7 @@
 const cheerio = require('cheerio');
 const { titleMatches } = require('./matching');
 const { resolveMirror, mediaUrl } = require('./mirrors');
-const { mapLimit } = require('./concurrency');
+const { mapLimit, firstSuccessful } = require('./concurrency');
 const { createProvider: eclipsia } = require('./eclipsia');
 
 async function get(url, referer) {
@@ -105,9 +105,9 @@ async function fastLink(url, referer) {
 function tmfProvider() {
   return { async getStreamsForTitle(ctx) {
     if (!ctx.title || (ctx.type === 'series' && (!ctx.season || !ctx.episode))) return [];
-    for (const base of ['https://one.1moviesflix.lol', 'https://themoviesflixhq.com', 'https://moviesflixhq.com']) {
+    return (await firstSuccessful(['https://one.1moviesflix.lol', 'https://themoviesflixhq.com', 'https://moviesflixhq.com'], 3, async base => {
       const search = await get(base + '/?s=' + encodeURIComponent(ctx.title));
-      if (!search) continue;
+      if (!search) return null;
       const $ = cheerio.load(search.text), hits = [];
       $('article.latestpost a#featured-thumbnail').each((_, el) => {
         const a = $(el);
@@ -146,8 +146,8 @@ function tmfProvider() {
         });
         if (streams.flat().length) return streams.flat();
       }
-    }
-    return [];
+      return null;
+    })) || [];
   } };
 }
 module.exports = { multiProvider, tmfProvider, multiHits, driveLinks };

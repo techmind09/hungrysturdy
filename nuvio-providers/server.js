@@ -26,7 +26,7 @@ const server = http.createServer(async (req, res) => {
   if (!['GET', 'HEAD'].includes(req.method)) return send(405, '{}');
   try {
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/health') return send(200, JSON.stringify({ ok: true, version: '1.4.7', providers: [...ids] }));
+    if (url.pathname === '/health') return send(200, JSON.stringify({ ok: true, version: '1.4.8', providers: [...ids] }));
     if (url.pathname === '/stremio/manifest.json') return send(200, JSON.stringify(stremio.manifest));
     const aggregateRoute = /^\/aggregate\/(movie|series)\/(.+)\.json$/.exec(url.pathname);
     if (aggregateRoute) {

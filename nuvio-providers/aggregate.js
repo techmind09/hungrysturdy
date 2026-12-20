@@ -3,7 +3,8 @@ const { resolve, canonicalIdentity } = require('./resolver');
 
 // Return the first available sources promptly while the remaining searches warm the cache.
 function createAggregate({ search = resolve, entries = providers, firstWait = 14000,
-  grace = 1200, concurrency = 4, ttl = 90000, emptyTtl = 2000 } = {}) {
+  grace = 1600, concurrency = 8, providerWait = 15000, searchWindow = 60000,
+  ttl = 90000, emptyTtl = 2000 } = {}) {
   const cache = new Map();
   const priority = ['hdhub4u', 'sflix', 'vegamovies', 'rogmovies', 'play4u', 'kmmovies', 'india4movies', 'prmovies', 'eclkarnis', 'eclfyron', 'eclesvyl'];
   const ordered = [...entries].sort(([a], [b]) => {
@@ -22,17 +23,21 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 14
     const first = new Promise(done => { notify = done; });
     const job = { results: [], first, finished: false, until: Date.now() + ttl };
     let next = 0, found = false;
-    const searchUntil = Date.now() + 25000;
+    const searchUntil = Date.now() + searchWindow;
     async function worker() {
       while (next < ordered.length && Date.now() < searchUntil) {
         const index = next++;
+        let timer;
         try {
-          const streams = await search(ordered[index][0], identity);
+          const streams = await Promise.race([
+            search(ordered[index][0], identity),
+            new Promise(done => { timer = setTimeout(() => done([]), providerWait); })
+          ]);
           if (Array.isArray(streams) && streams.length) {
             job.results[index] = streams;
             if (!found) { found = true; notify(); }
           }
-        } catch {}
+        } catch {} finally { clearTimeout(timer); }
       }
     }
     Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, worker)).then(() => {
@@ -59,11 +64,13 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 14
       job = start(identity);
       cache.set(key, job);
     }
-    if (snapshot(job).length || job.finished) return snapshot(job);
+    if (job.finished) return snapshot(job);
     let timer;
-    try {
-      await Promise.race([job.first, new Promise(done => { timer = setTimeout(done, firstWait); })]);
-    } finally { clearTimeout(timer); }
+    if (!snapshot(job).length) {
+      try {
+        await Promise.race([job.first, new Promise(done => { timer = setTimeout(done, firstWait); })]);
+      } finally { clearTimeout(timer); }
+    }
     if (!job.finished && snapshot(job).length) {
       await new Promise(done => setTimeout(done, grace));
     }
