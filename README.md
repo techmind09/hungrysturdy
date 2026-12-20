@@ -1,143 +1,99 @@
-<div align="center">
+HungrySturdy · VegaMovies
 
-<img src="./246481509.png" alt="Hungry Sturdy logo" width="136" />
+**A little less searching. A little more watching.**
 
-# Hungry Sturdy
+HungrySturdy brings movie and series discovery into Nuvio and Stremio, with catalogs spanning Indian cinema, Hollywood, anime, K-drama and regional releases. Browse a collection, open a title and explore the sources available for it—all from your player.
 
-### A home for Hindi, regional and multilingual stories
+![HungrySturdy artwork](https://raw.githubusercontent.com/techmind09/nuvio-hungrysturdy/main/WhatsApp%20Image%202026-12-15%20at%201.22.55%20PM.jpeg)
 
-**CloudStream extensions · Nuvio MovieFox scraper · Kotlin source**
+## Pick your connection
 
-[![Build](https://github.com/techmind09/hungrysturdy/actions/workflows/build.yml/badge.svg)](https://github.com/techmind09/hungrysturdy/actions/workflows/build.yml)
-[![CloudStream](https://img.shields.io/badge/CloudStream-Extensions-6366f1?style=flat-square)](https://github.com/recloudstream/cloudstream)
-[![Language](https://img.shields.io/badge/Language-Kotlin-7f52ff?style=flat-square)](./build.gradle.kts)
-[![Community](https://img.shields.io/badge/Telegram-Community-229ED9?style=flat-square&logo=telegram&logoColor=white)](https://t.me/moviefoxchat)
+Copy one complete URL below. Each address has its own copy button.
 
-[Install](#install-in-cloudstream) · [Explore plugins](#plugin-library) · [Nuvio](#nuvio) · [Developers](#for-developers) · [Support](#support)
-
-</div>
-
----
-
-## Plugin library
-
-Five CloudStream extensions share one repository. Choose the catalog that matches your viewing preferences.
-
-| Extension | Collection | Version |
-| :--- | :--- | :---: |
-| [**Anime Atlas**](./Anime) | Anime movies, series and cartoons in Hindi, English and other available languages | 12 |
-| [**Big Boss Hub**](./Big%20Boss) | Indian reality shows and Hindi web series | 8 |
-| [**KDrama Select**](./KDrama) | Hindi and Asian drama episodes and series | 12 |
-| [**MovieFox Studio**](./MovieFox) | Movies and series with server controls, playback preferences and diagnostics | 34 |
-| [**Multi2 Cinema**](./Multi2) | Hindi and English movies, web series and mixed catalogs | 7 |
-
-Versions shown reflect the current source configuration. Check the [published plugin index](https://github.com/techmind09/hungrysturdy/blob/builds/plugins.json) for the latest available builds.
-
-## Install in CloudStream
-
-1. Open **CloudStream → Settings → Extensions**.
-2. Select **Add repository** and paste the URL below.
-3. Open **Hungry Birds Extensions** and install the plugins you want.
+### Render — current deployment
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/main/repo.json
+https://nuvio-hungrysturdy.onrender.com/manifest.json
 ```
 
-[View repository manifest](./repo.json) · [Browse published builds](https://github.com/techmind09/hungrysturdy/tree/builds)
-
-Already installed? Open Extensions and use **Update all** to check for newer versions.
-
-## Inside MovieFox Studio
-
-MovieFox brings discovery and source preferences into one settings panel.
-
-- **Languages** — Filter available results by language.
-- **Servers** — Manage enabled providers, order and supported domain overrides.
-- **Playback** — Adjust quality preferences and result labels.
-- **Appearance** — Personalize themes, posters and home sections.
-- **Diagnostics** — Inspect provider health and logs when a source fails.
-
-Availability varies by title, region and source. A successful build confirms compilation, and playback still depends on the host and provider.
-
-## Nuvio
-
-The repository also includes a separate MovieFox scraper for Nuvio.
-
-1. Open **Nuvio → Settings → Media → Plugins**.
-2. Enable plugin providers and add the repository URL.
-3. Install the repository and enable MovieFox.
+### Vercel — original deployment
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/
+https://hungrysturdy-vegamovies.vercel.app/manifest.json
 ```
 
-[Manifest](./manifest.json) · [MovieFox scraper](./providers/moviefox.js)
+The original Vercel address is preserved. It was paused after the hosting account exceeded its CPU allowance on December 19, 2026; use Render while that pause remains in effect. Render's free instance can sleep when idle, so the first request may take longer.
 
-## For developers
+## Make yourself at home
 
-### Project layout
+### Nuvio
+
+1. Open **Settings → Media → Addons**.
+2. Paste the Render manifest URL into **Addon URL**.
+3. Select **Install Addon** and check that **HungrySturdy** is active.
+4. Return to Home to browse its catalogs.
+
+Use the Addons section for these manifest URLs. A GitHub repository link or a raw JSON file does not replace the running addon server.
+
+### Stremio
+
+Open **Addons**, paste the manifest URL into the addon search/install field, then follow the installation prompt.
+
+You can also find the addon on [Stremio Addons](https://stremio-addons.net/addons/hungrysturdy-vegamovies).
+
+## Follow your mood
+
+Start with trending titles, switch to Bollywood or South Indian cinema, or settle into a series. The deployed manifest defines the exact collections your player sees.
+
+The last live check on December 19, 2026 returned **31 catalogs**, all with results. Earlier versions documented 43 source categories; that historical count should not be confused with the current deployed lineup. Catalog availability does not guarantee that every title has a working playback source.
+
+## Run your own copy
+
+Use a Node.js version supported by `package.json`.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm start
+```
+
+The build generates `manifest.json` from `manifest.js`. The server uses `PORT`, defaulting to `7000`.
+
+Local manifest:
 
 ```text
-Anime/       Anime extension
-Big Boss/    Reality and series extension
-KDrama/      Drama extension
-MovieFox/    Movie and series extension
-Multi2/      Mixed catalog extension
-shared/      Shared Kotlin support components
-providers/   Nuvio scraper
+http://127.0.0.1:7000/manifest.json
 ```
 
-The [Gradle settings](./settings.gradle.kts) define the modules included in the build. GitHub Actions compiles the extensions and publishes artifacts to the `builds` branch.
+Keep the server running while using the addon. On a phone or TV, use the server computer's LAN address instead of `127.0.0.1`.
 
-### Build locally
+## Hosting notes
 
-Use JDK 17 and an Android SDK with compile SDK 36. Set `JAVA_HOME` and `ANDROID_HOME`, or configure `sdk.dir` in your local `local.properties`.
+| Setting | Render |
+| --- | --- |
+| Service type | Node Web Service |
+| Build command | `npm install && npm run build` |
+| Start command | `npm start` |
+| Host environment variable | `HOST=0.0.0.0` |
 
-**Windows**
+For Vercel, retain `vercel.json` and its API routing. After deployment, check `/manifest.json`, then test a catalog using its type and ID from that live manifest.
 
-```powershell
-.\gradlew.bat make
-```
+## When something does not load
 
-**Linux / macOS**
+- **HTTP 402 or deployment paused:** use an available hosting URL; rebuilding alone does not clear an account quota pause.
+- **First request takes time:** allow the free hosting instance to wake up, then retry.
+- **Catalog appears empty:** refresh it and check upstream availability.
+- **A source will not play:** try another available source. Listing a stream is not proof that its host or format works in every player.
+- **Old addon still reports errors:** disable the unavailable installation and keep the working endpoint active.
 
-```bash
-chmod +x gradlew
-./gradlew make
-```
+## Project links
 
-[Build configuration](./build.gradle.kts) · [Workflow runs](https://github.com/techmind09/hungrysturdy/actions)
+[Source code](https://github.com/techmind09/nuvio-hungrysturdy) · [Report an issue](https://github.com/techmind09/nuvio-hungrysturdy/issues) · [Original VegaMovies provider](https://github.com/KSHITIJ8473/raghav/tree/master/VegaMovies/src/main/kotlin/com/vegamovies)
 
-<details>
-<summary><strong>Troubleshooting</strong></summary>
+When reporting a problem, include the title, catalog or source name, error message and approximate time. Do not include passwords or access tokens.
 
-| Issue | First check |
-| :--- | :--- |
-| Repository missing | Use the raw `repo.json` URL above. |
-| Plugin update missing | Check the latest workflow and published plugin index. |
-| Settings do not open | Check the plugin and CloudStream versions. Android dialogs require an active Android activity, which desktop clients may not provide. |
-| No playback links | Review language and quality filters, then try another available source. |
-| Local build fails | Check the JDK, Android SDK and the first error in the Gradle output. |
+Use content you are authorized to access. Catalog and playback availability depend on upstream providers.
 
-</details>
-
-## Support
-
-Join the [Hungry Sturdy community on Telegram](https://t.me/moviefoxchat) for discussion and plugin help. For reproducible bugs, [open a GitHub issue](https://github.com/techmind09/hungrysturdy/issues/new) with the plugin version, app version, device and error message. Remove cookies, tokens and private data from logs.
-
-Contributions are welcome. Describe the change and the checks you performed in your pull request.
-
----
-
-<div align="center">
-
-**Hungry Sturdy** · Built by the community
-
-[Source](https://github.com/techmind09/hungrysturdy) · [Builds](https://github.com/techmind09/hungrysturdy/tree/builds) · [CloudStream](https://github.com/recloudstream/cloudstream)
-
-Independent project. Use sources only for content you are authorized to access.
-
-</div>
 
 
 ## HungrySturdy Nuvio provider pack
@@ -145,3 +101,5 @@ Independent project. Use sources only for content you are authorized to access.
 Choose [HungrySturdy Streams or HungrySturdy Providers](./nuvio-providers/CLIENTS.md). Each has separate PC and mobile GitHub manifests. The hosted HTTPS resolver is served at `https://nuvio-hungrysturdy.onrender.com/hungrysturdy`.
 
 Streaming Catalogs Plus can be installed separately in Nuvio Addons. Its IMDb and TMDB catalog IDs are supported by the resolver. Source availability varies by title.
+
+Version 1.4.9 improves combined source collection and the Eclipsia search queue. Streams collects results for up to 18 seconds on the first request. Additional searches continue on the hosted service, and refreshing can reveal later results.

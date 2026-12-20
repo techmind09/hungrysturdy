@@ -66,15 +66,21 @@ async function canonicalIdentity(identity) {
   } catch { return identity; }
 }
 
-function resolve(provider, identity) {
+function resolve(provider, identity, interactive = false, prioritized = false) {
   if (!modules[provider]) return Promise.resolve([]);
+  if (interactive && modules[provider].prioritize && !prioritized) {
+    return contextFor(identity).then(async ctx => {
+      if (ctx) await modules[provider].prioritize(ctx);
+      return resolve(provider, identity, true, true);
+    });
+  }
   const key = JSON.stringify(identity);
   return cached(provider + ':' + key, cache, inflight, 60000, async () => {
     const context = await contextFor(identity);
     if (!context) return [];
     const name = providers.find(([id]) => id === provider)[1];
     const siteId = provider === 'vegamovies' ? 'v' : provider === 'rogmovies' ? 'r' : undefined;
-    const streams = await modules[provider].getStreamsForTitle({ ...context, siteId }, {});
+    const streams = await modules[provider].getStreamsForTitle({ ...context, siteId }, {}, interactive);
     return normalizeStreams(streams, name);
   }, 15000);
 }

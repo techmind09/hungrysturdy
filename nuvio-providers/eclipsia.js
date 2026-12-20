@@ -6,9 +6,11 @@ const registry = require('./vendor/eclipsia/registry.json');
 const jobs = [];
 let active = 0;
 const hosted = Boolean(process.env.RENDER || process.env.VERCEL);
-const MAX_WORKERS = hosted ? 3 : 20;
-const JOB_TIMEOUT = hosted ? 9000 : 18000;
-const QUEUE_TIMEOUT = hosted ? 14000 : 40000;
+// Eclipsia sources share a bounded worker pool. Queued searches must be allowed
+// to reach a worker even when earlier sources are slow.
+const MAX_WORKERS = Math.max(1, Math.min(8, Number(process.env.ECLIPSIA_WORKERS) || (hosted ? 4 : 8)));
+const JOB_TIMEOUT = hosted ? 12000 : 18000;
+const MAX_QUEUED = 256;
 const ids = new Map();
 
 async function json(url) {
@@ -38,14 +40,15 @@ async function tmdbIdFor(ctx) {
     }
     return null;
   })().catch(() => null);
-  ids.set(key, { promise, until: Date.now() + 600000 });
+  const entry = { promise, until: Date.now() + 600000 };
+  ids.set(key, entry);
+  promise.then(id => { if (!id) entry.until = Date.now() + 15000; });
   if (ids.size > 200) ids.delete(ids.keys().next().value);
   return promise;
 }
 function pump() {
   while (active < MAX_WORKERS && jobs.length) {
     const job = jobs.shift();
-    if (Date.now() - job.queued > QUEUE_TIMEOUT) { job.resolve([]); continue; }
     active++;
     let worker, timer, finished = false;
     function done(value) {
@@ -69,11 +72,20 @@ function pump() {
 }
 function createProvider(source) {
   if (!registry.some(r => r.source === source)) throw Error('Unknown source');
-  return { async getStreamsForTitle(ctx) {
+  const keyFor = ctx => JSON.stringify([source, ctx.type, String(ctx.tmdbId), ctx.season || null, ctx.episode || null]);
+  return { async prioritize(ctx) {
+    const tmdbId = await tmdbIdFor(ctx);
+    if (!tmdbId) return;
+    const key = keyFor({ ...ctx, tmdbId });
+    const index = jobs.findIndex(job => job.key === key);
+    if (index > 0) jobs.unshift(...jobs.splice(index, 1));
+  }, async getStreamsForTitle(ctx, trace, priority = false) {
     const tmdbId = await tmdbIdFor(ctx);
     if (!tmdbId || (ctx.type === 'series' && (!ctx.season || !ctx.episode))) return [];
-    return new Promise(resolve => {
-      jobs.push({ source, context: { ...ctx, tmdbId }, resolve, queued: Date.now() });
+    return new Promise((resolve, reject) => {
+      if (jobs.length >= MAX_QUEUED) return reject(Error('Source queue is full; retry later'));
+      const job = { source, key: keyFor({ ...ctx, tmdbId }), context: { ...ctx, tmdbId }, resolve };
+      if (priority) jobs.unshift(job); else jobs.push(job);
       pump();
     });
   } };

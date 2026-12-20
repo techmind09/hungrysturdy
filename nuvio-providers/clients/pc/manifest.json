@@ -1,13 +1,13 @@
 {
   "name": "HungrySturdy Providers",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "description": "Uses the HTTPS HungrySturdy resolver",
   "scrapers": [
     {
       "id": "vegamovies",
       "name": "VegaMovies",
       "description": "VegaMovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -25,7 +25,7 @@
       "id": "rogmovies",
       "name": "RogMovies",
       "description": "RogMovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -43,7 +43,7 @@
       "id": "hdhub4u",
       "name": "HDHub4u",
       "description": "HDHub4u via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -61,7 +61,7 @@
       "id": "play4u",
       "name": "Play4u",
       "description": "Play4u via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -78,7 +78,7 @@
       "id": "sflix",
       "name": "Sflix",
       "description": "Sflix via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -96,7 +96,7 @@
       "id": "kmmovies",
       "name": "KMMovies",
       "description": "KMMovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -114,7 +114,7 @@
       "id": "india4movies",
       "name": "India4Movies",
       "description": "India4Movies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -132,7 +132,7 @@
       "id": "prmovies",
       "name": "Prmovies",
       "description": "Prmovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -150,7 +150,7 @@
       "id": "watchdrama",
       "name": "WatchDrama",
       "description": "WatchDrama via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "tv"
@@ -166,7 +166,7 @@
       "id": "katdrama",
       "name": "KatDrama",
       "description": "KatDrama via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "tv"
@@ -183,7 +183,7 @@
       "id": "desimoviesdrive",
       "name": "MoviesDrive",
       "description": "MoviesDrive via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -201,7 +201,7 @@
       "id": "desimovies4u",
       "name": "Movies4u",
       "description": "Movies4u via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -219,7 +219,7 @@
       "id": "desimovieshunt",
       "name": "MoviesHunt",
       "description": "MoviesHunt via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -237,7 +237,7 @@
       "id": "desicinedoze",
       "name": "Cinedoze",
       "description": "Cinedoze via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -255,7 +255,7 @@
       "id": "eclbrellor",
       "name": "Internet Archive (Eclipsia)",
       "description": "Internet Archive (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -273,7 +273,7 @@
       "id": "ecldurnel",
       "name": "CTGMovies (Eclipsia)",
       "description": "CTGMovies (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -291,7 +291,7 @@
       "id": "eclesvyl",
       "name": "VidBolt (Eclipsia)",
       "description": "VidBolt (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -309,7 +309,7 @@
       "id": "eclevyrith",
       "name": "Vidrock (Eclipsia)",
       "description": "Vidrock (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -327,7 +327,7 @@
       "id": "eclfastrion",
       "name": "SweetFox (Eclipsia)",
       "description": "SweetFox (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -345,7 +345,7 @@
       "id": "eclfendrix",
       "name": "Cinejoy (Eclipsia)",
       "description": "Cinejoy (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -363,7 +363,7 @@
       "id": "eclfjoral",
       "name": "GramCinema (Eclipsia)",
       "description": "GramCinema (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -381,7 +381,7 @@
       "id": "eclfyndra",
       "name": "FshareTV (Eclipsia)",
       "description": "FshareTV (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -399,7 +399,7 @@
       "id": "eclfyron",
       "name": "KissKH (Eclipsia)",
       "description": "KissKH (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -417,7 +417,7 @@
       "id": "eclhaylox",
       "name": "VidLink (Eclipsia)",
       "description": "VidLink (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -435,7 +435,7 @@
       "id": "eclhexion",
       "name": "4KHDHub (Eclipsia)",
       "description": "4KHDHub (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -453,7 +453,7 @@
       "id": "ecljhaeros",
       "name": "MovieLinkBD (Eclipsia)",
       "description": "MovieLinkBD (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -471,7 +471,7 @@
       "id": "ecljyniq",
       "name": "Wikimedia (Eclipsia)",
       "description": "Wikimedia (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -489,7 +489,7 @@
       "id": "eclkarnis",
       "name": "Castle (Eclipsia)",
       "description": "Castle (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -507,7 +507,7 @@
       "id": "eclkethrax",
       "name": "VixSrc (Eclipsia)",
       "description": "VixSrc (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -525,7 +525,7 @@
       "id": "eclkolvyra",
       "name": "OttBangla (Eclipsia)",
       "description": "OttBangla (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -543,7 +543,7 @@
       "id": "eclkryxalia",
       "name": "Vidly (Eclipsia)",
       "description": "Vidly (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -561,7 +561,7 @@
       "id": "ecllyrin",
       "name": "MLSBD (Eclipsia)",
       "description": "MLSBD (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -579,7 +579,7 @@
       "id": "eclmaelith",
       "name": "Mapple (Eclipsia)",
       "description": "Mapple (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -597,7 +597,7 @@
       "id": "eclmavonyx",
       "name": "MovieBox (Eclipsia)",
       "description": "MovieBox (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -615,7 +615,7 @@
       "id": "eclnovus",
       "name": "MovieDokan (Eclipsia)",
       "description": "MovieDokan (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -633,7 +633,7 @@
       "id": "eclnyxora",
       "name": "Fojik (Eclipsia)",
       "description": "Fojik (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -651,7 +651,7 @@
       "id": "eclphraxis",
       "name": "Play4u (Eclipsia)",
       "description": "Play4u (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -669,7 +669,7 @@
       "id": "eclpynvix",
       "name": "ShowBox (Eclipsia)",
       "description": "ShowBox (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -687,7 +687,7 @@
       "id": "eclqorva",
       "name": "KatWorld (Eclipsia)",
       "description": "KatWorld (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -705,7 +705,7 @@
       "id": "eclquinox",
       "name": "VidNest (Eclipsia)",
       "description": "VidNest (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -723,7 +723,7 @@
       "id": "eclqyrvaen",
       "name": "HDHub4u (Eclipsia)",
       "description": "HDHub4u (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -741,7 +741,7 @@
       "id": "eclrynara",
       "name": "Vidy (Eclipsia)",
       "description": "Vidy (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -759,7 +759,7 @@
       "id": "eclsolunix",
       "name": "VegaMovies (Eclipsia)",
       "description": "VegaMovies (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -777,7 +777,7 @@
       "id": "eclsoryn",
       "name": "NetMirror (Eclipsia)",
       "description": "NetMirror (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -795,7 +795,7 @@
       "id": "eclsvartok",
       "name": "Vivarium (Eclipsia)",
       "description": "Vivarium (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -813,7 +813,7 @@
       "id": "eclsylphera",
       "name": "Cno (Eclipsia)",
       "description": "Cno (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -831,7 +831,7 @@
       "id": "ecltyvrel",
       "name": "Nxsha (Eclipsia)",
       "description": "Nxsha (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -849,7 +849,7 @@
       "id": "eclvornix",
       "name": "MoviesDrive (Eclipsia)",
       "description": "MoviesDrive (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -867,7 +867,7 @@
       "id": "eclwaelum",
       "name": "BingeBang (Eclipsia)",
       "description": "BingeBang (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -885,7 +885,7 @@
       "id": "eclwrenok",
       "name": "Purstream (Eclipsia)",
       "description": "Purstream (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -903,7 +903,7 @@
       "id": "eclzevran",
       "name": "TungTube (Eclipsia)",
       "description": "TungTube (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -921,7 +921,7 @@
       "id": "eclgravix",
       "name": "AnimeWorld (Eclipsia)",
       "description": "AnimeWorld (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -939,7 +939,7 @@
       "id": "eclilvyrel",
       "name": "ToonWorld4All (Eclipsia)",
       "description": "ToonWorld4All (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -957,7 +957,7 @@
       "id": "ecllenyr",
       "name": "AniZone (Eclipsia)",
       "description": "AniZone (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -975,7 +975,7 @@
       "id": "eclnoctyx",
       "name": "Toonix (Eclipsia)",
       "description": "Toonix (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -993,7 +993,7 @@
       "id": "eclonyxia",
       "name": "AniPM (Eclipsia)",
       "description": "AniPM (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1011,7 +1011,7 @@
       "id": "eclozeris",
       "name": "Anv (Eclipsia)",
       "description": "Anv (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1029,7 +1029,7 @@
       "id": "eclpraxiel",
       "name": "ReAnime (Eclipsia)",
       "description": "ReAnime (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1047,7 +1047,7 @@
       "id": "eclrylvane",
       "name": "WcoFlix (Eclipsia)",
       "description": "WcoFlix (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1065,7 +1065,7 @@
       "id": "eclvyranel",
       "name": "AnimeCube (Eclipsia)",
       "description": "AnimeCube (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1083,7 +1083,7 @@
       "id": "eclxandril",
       "name": "AniChan (Eclipsia)",
       "description": "AniChan (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1101,7 +1101,7 @@
       "id": "eclxylos",
       "name": "AniKage (Eclipsia)",
       "description": "AniKage (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1119,7 +1119,7 @@
       "id": "eclzyrvael",
       "name": "AniKoto (Eclipsia)",
       "description": "AniKoto (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1137,7 +1137,7 @@
       "id": "eclbdixcf",
       "name": "Circle FTP (Eclipsia)",
       "description": "Circle FTP (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1155,7 +1155,7 @@
       "id": "eclbdixdf",
       "name": "DhakaFlix FTP (Eclipsia)",
       "description": "DhakaFlix FTP (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1173,7 +1173,7 @@
       "id": "eclbdixfh",
       "name": "FlixHub FTP (Eclipsia)",
       "description": "FlixHub FTP (Eclipsia) via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1191,7 +1191,7 @@
       "id": "bollyflix",
       "name": "BollyFlix",
       "description": "BollyFlix via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1209,7 +1209,7 @@
       "id": "moviesmod",
       "name": "Moviesmod",
       "description": "Moviesmod via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1227,7 +1227,7 @@
       "id": "topmovies",
       "name": "TopMovies",
       "description": "TopMovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1245,7 +1245,7 @@
       "id": "multimovies",
       "name": "MultiMovies",
       "description": "MultiMovies via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",
@@ -1263,7 +1263,7 @@
       "id": "themoviesflix",
       "name": "TheMoviesFlix",
       "description": "TheMoviesFlix via HungrySturdy resolver",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",

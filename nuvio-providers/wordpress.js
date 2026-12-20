@@ -11,16 +11,20 @@ const sites = {
   topmovies: ['TopMovies', 'https://moviesleech.club']
 };
 let domains, domainUntil = 0, pending;
-async function get(url, referer) {
+async function get(url, referer, timeout = 12000) {
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(12000) });
+    const r = await fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(timeout) });
     return r.ok ? { text: await r.text(), url: r.url } : null;
   } catch { return null; }
 }
 async function originFor(key) {
   if (!domains || Date.now() > domainUntil) {
-    if (!pending) pending = get('https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json')
-      .then(r => { try { if (r) domains = JSON.parse(r.text); } catch {} domainUntil = Date.now() + 300000; })
+    if (!pending) pending = get('https://raw.githubusercontent.com/SaurabhKaperwan/Utils/refs/heads/main/urls.json', null, 2500)
+      .then(r => {
+        let updated = false;
+        try { if (r) { domains = JSON.parse(r.text); updated = true; } } catch {}
+        domainUntil = Date.now() + (updated ? 300000 : 15000);
+      })
       .finally(() => { pending = null; });
     await pending;
   }

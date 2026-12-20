@@ -2,10 +2,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { providers } = require('./config');
 const manifest = {
-  name: 'HungrySturdy Providers', version: '1.4.8',
+  name: 'HungrySturdy Providers', version: '1.4.9',
   description: 'Individual HungrySturdy movie and TV providers with title matching',
   scrapers: providers.map(([id, name, formats, types]) => ({
-    id, name, description: name + ' via HungrySturdy resolver', version: '1.4.8',
+    id, name, description: name + ' via HungrySturdy resolver', version: '1.4.9',
     author: 'HungrySturdy community', supportedTypes: types || ['movie', 'tv'],
     filename: `providers/${id}.js`, enabled: true, formats
   }))
