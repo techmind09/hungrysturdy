@@ -1,13 +1,13 @@
 {
   "name": "HungrySturdy Streams",
-  "version": "1.4.0",
+  "version": "1.4.2",
   "description": "Combined streams from HungrySturdy Providers",
   "scrapers": [
     {
       "id": "hungrysturdystreams",
       "name": "HungrySturdy Streams",
       "description": "Combined HungrySturdy sources",
-      "version": "1.4.0",
+      "version": "1.4.2",
       "author": "HungrySturdy community",
       "supportedTypes": [
         "movie",

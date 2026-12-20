@@ -2,28 +2,30 @@
 
 **Streams** combines available results in one Nuvio entry. **Providers** lists individually selectable entries. Both use the same HTTPS resolver. Enabling both can duplicate results.
 
+For mobile speed, enable HungrySturdy Streams and disable HungrySturdy Providers. Streams returns the first available results while other searches continue on the server. Refreshing a title can reveal additional results. Individual providers remain available when you need to select one explicitly. Availability depends on the title and upstream services.
+
 ### PC · HungrySturdy Streams
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/streams/manifest.json
+https://raw.githubusercontent.com/techmind09/nuvio-hungrysturdy/main/nuvio-providers/clients/pc/streams/manifest.json
 ```
 
 ### PC · HungrySturdy Providers
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json
+https://raw.githubusercontent.com/techmind09/nuvio-hungrysturdy/main/nuvio-providers/clients/pc/manifest.json
 ```
 
 ### Mobile · HungrySturdy Streams
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/streams/manifest.json
+https://raw.githubusercontent.com/techmind09/nuvio-hungrysturdy/main/nuvio-providers/clients/mobile/streams/manifest.json
 ```
 
 ### Mobile · HungrySturdy Providers
 
 ```text
-https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json
+https://raw.githubusercontent.com/techmind09/nuvio-hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json
 ```
 
 Paste URLs under Nuvio Settings → Media → Plugins. These hosted manifests work on PC and mobile without a local resolver once the HTTPS service is deployed. The first request may take time while the service wakes.

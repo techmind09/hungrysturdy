@@ -5,10 +5,16 @@ function getStreams(tmdbId, mediaType, seasonNum, episodeNum) {
   if (!id) return Promise.resolve([]);
   var url = BASE + "/aggregate/" + type + "/" + encodeURIComponent(id) + ".json?season=" +
     encodeURIComponent(String(seasonNum || 1)) + "&episode=" + encodeURIComponent(String(episodeNum || 1));
-  return fetch(url, { headers: { Accept: "application/json" } }).then(function(r) {
-    return r.ok ? r.json() : { streams: [] };
-  }).then(function(body) { return body && Array.isArray(body.streams) ? body.streams : []; })
-    .catch(function() { return []; });
+  function request() {
+    return fetch(url, { headers: { Accept: "application/json" } }).then(function(r) {
+      return r.ok ? r.json() : { streams: [] };
+    }).then(function(body) { return body && Array.isArray(body.streams) ? body.streams : []; })
+      .catch(function() { return []; });
+  }
+  return request().then(function(streams) {
+    if (streams.length) return streams;
+    return new Promise(function(done) { setTimeout(done, 1500); }).then(request);
+  });
 }
 if (typeof module !== "undefined" && module.exports) module.exports = { getStreams: getStreams };
 else if (typeof global !== "undefined") global.getStreams = getStreams;

@@ -15,7 +15,7 @@ for (const platform of ['pc', 'mobile']) {
     assert.equal(streams.name, 'HungrySturdy Streams');
     assert.equal(streams.scrapers.length, 1);
     let url;
-    const context = { module: { exports: {} }, fetch: async u => {
+    const context = { module: { exports: {} }, setTimeout: done => done(), fetch: async u => {
       url = u; return { ok: true, json: async () => ({ streams: [] }) };
     } };
     const code = fs.readFileSync(path.join(streamsDir, streams.scrapers[0].filename), 'utf8');
