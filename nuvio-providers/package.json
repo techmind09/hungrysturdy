@@ -1,6 +1,6 @@
 {
   "name": "hungrysturdy-nuvio-providers",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Individual HungrySturdy Nuvio providers and local resolver",
   "engines": {
@@ -13,6 +13,8 @@
     "build": "node build.js"
   },
   "dependencies": {
-    "cheerio": "^1.0.0"
+    "cheerio": "^1.0.0",
+    "ipaddr.js": "^2.5.0",
+    "undici": "^7.30.5"
   }
 }

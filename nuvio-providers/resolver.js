@@ -1,6 +1,13 @@
 const { providers } = require('./config');
 const { resolveMetadata } = require('./metadata');
-const modules = Object.fromEntries(providers.map(([id]) => [id, require('./upstream/providers/' + (id === 'rogmovies' ? 'vegamovies' : id))]));
+const eclipsiaRegistry = require('./vendor/eclipsia/registry.json');
+const modules = Object.fromEntries(providers.map(([id]) => {
+  const entry = eclipsiaRegistry.find(item => item.id === id);
+  if (id === 'multimovies') return [id, require('./raghav').multiProvider()];
+  if (id === 'themoviesflix') return [id, require('./raghav').tmfProvider()];
+  return [id, require('./wordpress').sites[id] ? require('./wordpress').createProvider(id) : entry ? require('./eclipsia').createProvider(entry.source)
+    : require('./upstream/providers/' + (id === 'rogmovies' ? 'vegamovies' : id))];
+}));
 const inflight = new Map();
 const cache = new Map();
 const metadataInflight = new Map();
@@ -28,10 +35,10 @@ function normalizeStreams(list, providerName) {
     if (!s || typeof s.url !== 'string' || !/^https?:\/\//i.test(s.url) || seen.has(s.url)) return [];
     seen.add(s.url);
     const headers = { ...(s.behaviorHints?.proxyHeaders?.request || {}), ...(s.headers || {}) };
-    const quality = `${s.name || ''} ${s.title || ''}`.match(/\b(2160|1440|1080|720|576|480|360|240)p\b/i)?.[0] || 'Unknown';
-    const title = String(s.title || providerName);
+    const quality = `${s.quality || ''} ${s.name || ''} ${s.title || ''}`.match(/\b(2160|1440|1080|720|576|480|360|240)p\b/i)?.[0] || 'Unknown';
+    const title = String(s.title || providerName).replace(/[\u200B-\u200F\uFEFF]/g, '');
     const detail = title.split(/\r?\n/)[0]
-      .replace(new RegExp(providerName, 'ig'), '')
+      .replace(new RegExp(providerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), '')
       .replace(/\b(?:2160|1440|1080|720|576|480|360|240)p\b/ig, '')
       .replace(/[\[\]()]/g, ' ')
       .replace(/\s+/g, ' ')

@@ -1,0 +1,80 @@
+const { Worker } = require('node:worker_threads');
+const path = require('node:path');
+const { titleMatches } = require('./matching');
+const registry = require('./vendor/eclipsia/registry.json');
+
+const jobs = [];
+let active = 0;
+const MAX_WORKERS = 20;
+const JOB_TIMEOUT = 18000;
+const QUEUE_TIMEOUT = 40000;
+const ids = new Map();
+
+async function json(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  return r.ok ? r.json() : null;
+}
+async function tmdbIdFor(ctx) {
+  if (ctx.tmdbId && /^\d+$/.test(String(ctx.tmdbId))) return String(ctx.tmdbId);
+  const key = JSON.stringify([ctx.type, ctx.imdbId, ctx.title, ctx.year]);
+  const old = ids.get(key);
+  if (old && old.until > Date.now()) return old.promise;
+  const promise = (async () => {
+    const type = ctx.type === 'series' ? 'series' : 'movie';
+    const lookup = async id => {
+      const m = (await json('https://v3-cinemeta.strem.io/meta/' + type + '/' + encodeURIComponent(id) + '.json'))?.meta;
+      if (!m || !titleMatches(m.name, [ctx.title, ...(ctx.altTitles || [])], ctx.year)) return null;
+      const year = String(m.releaseInfo || m.year || '').match(/\b(?:19|20)\d{2}\b/)?.[0];
+      if (ctx.year && year && String(ctx.year) !== year) return null;
+      return /^\d+$/.test(String(m.moviedb_id || '')) ? String(m.moviedb_id) : null;
+    };
+    if (ctx.imdbId) return lookup(ctx.imdbId);
+    const data = await json('https://v3-cinemeta.strem.io/catalog/' + type + '/top/search=' + encodeURIComponent(ctx.title) + '.json');
+    for (const hit of (data?.metas || []).slice(0, 5)) {
+      if (!hit.id?.startsWith('tt') || !titleMatches(hit.name, [ctx.title, ...(ctx.altTitles || [])], ctx.year)) continue;
+      const id = await lookup(hit.id);
+      if (id) return id;
+    }
+    return null;
+  })().catch(() => null);
+  ids.set(key, { promise, until: Date.now() + 600000 });
+  if (ids.size > 200) ids.delete(ids.keys().next().value);
+  return promise;
+}
+function pump() {
+  while (active < MAX_WORKERS && jobs.length) {
+    const job = jobs.shift();
+    if (Date.now() - job.queued > QUEUE_TIMEOUT) { job.resolve([]); continue; }
+    active++;
+    let worker, timer, finished = false;
+    function done(value) {
+      if (finished) return;
+      finished = true; clearTimeout(timer); active--;
+      if (worker) worker.terminate().catch(() => {});
+      job.resolve(Array.isArray(value) ? value : []);
+      pump();
+    }
+    try {
+      worker = new Worker(path.join(__dirname, 'eclipsia-worker.js'), {
+        workerData: { source: job.source, context: job.context },
+        resourceLimits: { maxOldGenerationSizeMb: 64 }
+      });
+      timer = setTimeout(() => done([]), JOB_TIMEOUT);
+      worker.once('message', done);
+      worker.once('error', () => done([]));
+      worker.once('exit', () => done([]));
+    } catch { done([]); }
+  }
+}
+function createProvider(source) {
+  if (!registry.some(r => r.source === source)) throw Error('Unknown source');
+  return { async getStreamsForTitle(ctx) {
+    const tmdbId = await tmdbIdFor(ctx);
+    if (!tmdbId || (ctx.type === 'series' && (!ctx.season || !ctx.episode))) return [];
+    return new Promise(resolve => {
+      jobs.push({ source, context: { ...ctx, tmdbId }, resolve, queued: Date.now() });
+      pump();
+    });
+  } };
+}
+module.exports = { createProvider, tmdbIdFor };

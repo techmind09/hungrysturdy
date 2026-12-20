@@ -42,7 +42,8 @@ async function resolveMetadata(identity) {
   if (!meta || !meta.name || (meta.id && meta.id !== id)) return null;
   const year = String(meta.releaseInfo || meta.year || '').match(/\b(?:19|20)\d{2}\b/)?.[0] || null;
   const aliases = [...new Set([meta.originalTitle, ...(meta.aliases || [])].filter(Boolean))];
-  return { type, title: meta.name, altTitles: aliases, year, imdbId: id.startsWith('tt') ? id : meta.imdb_id || null, season, episode };
+  return { type, title: meta.name, altTitles: aliases, year, imdbId: id.startsWith('tt') ? id : meta.imdb_id || null,
+    tmdbId: tmdb ? tmdb[2] : meta.moviedb_id || null, season, episode };
 }
 
 module.exports = { resolveMetadata };
