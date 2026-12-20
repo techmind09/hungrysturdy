@@ -17,9 +17,16 @@ async function resolveMetadata(identity) {
   let meta;
   const tmdb = /^tmdb:(movie|series):(\d+)$/.exec(id);
   if (tmdb && tmdbContextResolver) {
-    const ctx = await tmdbContextResolver(type, id);
-    if (ctx?.title) return { type, title: ctx.title, altTitles: [], year: ctx.year || null,
+    let ctx;
+    try { ctx = await tmdbContextResolver(type, id); } catch {}
+    if (!ctx?.title) {
+      try { ctx = await tmdbContextResolver(type, id); } catch {}
+    }
+    if (ctx?.title) return { type, title: ctx.title, altTitles: ctx.originalTitle ? [ctx.originalTitle] : [], year: ctx.year || null,
       imdbId: ctx.imdbId || null, tmdbId: tmdb[2], season, episode };
+    // The mounted resolver already owns this metadata endpoint. Avoid calling
+    // the same service over HTTP while its upstream lookup is unavailable.
+    return null;
   }
   if (id.startsWith('vega:')) {
     let source;
