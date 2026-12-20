@@ -102,4 +102,4 @@ Choose [HungrySturdy Streams or HungrySturdy Providers](./nuvio-providers/CLIENT
 
 Streaming Catalogs Plus can be installed separately in Nuvio Addons. Its IMDb and TMDB catalog IDs are supported by the resolver. Source availability varies by title.
 
-Version 1.4.9 improves combined source collection and the Eclipsia search queue. Streams collects results for up to 18 seconds on the first request. Additional searches continue on the hosted service, and refreshing can reveal later results.
+Version 1.4.10 improves combined source collection and the Eclipsia search queue. Streams collects results for up to 18 seconds on the first request. Additional searches continue on the hosted service, and refreshing can reveal later results.

@@ -3,7 +3,7 @@ const { allStreams } = require('./aggregate');
 
 const manifest = {
   id: 'community.hungrysturdy.local.streams',
-  version: '1.4.9',
+  version: '1.4.10',
   name: 'HungrySturdy Streams',
   description: 'Local streams for titles from compatible IMDb and TMDB catalogs.',
   types: ['movie', 'series'],

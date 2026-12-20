@@ -1,4 +1,5 @@
 const cheerio = require('cheerio');
+const { firstSuccessful } = require('../../concurrency');
 
 const WEB_UA =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36';
@@ -110,13 +111,7 @@ const USER_COOKIES = process.env.SFLIX_COOKIE || 'sflix_i18n_lang=en';
 let cachedToken = { value: '', at: 0 };
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 8500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function getAoneroomToken() {
@@ -316,12 +311,10 @@ async function getStreamsForTitle(
   const primaryQuery = queries[0] || title;
   if (trace) trace.queries = queries;
 
+  const htmlSearch = searchSflixHtml(primaryQuery, wantType);
   const token = await getAoneroomToken();
-  const jobs = [
-    searchAoneroom(primaryQuery, wantType, token),
-    searchAoneroom(`${primaryQuery} Hindi`, wantType, token),
-    searchSflixHtml(primaryQuery, wantType),
-  ];
+  const jobs = [htmlSearch, searchAoneroom(primaryQuery, wantType, token),
+    searchAoneroom(`${primaryQuery} Hindi`, wantType, token)];
   if (queries[1]) jobs.push(searchAoneroom(queries[1], wantType, token));
 
   const results = await Promise.all(jobs);
@@ -361,7 +354,7 @@ async function getStreamsForTitle(
   const topTargets = new Map();
   const dubs = await fetchDetailDubs(scored[0].s);
   for (const d of dubs) topTargets.set(d.subjectId, d);
-  for (const extra of scored.slice(1)) {
+  for (const extra of scored.slice(1, 3)) {
     if (!topTargets.has(extra.s.subjectId)) topTargets.set(extra.s.subjectId, extra.s);
   }
 
@@ -460,37 +453,19 @@ async function getStreamsForTitle(
         return hit;
       };
 
-      for (const domain of WEB_DOMAINS) {
-        try {
-          const r = await fetchWithTimeout(
-            `${domain}/wefeed-h5api-bff/subject/play?${baseQuery}`,
-            { headers: reqHeaders },
-            7000
-          );
-          if (r.ok) {
-            const j = await r.json();
-            const d = j && j.data && (j.data.data || j.data);
-            if (d) {
-              const a = collect(d.hls, 'HLS');
-              const b = collect(d.dash, 'DASH');
-              const c = collect(d.streams, 'MP4');
-              if (a || b || c) return;
-            }
-          }
-          const dl = await fetchWithTimeout(
-            `${domain}/wefeed-h5api-bff/subject/download?${baseQuery}`,
-            { headers: reqHeaders },
-            7000
-          );
-          if (dl.ok) {
-            const j2 = await dl.json();
-            const d2 = j2 && j2.data && (j2.data.data || j2.data);
-            if (d2 && collect(d2.downloads, 'DL')) return;
-          }
-        } catch {
-          // next domain
-        }
-      }
+      const endpoints = WEB_DOMAINS.flatMap(domain => ['play', 'download'].map(action => ({ domain, action })));
+      const result = await firstSuccessful(endpoints, endpoints.length, async ({ domain, action }) => {
+        const r = await fetchWithTimeout(`${domain}/wefeed-h5api-bff/subject/${action}?${baseQuery}`,
+          { headers: reqHeaders }, 5500);
+        if (!r.ok) return null;
+        const json = await r.json();
+        const data = json?.data?.data || json?.data;
+        const lists = action === 'play' ? [[data?.hls, 'HLS'], [data?.dash, 'DASH'], [data?.streams, 'MP4']]
+          : [[data?.downloads, 'DL']];
+        return lists.some(([list]) => Array.isArray(list) && list.some(x => !x?.vipLocked && /^https?:\/\//i.test(x?.url || '')))
+          ? lists : null;
+      });
+      if (result) for (const [list, kind] of result) collect(list, kind);
     })
   );
 

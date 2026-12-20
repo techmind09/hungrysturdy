@@ -4,7 +4,7 @@ const { resolve, canonicalIdentity } = require('./resolver');
 // Collect available sources within the response budget while remaining searches warm the cache.
 function createAggregate({ search = resolve, entries = providers, firstWait = 14000,
   grace = 1600, collectWait = 18000, concurrency = 12, eclipsiaConcurrency = 8,
-  providerWait = 12000, eclipsiaWait = 180000, searchWindow = 210000,
+  providerWait = 12000, slowProviderWait = 45000, eclipsiaWait = 180000, searchWindow = 210000,
   ttl = 90000, emptyTtl = 2000 } = {}) {
   const cache = new Map();
   const priority = ['hdhub4u', 'sflix', 'vegamovies', 'rogmovies', 'play4u', 'kmmovies', 'india4movies', 'prmovies', 'eclkarnis', 'eclfyron', 'eclesvyl'];
@@ -26,6 +26,7 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 14
     let found = false;
     const searchUntil = Date.now() + searchWindow;
     const indexed = ordered.map((entry, index) => ({ entry, index }));
+    const slowSources = new Set(['hdhub4u', 'sflix', 'rogmovies', 'india4movies', 'prmovies']);
     function runLane(items, limit, wait) {
       let next = 0;
       async function worker() {
@@ -35,7 +36,7 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 14
           try {
             const streams = await Promise.race([
               search(entry[0], identity),
-              new Promise(done => { timer = setTimeout(() => done([]), wait); })
+              new Promise(done => { timer = setTimeout(() => done([]), slowSources.has(entry[0]) ? slowProviderWait : wait); })
             ]);
             if (Array.isArray(streams) && streams.length) {
               job.results[index] = streams;

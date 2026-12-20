@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const cheerio = require('cheerio');
+const { firstSuccessful } = require('../../concurrency');
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -126,6 +127,7 @@ const NOISE_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u200B-\u200F\u202A-\u202E\uFE00-\uFE0F\uE000-\uF8FF\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF\u31C0-\u31EF\u3000-\u303F\uFF00-\uFFEF]+/g;
 
 const domainState = { value: null, at: 0 };
+let domainPending = null;
 const htmlCache = new Map();
 const HTML_TTL = 2 * 60 * 1000;
 const HTML_MAX = 32;
@@ -143,13 +145,7 @@ function browserHeaders(referer = null, extra = {}) {
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function fetchText(url, referer = null, timeoutMs = 10000) {
@@ -241,57 +237,29 @@ async function getFirebaseDomain() {
 
 async function getDomain() {
   const now = Date.now();
-  if (domainState.value && now - domainState.at < 10 * 60 * 1000) return domainState.value;
-
-  const fb = await getFirebaseDomain();
-  if (fb) {
-    domainState.value = fb;
-    domainState.at = now;
-    return fb;
-  }
-
-  for (const status of STATUS_HOSTS) {
-    try {
-      const res = await fetchWithTimeout(
-        status,
-        { headers: { 'User-Agent': UA, Referer: 'https://hdhub4u.hot/' } },
-        5000
-      );
-      if (!res || !res.ok) continue;
-      const json = await res.json();
-      if (!json || !json.c) continue;
-      const url = b64Decode(json.c).split('?')[0].trim().replace(/\/+$/, '');
-      if (url.startsWith('http')) {
-        domainState.value = url;
-        domainState.at = now;
-        return url;
-      }
-    } catch {
-      // next
-    }
-  }
-
-  for (const ping of ['https://dns.pingora.fyi/v2/ping', 'https://cdn.hub4u.cloud/v2/ping']) {
-    try {
-      const res = await fetchWithTimeout(ping, { headers: { 'User-Agent': UA } }, 5000);
-      if (!res || !res.ok) continue;
-      const json = await res.json();
-      const encoded = json && json.info && json.info.c;
-      if (!encoded) continue;
-      const url = b64Decode(encoded).split('?')[0].trim().replace(/\/+$/, '');
-      if (url.startsWith('http')) {
-        domainState.value = url;
-        domainState.at = now;
-        return url;
-      }
-    } catch {
-      // next
-    }
-  }
-
-  domainState.value = FALLBACK_DOMAIN;
-  domainState.at = now;
-  return FALLBACK_DOMAIN;
+  const lifetime = domainState.value === FALLBACK_DOMAIN ? 15000 : 600000;
+  if (domainState.value && now - domainState.at < lifetime) return domainState.value;
+  if (domainPending) return domainPending;
+  domainPending = (async () => {
+    const sources = [null, ...STATUS_HOSTS, 'https://dns.pingora.fyi/v2/ping', 'https://cdn.hub4u.cloud/v2/ping'];
+    const domain = await firstSuccessful(sources, sources.length, async endpoint => {
+      if (!endpoint) return getFirebaseDomain();
+      try {
+        const res = await fetchWithTimeout(endpoint, { headers: { 'User-Agent': UA, Referer: 'https://hdhub4u.hot/' } }, 4500);
+        if (!res.ok) return null;
+        const data = await res.json();
+        const encoded = data?.c || data?.info?.c;
+        if (!encoded) return null;
+        const value = b64Decode(encoded).split('?')[0].trim().replace(/\/+$/, '');
+        const url = new URL(value);
+        return url.protocol === 'https:' ? url.origin : null;
+      } catch { return null; }
+    });
+    domainState.value = domain || domainState.value || FALLBACK_DOMAIN;
+    domainState.at = Date.now();
+    return domainState.value;
+  })().finally(() => { domainPending = null; });
+  return domainPending;
 }
 
 function cleanText(text) {
