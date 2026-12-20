@@ -5,6 +5,7 @@ const { providers } = require('./config');
 const { parseIdentity } = require('./identity');
 const { resolve } = require('./resolver');
 const stremio = require('./stremio');
+const { allStreams } = require('./aggregate');
 
 const port = Number(process.env.PORT || 7001);
 const origin = (process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`).replace(/\/$/, '');
@@ -27,6 +28,12 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/health') return send(200, JSON.stringify({ ok: true, providers: [...ids] }));
     if (url.pathname === '/stremio/manifest.json') return send(200, JSON.stringify(stremio.manifest));
+    const aggregateRoute = /^\/aggregate\/(movie|series)\/(.+)\.json$/.exec(url.pathname);
+    if (aggregateRoute) {
+      const identity = parseIdentity(aggregateRoute[1], decodeURIComponent(aggregateRoute[2]), url.searchParams.get('season'), url.searchParams.get('episode'));
+      if (!identity) return send(400, '{"streams":[]}');
+      return send(200, JSON.stringify({ streams: await allStreams(identity) }));
+    }
     const addonRoute = /^\/stremio\/stream\/(movie|series)\/(.+)\.json$/.exec(url.pathname);
     if (addonRoute) {
       const streams = await Promise.race([

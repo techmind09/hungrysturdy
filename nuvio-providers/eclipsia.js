@@ -5,9 +5,10 @@ const registry = require('./vendor/eclipsia/registry.json');
 
 const jobs = [];
 let active = 0;
-const MAX_WORKERS = 20;
-const JOB_TIMEOUT = 18000;
-const QUEUE_TIMEOUT = 40000;
+const hosted = Boolean(process.env.RENDER || process.env.VERCEL);
+const MAX_WORKERS = hosted ? 6 : 20;
+const JOB_TIMEOUT = hosted ? 12000 : 18000;
+const QUEUE_TIMEOUT = hosted ? 50000 : 40000;
 const ids = new Map();
 
 async function json(url) {

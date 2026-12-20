@@ -2,20 +2,7 @@
 
 A local resolver with 71 individually selectable Nuvio provider entries and a Stremio-compatible stream addon. Provider availability varies by title, upstream site, region and network.
 
-## GitHub manifests for PC and mobile
-
-Install a manifest in Nuvio Plugins using the URL for your device.
-
-| Device | Manifest |
-| --- | --- |
-| PC | [PC manifest](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json) |
-| Mobile | [Mobile manifest](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json) |
-
-The PC manifest requires the resolver running on the same PC at port 7001. Start it with `start.cmd`. The mobile manifest requires the PC resolver on the same reachable Wi-Fi network at port 7002. Start it with `start-mobile.cmd`.
-
-The published mobile manifest points to `10.143.19.133:7002`. If the PC's Wi-Fi address changes, the manifest must be regenerated and committed with the new address, or use the local manifest URL printed by `start-mobile.cmd` on the phone. Windows firewall and Wi-Fi client isolation may prevent access. GitHub hosts the manifests and scripts; the resolver still runs on the PC.
-
-To regenerate the GitHub files after a change, run `node build-clients.js nuvio-hungrysturdy <private-LAN-IPv4>` from this folder. Use `hungrysturdy` as the repository name when generating files for that repository. Build the base manifest with `npm run build` first.
+See [PC and mobile installation links](./CLIENTS.md) for separate hosted HungrySturdy Streams and HungrySturdy Providers manifests. The hosted resolver is served by the nuvio-hungrysturdy web service at `/hungrysturdy`.
 
 ## Windows setup
 

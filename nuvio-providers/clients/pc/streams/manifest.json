@@ -1,0 +1,25 @@
+{
+  "name": "HungrySturdy Streams",
+  "version": "1.4.0",
+  "description": "Combined streams from HungrySturdy Providers",
+  "scrapers": [
+    {
+      "id": "hungrysturdystreams",
+      "name": "HungrySturdy Streams",
+      "description": "Combined HungrySturdy sources",
+      "version": "1.4.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/streams.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    }
+  ]
+}

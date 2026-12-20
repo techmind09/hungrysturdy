@@ -142,10 +142,6 @@ Independent project. Use sources only for content you are authorized to access.
 
 ## HungrySturdy Nuvio provider pack
 
-The [local provider pack](./nuvio-providers/README.md) contains 71 selectable Nuvio entries and a Stremio stream addon. It includes Eclipsia adapters and experimental ports from the linked CloudStream sources. See [source coverage](./nuvio-providers/source-coverage.md) for unported entries and limitations. A listed source may return no streams.
+Choose [HungrySturdy Streams or HungrySturdy Providers](./nuvio-providers/CLIENTS.md). Each has separate PC and mobile GitHub manifests. The hosted HTTPS resolver is served at `https://nuvio-hungrysturdy.onrender.com/hungrysturdy`.
 
-**PC manifest** [https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json)
-
-**Mobile manifest** [https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json)
-
-Run `nuvio-providers/start.cmd` for PC or `nuvio-providers/start-mobile.cmd` for mobile with Node.js 22 or newer. Keep the resolver running. The mobile manifest uses the current PC Wi-Fi address and requires the same reachable network. See the [setup guide](./nuvio-providers/README.md) if the address changes.
+Streaming Catalogs Plus can be installed separately in Nuvio Addons. Its IMDb and TMDB catalog IDs are supported by the resolver. Source availability varies by title.

@@ -1,6 +1,5 @@
-const { providers } = require('./config');
 const { parseIdentity } = require('./identity');
-const { resolve } = require('./resolver');
+const { allStreams } = require('./aggregate');
 
 const manifest = {
   id: 'community.hungrysturdy.local.streams',
@@ -16,14 +15,8 @@ const manifest = {
 async function streamsFor(type, rawId) {
   const identity = parseIdentity(type, rawId);
   if (!identity || identity.id.startsWith('vega:')) return [];
-  const results = await Promise.allSettled(providers.map(([id]) => Promise.race([
-    resolve(id, identity),
-    new Promise(resolve => { const timer = setTimeout(() => resolve([]), 55000); timer.unref(); })
-  ])));
-  const seen = new Set();
-  return results.flatMap(r => r.status === 'fulfilled' ? r.value : []).flatMap(s => {
-    if (!s.url || seen.has(s.url)) return [];
-    seen.add(s.url);
+  const results = await allStreams(identity);
+  return results.flatMap(s => {
     const hints = Object.keys(s.headers || {}).length
       ? { notWebReady: true, proxyHeaders: { request: s.headers } } : undefined;
     return [{ name: s.name, title: s.title, url: s.url, ...(hints ? { behaviorHints: hints } : {}) }];
