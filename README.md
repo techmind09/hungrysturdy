@@ -144,4 +144,8 @@ Independent project. Use sources only for content you are authorized to access.
 
 The [local provider pack](./nuvio-providers/README.md) contains 71 selectable Nuvio entries and a Stremio stream addon. It includes Eclipsia adapters and experimental ports from the linked CloudStream sources. See [source coverage](./nuvio-providers/source-coverage.md) for unported entries and limitations. A listed source may return no streams.
 
-Run `nuvio-providers/start.cmd` with Node.js 22 or newer, then add `http://127.0.0.1:7001/manifest.json` under Nuvio Plugins. Keep the resolver running.
+**PC manifest** [https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/pc/manifest.json)
+
+**Mobile manifest** [https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json](https://raw.githubusercontent.com/techmind09/hungrysturdy/main/nuvio-providers/clients/mobile/manifest.json)
+
+Run `nuvio-providers/start.cmd` for PC or `nuvio-providers/start-mobile.cmd` for mobile with Node.js 22 or newer. Keep the resolver running. The mobile manifest uses the current PC Wi-Fi address and requires the same reachable network. See the [setup guide](./nuvio-providers/README.md) if the address changes.

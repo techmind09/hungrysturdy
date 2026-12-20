@@ -1,0 +1,1281 @@
+{
+  "name": "HungrySturdy Providers (pc)",
+  "version": "1.2.0",
+  "description": "Uses the local PC resolver on port 7001",
+  "scrapers": [
+    {
+      "id": "vegamovies",
+      "name": "VegaMovies",
+      "description": "VegaMovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vegamovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "rogmovies",
+      "name": "RogMovies",
+      "description": "RogMovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/rogmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "hdhub4u",
+      "name": "HDHub4u",
+      "description": "HDHub4u via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdhub4u.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "play4u",
+      "name": "Play4u",
+      "description": "Play4u via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/play4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ]
+    },
+    {
+      "id": "sflix",
+      "name": "Sflix",
+      "description": "Sflix via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/sflix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mpd"
+      ]
+    },
+    {
+      "id": "kmmovies",
+      "name": "KMMovies",
+      "description": "KMMovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kmmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "india4movies",
+      "name": "India4Movies",
+      "description": "India4Movies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/india4movies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "prmovies",
+      "name": "Prmovies",
+      "description": "Prmovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/prmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "watchdrama",
+      "name": "WatchDrama",
+      "description": "WatchDrama via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/watchdrama.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ]
+    },
+    {
+      "id": "katdrama",
+      "name": "KatDrama",
+      "description": "KatDrama via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/katdrama.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimoviesdrive",
+      "name": "MoviesDrive",
+      "description": "MoviesDrive via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimoviesdrive.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimovies4u",
+      "name": "Movies4u",
+      "description": "Movies4u via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimovies4u.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desimovieshunt",
+      "name": "MoviesHunt",
+      "description": "MoviesHunt via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desimovieshunt.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "desicinedoze",
+      "name": "Cinedoze",
+      "description": "Cinedoze via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desicinedoze.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclbrellor",
+      "name": "Internet Archive (Eclipsia)",
+      "description": "Internet Archive (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclbrellor.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecldurnel",
+      "name": "CTGMovies (Eclipsia)",
+      "description": "CTGMovies (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecldurnel.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclesvyl",
+      "name": "VidBolt (Eclipsia)",
+      "description": "VidBolt (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclesvyl.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclevyrith",
+      "name": "Vidrock (Eclipsia)",
+      "description": "Vidrock (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclevyrith.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclfastrion",
+      "name": "SweetFox (Eclipsia)",
+      "description": "SweetFox (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclfastrion.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclfendrix",
+      "name": "Cinejoy (Eclipsia)",
+      "description": "Cinejoy (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclfendrix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclfjoral",
+      "name": "GramCinema (Eclipsia)",
+      "description": "GramCinema (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclfjoral.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclfyndra",
+      "name": "FshareTV (Eclipsia)",
+      "description": "FshareTV (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclfyndra.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclfyron",
+      "name": "KissKH (Eclipsia)",
+      "description": "KissKH (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclfyron.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclhaylox",
+      "name": "VidLink (Eclipsia)",
+      "description": "VidLink (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclhaylox.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclhexion",
+      "name": "4KHDHub (Eclipsia)",
+      "description": "4KHDHub (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclhexion.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecljhaeros",
+      "name": "MovieLinkBD (Eclipsia)",
+      "description": "MovieLinkBD (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecljhaeros.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecljyniq",
+      "name": "Wikimedia (Eclipsia)",
+      "description": "Wikimedia (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecljyniq.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclkarnis",
+      "name": "Castle (Eclipsia)",
+      "description": "Castle (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclkarnis.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclkethrax",
+      "name": "VixSrc (Eclipsia)",
+      "description": "VixSrc (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclkethrax.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclkolvyra",
+      "name": "OttBangla (Eclipsia)",
+      "description": "OttBangla (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclkolvyra.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclkryxalia",
+      "name": "Vidly (Eclipsia)",
+      "description": "Vidly (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclkryxalia.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecllyrin",
+      "name": "MLSBD (Eclipsia)",
+      "description": "MLSBD (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecllyrin.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclmaelith",
+      "name": "Mapple (Eclipsia)",
+      "description": "Mapple (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclmaelith.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclmavonyx",
+      "name": "MovieBox (Eclipsia)",
+      "description": "MovieBox (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclmavonyx.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclnovus",
+      "name": "MovieDokan (Eclipsia)",
+      "description": "MovieDokan (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclnovus.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclnyxora",
+      "name": "Fojik (Eclipsia)",
+      "description": "Fojik (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclnyxora.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclphraxis",
+      "name": "Play4u (Eclipsia)",
+      "description": "Play4u (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclphraxis.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclpynvix",
+      "name": "ShowBox (Eclipsia)",
+      "description": "ShowBox (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclpynvix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclqorva",
+      "name": "KatWorld (Eclipsia)",
+      "description": "KatWorld (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclqorva.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclquinox",
+      "name": "VidNest (Eclipsia)",
+      "description": "VidNest (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclquinox.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclqyrvaen",
+      "name": "HDHub4u (Eclipsia)",
+      "description": "HDHub4u (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclqyrvaen.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclrynara",
+      "name": "Vidy (Eclipsia)",
+      "description": "Vidy (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclrynara.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclsolunix",
+      "name": "VegaMovies (Eclipsia)",
+      "description": "VegaMovies (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclsolunix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclsoryn",
+      "name": "NetMirror (Eclipsia)",
+      "description": "NetMirror (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclsoryn.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclsvartok",
+      "name": "Vivarium (Eclipsia)",
+      "description": "Vivarium (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclsvartok.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclsylphera",
+      "name": "Cno (Eclipsia)",
+      "description": "Cno (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclsylphera.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecltyvrel",
+      "name": "Nxsha (Eclipsia)",
+      "description": "Nxsha (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecltyvrel.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclvornix",
+      "name": "MoviesDrive (Eclipsia)",
+      "description": "MoviesDrive (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclvornix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclwaelum",
+      "name": "BingeBang (Eclipsia)",
+      "description": "BingeBang (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclwaelum.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclwrenok",
+      "name": "Purstream (Eclipsia)",
+      "description": "Purstream (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclwrenok.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclzevran",
+      "name": "TungTube (Eclipsia)",
+      "description": "TungTube (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclzevran.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclgravix",
+      "name": "AnimeWorld (Eclipsia)",
+      "description": "AnimeWorld (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclgravix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclilvyrel",
+      "name": "ToonWorld4All (Eclipsia)",
+      "description": "ToonWorld4All (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclilvyrel.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "ecllenyr",
+      "name": "AniZone (Eclipsia)",
+      "description": "AniZone (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ecllenyr.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclnoctyx",
+      "name": "Toonix (Eclipsia)",
+      "description": "Toonix (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclnoctyx.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclonyxia",
+      "name": "AniPM (Eclipsia)",
+      "description": "AniPM (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclonyxia.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclozeris",
+      "name": "Anv (Eclipsia)",
+      "description": "Anv (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclozeris.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclpraxiel",
+      "name": "ReAnime (Eclipsia)",
+      "description": "ReAnime (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclpraxiel.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclrylvane",
+      "name": "WcoFlix (Eclipsia)",
+      "description": "WcoFlix (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclrylvane.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclvyranel",
+      "name": "AnimeCube (Eclipsia)",
+      "description": "AnimeCube (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclvyranel.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclxandril",
+      "name": "AniChan (Eclipsia)",
+      "description": "AniChan (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclxandril.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclxylos",
+      "name": "AniKage (Eclipsia)",
+      "description": "AniKage (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclxylos.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclzyrvael",
+      "name": "AniKoto (Eclipsia)",
+      "description": "AniKoto (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclzyrvael.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclbdixcf",
+      "name": "Circle FTP (Eclipsia)",
+      "description": "Circle FTP (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclbdixcf.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclbdixdf",
+      "name": "DhakaFlix FTP (Eclipsia)",
+      "description": "DhakaFlix FTP (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclbdixdf.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "eclbdixfh",
+      "name": "FlixHub FTP (Eclipsia)",
+      "description": "FlixHub FTP (Eclipsia) via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/eclbdixfh.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "bollyflix",
+      "name": "BollyFlix",
+      "description": "BollyFlix via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/bollyflix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "moviesmod",
+      "name": "Moviesmod",
+      "description": "Moviesmod via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviesmod.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "topmovies",
+      "name": "TopMovies",
+      "description": "TopMovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/topmovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "multimovies",
+      "name": "MultiMovies",
+      "description": "MultiMovies via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/multimovies.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    },
+    {
+      "id": "themoviesflix",
+      "name": "TheMoviesFlix",
+      "description": "TheMoviesFlix via HungrySturdy resolver",
+      "version": "1.2.0",
+      "author": "HungrySturdy community",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/themoviesflix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ]
+    }
+  ]
+}
