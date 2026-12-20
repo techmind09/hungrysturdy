@@ -57,7 +57,32 @@ import javax.crypto.spec.SecretKeySpec
 // ============================================================
 class FlixtendedProvider : MainAPI() {
     private val tmdbBase = "https://api.themoviedb.org/3"
-    private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
+    // Do not send credentials to arbitrary detail links or follow an authenticated redirect.
+    internal suspend fun tmdbGet(url: String): NiceResponse {
+        if (!url.startsWith("$tmdbBase/") || url.contains("api_key=", ignoreCase = true)) {
+            throw ErrorLoadingException("Invalid TMDB address. Refresh the catalogue.")
+        }
+        val auth = TmdbAccess.current()
+        if (!auth.configured) throw ErrorLoadingException(
+            "Set a TMDB token or API key in Flixtended Settings → Posters & Metadata."
+        )
+        val response = try {
+            val bearer = auth.token.takeIf { it.isNotEmpty() }?.let { token ->
+                app.get(url, headers = mapOf("Authorization" to "Bearer $token"), allowRedirects = false)
+            }
+            if (bearer != null && (bearer.code != 401 || auth.key.isEmpty())) bearer
+            else {
+                val separator = if ('?' in url) "&" else "?"
+                app.get("$url${separator}api_key=${auth.key}", allowRedirects = false)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            throw ErrorLoadingException("Could not reach TMDB. Check your connection.")
+        }
+        if (response.code == 401) throw ErrorLoadingException("TMDB rejected the credentials. Check Posters & Metadata.")
+        return response
+    }
 
     private val imgBase: String
         get() = FlixtendedSettingsStore.getPosterBaseUrl().trimEnd('/')
@@ -313,12 +338,12 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "iptv://international" to "Live TV · International",
         "$sflixMain/" to "Featured",
         "$sflixMain/ranking-list?id=5692654647815587592&page_from=more_SUBJECTS_MOVIE" to "Cinema",
-        "$tmdbBase/trending/tv/day?api_key=$tmdbApiKey&language=en-US" to "Top 10 series today",
-        "$tmdbBase/trending/tv/week?api_key=$tmdbApiKey&language=en-US" to "Trending series",
-        "$tmdbBase/trending/movie/week?api_key=$tmdbApiKey&language=en-US" to "Trending movies",
-        "$tmdbBase/movie/now_playing?api_key=$tmdbApiKey&language=en-US" to "New movies",
-        "$tmdbBase/tv/on_the_air?api_key=$tmdbApiKey&language=en-US" to "New episodes",
-        "$tmdbBase/tv/popular?api_key=$tmdbApiKey&language=en-US" to "Popular series",
+        "$tmdbBase/trending/tv/day?language=en-US" to "Top 10 series today",
+        "$tmdbBase/trending/tv/week?language=en-US" to "Trending series",
+        "$tmdbBase/trending/movie/week?language=en-US" to "Trending movies",
+        "$tmdbBase/movie/now_playing?language=en-US" to "New movies",
+        "$tmdbBase/tv/on_the_air?language=en-US" to "New episodes",
+        "$tmdbBase/tv/popular?language=en-US" to "Popular series",
         "$sflixMain/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Popular Movies",
         "$sflixMain/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Hollywood",
         "$sflixMain/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Bollywood",
@@ -331,23 +356,23 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         "$sflixMain/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Turkish Drama",
         "$sflixMain/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Western TV",
         "$sflixMain/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Hot Short TV",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi movies",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam movies",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=te" to "Top 10 Telugu series",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
-        "$tmdbBase/discover/tv?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
-        "$tmdbBase/movie/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated movies",
-        "$tmdbBase/tv/top_rated?api_key=$tmdbApiKey&language=en-US" to "Top rated series",
-        "$tmdbBase/movie/upcoming?api_key=$tmdbApiKey&language=en-US" to "Upcoming movies",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=28" to "Action",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=18" to "Drama",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=14" to "Fantasy",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
-        "$tmdbBase/discover/movie?api_key=$tmdbApiKey&language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi movies",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil movies",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam movies",
+        "$tmdbBase/discover/tv?language=en-US&sort_by=popularity.desc&with_original_language=hi" to "Top 10 Hindi series",
+        "$tmdbBase/discover/tv?language=en-US&sort_by=popularity.desc&with_original_language=ta" to "Top 10 Tamil series",
+        "$tmdbBase/discover/tv?language=en-US&sort_by=popularity.desc&with_original_language=te" to "Top 10 Telugu series",
+        "$tmdbBase/discover/tv?language=en-US&sort_by=popularity.desc&with_original_language=ml" to "Top 10 Malayalam series",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_watch_providers=337&watch_region=US" to "Popular movies on Disney+",
+        "$tmdbBase/discover/tv?language=en-US&sort_by=popularity.desc&with_watch_providers=8&watch_region=US" to "Popular series on Netflix",
+        "$tmdbBase/movie/top_rated?language=en-US" to "Top rated movies",
+        "$tmdbBase/tv/top_rated?language=en-US" to "Top rated series",
+        "$tmdbBase/movie/upcoming?language=en-US" to "Upcoming movies",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_genres=28" to "Action",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_genres=18" to "Drama",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_genres=14" to "Fantasy",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_genres=10751" to "Family",
+        "$tmdbBase/discover/movie?language=en-US&sort_by=popularity.desc&with_genres=99" to "Documentary"
     )
 
     override val mainPage: List<MainPageData>
@@ -519,7 +544,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     )
 
     data class TmdbSearchResponse(
-        @JsonProperty("results") val results: List<TmdbItem>? = null
+        @JsonProperty("results") val results: List<TmdbItem>? = null,
+        @JsonProperty("total_pages") val totalPages: Int? = null
     )
 
     private fun TmdbItem.toSearchResponse(forceType: TvType? = null): SearchResponse? {
@@ -555,14 +581,14 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         SflixReply(res.code, res.text, res.headers["cf-mitigated"], res.headers["Retry-After"])
     }
 
-    internal suspend fun checkSite(): SflixStatus {
-        val url = "$sflixMain/"
+    internal suspend fun checkSite(target: String = SFLIX_HOME): SflixStatus {
+        val url = siteUrl(target)?.takeIf { it.startsWith("${SFLIX_HOME}detail/") } ?: SFLIX_HOME
         return try {
             val reply = transport(url, sflixReqHeaders)
             reply.problem(url)?.let { return it }
             val page = Jsoup.parse(reply.body, url)
             if (page.selectFirst("a[href*='/detail/'], script#__NUXT_DATA__") != null)
-                SflixStatus("Site reachable", "Home responded. Playback depends on the title.", url, true)
+                SflixStatus("Site reachable", if (url == SFLIX_HOME) "The catalogue responded." else "The title page responded.", url, true)
             else SflixStatus("Unexpected page", "The site responded without a catalogue. Open it to check.", url)
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { SflixStatus("Check failed", "Check your network connection and retry.", url) }
@@ -638,6 +664,55 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         return result(Card(title, path, known?.id.orEmpty(), known?.type ?: TvType.Movie, poster, known?.year))
     }
 
+    private fun rankingId(url: String): String? {
+        if (url.substringBefore('?') != "$sflixMain/ranking-list" && url.substringBefore('?') != "/ranking-list") return null
+        return url.substringAfter('?', "").split('&').firstOrNull { it.startsWith("id=") }
+            ?.substringAfter('=')?.takeIf(::validId)
+    }
+
+    private val rankingRows = allHomePages.mapNotNull { row ->
+        rankingId(row.data)?.let { it to row.name }
+    }.toMap()
+
+    // The HTML ranking page always renders the same preview, even with ?page=2.
+    private suspend fun rankingPage(id: String, page: Int, request: MainPageRequest): HomePageResponse? {
+        val url = "${sflixApiDomains.first()}/wefeed-h5api-bff/ranking-list/content?id=$id&page=$page&perPage=48"
+        val headers = mapOf("Accept" to "application/json", "Origin" to sflixMain,
+            "Referer" to "$sflixMain/", "x-request-lang" to "en")
+        val reply = try {
+            transport(url, headers)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        }
+        reply.problem(request.data)?.let { issue ->
+            if (issue.challenge || reply.code in listOf(401, 403, 429, 451)) SflixHealth.fail(issue)
+            return null
+        }
+        val data = runCatching { JSONObject(reply.body).optJSONObject("data") }.getOrNull() ?: return null
+        val subjects = data.optJSONArray("subjectList") ?: return null
+        val pager = data.optJSONObject("pager")
+        if (pager != null && pager.optInt("page", page) != page) return null
+        val items = (0 until subjects.length()).mapNotNull { index ->
+            val item = subjects.optJSONObject(index) ?: return@mapNotNull null
+            val path = slug(item.optString("detailPath")) ?: return@mapNotNull null
+            val title = item.optString("title", "").trim()
+            if (title.isEmpty() || title == "null" || title.contains("{movietitle}")) return@mapNotNull null
+            val cover = item.optJSONObject("cover")
+            val poster = normalizeSflixPoster(cover?.optString("url")?.takeUnless { it == "null" })
+                ?: normalizeSflixPoster(cover?.optString("thumbnail")?.takeUnless { it == "null" })
+            val type = if (item.optInt("subjectType") == 2) TvType.TvSeries else TvType.Movie
+            result(Card(title, path, item.optString("subjectId"), type, poster,
+                item.optString("releaseDate").take(4).toIntOrNull()))
+        }.distinctBy { it.url }
+        if (items.isEmpty() && page == 1) return null
+        // The catalogue can return a partial page while more titles are still available.
+        val more = items.isNotEmpty() && pager?.optBoolean("hasMore") == true &&
+            pager.optInt("nextPage", page + 1) == page + 1
+        return newHomePageResponse(request.name, items, hasNext = more)
+    }
+
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -664,38 +739,64 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
             )
         }
         if (request.data.startsWith(sflixMain, ignoreCase = true)) {
-            val targetUrl = if (page <= 1) request.data else "${request.data}${if (request.data.contains("?")) "&" else "?"}page=$page"
-            val document = fetchSflixDocument(targetUrl)
+            rankingId(request.data)?.let { id ->
+                rankingPage(id, page.coerceAtLeast(1), request)?.let { return it }
+            }
+            // A preview is useful on a failed first request, never as a later page.
+            if (page > 1) return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            val document = fetchSflixDocument(request.data)
             val nuxtPosters = cards(document)
 
             if (request.data.trimEnd('/') == sflixMain) {
-                val homeLists = document.select("section.comp-box").mapNotNull { section ->
-                    val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim()?.dropWhile { !it.isLetterOrDigit() }?.ifEmpty { null } ?: return@mapNotNull null
-                    val items = section.select("a.video-item, a.subject-card, a[href*='/detail/']").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
-                    if (items.isEmpty() || !FlixtendedSettingsStore.isHomeSectionEnabled(sectionTitle, settings)) null else HomePageList(sectionTitle, items)
+                val sections = document.select("section.comp-box")
+                val previewUrls = mutableSetOf<String>()
+                val shelves = linkedMapOf<String, MutableList<SearchResponse>>()
+                for (section in sections) {
+                    val items = section.select("a.video-item, a.subject-card, a[href*='/detail/']")
+                        .mapNotNull { it.toSflixSearchResult(nuxtPosters) }
+                    val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim()
+                        ?.dropWhile { !it.isLetterOrDigit() }?.ifEmpty { null } ?: continue
+                    items.mapTo(previewUrls) { it.url }
+                    // A short preview with the same name can replace the full paginated row in the host.
+                    val id = section.selectFirst("a[href*='/ranking-list?']")?.attr("href")?.let(::rankingId)
+                    if (id in rankingRows || rankingRows.values.any { it.equals(sectionTitle, true) }) continue
+                    if (items.isEmpty() || !FlixtendedSettingsStore.isHomeSectionEnabled(sectionTitle, settings)) continue
+                    val name = shelves.keys.firstOrNull { it.equals(sectionTitle, true) }
+                        ?: if (sectionTitle.equals(request.name, true)) request.name else sectionTitle
+                    shelves.getOrPut(name) { mutableListOf() }.addAll(items)
                 }
-                if (document.select("section.comp-box").isNotEmpty()) {
+                if (sections.isNotEmpty()) {
+                    val extra = nuxtPosters.values.filter { it.id.isNotEmpty() && it.poster != null }
+                        .map { result(it) }.filterNot { it.url in previewUrls }
+                    // Keep the full selection accessible through Featured, including titles beyond
+                    // the visible previews. Only include shelves that survived the user's filters.
+                    val featured = (extra + shelves.values.flatten()).distinctBy { it.url }
+                    if (featured.isNotEmpty()) shelves[request.name] = featured.toMutableList()
+                    val homeLists = shelves.map { (title, items) ->
+                        HomePageList(title, items.distinctBy { it.url })
+                    }
                     val order = settings.homeSections.mapIndexed { i, section -> section.title to i }.toMap()
                     return newHomePageResponse(homeLists.sortedBy { order[it.name] ?: Int.MAX_VALUE }, hasNext = false)
                 }
             }
 
-            var items = document.select("a.video-item, a[href*='/detail/']").mapNotNull { it.toSflixSearchResult(nuxtPosters) }.distinctBy { it.url }
-            if (items.isEmpty()) items = nuxtPosters.values.map { result(it) }
-
-            return newHomePageResponse(listOf(HomePageList(request.name, items)), hasNext = items.isNotEmpty())
+            val rendered = document.select("a.video-item, a.subject-card, a[href*='/detail/']")
+                .mapNotNull { it.toSflixSearchResult(nuxtPosters) }
+            val items = (rendered + nuxtPosters.values.map { result(it) }).distinctBy { it.url }
+            return newHomePageResponse(request.name, items, hasNext = false)
         }
 
         val sep = if (request.data.contains("?")) "&" else "?"
         val url = "${request.data}${sep}page=$page"
-        val res = app.get(url).parsedSafe<TmdbSearchResponse>()
+        val res = tmdbGet(url).parsedSafe<TmdbSearchResponse>()
         val isTv = request.data.contains("/tv")
 
         val items = res?.results.orEmpty().mapNotNull { item ->
             item.toSearchResponse(if (isTv) TvType.TvSeries else TvType.Movie)
         }
 
-        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
+        val hasNext = items.isNotEmpty() && (res?.totalPages?.let { page < it } ?: true)
+        return newHomePageResponse(request.name, items, hasNext = hasNext)
     }
 
     private suspend fun searchSflix(query: String): List<SearchResponse> {
@@ -716,8 +817,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val live = branch { fetchIptvChannels(searchQuery = q, mode = "all") }
         val titles = branch { if ("sflix_api" in settings.disabledProviders) emptyList() else searchSflix(q) }
         fun tmdb(kind: String, type: TvType) = branch {
-            val url = "$tmdbBase/search/$kind?api_key=$tmdbApiKey&query=${urlEncode(q)}&include_adult=false"
-            app.get(url).parsedSafe<TmdbSearchResponse>()?.results.orEmpty().mapNotNull { it.toSearchResponse(type) }
+            val url = "$tmdbBase/search/$kind?query=${urlEncode(q)}&include_adult=false"
+            tmdbGet(url).parsedSafe<TmdbSearchResponse>()?.results.orEmpty().mapNotNull { it.toSearchResponse(type) }
         }
         val movies = tmdb("movie", TvType.Movie)
         val shows = tmdb("tv", TvType.TvSeries)
@@ -750,10 +851,10 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         val isTv = normalizedTmdbUrl.contains("/tv/")
         val extraMetadata = if (FlixtendedSettingsStore.load().enableTmdbEnrichment)
             "external_ids,credits,videos,recommendations" else "external_ids"
-        val detailsUrl = "$normalizedTmdbUrl?api_key=$tmdbApiKey&language=en-US&append_to_response=$extraMetadata"
-        val rawText = runCatchingCancellable { app.get(detailsUrl).text }.getOrNull() ?: return null
+        val detailsUrl = "$normalizedTmdbUrl?language=en-US&append_to_response=$extraMetadata"
+        val rawText = tmdbGet(detailsUrl).text
         val rootNode = runCatchingCancellable { mapper.readTree(rawText) }.getOrNull() ?: return null
-        val details = runCatchingCancellable { mapper.treeToValue(rootNode, TmdbItem::class.java) }.getOrNull() ?: return null
+        val details = runCatchingCancellable { mapper.readerFor(TmdbItem::class.java).without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue<TmdbItem>(rootNode) }.getOrNull() ?: return null
         val tmdbId = details.id ?: return null
 
         val itemTitle = (details.title ?: details.name)?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -803,8 +904,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
 
             for (season in validSeasons) {
                 val sNum = season.seasonNumber ?: continue
-                val seasonUrl = "$normalizedTmdbUrl/season/$sNum?api_key=$tmdbApiKey&language=en-US"
-                val seasonData = runCatchingCancellable { app.get(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
+                val seasonUrl = "$normalizedTmdbUrl/season/$sNum?language=en-US"
+                val seasonData = runCatchingCancellable { tmdbGet(seasonUrl).parsedSafe<TmdbSeasonDetails>() }.getOrNull()
                 val epList = seasonData?.episodes.orEmpty()
 
                 if (epList.isNotEmpty()) {
@@ -924,8 +1025,8 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
     private suspend fun lookupTmdbMatch(title: String, isTv: Boolean, year: Int?): Int {
         return runCatchingCancellable {
             val endpoint = if (isTv) "tv" else "movie"
-            val qUrl = "$tmdbBase/search/$endpoint?api_key=$tmdbApiKey&query=${urlEncode(title)}&include_adult=false"
-            val results = app.get(qUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
+            val qUrl = "$tmdbBase/search/$endpoint?query=${urlEncode(title)}&include_adult=false"
+            val results = tmdbGet(qUrl).parsedSafe<TmdbSearchResponse>()?.results.orEmpty()
             var bestId = 0
             var bestScore = 0.0
             for (item in results) {

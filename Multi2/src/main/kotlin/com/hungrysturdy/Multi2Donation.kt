@@ -141,6 +141,25 @@ object Multi2Donation {
         upiCard.addView(btnCopy)
         root.addView(upiCard)
 
+        fun openProject(url: String) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { copyText(context, "Project link", url) }
+        }
+        val links = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        fun projectButton(label: String, url: String) = Button(context).apply {
+            text = label
+            isAllCaps = false
+            setOnClickListener { openProject(url) }
+        }
+        links.addView(projectButton("HungrySturdy · GitHub ↗", "https://github.com/techmind09/hungrysturdy"))
+        links.addView(projectButton("Nuvio · GitHub ↗", "https://github.com/techmind09/nuvio-hungrysturdy"))
+        links.addView(projectButton("Stremio VegaMovies add-on ↗", "https://stremio-addons.net/addons/hungrysturdy-vegamovies?preview=true"))
+        root.addView(links)
+
         // Preset Label
         val tvPresetLabel = TextView(context).apply {
             text = "Amount Chunein"
