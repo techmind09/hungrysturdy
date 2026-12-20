@@ -105,11 +105,7 @@ const WEB_DOMAINS = [
   'https://h5-api.aoneroom.com',
   'https://movie-box.co',
 ];
-const USER_COOKIES =
-  'sflix_i18n_lang=en; _ga=GA1.1.622965780.1794742147; ' +
-  'sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; ' +
-  'vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; ' +
-  'dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724';
+const USER_COOKIES = process.env.SFLIX_COOKIE || 'sflix_i18n_lang=en';
 
 let cachedToken = { value: '', at: 0 };
 
