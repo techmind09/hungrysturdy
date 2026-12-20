@@ -2,7 +2,7 @@ const { providers } = require('./config');
 const { resolve, canonicalIdentity } = require('./resolver');
 
 // Return the first available sources promptly while the remaining searches warm the cache.
-function createAggregate({ search = resolve, entries = providers, firstWait = 9000,
+function createAggregate({ search = resolve, entries = providers, firstWait = 14000,
   grace = 1200, concurrency = 8, ttl = 90000, emptyTtl = 12000 } = {}) {
   const cache = new Map();
   const priority = ['sflix', 'hdhub4u', 'eclkarnis', 'eclfyron', 'eclesvyl', 'vegamovies', 'rogmovies', 'play4u'];
