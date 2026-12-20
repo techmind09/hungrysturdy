@@ -1,6 +1,7 @@
 package com.hungrysturdy
 
 import android.content.Intent
+import com.hungrysturdy.support.DonationManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -235,6 +236,7 @@ object FlixtendedSettingsStore {
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
+        TmdbAccess.initialize(context)
     }
 
     private fun getPrefs(context: Context? = null) =
@@ -412,6 +414,14 @@ object FlixtendedSettingsStore {
         } else {
             cur.consecutiveFailures += 1
         }
+        saveStats(stats, context)
+    }
+
+    @Synchronized
+    fun resumeProvider(id: String, context: Context) {
+        val stats = loadStats(context)
+        val item = stats[id] ?: return
+        item.consecutiveFailures = 0
         saveStats(stats, context)
     }
 
@@ -820,10 +830,8 @@ class FlixtendedSettingsDialog(
         if (commitEdits?.invoke() == false) return
         commitEdits = null
         activeScroll?.let { scrollPositions[activeTitle] = it.scrollY }
-        if (activeTitle != title) {
-            testJobs.values.forEach { it.cancel() }
-            testJobs.clear()
-        }
+        testJobs.values.forEach { it.cancel() }
+        testJobs.clear()
         activeTitle = title
         isSubScreen = showBack
         backAction = if (showBack) onBack else ({ closeWithChanges() })
@@ -956,7 +964,7 @@ class FlixtendedSettingsDialog(
                 }
             }
             addSectionTitle("Links")
-            addNavCard("⚡", "Provider Toggles", "$enabled of $total link servers active · Live test") {
+            addNavCard("⚡", "Servers", "$enabled of $total enabled · Test connections") {
                 showProvidersScreen()
             }
             val filterSummary = buildList {
@@ -1003,9 +1011,112 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 2: Provider Toggles + Live Ping Tester
     // ---------------------------------------------------------------------
+    private fun openSite(url: String) {
+        if (!url.startsWith("https://")) return
+        try {
+            hostContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            AlertDialog.Builder(hostContext).setTitle("Open in your browser").setMessage(url)
+                .setPositiveButton("Copy link") { _, _ -> DonationManager.copyToClipboard(hostContext, "Link", url) }
+                .setNegativeButton("Close", null).show()
+        }
+    }
+
+    private fun showCommunity() {
+        renderScreen("Support & projects", showBack = true) {
+            val options = DonationManager.Options()
+            val gold = Color.parseColor("#FFD992")
+            fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(hostContext).apply {
+                text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(4), 0, dp(6))
+            }
+            addView(createCard {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#392C57"), Color.parseColor("#1B2037"))).apply {
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), Color.parseColor("#645281"))
+                }
+                addView(label("♥    HUNGRY STURDY     /     FLIXTENDED", 11f, gold, true))
+                addView(label("Support the developer", 22f, textPrimary, true))
+                addView(label("Donations are optional. Choose an amount or enter your own.", 14f, textSecondary))
+                val amount = EditText(hostContext).apply {
+                    hint = "Amount in INR"
+                    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    setSingleLine(true)
+                    setHintTextColor(textSecondary)
+                    setTextColor(textPrimary)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    background = roundedBg(bgDark, 14)
+                }
+                val feedback = label("Check the payee and amount in your UPI app.", 12f, textSecondary)
+                val pay = createPillButton("Continue to UPI", gold, bgDark) {
+                    val value = DonationManager.amount(amount.text.toString())
+                    if (value == null) {
+                        feedback.text = "Enter a positive amount with up to two decimal places."
+                    } else {
+                        AlertDialog.Builder(hostContext).setTitle("Open your UPI app?")
+                            .setMessage("₹${value.toPlainString()}  •  ${options.payeeName}\n${options.upiId}")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Open UPI") { _, _ ->
+                                feedback.text = runCatching { DonationManager.launchUpi(hostContext, options, value) }
+                                    .getOrDefault("UPI app unavailable. Copy the ID to use another device.")
+                            }.show()
+                    }
+                }
+                val presets = LinearLayout(hostContext).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(8), 0, dp(10))
+                }
+                options.presets.forEach { value ->
+                    presets.addView(createPillButton("₹$value", nestedCardDark, gold) {
+                        amount.setText(value.toString())
+                    }.apply { setPadding(dp(2), dp(6), dp(2), dp(6)) },
+                        LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+                }
+                addView(presets)
+                addView(amount)
+                addView(label("${options.payeeName}  ·  ${options.upiId}", 13f, gold, true).apply {
+                    setPadding(0, dp(14), 0, dp(10))
+                })
+                addView(pay)
+                addView(feedback)
+                addView(createPillButton("Copy UPI ID", nestedCardDark, textPrimary) {
+                    feedback.text = if (DonationManager.copyToClipboard(hostContext, "UPI ID", options.upiId))
+                        "UPI ID copied." else "Use the ID shown above."
+                })
+            })
+            addSectionTitle("Projects on GitHub")
+            addNavCard("GH", "HungrySturdy", "techmind09/hungrysturdy  ↗") {
+                openSite("https://github.com/techmind09/hungrysturdy")
+            }
+            addNavCard("N", "Nuvio", "techmind09/nuvio-hungrysturdy  ↗") {
+                openSite("https://github.com/techmind09/nuvio-hungrysturdy")
+            }
+            addNavCard("↗", "Telegram", "Join the community") {
+                openSite(DonationManager.TELEGRAM_URL)
+            }
+        }
+    }
+
     private fun showProvidersScreen() {
-        renderScreen("Provider Toggles", showBack = true) {
+        renderScreen("Servers", showBack = true) {
             val statusViews = mutableMapOf<String, TextView>()
+            val count = TextView(hostContext).apply {
+                setTextColor(textPrimary)
+                setTypeface(null, Typeface.BOLD)
+                textSize = 16f
+                setPadding(dp(4), 0, 0, dp(10))
+            }
+            fun updateCount() {
+                val all = FlixtendedRegistry.allProviders
+                val enabled = all.count { it.id !in settings.disabledProviders }
+                count.text = "$enabled / ${all.size} servers enabled"
+            }
+            updateCount()
+            addView(count)
 
             val actionBar = LinearLayout(hostContext).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1024,8 +1135,11 @@ class FlixtendedSettingsDialog(
                 showProvidersScreen()
             })
             actionBar.addView(View(hostContext).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
-            actionBar.addView(createPillButton("TEST ALL", accentPurple, textPrimary) {
-                FlixtendedRegistry.allProviders.forEach { prov ->
+            actionBar.addView(createPillButton("Test enabled", accentPurple, textPrimary) {
+                if (FlixtendedRegistry.allProviders.all { it.id in settings.disabledProviders }) {
+                    Toast.makeText(hostContext, "Choose a server to test.", Toast.LENGTH_SHORT).show()
+                }
+                FlixtendedRegistry.allProviders.filterNot { it.id in settings.disabledProviders }.forEach { prov ->
                     statusViews[prov.id]?.let { badge -> runProviderTest(prov, badge) }
                 }
             })
@@ -1035,7 +1149,7 @@ class FlixtendedSettingsDialog(
             })
 
             addView(TextView(hostContext).apply {
-                text = "Tests check endpoint reachability, not video playback."
+                text = "Tests check the server connection. Tap a verification message to open the site, then test again."
                 textSize = 12f
                 setTextColor(textSecondary)
                 setPadding(dp(4), dp(2), dp(4), dp(14))
@@ -1048,6 +1162,11 @@ class FlixtendedSettingsDialog(
                         setOnCheckedChangeListener { _, checked ->
                             if (checked) settings.disabledProviders.remove(provider.id)
                             else settings.disabledProviders.add(provider.id)
+                            updateCount()
+                            if (!checked) {
+                                testJobs.remove(provider.id)?.cancel()
+                                statusViews[provider.id]?.visibility = View.GONE
+                            }
                         }
                     }
 
@@ -1081,6 +1200,13 @@ class FlixtendedSettingsDialog(
                     }
                     statusViews[provider.id] = statusBadge
                     infoCol.addView(statusBadge)
+                    if (provider.id !in settings.disabledProviders &&
+                        !FlixtendedSettingsStore.isProviderEnabled(provider.id, settings)) {
+                        infoCol.addView(createPillButton("Paused · Resume now", nestedCardDark, accentPurple) {
+                            FlixtendedSettingsStore.resumeProvider(provider.id, hostContext)
+                            showProvidersScreen()
+                        })
+                    }
 
                     val testBtn = TextView(hostContext).apply {
                         text = "TEST"
@@ -1107,6 +1233,9 @@ class FlixtendedSettingsDialog(
     private fun runProviderTest(provider: FlixtendedProviderInfo, badge: TextView) {
         testJobs.remove(provider.id)?.cancel()
         badge.visibility = View.VISIBLE
+        badge.setOnClickListener(null)
+        badge.isClickable = false
+        badge.isFocusable = false
         badge.text = "Queued…"
         badge.setTextColor(textSecondary)
         badge.background = roundedBg(nestedCardDark, 10)
@@ -1123,31 +1252,56 @@ class FlixtendedSettingsDialog(
                         withTimeoutOrNull(12_000L) { this@FlixtendedSettingsDialog.provider.checkSite() }
                             ?: SflixStatus("Timed out", "Retry later.")
                     }
-                    if (!isShowing || !badge.isAttachedToWindow) return@withPermit
-                    badge.text = result.title
+                    if (!isShowing) return@withPermit
+                    badge.text = if (result.challenge) "Verify on Sflix  ↗" else result.title
+                    if (result.challenge) {
+                        badge.isFocusable = true
+                        badge.minimumHeight = dp(48)
+                        badge.setOnClickListener {
+                            SflixPanel(hostContext, this@FlixtendedSettingsDialog.provider).show {
+                                if (isShowing) runProviderTest(provider, badge)
+                            }
+                        }
+                    }
                     badge.setTextColor(if (result.ok) greenText else textSecondary)
                     badge.background = roundedBg(if (result.ok) greenBg else nestedCardDark, 10)
                     SflixHealth.record(result.copy(page = SflixHealth.last.page))
                     return@withPermit
                 }
-                val code = withContext(Dispatchers.IO) {
+                val reply = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(8_000L) {
                         try {
-                            app.get(targetUrl, timeout = 7).code
+                            val response = app.get(targetUrl, timeout = 7)
+                            val html = response.headers["Content-Type"].orEmpty().contains("text/html", true)
+                            SflixReply(response.code, if (html) response.text.take(20000) else "",
+                                response.headers["cf-mitigated"], response.headers["Retry-After"])
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            -1
+                            null
                         }
-                    } ?: -1
+                    }
                 }
-                if (!isShowing || !badge.isAttachedToWindow) return@withPermit
+                if (!isShowing) return@withPermit
+                val code = reply?.code ?: -1
+                val issue = reply?.problem(targetUrl)
+                if (issue?.challenge == true) {
+                    val host = runCatching { URI(targetUrl).host }.getOrNull()
+                    badge.text = "Cloudflare · Verify  ↗"
+                    badge.setTextColor(Color.parseColor("#FFD992"))
+                    if (host != null) {
+                        badge.isFocusable = true
+                        badge.minimumHeight = dp(48)
+                        badge.setOnClickListener { openSite("https://$host/") }
+                    }
+                    return@withPermit
+                }
                 val elapsed = SystemClock.elapsedRealtime() - start
                 val reachable = code in 200..399
                 badge.text = when {
                     reachable -> "Reachable · ${elapsed}ms"
                     code == 401 || code == 403 -> "Restricted · HTTP $code"
-                    code == 429 -> "Rate limited · Try later"
+                    code == 429 -> "Rate limited · ${issue?.detail.orEmpty()}"
                     code < 0 -> "No response · Retry"
                     else -> "HTTP $code · Retry"
                 }
@@ -1390,9 +1544,98 @@ class FlixtendedSettingsDialog(
     // ---------------------------------------------------------------------
     // Screen 5: Posters, Metadata & Tools
     // ---------------------------------------------------------------------
+    private fun showTmdbAccess() {
+        val current = TmdbAccess.current()
+        val panel = LinearLayout(hostContext).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgDark)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        fun label(value: String, size: Float = 14f) = TextView(hostContext).apply {
+            text = value
+            textSize = size
+            setTextColor(textPrimary)
+            setPadding(0, dp(8), 0, dp(6))
+            panel.addView(this)
+        }
+        label("TMDB access", 21f)
+        label("The read token is used first. The API key works on its own or after a rejected token. Leave a field blank to keep its saved value.")
+        fun field(title: String, saved: Boolean): EditText {
+            label(title)
+            return EditText(hostContext).apply {
+                setSingleLine(true)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                isSaveEnabled = false
+                hint = if (saved) "Saved on this device" else "Optional"
+                setHintTextColor(textSecondary)
+                setTextColor(textPrimary)
+                background = roundedBg(nestedCardDark, 10)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                panel.addView(this)
+            }
+        }
+        val token = field("API read access token", current.token.isNotEmpty())
+        val key = field("API key", current.key.isNotEmpty())
+        val status = label("Saved separately from settings backups.")
+        val dialog = AlertDialog.Builder(hostContext)
+            .setView(ScrollView(hostContext).apply { addView(panel) })
+            .setNegativeButton("Close", null).create()
+        fun save(value: TmdbAccess.Credentials) {
+            if (!TmdbAccess.save(value)) {
+                status.text = "Could not save on this device."
+                return
+            }
+            dialog.dismiss()
+            showContentMetaScreen()
+        }
+        panel.addView(createPillButton("Save on this device", accentPurple, bgDark) {
+            val value = TmdbAccess.Credentials(
+                key.text.toString().trim().ifEmpty { current.key },
+                token.text.toString().trim().removePrefix("Bearer ").trim().ifEmpty { current.token }
+            )
+            if (!value.configured || !value.valid()) status.text = "Check the API key and read token format."
+            else save(value)
+        })
+        var test: Job? = null
+        if (current.configured) {
+            panel.addView(createPillButton("Test saved access", nestedCardDark, textPrimary) {
+                if (test?.isActive != true) {
+                    status.text = "Checking TMDB…"
+                    test = uiScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            withTimeoutOrNull(12000L) {
+                                try {
+                                    val reply = provider.tmdbGet("https://api.themoviedb.org/3/configuration")
+                                    reply.code == 200 && JSONObject(reply.text).has("images")
+                                } catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { false }
+                            } == true
+                        }
+                        status.text = if (ok) "Connected to TMDB" else "Check your credentials and network."
+                    }
+                }
+            })
+            panel.addView(createPillButton("Remove saved access", redBg, redText) {
+                AlertDialog.Builder(hostContext).setMessage("Remove the saved TMDB key and token on this device?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove") { _, _ -> save(TmdbAccess.Credentials()) }.show()
+            })
+        }
+        dialog.setOnDismissListener { test?.cancel() }
+        dialog.show()
+    }
+
     private fun showContentMetaScreen() {
         renderScreen("Posters & Metadata", showBack = true) {
             addSectionTitle("Display & TMDB")
+            val auth = TmdbAccess.current()
+            val summary = when {
+                auth.key.isNotEmpty() && auth.token.isNotEmpty() -> "Read token and API key saved"
+                auth.token.isNotEmpty() -> "Read token saved"
+                auth.key.isNotEmpty() -> "API key saved"
+                else -> "Add a read token or an API key"
+            }
+            addNavCard("T", "TMDB access", summary) { showTmdbAccess() }
             addSwitchCard(
                 "Hide Live TV sections on Home",
                 "Hides Live TV · Indian and Live TV · International rows",
@@ -2106,7 +2349,8 @@ internal class SflixPanel(private val ctx: Context, private val provider: Flixte
         }
         display(last)
         content.addView(summary)
-        val probe = label("Checks the catalogue only. It won’t start a video.", 13f, muted)
+        val probe = label(if (page == SFLIX_HOME) "Checks the catalogue without starting a video."
+            else "Checks the last title page without starting a video.", 13f, muted)
         lateinit var check: TextView
         fun checkNow() {
             if (closed || !check.isEnabled) return
@@ -2114,13 +2358,13 @@ internal class SflixPanel(private val ctx: Context, private val provider: Flixte
             check.text = "Checking…"
             probe.text = "Contacting sflix.film"
             scope.launch {
-                val result = withTimeoutOrNull(12_000L) { provider.checkSite() }
+                val result = withTimeoutOrNull(12_000L) { provider.checkSite(page) }
                     ?: SflixStatus("Check timed out", "Check your connection and try again.")
                 main.post {
                     if (!closed) {
                         SflixHealth.record(result.copy(page = page))
                         display(result)
-                        probe.text = if (result.ok) "Return to your title and retry playback." else "Checks the catalogue only."
+                        probe.text = if (result.ok) "Return to your title and retry playback." else "Check the site and try again."
                         check.isEnabled = true
                         check.text = "Check again"
                     }
@@ -2183,8 +2427,11 @@ internal class SflixPanel(private val ctx: Context, private val provider: Flixte
                 }.show()
             dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             web.loadUrl(page)
+        } catch (_: LinkageError) {
+            runCatching { browser?.destroy() }
+            openBrowser(page)
         } catch (_: Exception) {
-            browser?.destroy()
+            runCatching { browser?.destroy() }
             openBrowser(page)
         }
     }

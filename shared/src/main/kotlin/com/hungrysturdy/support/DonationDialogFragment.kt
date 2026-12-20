@@ -204,6 +204,26 @@ object DonationDialogFragment {
             setOnClickListener { feedback.text = DonationManager.openTelegram(host) }
         }, 17)
         community.add(text("t.me/moviefoxchat", 11f, "#8FA8C9").apply { gravity = Gravity.CENTER }, 8)
+        val projects = LinearLayout(host)
+        projects.addView(action("HungrySturdy  ·  GitHub  ↗", height = 46).apply {
+            contentDescription = "Open HungrySturdy GitHub repository"
+            setOnClickListener {
+                feedback.text = DonationManager.openProject(host, "https://github.com/techmind09/hungrysturdy", "HungrySturdy GitHub")
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        projects.addView(action("Nuvio  ·  GitHub  ↗", height = 46).apply {
+            contentDescription = "Open Nuvio HungrySturdy GitHub repository"
+            setOnClickListener {
+                feedback.text = DonationManager.openProject(host, "https://github.com/techmind09/nuvio-hungrysturdy", "Nuvio GitHub")
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+        community.add(projects, 10)
+        community.add(action("Stremio Add-on  ·  VegaMovies  ↗", "#1C786D", "#14544F", "#43D7C4", 48).apply {
+            contentDescription = "Open HungrySturdy VegaMovies Stremio add-on"
+            setOnClickListener {
+                feedback.text = DonationManager.openProject(host, "https://stremio-addons.net/addons/hungrysturdy-vegamovies?preview=true", "Stremio add-on")
+            }
+        }, 8)
         community.add(action("♥   Support Development", "#7568F7", "#514BD0", "#9587FF", 54).apply {
             setOnClickListener { showSupport(true) }
         }, 14)

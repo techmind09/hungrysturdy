@@ -9,13 +9,19 @@ class HungrySturdyPlugin : Plugin() {
     override fun load(context: Context) {
         DlhdLocalProxy.appContext = context.applicationContext
         FlixtendedSettingsStore.initialize(context)
-        com.hungrysturdy.support.CommunitySupport.install(context, "Flixtended")
 
         val provider = FlixtendedProvider()
         openSettings = { settingsContext ->
-            com.hungrysturdy.support.CommunitySupport.show(settingsContext, "Flixtended") {
-                FlixtendedSettingsDialog(settingsContext, provider).show()
+            val open = Runnable {
+                try {
+                    FlixtendedSettingsDialog(settingsContext, provider).show()
+                } catch (_: android.view.WindowManager.BadTokenException) {
+                    android.widget.Toast.makeText(settingsContext, "Reopen settings from the active CloudStream window.", android.widget.Toast.LENGTH_LONG).show()
+                }
             }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) open.run()
+            else android.os.Handler(android.os.Looper.getMainLooper()).post(open)
+            Unit
         }
 
         // Main Providers

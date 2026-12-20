@@ -61,6 +61,9 @@ object DonationManager {
     fun openTelegram(context: Context): String =
         open(context, Uri.parse(TELEGRAM_URL), "Telegram group URL", TELEGRAM_URL, "Opening Telegram…")
 
+    fun openProject(context: Context, url: String, label: String): String =
+        open(context, Uri.parse(url), label, url, "Opening $label…")
+
     fun launchUpi(context: Context, options: Options, amount: BigDecimal): String {
         val uri = buildUpiUri(options, amount)
         return open(context, uri, "UPI ID", options.upiId,
