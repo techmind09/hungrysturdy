@@ -1005,6 +1005,16 @@ class FlixtendedSettingsDialog(
             addNavCard("🕒", "Recent Link Searches", "$recentCount recent link fetches logged") {
                 showRecentSearchesScreen()
             }
+            addSectionTitle("Project links")
+            addNavCard("GH", "HungrySturdy", "GitHub repository") {
+                openSite("https://github.com/techmind09/hungrysturdy")
+            }
+            addNavCard("N", "Nuvio", "GitHub repository") {
+                openSite("https://github.com/techmind09/nuvio-hungrysturdy")
+            }
+            addNavCard("S", "VegaMovies Stremio add-on", "Open add-on page") {
+                openSite("https://stremio-addons.net/addons/hungrysturdy-vegamovies?preview=true")
+            }
         }
     }
 

@@ -53,7 +53,7 @@ object CommunitySupport {
         }
     }
 
-    /** Show after twelve hours of first use, then at most once per twelve hours. */
+    /** Show on the first provider open, then at most once per twelve hours. */
     fun onProviderOpened(context: Context, pluginName: String) {
         Handler(Looper.getMainLooper()).post {
             val app = context.applicationContext as? Application ?: return@post
@@ -62,19 +62,20 @@ object CommunitySupport {
             val firstKey = "first_open_v3_" + key
             val shownKey = "last_shown_v3_" + key
             val now = System.currentTimeMillis()
+            val firstUse = prefs.getLong(firstKey, 0L) == 0L
             var firstOpen = prefs.getLong(firstKey, 0L)
-            if (firstOpen == 0L || firstOpen > now) {
+            if (firstUse || firstOpen > now) {
                 firstOpen = now
                 prefs.edit().putLong(firstKey, now).apply()
             }
             val lastShown = prefs.getLong(shownKey, 0L)
-            if (now - firstOpen < INTERVAL_MS ||
-                (lastShown > 0L && now - lastShown < INTERVAL_MS)) return@post
+            if (!firstUse && (now - firstOpen < INTERVAL_MS ||
+                (lastShown > 0L && now - lastShown < INTERVAL_MS))) return@post
             val host = activity(context) ?: activeActivity.get() ?: return@post
             host.window.decorView.post {
                 val current = System.currentTimeMillis()
                 if (!host.isFinishing && !host.isDestroyed &&
-                    current - prefs.getLong(shownKey, 0L) >= INTERVAL_MS) {
+                    (firstUse || current - prefs.getLong(shownKey, 0L) >= INTERVAL_MS)) {
                     if (showNow(host, pluginName, null)) {
                         prefs.edit().putLong(shownKey, current).apply()
                     }
