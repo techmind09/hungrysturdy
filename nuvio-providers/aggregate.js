@@ -1,5 +1,5 @@
 const { providers } = require('./config');
-const { resolve } = require('./resolver');
+const { resolve, canonicalIdentity } = require('./resolver');
 
 // Return the first available sources promptly while the remaining searches warm the cache.
 function createAggregate({ search = resolve, entries = providers, firstWait = 9000,
@@ -42,6 +42,15 @@ function createAggregate({ search = resolve, entries = providers, firstWait = 90
     return job;
   }
   return async function allStreams(identity) {
+    if (/^tt[0-9]+$/.test(identity.id)) {
+      let timer;
+      try {
+        identity = await Promise.race([
+          canonicalIdentity(identity),
+          new Promise(done => { timer = setTimeout(() => done(identity), 2500); })
+        ]);
+      } finally { clearTimeout(timer); }
+    }
     const key = JSON.stringify(identity);
     let job = cache.get(key);
     if (!job || job.until <= Date.now()) {

@@ -12,7 +12,7 @@ function getStreams(tmdbId, mediaType, seasonNum, episodeNum) {
       .catch(function() { return []; });
   }
   return request().then(function(streams) {
-    if (streams.length) return streams;
+    if (streams.length || typeof setTimeout !== "function") return streams;
     return new Promise(function(done) { setTimeout(done, 1500); }).then(request);
   });
 }

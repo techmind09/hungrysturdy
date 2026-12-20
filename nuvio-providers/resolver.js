@@ -50,11 +50,27 @@ function normalizeStreams(list, providerName) {
   });
 }
 
+function contextFor(identity) {
+  return cached(JSON.stringify(identity), metadataCache, metadataInflight, 600000, () => resolveMetadata(identity));
+}
+
+async function canonicalIdentity(identity) {
+  if (!/^tt\d+$/.test(identity.id)) return identity;
+  try {
+    const context = await contextFor(identity);
+    if (!/^\d+$/.test(String(context?.tmdbId || ''))) return identity;
+    const canonical = { ...identity, id: `tmdb:${identity.type}:${context.tmdbId}` };
+    const key = JSON.stringify(canonical);
+    if (!metadataCache.has(key)) metadataCache.set(key, { value: context, until: Date.now() + 600000 });
+    return canonical;
+  } catch { return identity; }
+}
+
 function resolve(provider, identity) {
   if (!modules[provider]) return Promise.resolve([]);
   const key = JSON.stringify(identity);
   return cached(provider + ':' + key, cache, inflight, 60000, async () => {
-    const context = await cached(key, metadataCache, metadataInflight, 600000, () => resolveMetadata(identity));
+    const context = await contextFor(identity);
     if (!context) return [];
     const name = providers.find(([id]) => id === provider)[1];
     const siteId = provider === 'vegamovies' ? 'v' : provider === 'rogmovies' ? 'r' : undefined;
@@ -63,4 +79,4 @@ function resolve(provider, identity) {
   }, 15000);
 }
 
-module.exports = { resolve, normalizeStreams, modules };
+module.exports = { resolve, normalizeStreams, modules, canonicalIdentity };
