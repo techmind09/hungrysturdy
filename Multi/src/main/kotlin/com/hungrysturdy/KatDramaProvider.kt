@@ -389,7 +389,7 @@ class KatDramaProvider : MainAPI() {
                         }
                     }
 
-                    if (foundLinks.isEmpty()) {
+                    if (discoveredLinks.isEmpty()) {
                         Regex("""https?://[^\s"'<>\\]+(?:hubcloud|gamerxyt|gdflix|pixeldrain|goflix|hbplay\.pages\.dev|fuckingfast\.net)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
                             .findAll(subDoc.html())
                             .forEach { m ->

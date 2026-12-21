@@ -404,7 +404,7 @@ class PrmoviesProvider : MainAPI() {
         return path.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))
     }
 
-    private fun emitDirectMedia(
+    private suspend fun emitDirectMedia(
         url: String,
         label: String,
         referer: String,

@@ -634,7 +634,7 @@ class SflixProvider : MainAPI() {
                     if (!hasPlayableStreams(dataNode)) {
                         val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
                             put("Referer", referer)
-                            put("Origin", sflixPlayerUrl)
+                            put("Origin", playerUrl)
                         }
                         dataNode = runCatching {
                             mapper.readTree(app.get(playUrl, headers = mobileHeaders).text).get("data")

@@ -353,7 +353,7 @@ class SkymoviesHD : MainAPI() {
                             }
                         ) {
                             this.referer = effectiveReferer
-                            this.quality = getQualityFromString(labelHint)
+                            this.quality = getQualityFromName(labelHint)
                         }
                     )
                 }
