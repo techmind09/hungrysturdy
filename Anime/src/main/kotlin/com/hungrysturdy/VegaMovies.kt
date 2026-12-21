@@ -185,6 +185,28 @@ class VegaMovies : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val rawData = data.trim()
+        val rawPath = rawData.substringBefore("?").substringBefore("#")
+        if (rawData.startsWith("http", true) &&
+            rawPath.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|webm|m4v)$", RegexOption.IGNORE_CASE))) {
+            val directType = when {
+                rawPath.endsWith(".m3u8", true) -> ExtractorLinkType.M3U8
+                rawPath.endsWith(".mpd", true) -> ExtractorLinkType.DASH
+                else -> ExtractorLinkType.VIDEO
+            }
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = "$name Direct",
+                    url = rawData,
+                    type = directType
+                ) {
+                    this.referer = mainUrl
+                    this.quality = VegaNet.qualityOf(rawData)
+                }
+            )
+            return true
+        }
         val parsed = try {
             AppUtils.parseJson<VegaLinkData>(data)
         } catch (_: Exception) {
@@ -195,6 +217,7 @@ class VegaMovies : MainAPI() {
 
         val claimed = ConcurrentHashMap.newKeySet<String>()
         val seenUrls = ConcurrentHashMap.newKeySet<String>()
+        val foundLinks = ConcurrentHashMap.newKeySet<String>()
 
         fun targetsOf(page: GokuHDSources.DrivePage): List<Pair<String, String>> {
             return if (parsed.episode != null) {
@@ -224,13 +247,18 @@ class VegaMovies : MainAPI() {
                         source = name,
                         name = linkName,
                         url = server.url,
-                        type = ExtractorLinkType.VIDEO
+                        type = when {
+                            server.url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+                            server.url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                            else -> ExtractorLinkType.VIDEO
+                        }
                     ) {
                         this.quality = tier
                         this.headers = server.headers
                         this.referer = mainUrl
                     }
                 )
+                foundLinks.add(server.url)
             }
         }
 
@@ -277,6 +305,6 @@ class VegaMovies : MainAPI() {
                 }
             }
         }
-        return true
+        return foundLinks.isNotEmpty()
     }
 }

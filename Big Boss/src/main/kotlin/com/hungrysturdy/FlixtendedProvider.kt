@@ -1441,17 +1441,18 @@ http://138.121.15.230:9002/BABY-TV/index.m3u8
         headers: Map<String, String> = emptyMap(),
         quality: Int = Qualities.Unknown.value
     ): Boolean {
-        if (url.isBlank()) return false
+        val cleanUrl = url.trim().replace("\\/", "/")
+        if (cleanUrl.isBlank()) return false
         val linkType = when {
-            isDash || url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
-            isM3u8 || url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+            isDash || cleanUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+            isM3u8 || cleanUrl.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
             else -> ExtractorLinkType.VIDEO
         }
         callback.invoke(
             newExtractorLink(
                 source = sourceName,
                 name = streamName,
-                url = url,
+                url = cleanUrl,
                 type = linkType
             ) {
                 this.referer = headers["Referer"] ?: headers["referer"] ?: mainUrl

@@ -677,6 +677,11 @@ class DramaVerseProvider : MainAPI() {
         val rawLinks = data.split("|||")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+        var foundLinks = false
+        val emit: (ExtractorLink) -> Unit = {
+            foundLinks = true
+            callback(it)
+        }
 
         for (itemUrl in rawLinks) {
             if (isIgnoredOrAdUrl(itemUrl)) continue
@@ -690,15 +695,15 @@ class DramaVerseProvider : MainAPI() {
             if (isEpisodePageUrl(currentUrl)) {
                 val scraped = scrapeEpisodeLinksFromIntermediate(currentUrl, "$mainUrl/")
                 for ((_, link) in scraped) {
-                    processSingleHostLink(link, currentUrl, subtitleCallback, callback)
+                    processSingleHostLink(link, currentUrl, subtitleCallback, emit)
                 }
                 continue
             }
 
-            processSingleHostLink(currentUrl, "$mainUrl/", subtitleCallback, callback)
+            processSingleHostLink(currentUrl, "$mainUrl/", subtitleCallback, emit)
         }
 
-        return true
+        return foundLinks
     }
 
     // ---------------------------------------------------------
@@ -722,6 +727,25 @@ class DramaVerseProvider : MainAPI() {
 
         if (isXCloudHlsUrl(url)) {
             emitXCloudHls(url, xcloudStreamReferer, callback)
+            return
+        }
+
+        val mediaPath = url.substringBefore("?").substringBefore("#")
+        if (mediaPath.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))) {
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = "Direct Stream",
+                    url = url,
+                    type = if (mediaPath.endsWith(".m3u8", ignoreCase = true)) {
+                        ExtractorLinkType.M3U8
+                    } else {
+                        ExtractorLinkType.VIDEO
+                    }
+                ) {
+                    this.referer = referer
+                }
+            )
             return
         }
 

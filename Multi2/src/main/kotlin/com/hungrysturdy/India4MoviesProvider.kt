@@ -326,20 +326,36 @@ class India4MoviesProvider : MainAPI() {
         val links = runCatching { parseJson<List<QualityLink>>(data) }.getOrNull()
             ?: listOf(QualityLink(data, ""))
 
+        var foundLinks = false
+        val emit: (ExtractorLink) -> Unit = {
+            foundLinks = true
+            callback(it)
+        }
+
         links.amap { item ->
             when {
                 item.url.contains("multicloudlinks.com", ignoreCase = true) -> {
-                    MultiCloudLinksExtractor().getUrl(item.url, mainUrl, subtitleCallback, callback)
+                    MultiCloudLinksExtractor().getUrl(item.url, mainUrl, subtitleCallback, emit)
                 }
                 item.url.contains("dlinstant.xyz", ignoreCase = true) -> {
-                    DlInstantExtractor().getUrl(item.url, mainUrl, subtitleCallback, callback)
+                    DlInstantExtractor().getUrl(item.url, mainUrl, subtitleCallback, emit)
+                }
+                item.url.contains("send.now", ignoreCase = true) ||
+                    item.url.contains("gofile.io", ignoreCase = true) ||
+                    item.url.contains("vikingfile.com", ignoreCase = true) ||
+                    item.url.contains("buzzheavier.com", ignoreCase = true) ||
+                    item.url.contains("bzzhr.co", ignoreCase = true) ||
+                    item.url.substringBefore("?").matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE)) -> {
+                    KMCloudExtractor().extractServer(item.url, mainUrl, item.label, subtitleCallback, emit)
                 }
                 else -> {
-                    loadExtractor(item.url, mainUrl, subtitleCallback, callback)
+                    if (loadExtractor(item.url, mainUrl, subtitleCallback, emit)) {
+                        foundLinks = true
+                    }
                 }
             }
         }
-        return true
+        return foundLinks
     }
 }
 

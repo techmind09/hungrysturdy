@@ -2499,7 +2499,7 @@ internal object MovieFoxMaster {
         (u.scheme.equals("http", true) || u.scheme.equals("https", true)) && !u.host.isNullOrBlank() && u.userInfo == null
     }.getOrDefault(false)
     fun media(url: String): Boolean = http(url) && runCatching {
-        Regex("(?i)\\.(m3u8|mpd|mp4|mkv|webm|m4v)$").containsMatchIn(URI(url).path.orEmpty())
+        Regex("(?i)\\.(m3u8|mpd|mp4|mkv|webm|m4v)$").containsMatchIn(URI(url).path.orEmpty().trimEnd('/'))
     }.getOrDefault(false)
     fun query(url: String, name: String): String? = runCatching {
         URI(url).rawQuery.orEmpty().split('&').firstNotNullOfOrNull {

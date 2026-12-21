@@ -2351,10 +2351,17 @@ class MovieFoxProvider : MainAPI() {
             val href = normalizeUrl(a.attr("href").trim(), origin)
             if (!href.startsWith("http") || href == pageUrl || txt.contains("Zip", true)) return@forEach
             when {
-                href.contains("googleusercontent.com", true) || href.contains("r2.dev", true) || href.contains(".mp4", true) || href.contains(".mkv", true) -> {
+                href.contains("googleusercontent.com", true) || href.contains("r2.dev", true) ||
+                    href.contains(".m3u8", true) || href.contains(".mp4", true) ||
+                    href.contains(".mkv", true) || href.contains(".webm", true) -> {
                     if (lc.seenUrls.add(href)) {
+                        val directType = when {
+                            href.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                            href.contains(".mpd", true) -> ExtractorLinkType.DASH
+                            else -> ExtractorLinkType.VIDEO
+                        }
                         emitLink(
-                            newExtractorLink(sourceTag, "$sourceTag [GDFlix Direct]", href, ExtractorLinkType.VIDEO) {
+                            newExtractorLink(sourceTag, "$sourceTag [GDFlix Direct]", href, directType) {
                                 this.referer = "$origin/"
                                 this.quality = qualityHint
                                 this.headers = mapOf("User-Agent" to effectiveUa, "Referer" to "$origin/")
@@ -2702,10 +2709,10 @@ class MovieFoxProvider : MainAPI() {
                         val host = runCatching { URI(cleanEmbed).host }.getOrNull() ?: "speedostream1.com"
                         val rText = safeGetText(cleanEmbed, mapOf("Referer" to "https://$host/"), timeoutSec = lc.reqTimeoutSec, retries = 1, sourceTag = "prmovies").orEmpty()
                         if (rText.isNotBlank() && !rText.contains("Embeds disabled", true)) {
-                            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(rText)?.groupValues?.get(1)
-                                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(rText)?.groupValues?.get(1)
-                            if (!m3u8.isNullOrBlank()) {
-                                dispatchEmbedOrDirect("Prmovies", label, m3u8, "https://$host/", lc, emitSub, emitLink)
+                            val streamUrl = Regex("""(?:file|src)\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4)(?:\?[^"']*)?)["']""", RegexOption.IGNORE_CASE).find(rText)?.groupValues?.get(1)
+                                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(rText)?.groupValues?.get(1)
+                            if (!streamUrl.isNullOrBlank()) {
+                                dispatchEmbedOrDirect("Prmovies", label, streamUrl.replace("\\/", "/"), "https://$host/", lc, emitSub, emitLink)
                             }
                         }
                     }
@@ -2850,7 +2857,9 @@ class MovieFoxProvider : MainAPI() {
         val btnSlides = doc.select(
             "a.btn-slide, .entry-content a[href*='sohojgyan'], .entry-content a[href*='blogspot'], " +
                 ".entry-content a[href*='xcloud'], .entry-content a[href*='pixeldrain'], " +
-                ".entry-content a[href*='drive.google.com'], .entry-content a[href*='gdflix'], .entry-content a[href*='hubcloud']"
+                ".entry-content a[href*='drive.google.com'], .entry-content a[href*='gdflix'], " +
+                ".entry-content a[href*='hubcloud'], .entry-content a[href*='.m3u8'], " +
+                ".entry-content a[href*='.mp4'], .entry-content a[href*='.mkv'], .entry-content a[href*='.webm']"
         )
 
         val targetEp = if (lc.isTv) lc.episode else 1
@@ -2996,7 +3005,9 @@ class MovieFoxProvider : MainAPI() {
             lower.contains("pixeldrain") ||
             lower.contains("hbplay.pages.dev") ||
             lower.contains("fuckingfast.net") ||
-            lower.contains("drive.google.com")
+            lower.contains("drive.google.com") ||
+            lower.substringBefore("?").substringBefore("#")
+                .matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$"))
     }
 
     private suspend fun fetchFromKatDrama(
@@ -6162,7 +6173,7 @@ class MovieFoxProvider : MainAPI() {
         }
 
         // 2. Direct video / googleusercontent / hubcloud / gdflix URLs embedded in scripts
-        Regex("""https?://[^"'\s<>\\]+(?:googleusercontent\.com|r2\.dev|workers\.dev/(?:hls|m3u8)/)[^"'\s<>\\]*""").findAll(html).take(3).forEach { m ->
+        Regex("""https?://[^"'\s<>\\]+(?:googleusercontent\.com|r2\.dev|workers\.dev/(?:hls|m3u8)/|\.(?:m3u8|mp4|mkv|webm)(?:\?[^"'\s<>\\]*)?)[^"'\s<>\\]*""", RegexOption.IGNORE_CASE).findAll(html).take(6).forEach { m ->
             val u = m.value.replace("\\/", "/")
             if (!u.contains(".zip", true)) {
                 dispatchEmbedOrDirect(sourceTag, label, u, targetUrl, lc, emitSub, emitLink)

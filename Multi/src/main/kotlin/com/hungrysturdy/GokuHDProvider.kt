@@ -267,7 +267,11 @@ class GokuHDProvider : MainAPI() {
                                 source = name,
                                 name = server.name,
                                 url = server.url,
-                                type = ExtractorLinkType.VIDEO
+                                type = if (server.url.contains(".m3u8", ignoreCase = true)) {
+                                    ExtractorLinkType.M3U8
+                                } else {
+                                    ExtractorLinkType.VIDEO
+                                }
                             ) {
                                 this.quality = VegaNet.qualityOf(server.name)
                                 this.headers = server.headers
@@ -288,7 +292,11 @@ class GokuHDProvider : MainAPI() {
                             source = name,
                             name = server.name,
                             url = server.url,
-                            type = ExtractorLinkType.VIDEO
+                            type = if (server.url.contains(".m3u8", ignoreCase = true)) {
+                                ExtractorLinkType.M3U8
+                            } else {
+                                ExtractorLinkType.VIDEO
+                            }
                         ) {
                             this.quality = VegaNet.qualityOf(server.name)
                             this.headers = server.headers

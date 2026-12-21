@@ -37,6 +37,7 @@ class Plugin : Plugin() {
         registerExtractorAPI(HubCloudCxExtractor())
         registerExtractorAPI(HubCloudInExtractor())
         registerExtractorAPI(HubCdnClubExtractor())
+        registerExtractorAPI(HubCloudFooExtractor())
         registerExtractorAPI(GDFlixExtractor())
         registerExtractorAPI(MCloudExtractor())
         registerExtractorAPI(VegaDriveExtractor())

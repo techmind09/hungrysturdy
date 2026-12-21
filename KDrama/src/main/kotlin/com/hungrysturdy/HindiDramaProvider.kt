@@ -2393,7 +2393,13 @@ class HindiDramaProvider : MainAPI() {
             lower.contains("pixeldrain") ||
             lower.contains("hbplay.pages.dev") ||
             lower.contains("fuckingfast.net") ||
-            lower.contains("drive.google.com")
+            lower.contains("drive.google.com") ||
+            isDirectMediaUrl(lower)
+    }
+
+    private fun isDirectMediaUrl(url: String): Boolean {
+        val path = url.substringBefore("?").substringBefore("#")
+        return path.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|webm|m4v)$", RegexOption.IGNORE_CASE))
     }
 
     private fun extractKatCandidateUrl(el: Element): String {
@@ -3109,6 +3115,27 @@ class HindiDramaProvider : MainAPI() {
         val brandedCallback = wrapCallbackWithHindiDrama(callback)
         val jsonPayload = runCatching { JSONObject(data) }.getOrNull()
 
+        if (jsonPayload == null && isDirectMediaUrl(data.trim())) {
+            val directUrl = data.trim()
+            val directType = when {
+                directUrl.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                directUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                else -> ExtractorLinkType.VIDEO
+            }
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = "$name Direct",
+                    url = directUrl,
+                    type = directType
+                ) {
+                    this.referer = "$mainUrl/"
+                    this.quality = getQualityFromName(directUrl)
+                }
+            )
+            return true
+        }
+
         // 0. DashReels Short Reels -> BOTH DashReels + PlayDramaFlix servers
         if (jsonPayload != null && jsonPayload.has("dashShowId")) {
             val dashFound = AtomicBoolean(false)
@@ -3484,8 +3511,34 @@ class HindiDramaProvider : MainAPI() {
     ): Boolean {
         if (isIgnoredOrAdUrl(rawUrl)) return false
 
+        var emitted = false
+        val emit: (ExtractorLink) -> Unit = {
+            emitted = true
+            callback(it)
+        }
+
+        if (isDirectMediaUrl(rawUrl)) {
+            val directType = when {
+                rawUrl.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                rawUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                else -> ExtractorLinkType.VIDEO
+            }
+            emit(
+                newExtractorLink(
+                    source = name,
+                    name = "${formatServerTitle(rawLabel)} Direct",
+                    url = rawUrl,
+                    type = directType
+                ) {
+                    this.referer = refererUrl
+                    this.quality = getQualityFromName(rawLabel)
+                }
+            )
+            return true
+        }
+
         if (isXCloudHlsUrl(rawUrl)) {
-            return emitXCloudHls(rawUrl, xcloudStreamReferer, callback)
+            return emitXCloudHls(rawUrl, xcloudStreamReferer, emit) || emitted
         }
 
         val resolvedUrl = if (isTeraBoxHost(rawUrl) || isKatLogicHost(rawUrl)) {
@@ -3494,78 +3547,102 @@ class HindiDramaProvider : MainAPI() {
             resolveIntermediateUrl(rawUrl)
         }
         val embedUrl = normalizeStreamTapeUrl(resolvedUrl)
-
-        if (isXCloudHlsUrl(embedUrl)) {
-            return emitXCloudHls(embedUrl, xcloudStreamReferer, callback)
-        }
-
         val qualityStr = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE)
             .find(rawLabel)?.groupValues?.get(1).orEmpty()
         val quality = getQualityFromName(qualityStr)
         val labeledServer = formatServerTitle(rawLabel)
 
+        if (isXCloudHlsUrl(embedUrl)) {
+            return emitXCloudHls(embedUrl, xcloudStreamReferer, emit) || emitted
+        }
+
+        if (isDirectMediaUrl(embedUrl)) {
+            val directType = when {
+                embedUrl.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                embedUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                else -> ExtractorLinkType.VIDEO
+            }
+            emit(
+                newExtractorLink(
+                    source = name,
+                    name = "${formatServerTitle(rawLabel)} Direct",
+                    url = embedUrl,
+                    type = directType
+                ) {
+                    this.referer = refererUrl
+                    this.quality = quality
+                }
+            )
+            return true
+        }
+
         return when {
             embedUrl.contains("player.playdramaflix.com", ignoreCase = true) -> {
-                extractPlayDramaEmbed(embedUrl, refererUrl, subtitleCallback, callback)
+                extractPlayDramaEmbed(embedUrl, refererUrl, subtitleCallback, emit) || emitted
             }
 
             embedUrl.contains("hubcloud", ignoreCase = true) ||
                 embedUrl.contains("gamerxyt", ignoreCase = true) -> {
-                KatServerLogic.extractHubCloudServers(embedUrl, qualityStr, callback)
-                true
+                KatServerLogic.extractHubCloudServers(embedUrl, qualityStr, emit)
+                emitted
             }
 
             embedUrl.contains("gdflix", ignoreCase = true) -> {
-                KatServerLogic.extractGdFlixServers(name, embedUrl, qualityStr, subtitleCallback, callback)
-                true
+                KatServerLogic.extractGdFlixServers(name, embedUrl, qualityStr, subtitleCallback, emit)
+                emitted
             }
 
             embedUrl.contains("hbplay.pages.dev", ignoreCase = true) -> {
-                KatServerLogic.extractHbPlay(embedUrl, quality, callback)
-                true
+                KatServerLogic.extractHbPlay(embedUrl, quality, emit)
+                emitted
             }
 
             embedUrl.contains("fuckingfast.net", ignoreCase = true) -> {
-                KatServerLogic.extractFuckingFast(embedUrl, quality, callback)
-                true
+                KatServerLogic.extractFuckingFast(embedUrl, quality, emit)
+                emitted
             }
 
             embedUrl.contains("goflix.sbs", ignoreCase = true) -> {
-                KatServerLogic.extractGoFlixMirror(embedUrl, quality, subtitleCallback, callback)
-                true
+                KatServerLogic.extractGoFlixMirror(embedUrl, quality, subtitleCallback, emit)
+                emitted
             }
 
             isXCloudHost(embedUrl) -> {
-                extractXCloud(embedUrl, subtitleCallback, callback) ||
-                    loadExtractor(embedUrl, refererUrl, subtitleCallback, callback)
+                extractXCloud(embedUrl, subtitleCallback, emit) ||
+                    loadExtractor(embedUrl, refererUrl, subtitleCallback, emit) || emitted
             }
 
             isTeraBoxHost(embedUrl) -> {
-                extractTeraBox(embedUrl, refererUrl, subtitleCallback, callback)
+                extractTeraBox(embedUrl, refererUrl, subtitleCallback, emit) || emitted
             }
 
             embedUrl.contains("pixeldrain", ignoreCase = true) -> {
-                KatServerLogic.extractPixelDrain(embedUrl, quality, callback)
-                extractPixeldrain(embedUrl, callback)
+                KatServerLogic.extractPixelDrain(embedUrl, quality, emit)
+                extractPixeldrain(embedUrl, emit) || emitted
             }
 
             embedUrl.contains("drive.google.com", ignoreCase = true) ||
                 embedUrl.contains("docs.google.com", ignoreCase = true) ||
                 embedUrl.contains("drive.usercontent.google.com", ignoreCase = true) -> {
-                extractGDrive(embedUrl, subtitleCallback, callback)
+                extractGDrive(embedUrl, subtitleCallback, emit) || emitted
             }
 
             embedUrl.contains("googleusercontent.com", ignoreCase = true) ||
                 embedUrl.contains("r2.dev", ignoreCase = true) -> {
-                callback(
+                val directType = when {
+                    embedUrl.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                    embedUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                    else -> ExtractorLinkType.VIDEO
+                }
+                emit(
                     newExtractorLink(
                         source = name,
                         name = "$labeledServer Direct",
                         url = embedUrl,
-                        type = ExtractorLinkType.VIDEO
+                        type = directType
                     )
                 )
-                true
+                emitted
             }
 
             else -> {
@@ -3575,13 +3652,13 @@ class HindiDramaProvider : MainAPI() {
                     labeledServer
                 }
 
-                val extractorLoaded = loadExtractor(embedUrl, refererUrl, subtitleCallback, callback) ||
-                    loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback) ||
-                    loadExtractor(embedUrl, null, subtitleCallback, callback)
+                val extractorLoaded = loadExtractor(embedUrl, refererUrl, subtitleCallback, emit) ||
+                    loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, emit) ||
+                    loadExtractor(embedUrl, null, subtitleCallback, emit)
 
                 if (extractorLoaded) return true
 
-                extractGenericFallback(embedUrl, serverLabel, refererUrl, callback)
+                extractGenericFallback(embedUrl, serverLabel, refererUrl, emit) || emitted
             }
         }
     }
@@ -6046,11 +6123,17 @@ class HindiDramaProvider : MainAPI() {
                 .firstOrNull { !it.contains("preview") && !it.contains("thumb") }
 
             if (!streamUrl.isNullOrEmpty()) {
+                val streamType = when {
+                    streamUrl.contains(".m3u8", true) -> ExtractorLinkType.M3U8
+                    streamUrl.contains(".mpd", true) -> ExtractorLinkType.DASH
+                    else -> ExtractorLinkType.VIDEO
+                }
                 callback(
                     newExtractorLink(
                         source = name,
                         name = formatServerTitle(serverLabel),
-                        url = streamUrl
+                        url = streamUrl,
+                        type = streamType
                     ) {
                         this.referer = embedUrl
                         this.quality = Qualities.Unknown.value

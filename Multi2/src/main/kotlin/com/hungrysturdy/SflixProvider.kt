@@ -27,10 +27,8 @@ class SflixProvider : MainAPI() {
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
 
         val WEB_DOMAINS = listOf(
-            "https://sflix.film",
             "https://h5-api.aoneroom.com",
-            "https://movie-box.co",
-            "https://123moviesfree.club"
+            "https://sflix.film"
         )
 
         private const val TOKEN_BOOTSTRAP_URL =
@@ -564,6 +562,13 @@ class SflixProvider : MainAPI() {
         } catch (_: Exception) {}
     }
 
+    private fun hasPlayableStreams(data: JsonNode?): Boolean {
+        if (data == null || data.isMissingNode || data.isNull) return false
+        return listOf("dash", "hls", "streams").any { key ->
+            data.get(key)?.takeIf { it.isArray }?.any { it.get("url")?.asText()?.isNotBlank() == true } == true
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -622,7 +627,20 @@ class SflixProvider : MainAPI() {
 
                     val resp = app.get(playUrl, headers = webHeaders)
                     if (resp.code != 200) continue
-                    val dataNode = mapper.readTree(resp.text).get("data") ?: continue
+                    var dataNode = mapper.readTree(resp.text).get("data")
+
+                    // The web cookie is short-lived. Fall back to the signed mobile
+                    // request so an expired bootstrap cookie does not disable every server.
+                    if (!hasPlayableStreams(dataNode)) {
+                        val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
+                            put("Referer", referer)
+                            put("Origin", sflixPlayerUrl)
+                        }
+                        dataNode = runCatching {
+                            mapper.readTree(app.get(playUrl, headers = mobileHeaders).text).get("data")
+                        }.getOrNull()
+                    }
+                    if (dataNode == null) continue
 
                     suspend fun emitStream(item: JsonNode, kind: String) {
                         val streamUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return

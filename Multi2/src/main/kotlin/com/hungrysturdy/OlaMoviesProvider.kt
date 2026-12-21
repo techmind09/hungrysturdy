@@ -37,10 +37,8 @@ class OlaMoviesProvider : MainAPI() {
     private val sflixUrl = "https://sflix.film"
     private val sflixPlayerUrl = "https://mzfi.me"
     private val sflixDomains = listOf(
-        "https://sflix.film",
         "https://h5-api.aoneroom.com",
-        "https://movie-box.co",
-        "https://123moviesfree.club"
+        "https://sflix.film"
     )
     private val hindiDramaUrl = "https://hindidrama.net"
 
@@ -808,7 +806,7 @@ class OlaMoviesProvider : MainAPI() {
                 ).text
 
                 extractDirectUrls(progressRes).forEach { streamUrl ->
-                    emitDirectVideo(streamUrl, "OlaMovies Fast Cloud", driveUrl, callback)
+                    emitDirectVideo(streamUrl, "OlaMovies Fast Cloud", driveUrl, callback, isDrive = true)
                     found = true
                 }
             } catch (_: Exception) {
@@ -816,7 +814,7 @@ class OlaMoviesProvider : MainAPI() {
         }
 
         extractDirectUrls(body).forEach { streamUrl ->
-            emitDirectVideo(streamUrl, "OlaMovies Drive", driveUrl, callback)
+            emitDirectVideo(streamUrl, "OlaMovies Drive", driveUrl, callback, isDrive = true)
             found = true
         }
 
@@ -847,7 +845,8 @@ class OlaMoviesProvider : MainAPI() {
         videoUrl: String,
         sourceName: String,
         referer: String,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        isDrive: Boolean = false
     ) {
         val isM3u8 = videoUrl.contains(".m3u8", ignoreCase = true)
         val quality = when {
@@ -866,7 +865,7 @@ class OlaMoviesProvider : MainAPI() {
             ) {
                 this.referer = referer
                 this.quality = quality
-                this.headers = getHeaders(referer = referer, isDrive = true)
+                this.headers = getHeaders(referer = referer, isDrive = isDrive)
             }
         )
     }
@@ -876,6 +875,11 @@ class OlaMoviesProvider : MainAPI() {
             url.contains(".mp4", ignoreCase = true) ||
             url.contains(".mkv", ignoreCase = true) ||
             url.contains(".m3u8", ignoreCase = true)
+    }
+
+    private fun resolveUrl(rawUrl: String, baseUrl: String): String {
+        val value = rawUrl.trim().replace("&amp;", "&")
+        return runCatching { URI(baseUrl).resolve(value).toString() }.getOrDefault(value)
     }
 
     // ==================== 2. MULTI-SERVER INTEGRATION (OLAMOVIES LABELED) ====================
@@ -900,16 +904,24 @@ class OlaMoviesProvider : MainAPI() {
             val searchDoc = app.get(searchUrl, headers = sflixWebHeaders).document
 
             var bestHref: String? = null
+            var bestScore = Int.MIN_VALUE
             val links = searchDoc.select("a.video-item, a[href*='/detail/']")
             for (el in links) {
                 val href = el.attr("href").takeIf { it.contains("/detail/") } ?: continue
-                val cardTitle = el.selectFirst("h3.text, .video-name h3, .video-name, h3")?.text()?.trim()
-                    ?: el.attr("title")
-                if (cardTitle.contains(title, ignoreCase = true)) {
+                val cardTitle = (
+                    el.selectFirst("h3.text, .video-name h3, .video-name, h3, h2")?.text()?.trim()
+                        ?: el.attr("title")
+                ).removePrefix("go to ").removeSuffix(" detail page").trim()
+                val score = when {
+                    cardTitle.equals(title, ignoreCase = true) -> 30
+                    cardTitle.contains(title, ignoreCase = true) -> 20
+                    title.contains(cardTitle, ignoreCase = true) && cardTitle.isNotBlank() -> 10
+                    else -> 0
+                } + if (year != null && cardTitle.contains(year.toString())) 2 else 0
+                if (score > bestScore) {
+                    bestScore = score
                     bestHref = href
-                    break
                 }
-                if (bestHref == null) bestHref = href
             }
 
             if (bestHref == null) {
@@ -1223,7 +1235,7 @@ class OlaMoviesProvider : MainAPI() {
                     .find(pageHtml)?.groupValues?.get(1)?.replace("\\/", "/")
 
             val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) {
-                if (internalEmbedSrc.startsWith("http")) internalEmbedSrc else "$hindiDramaUrl${if (internalEmbedSrc.startsWith("/")) "" else "/"}$internalEmbedSrc"
+                resolveUrl(internalEmbedSrc, targetWatchUrl)
             } else {
                 targetWatchUrl
             }
@@ -1234,7 +1246,8 @@ class OlaMoviesProvider : MainAPI() {
                 pageHtml
             }
 
-            val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
+            val normalizedPlayerHtml = playerHtml.replace("\\/", "/").replace("&amp;", "&")
+            val playerDoc = Jsoup.parse(normalizedPlayerHtml, playerPageUrl)
             val serverList = linkedMapOf<String, String>()
 
             playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
@@ -1244,11 +1257,7 @@ class OlaMoviesProvider : MainAPI() {
                     ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
 
                 if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
-                    val fullUrl = when {
-                        rawUrl.startsWith("//") -> "https:$rawUrl"
-                        rawUrl.startsWith("/") -> "$hindiDramaUrl$rawUrl"
-                        else -> rawUrl
-                    }
+                    val fullUrl = resolveUrl(rawUrl, playerPageUrl)
                     if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
                         serverList[fullUrl] = "$name - $sName"
                     }
@@ -1258,13 +1267,18 @@ class OlaMoviesProvider : MainAPI() {
             playerDoc.select("iframe").forEach { el ->
                 val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
                 if (src.isNotEmpty() && !src.startsWith("about:")) {
-                    val fullSrc = if (src.startsWith("//")) "https:$src" else if (src.startsWith("/")) "$hindiDramaUrl$src" else src
+                    val fullSrc = resolveUrl(src, playerPageUrl)
                     serverList.putIfAbsent(fullSrc, "$name - Embed")
                 }
             }
 
             for ((rawEmbedUrl, serverLabel) in serverList) {
                 val embedUrl = normalizeStreamTapeUrl(rawEmbedUrl)
+                if (isDirectVideoUrl(embedUrl)) {
+                    emitDirectVideo(embedUrl, serverLabel, playerPageUrl, callback)
+                    foundLinks = true
+                    continue
+                }
                 val loaded = loadExtractor(embedUrl, playerPageUrl, subtitleCallback, callback) ||
                     loadExtractor(embedUrl, "$hindiDramaUrl/", subtitleCallback, callback)
 

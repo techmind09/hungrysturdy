@@ -503,7 +503,23 @@ class ToonPlayProvider : MainAPI() {
                         val innerLink = obj.optString("link").replace("\\/", "/").trim()
                         if (innerLink.isNotBlank()) {
                             val collected = mutableListOf<ExtractorLink>()
-                            if (innerLink.contains("flixcloud", true)) {
+                            val mediaPath = innerLink.substringBefore("?").substringBefore("#")
+                            if (mediaPath.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))) {
+                                collected.add(
+                                    newExtractorLink(
+                                        source = name,
+                                        name = "$name ($langName - $serverName)",
+                                        url = innerLink,
+                                        type = if (mediaPath.endsWith(".m3u8", ignoreCase = true)) {
+                                            ExtractorLinkType.M3U8
+                                        } else {
+                                            ExtractorLinkType.VIDEO
+                                        }
+                                    ) {
+                                        this.referer = mainUrl
+                                    }
+                                )
+                            } else if (innerLink.contains("flixcloud", true)) {
                                 FlixCloudExtractor().getUrl(innerLink, "https://animesalt.streamindia.co.in/", subtitleCallback) { link ->
                                     collected.add(link)
                                 }
@@ -532,7 +548,23 @@ class ToonPlayProvider : MainAPI() {
                 } catch (_: Exception) {}
             } else {
                 val collected = mutableListOf<ExtractorLink>()
-                when {
+                val mediaPath = playerUrl.substringBefore("?").substringBefore("#")
+                if (mediaPath.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))) {
+                    collected.add(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name - $serverName",
+                            url = playerUrl,
+                            type = if (mediaPath.endsWith(".m3u8", ignoreCase = true)) {
+                                ExtractorLinkType.M3U8
+                            } else {
+                                ExtractorLinkType.VIDEO
+                            }
+                        ) {
+                            this.referer = mainUrl
+                        }
+                    )
+                } else when {
                     playerUrl.contains("ravok", true) -> {
                         RavokExtractor().getUrl(playerUrl, "$mainUrl/", subtitleCallback) { link ->
                             collected.add(link)

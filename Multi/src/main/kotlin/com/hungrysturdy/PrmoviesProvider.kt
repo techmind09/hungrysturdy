@@ -258,9 +258,13 @@ class PrmoviesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        if (isDirectMediaUrl(data)) {
+            emitDirectMedia(data.trim(), "Prmovies", mainUrl, callback)
+            return true
+        }
         var found = false
         try {
-            val pageUrl = data.substringBefore("#").substringBefore("?")
+            val pageUrl = data.substringBefore("#")
             val html = getPage(pageUrl)?.text ?: return false
             val doc = Jsoup.parse(html)
 
@@ -287,7 +291,9 @@ class PrmoviesProvider : MainAPI() {
 
         for (iframe in doc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
             val src = iframe.attr("src") ?: continue
-            if (src.contains("speedostream", true) && src.contains("embed-")) {
+            if (isDirectMediaUrl(src)) {
+                if (emitDirectMedia(src, "Prmovies", pageUrl, callback)) found = true
+            } else if (src.contains("speedostream", true) && src.contains("embed-")) {
                 val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
                 val label = tabLabels[tabId] ?: "Prmovies"
                 if (resolveSpeedostream(src, label, callback)) found = true
@@ -309,7 +315,9 @@ class PrmoviesProvider : MainAPI() {
         var found = false
         for (iframe in doc.select("#player2 iframe[src], div.movieplay iframe[src]")) {
             val src = iframe.attr("src") ?: continue
-            if (src.contains("vidsrc", true)) {
+            if (isDirectMediaUrl(src)) {
+                if (emitDirectMedia(src, "Prmovies", pageUrl, callback)) found = true
+            } else if (src.contains("vidsrc", true)) {
                 if (resolveVidsrc(src, pageUrl, callback)) found = true
             } else if (src.contains("speedostream", true) && src.contains("embed-")) {
                 if (resolveSpeedostream(src, "Prmovies", callback)) found = true
@@ -327,16 +335,17 @@ class PrmoviesProvider : MainAPI() {
             val text = r.text
             if (text.contains("Embeds disabled", true)) return false
 
-            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
-                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
-            if (m3u8.isNullOrBlank()) return false
+            val streamUrl = Regex("""(?:file|src)\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4)(?:\?[^"']*)?)["']""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+            if (streamUrl.isNullOrBlank()) return false
+            val cleanStreamUrl = streamUrl.replace("\\/", "/")
 
             callback(
                 newExtractorLink(
                     source = name,
                     name = label.take(40).ifBlank { name },
-                    url = m3u8,
-                    type = ExtractorLinkType.M3U8
+                    url = cleanStreamUrl,
+                    type = if (cleanStreamUrl.contains(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.quality = Qualities.Unknown.value
                     this.referer = "https://$host/"
@@ -366,17 +375,18 @@ class PrmoviesProvider : MainAPI() {
             val r2 = getPage(playerUrl, referer = clean) ?: return false
             val text = r2.text
 
-            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
+            val streamUrl = Regex("""(?:file|src)\s*[:=]?\s*["']?([^"']+\.(?:m3u8|mp4)(?:\?[^"']*)?)["']?""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
                 ?: Regex("""file["']?\s*["']?["']?([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
                 ?: Regex("""https:[^"' ]+\.m3u8[^"' ]*""").find(text)?.groupValues?.get(0)
-            if (m3u8.isNullOrBlank()) return false
+            if (streamUrl.isNullOrBlank()) return false
+            val cleanStreamUrl = streamUrl.replace("\\/", "/")
 
             callback(
                 newExtractorLink(
                     source = name,
                     name = "Prmovies",
-                    url = m3u8,
-                    type = ExtractorLinkType.M3U8
+                    url = cleanStreamUrl,
+                    type = if (cleanStreamUrl.contains(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.quality = Qualities.Unknown.value
                     this.referer = playerUrl
@@ -387,6 +397,32 @@ class PrmoviesProvider : MainAPI() {
         } catch (e: Exception) {
             false
         }
+    }
+
+    private fun isDirectMediaUrl(url: String): Boolean {
+        val path = url.substringBefore("?").substringBefore("#")
+        return path.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))
+    }
+
+    private fun emitDirectMedia(
+        url: String,
+        label: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val path = url.substringBefore("?").substringBefore("#")
+        callback(
+            newExtractorLink(
+                source = name,
+                name = label,
+                url = url,
+                type = if (path.endsWith(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            ) {
+                this.quality = Qualities.Unknown.value
+                this.referer = referer
+            }
+        )
+        return true
     }
 }
 

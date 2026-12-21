@@ -373,28 +373,44 @@ class KMMoviesProvider : MainAPI() {
 
         if (entries.isEmpty()) return false
 
+        var foundLinks = false
+        val emit: (ExtractorLink) -> Unit = {
+            foundLinks = true
+            callback(it)
+        }
+
         entries.amap { (link, label) ->
             runCatching {
                 when {
-                    link.contains("kmcloud", true) || link.contains("skydrop", true) ->
-                        KMCloudExtractor().extractWithLabel(link, mainUrl, label, subtitleCallback, callback)
+                    link.contains("magiclinks", true) -> {
+                        KMCloudExtractor().extractMagicLinks(link, mainUrl, label, subtitleCallback, emit)
+                    }
 
-                    link.contains("magiclinks", true) ->
-                        KMCloudExtractor().extractMagicLinks(link, mainUrl, label, subtitleCallback, callback)
+                    link.contains("kmcloud", true) ||
+                        link.contains("skydrop", true) ||
+                        link.contains("skytech", true) ||
+                        link.contains("flexplayer", true) -> {
+                        KMCloudExtractor().extractWithLabel(link, mainUrl, label, subtitleCallback, emit)
+                    }
 
-                    link.contains("vikingfile.com", true) ->
-                        VikingFileExtractor().getUrl(link, mainUrl, subtitleCallback, callback)
+                    link.contains("send.now", true) ||
+                        link.contains("gofile.io", true) ||
+                        link.contains("vikingfile.com", true) ||
+                        link.contains("buzzheavier.com", true) ||
+                        link.contains("bzzhr.co", true) -> {
+                        KMCloudExtractor().extractServer(link, mainUrl, label, subtitleCallback, emit)
+                    }
 
-                    link.contains("buzzheavier.com", true) || link.contains("bzzhr.co", true) ->
-                        BuzzheavierExtractor().getUrl(link, mainUrl, subtitleCallback, callback)
-
-                    else ->
-                        loadExtractor(link, mainUrl, subtitleCallback, callback)
+                    else -> {
+                        if (loadExtractor(link, mainUrl, subtitleCallback, emit)) {
+                            foundLinks = true
+                        }
+                    }
                 }
             }
         }
 
-        return true
+        return foundLinks
     }
 
     private fun parseDurationMinutes(text: String): Int? {

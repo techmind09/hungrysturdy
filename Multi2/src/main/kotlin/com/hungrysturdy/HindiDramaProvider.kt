@@ -3,6 +3,7 @@ package com.hungrysturdy
 import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.JsUnpacker
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -217,6 +218,19 @@ class HindiDramaProvider : MainAPI() {
         return updated.replace("streamtape.com/v/", "streamtape.com/e/", ignoreCase = true)
     }
 
+    private fun resolvePlayerUrl(rawUrl: String, baseUrl: String): String {
+        val value = rawUrl.trim().replace("&amp;", "&")
+        return runCatching { URI(baseUrl).resolve(value).toString() }.getOrDefault(value)
+    }
+
+    private fun isDirectMediaUrl(url: String): Boolean {
+        val path = url.substringBefore("?").substringBefore("#")
+        return path.endsWith(".m3u8", ignoreCase = true) ||
+            path.endsWith(".mp4", ignoreCase = true) ||
+            path.endsWith(".mkv", ignoreCase = true) ||
+            path.endsWith(".webm", ignoreCase = true)
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -234,7 +248,11 @@ class HindiDramaProvider : MainAPI() {
                 ?.groupValues?.get(1)
                 ?.replace("\\/", "/")
 
-        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) fixUrl(internalEmbedSrc) else data
+        val playerPageUrl = if (!internalEmbedSrc.isNullOrEmpty()) {
+            resolvePlayerUrl(internalEmbedSrc, data)
+        } else {
+            data
+        }
         val playerHtml = if (!internalEmbedSrc.isNullOrEmpty()) {
             app.get(
                 playerPageUrl,
@@ -248,7 +266,8 @@ class HindiDramaProvider : MainAPI() {
             pageHtml
         }
 
-        val playerDoc = Jsoup.parse(playerHtml, playerPageUrl)
+        val normalizedPlayerHtml = playerHtml.replace("\\/", "/").replace("&amp;", "&")
+        val playerDoc = Jsoup.parse(normalizedPlayerHtml, playerPageUrl)
         val serverList = linkedMapOf<String, String>()
 
         playerDoc.select(".srv, [data-src], [data-url], [data-embed], [data-link], [data-video]").forEach { el ->
@@ -258,7 +277,7 @@ class HindiDramaProvider : MainAPI() {
                 ?: Regex("""['"]((?:https?:)?//[^'"]+|/[^'"]+)['"]""").find(el.attr("onclick"))?.groupValues?.get(1)
 
             if (!rawUrl.isNullOrEmpty() && (rawUrl.startsWith("http") || rawUrl.startsWith("//") || rawUrl.startsWith("/"))) {
-                val fullUrl = fixUrl(rawUrl)
+                val fullUrl = resolvePlayerUrl(rawUrl, playerPageUrl)
                 if (!fullUrl.contains("hindidrama.net/hindi-dubbed")) {
                     serverList[fullUrl] = sName
                 }
@@ -268,12 +287,12 @@ class HindiDramaProvider : MainAPI() {
         playerDoc.select("iframe").forEach { el ->
             val src = el.attr("data-src").ifEmpty { el.attr("src") }.trim()
             if (src.isNotEmpty() && !src.startsWith("about:")) {
-                serverList.putIfAbsent(fixUrl(src), "Embed")
+                serverList.putIfAbsent(resolvePlayerUrl(src, playerPageUrl), "Embed")
             }
         }
 
-        val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]+)""")
-        urlRegex.findAll(playerHtml).forEach { match ->
+        val urlRegex = Regex("""https?:\\?/\\?/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\\?/[^"'\s<>\\]*)?""")
+        urlRegex.findAll(normalizedPlayerHtml).forEach { match ->
             val cleanUrl = match.value.replace("\\/", "/")
             if (!cleanUrl.contains("hindidrama.net") &&
                 !cleanUrl.contains("googletagmanager") &&
@@ -300,6 +319,30 @@ class HindiDramaProvider : MainAPI() {
                 "StreamTape"
             } else {
                 rawLabel
+            }
+
+            if (isDirectMediaUrl(embedUrl)) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = serverLabel,
+                        name = serverLabel,
+                        url = embedUrl,
+                        type = if (embedUrl.contains(".m3u8", ignoreCase = true)) {
+                            ExtractorLinkType.M3U8
+                        } else {
+                            ExtractorLinkType.VIDEO
+                        }
+                    ) {
+                        this.referer = playerPageUrl
+                        this.quality = extractQuality(embedUrl)
+                        this.headers = mapOf(
+                            "User-Agent" to userAgent,
+                            "Referer" to playerPageUrl
+                        )
+                    }
+                )
+                foundLinks = true
+                continue
             }
 
             val extractorLoaded = loadExtractor(embedUrl, playerPageUrl, subtitleCallback, callback) ||

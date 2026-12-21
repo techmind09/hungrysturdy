@@ -143,7 +143,9 @@ class KatDramaProvider : MainAPI() {
                 lower.contains("pixeldrain") ||
                 lower.contains("hbplay.pages.dev") ||
                 lower.contains("fuckingfast.net") ||
-                lower.contains("drive.google.com")
+                lower.contains("drive.google.com") ||
+                lower.substringBefore("?").substringBefore("#")
+                    .matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$"))
     }
 
     private fun extractCandidateUrl(el: Element): String {
@@ -309,6 +311,25 @@ class KatDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ) {
         val quality = getQualityFromName(qualityStr)
+        val mediaPath = url.substringBefore("?").substringBefore("#")
+        if (mediaPath.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))) {
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = "KatDrama [Direct]",
+                    url = url,
+                    type = if (mediaPath.endsWith(".m3u8", ignoreCase = true)) {
+                        ExtractorLinkType.M3U8
+                    } else {
+                        ExtractorLinkType.VIDEO
+                    }
+                ) {
+                    this.quality = quality
+                    this.referer = mainUrl
+                }
+            )
+            return
+        }
         when {
             url.contains("hubcloud", ignoreCase = true) || url.contains("gamerxyt", ignoreCase = true) -> {
                 KatServerLogic.extractHubCloudServers(url, qualityStr, callback)
@@ -341,6 +362,11 @@ class KatDramaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val items = data.split(";;;").filter { it.isNotBlank() }
+        var foundLinks = false
+        val emit: (ExtractorLink) -> Unit = {
+            foundLinks = true
+            callback(it)
+        }
 
         items.amap { item ->
             val parts = item.split("|", limit = 2)
@@ -348,17 +374,18 @@ class KatDramaProvider : MainAPI() {
             val rawUrl = if (parts.size == 2) parts[1] else parts[0]
             val url = rawUrl.replace("&amp;", "&").trim()
 
-            if (isSupportedHost(url)) {
-                dispatchSingleServer(url, qualityStr, subtitleCallback, callback)
+            val mediaPath = url.substringBefore("?").substringBefore("#")
+            if (isSupportedHost(url) || mediaPath.matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE))) {
+                dispatchSingleServer(url, qualityStr, subtitleCallback, emit)
             } else if (url.startsWith("http")) {
                 try {
                     val subDoc = app.get(url, headers = customHeaders, interceptor = cfKiller).document
-                    val foundLinks = linkedSetOf<String>()
+                    val discoveredLinks = linkedSetOf<String>()
 
                     subDoc.select("a[href], button[data-href], a[data-href]").forEach { el ->
                         val candidate = extractCandidateUrl(el)
                         if (candidate.startsWith("http") && isSupportedHost(candidate)) {
-                            foundLinks.add(candidate)
+                            discoveredLinks.add(candidate)
                         }
                     }
 
@@ -366,22 +393,22 @@ class KatDramaProvider : MainAPI() {
                         Regex("""https?://[^\s"'<>\\]+(?:hubcloud|gamerxyt|gdflix|pixeldrain|goflix|hbplay\.pages\.dev|fuckingfast\.net)[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
                             .findAll(subDoc.html())
                             .forEach { m ->
-                                foundLinks.add(m.value.replace("&amp;", "&").replace("\\/", "/"))
+                                discoveredLinks.add(m.value.replace("&amp;", "&").replace("\\/", "/"))
                             }
                     }
 
-                    if (foundLinks.isNotEmpty()) {
-                        foundLinks.toList().amap { serverUrl ->
-                            dispatchSingleServer(serverUrl, qualityStr, subtitleCallback, callback)
+                    if (discoveredLinks.isNotEmpty()) {
+                        discoveredLinks.toList().amap { serverUrl ->
+                            dispatchSingleServer(serverUrl, qualityStr, subtitleCallback, emit)
                         }
                     } else {
-                        loadExtractor(url, qualityStr, subtitleCallback, callback)
+                        if (loadExtractor(url, qualityStr, subtitleCallback, emit)) foundLinks = true
                     }
                 } catch (_: Exception) {
-                    loadExtractor(url, qualityStr, subtitleCallback, callback)
+                    if (loadExtractor(url, qualityStr, subtitleCallback, emit)) foundLinks = true
                 }
             }
         }
-        return true
+        return foundLinks
     }
 }

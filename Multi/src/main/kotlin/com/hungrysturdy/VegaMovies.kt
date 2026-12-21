@@ -195,6 +195,7 @@ class VegaMovies : MainAPI() {
 
         val claimed = ConcurrentHashMap.newKeySet<String>()
         val seenUrls = ConcurrentHashMap.newKeySet<String>()
+        val foundLinks = ConcurrentHashMap.newKeySet<String>()
 
         fun targetsOf(page: GokuHDSources.DrivePage): List<Pair<String, String>> {
             return if (parsed.episode != null) {
@@ -224,13 +225,18 @@ class VegaMovies : MainAPI() {
                         source = name,
                         name = linkName,
                         url = server.url,
-                        type = ExtractorLinkType.VIDEO
+                        type = if (server.url.contains(".m3u8", ignoreCase = true)) {
+                            ExtractorLinkType.M3U8
+                        } else {
+                            ExtractorLinkType.VIDEO
+                        }
                     ) {
                         this.quality = tier
                         this.headers = server.headers
                         this.referer = mainUrl
                     }
                 )
+                foundLinks.add(server.url)
             }
         }
 
@@ -277,6 +283,6 @@ class VegaMovies : MainAPI() {
                 }
             }
         }
-        return true
+        return foundLinks.isNotEmpty()
     }
 }

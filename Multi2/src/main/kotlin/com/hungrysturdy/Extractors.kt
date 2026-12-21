@@ -1301,6 +1301,10 @@ class HubCdnClubExtractor : HubCloudExtractor() {
     override var mainUrl = "https://hubcdn.club"
 }
 
+class HubCloudFooExtractor : HubCloudExtractor() {
+    override var mainUrl = "https://hubcloud.foo"
+}
+
 // ==========================================
 // RavokBuzz Extractor
 // ==========================================

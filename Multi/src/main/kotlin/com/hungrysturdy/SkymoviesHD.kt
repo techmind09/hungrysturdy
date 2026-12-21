@@ -326,28 +326,51 @@ class SkymoviesHD : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val entries = data.split(",").filter { it.isNotBlank() }
+        var foundLinks = false
+        val emit: (ExtractorLink) -> Unit = {
+            foundLinks = true
+            callback(it)
+        }
 
         entries.amap { entry ->
             val parts = entry.split("|", limit = 2)
             val link = parts[0].trim()
             val labelHint = parts.getOrElse(1) { "" }
-            val effectiveReferer = labelHint.ifBlank { mainUrl }
+            val effectiveReferer = mainUrl
 
             when {
+                link.substringBefore("?").substringBefore("#")
+                    .matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE)) -> {
+                    emit(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name [Direct${labelHint.takeIf { it.isNotBlank() }?.let { " - $it" } ?: ""}]",
+                            url = link,
+                            type = if (link.contains(".m3u8", ignoreCase = true)) {
+                                ExtractorLinkType.M3U8
+                            } else {
+                                ExtractorLinkType.VIDEO
+                            }
+                        ) {
+                            this.referer = effectiveReferer
+                            this.quality = getQualityFromString(labelHint)
+                        }
+                    )
+                }
                 link.contains("howblogs", true) -> {
-                    KatServerLogic.extractHowBlogsRedirect(link, effectiveReferer, subtitleCallback, callback)
+                    KatServerLogic.extractHowBlogsRedirect(link, effectiveReferer, subtitleCallback, emit)
                 }
                 link.contains("multicloud", true) -> {
-                    KatServerLogic.extractMultiCloudLinks(link, effectiveReferer, subtitleCallback, callback)
+                    KatServerLogic.extractMultiCloudLinks(link, effectiveReferer, subtitleCallback, emit)
                 }
                 link.contains("dlinstant", true) -> {
-                    KatServerLogic.extractDlInstant(link, effectiveReferer, callback)
+                    KatServerLogic.extractDlInstant(link, effectiveReferer, emit)
                 }
                 link.contains("gdflix", true) || link.contains("gdlink", true) -> {
-                    KatServerLogic.extractGdFlixServers("GDFlix", link, effectiveReferer, subtitleCallback, callback)
+                    KatServerLogic.extractGdFlixServers("GDFlix", link, effectiveReferer, subtitleCallback, emit)
                 }
                 link.contains("hubcloud", true) || link.contains("gamerxyt", true) -> {
-                    KatServerLogic.extractHubCloudServers(link, effectiveReferer, callback)
+                    KatServerLogic.extractHubCloudServers(link, effectiveReferer, emit)
                 }
                 link.contains("drivehub", true) || link.contains("hubdrive", true) -> {
                     val doc = app.get(link, referer = effectiveReferer).document
@@ -355,16 +378,16 @@ class SkymoviesHD : MainAPI() {
                         .filter { isSupportedHostLink(it) && !it.contains("drivehub", true) && !it.contains("hubdrive", true) }
                         .distinct()
                         .forEach { targetUrl ->
-                            loadExtractor(targetUrl, effectiveReferer, subtitleCallback, callback)
+                            if (loadExtractor(targetUrl, effectiveReferer, subtitleCallback, emit)) foundLinks = true
                         }
                 }
                 else -> {
-                    loadExtractor(link, effectiveReferer, subtitleCallback, callback)
+                    if (loadExtractor(link, effectiveReferer, subtitleCallback, emit)) foundLinks = true
                 }
             }
         }
 
-        return true
+        return foundLinks
     }
 }
 

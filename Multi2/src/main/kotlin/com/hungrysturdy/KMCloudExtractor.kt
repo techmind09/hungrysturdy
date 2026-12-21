@@ -252,6 +252,8 @@ open class KMCloudExtractor : ExtractorApi() {
                         href.contains("pixeldrain.", true) ||
                         href.contains("hubcloud", true) ||
                         href.contains("gdflix", true) ||
+                        href.contains("skytech", true) ||
+                        href.contains("flexplayer", true) ||
                         KMUtils.isDirectMedia(href)
                     )
             }
@@ -260,13 +262,35 @@ open class KMCloudExtractor : ExtractorApi() {
         links.amap { target ->
             runCatching {
                 when {
-                    target.contains("kmcloud", true) || target.contains("skydrop", true) ->
+                    target.contains("kmcloud", true) ||
+                        target.contains("skydrop", true) ||
+                        target.contains("skytech", true) ||
+                        target.contains("flexplayer", true) ->
                         extractWithLabel(target, url, tagLabel, subtitleCallback, callback)
                     else ->
                         dispatchHost(target, url, quality, suffix, subtitleCallback, callback)
                 }
             }
         }
+    }
+
+    /** Dispatch a single mirror URL when a provider has already identified the host. */
+    suspend fun extractServer(
+        url: String,
+        referer: String?,
+        tagLabel: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val quality = KMUtils.parseQuality(tagLabel)
+        dispatchHost(
+            targetUrl = url,
+            referer = referer ?: mainUrl,
+            quality = quality,
+            suffix = tagLabel.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty(),
+            subtitleCallback = subtitleCallback,
+            callback = callback
+        )
     }
 
     private suspend fun handleKMCloudHop(
@@ -562,7 +586,9 @@ open class KMCloudExtractor : ExtractorApi() {
             url.contains("bzzhr.co", true) ||
             url.contains("pixeldrain.", true) ||
             url.contains("hubcloud", true) ||
-            url.contains("gdflix", true)
+            url.contains("gdflix", true) ||
+            url.contains("skytech", true) ||
+            url.contains("flexplayer", true)
     }
 }
 

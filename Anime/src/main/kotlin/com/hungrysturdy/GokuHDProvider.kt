@@ -1617,6 +1617,28 @@ class GokuHDProvider : MainAPI() {
         val combined = tryParseJson<CombinedEpisodeData>(data)
 
         if (combined == null) {
+            val rawData = data.trim()
+            val rawPath = rawData.substringBefore("?").substringBefore("#")
+            if (rawData.startsWith("http", true) &&
+                rawPath.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|webm|m4v)$", RegexOption.IGNORE_CASE))) {
+                val directType = when {
+                    rawPath.endsWith(".m3u8", true) -> ExtractorLinkType.M3U8
+                    rawPath.endsWith(".mpd", true) -> ExtractorLinkType.DASH
+                    else -> ExtractorLinkType.VIDEO
+                }
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name Direct",
+                        url = rawData,
+                        type = directType
+                    ) {
+                        this.referer = mainUrl
+                        this.quality = GokuHdSettings.getIndexQuality(rawData)
+                    }
+                )
+                return true
+            }
             if (data.contains("animesalt.", ignoreCase = true)) {
                 val a = if (GokuHdSettings.isSourceEnabled("toonplay")) {
                     resolveToonPlayFromUrl(data, "", subtitleCallback, dedupCallback)
@@ -2853,7 +2875,11 @@ class GokuHDProvider : MainAPI() {
                         source = sourceLabel,
                         name = formattedName,
                         url = GokuExtractorHelpers.encodeFileUrl(server.url),
-                        type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        type = when {
+                            isM3u8 -> ExtractorLinkType.M3U8
+                            server.url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                            else -> ExtractorLinkType.VIDEO
+                        }
                     ) {
                         this.quality = qualityVal
                         this.headers = server.headers

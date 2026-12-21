@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Document
@@ -220,7 +221,12 @@ class WatchDramaProvider : MainAPI() {
             newExtractorLink(
                 source = name,
                 name = "WatchDrama ${quality}p",
-                url = streamUrl
+                url = streamUrl,
+                type = when {
+                    streamUrl.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+                    streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                    else -> ExtractorLinkType.VIDEO
+                }
             ) {
                 this.referer = referer
                 this.quality = quality
