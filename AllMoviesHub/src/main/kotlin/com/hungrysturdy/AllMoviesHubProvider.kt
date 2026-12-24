@@ -5,7 +5,7 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
-class Provider : MainAPI() {
+class AllMoviesHubProvider : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
     override var name = "AllMoviesHub"
     override val hasMainPage = true
@@ -319,12 +319,13 @@ class Provider : MainAPI() {
                             source = ext.source,
                             name = "${ext.name} • $mirrorName",
                             url = ext.url,
-                            referer = ext.referer,
-                            quality = ext.quality,
-                            type = ext.type,
-                            headers = ext.headers,
-                            extractorData = ext.extractorData
-                        )
+                            type = ext.type
+                        ) {
+                            this.referer = ext.referer
+                            this.quality = ext.quality
+                            this.headers = ext.headers
+                            this.extractorData = ext.extractorData
+                        }
                     )
                 }
         }
