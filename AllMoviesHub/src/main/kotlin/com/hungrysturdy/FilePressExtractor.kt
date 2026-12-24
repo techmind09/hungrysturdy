@@ -4,7 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import java.net.URI
 
-open class FilePressExtractor : ExtractorAPI() {
+open class FilePressExtractor : ExtractorApi() {
     override var name = "FilePress"
     override var mainUrl = "https://filepress.org"
     override val requiresReferer = false
@@ -98,7 +98,7 @@ open class FilePressExtractor : ExtractorAPI() {
             }
         }
 
-        directCandidates.amap { candidate ->
+        directCandidates.toList().amap { candidate ->
             when {
                 candidate.contains("gdflix", true) ->
                     GDFlixExtractor().getUrl(candidate, pageUrl, subtitleCallback, callback)
