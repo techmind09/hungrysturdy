@@ -2,9 +2,10 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
-class AllMoviesHubProvider : MainAPI() {
+class Provider : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
     override var name = "AllMoviesHub"
     override val hasMainPage = true
@@ -44,6 +45,14 @@ class AllMoviesHubProvider : MainAPI() {
         "$mainUrl/movies-collection/page/" to "Movies Collection"
     )
 
+    private fun resolveUrl(base: String, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        val cleanBase = base.trimEnd('/')
+        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+    }
+
     private suspend fun getWithFallback(url: String, referer: String? = null): String? {
         val primary = runCatching {
             app.get(url, referer = referer ?: mainUrl, timeout = 25).text
@@ -68,15 +77,18 @@ class AllMoviesHubProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val url = if (page <= 1) {
+        val targetUrl = if (page <= 1) {
             request.data.removeSuffix("page/")
         } else {
             "${request.data}$page/"
         }
 
-        val doc = app.get(url, referer = mainUrl).document
+        val html = getWithFallback(targetUrl, mainUrl)
+            ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+
+        val doc = Jsoup.parse(html, targetUrl)
         val items = doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult() }
+            .mapNotNull { it.toSearchResult(targetUrl) }
             .distinctBy { it.url }
 
         val hasNext = doc.selectFirst("div.wp-pagenavi a:matches(^${page + 1}$), div.wp-pagenavi a.next") != null
@@ -87,9 +99,11 @@ class AllMoviesHubProvider : MainAPI() {
         )
     }
 
-    private fun Element.toSearchResult(): SearchResponse? {
+    private fun Element.toSearchResult(baseUrl: String): SearchResponse? {
         val linkEl = selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img") ?: return null
-        val href = fixUrlNull(linkEl.attr("href")) ?: return null
+        val rawHref = linkEl.attr("href").trim()
+        if (rawHref.isBlank()) return null
+        val href = resolveUrl(baseUrl, rawHref)
 
         val rawTitle = attr("data-title").ifBlank {
             linkEl.attr("title").ifBlank { linkEl.text() }
@@ -101,13 +115,12 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val posterUrl = fixUrlNull(
-            selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
-                img.attr("data-src").ifBlank {
-                    img.attr("data-lazy-src").ifBlank { img.attr("src") }
-                }
+        val posterUrl = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
+            val src = img.attr("data-src").ifBlank {
+                img.attr("data-lazy-src").ifBlank { img.attr("src") }
             }
-        )
+            if (src.isBlank()) null else resolveUrl(baseUrl, src)
+        }
 
         val qualityText = selectFirst("div.poster-quality")?.text()?.trim().orEmpty()
         val quality = getQualityFromString(
@@ -143,16 +156,17 @@ class AllMoviesHubProvider : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val searchUrl = "$mainUrl/index.php?do=search&subaction=search&titleonly=3&story=${query.replace(" ", "+")}"
-        val doc = app.get(searchUrl, referer = mainUrl).document
+        val html = getWithFallback(searchUrl, mainUrl) ?: return emptyList()
+        val doc = Jsoup.parse(html, searchUrl)
         return doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult() }
+            .mapNotNull { it.toSearchResult(searchUrl) }
             .distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val pageUrl = fixUrl(url)
+        val pageUrl = resolveUrl(mainUrl, url)
         val html = getWithFallback(pageUrl, mainUrl) ?: return null
-        val doc = org.jsoup.Jsoup.parse(html, pageUrl)
+        val doc = Jsoup.parse(html, pageUrl)
 
         val rawTitle = doc.selectFirst("h1.entry-title, h1, meta[property=og:title]")?.let {
             if (it.tagName() == "meta") it.attr("content") else it.text()
@@ -164,10 +178,10 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val poster = fixUrlNull(
-            doc.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.attr("src")
-        )
+        val poster = (doc.selectFirst("meta[property=og:image]")?.attr("content")
+            ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.attr("src"))
+            ?.takeIf { it.isNotBlank() }
+            ?.let { resolveUrl(pageUrl, it) }
 
         val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")
             ?: doc.select("div.entry-content p")
@@ -181,13 +195,12 @@ class AllMoviesHubProvider : MainAPI() {
             .filter { it.isNotBlank() }
             .distinct()
 
-        // Collect all outbound download/intermediate links from the post body
         val contentLinks = doc.select("div.entry-content a[href], .dwd-button[href], a.button[href]")
             .mapNotNull { el ->
                 val href = el.attr("data-bd-href").ifBlank { el.attr("href") }.trim()
                 if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:")) return@mapNotNull null
                 if (href.contains("telegram", true) || href.contains("t.me", true)) return@mapNotNull null
-                val full = fixUrl(href)
+                val full = resolveUrl(pageUrl, href)
                 val label = el.text().trim().ifBlank { "Server" }
                 label to full
             }
@@ -199,7 +212,7 @@ class AllMoviesHubProvider : MainAPI() {
             rawTitle.contains("Episode", true)
 
         val recommendations = doc.select("article.post-item")
-            .mapNotNull { it.toSearchResult() }
+            .mapNotNull { it.toSearchResult(pageUrl) }
             .filter { it.url != pageUrl }
             .distinctBy { it.url }
 
@@ -250,15 +263,17 @@ class AllMoviesHubProvider : MainAPI() {
         if (entries.isEmpty()) return false
 
         entries.amap { (label, rawUrl) ->
-            val link = fixUrl(rawUrl)
+            val link = resolveUrl(mainUrl, rawUrl)
             when {
-                // If link points to a BollyDrive intermediate page, scrape mirrors inside it
                 link.contains("bollydrive", ignoreCase = true) -> {
-                    val bdDoc = runCatching { app.get(link, referer = mainUrl).document }.getOrNull()
+                    val bdHtml = runCatching { app.get(link, referer = mainUrl).text }.getOrNull()
                         ?: return@amap
+                    val bdDoc = Jsoup.parse(bdHtml, link)
                     val mirrorLinks = bdDoc.select("a[href]")
                         .mapNotNull { a ->
-                            val href = fixUrlNull(a.attr("href")) ?: return@mapNotNull null
+                            val rawMirror = a.attr("href").trim()
+                            if (rawMirror.isBlank()) return@mapNotNull null
+                            val href = resolveUrl(link, rawMirror)
                             val mirrorName = a.text().trim().ifBlank { label }
                             mirrorName to href
                         }
@@ -299,8 +314,20 @@ class AllMoviesHubProvider : MainAPI() {
                 GDFlixExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
             else ->
                 loadExtractor(mirrorUrl, referer, subtitleCallback) { ext ->
-                    callback(ext.copy(name = "${ext.name} • $mirrorName"))
+                    callback(
+                        newExtractorLink(
+                            source = ext.source,
+                            name = "${ext.name} • $mirrorName",
+                            url = ext.url,
+                            referer = ext.referer,
+                            quality = ext.quality,
+                            type = ext.type,
+                            headers = ext.headers,
+                            extractorData = ext.extractorData
+                        )
+                    )
                 }
         }
     }
 }
+
