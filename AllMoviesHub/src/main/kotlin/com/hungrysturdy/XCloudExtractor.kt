@@ -25,7 +25,6 @@ open class XCloudExtractor : ExtractorApi() {
         val currentUrl = resolveUrl(mainUrl, url)
         val doc = app.get(currentUrl, referer = referer ?: mainUrl).document
 
-        // Step 1: If on xcloud1.space, follow the token link to xcloud1.sbs
         val tokenHref = doc.selectFirst(
             "div.vd a[href*='xcloud1.sbs'], div.vd a:contains(Generate Direct Download Link)"
         )?.attr("href")?.trim()
@@ -41,8 +40,6 @@ open class XCloudExtractor : ExtractorApi() {
         }
 
         val baseForRedirects = tokenLink ?: currentUrl
-
-        // Step 2: Collect redirect buttons on the final xCloud page
         val redirectAnchors = targetDoc.select("a[href*='/redirect/']")
         if (redirectAnchors.isEmpty()) return
 
@@ -84,7 +81,11 @@ open class XCloudExtractor : ExtractorApi() {
                     )
                 }
                 else -> {
+                    val collected = mutableListOf<ExtractorLink>()
                     loadExtractor(location ?: redirectUrl, baseForRedirects, subtitleCallback) { link ->
+                        collected.add(link)
+                    }
+                    for (link in collected) {
                         callback(
                             newExtractorLink(
                                 source = link.source,
