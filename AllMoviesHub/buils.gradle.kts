@@ -1,4 +1,4 @@
-version = 30
+version = 20
 
 cloudstream {
     description = "AllMoviesHub | Hindi & English Cinema and Series • Advanced Server Controls • Playback Tools and Diagnostics"
