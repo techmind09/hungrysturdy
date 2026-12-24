@@ -312,12 +312,16 @@ class AllMoviesHubProvider : MainAPI() {
                 FilePressExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
             mirrorUrl.contains("gdflix", ignoreCase = true) ->
                 GDFlixExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
-            else ->
+            else -> {
+                val collected = mutableListOf<ExtractorLink>()
                 loadExtractor(mirrorUrl, referer, subtitleCallback) { ext ->
+                    collected.add(ext)
+                }
+                for (ext in collected) {
                     callback(
                         newExtractorLink(
                             source = ext.source,
-                            name = "${ext.name} • $mirrorName",
+                            name = "${ext.name} •$mirrorName",
                             url = ext.url,
                             type = ext.type
                         ) {
@@ -328,6 +332,7 @@ class AllMoviesHubProvider : MainAPI() {
                         }
                     )
                 }
+            }
         }
     }
 }
