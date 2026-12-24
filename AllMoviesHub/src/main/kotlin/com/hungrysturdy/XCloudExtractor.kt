@@ -3,10 +3,18 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 
-open class XCloudExtractor : ExtractorAPI() {
+open class XCloudExtractor : ExtractorApi() {
     override var name = "xCloud"
     override var mainUrl = "https://xcloud1.space"
     override val requiresReferer = false
+
+    private fun resolveUrl(base: String, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        val cleanBase = base.trimEnd('/')
+        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+    }
 
     override suspend fun getUrl(
         url: String,
@@ -14,13 +22,17 @@ open class XCloudExtractor : ExtractorAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val currentUrl = fixUrl(url)
+        val currentUrl = resolveUrl(mainUrl, url)
         val doc = app.get(currentUrl, referer = referer ?: mainUrl).document
 
         // Step 1: If on xcloud1.space, follow the token link to xcloud1.sbs
-        val tokenLink = doc.selectFirst("div.vd a[href*='xcloud1.sbs'], div.vd a:contains(Generate Direct Download Link)")
-            ?.attr("href")
-            ?.let { fixUrlNull(it) }
+        val tokenHref = doc.selectFirst(
+            "div.vd a[href*='xcloud1.sbs'], div.vd a:contains(Generate Direct Download Link)"
+        )?.attr("href")?.trim()
+
+        val tokenLink = tokenHref
+            ?.takeIf { it.isNotBlank() }
+            ?.let { resolveUrl(currentUrl, it) }
 
         val targetDoc = if (tokenLink != null) {
             app.get(tokenLink, referer = currentUrl).document
@@ -38,21 +50,27 @@ open class XCloudExtractor : ExtractorAPI() {
             val rawHref = el.attr("href").trim()
             if (rawHref.isBlank()) return@amap
 
-            val redirectUrl = fixUrl(rawHref)
+            val redirectUrl = resolveUrl(baseForRedirects, rawHref)
             val buttonLabel = el.text().trim().ifBlank { "xCloud" }
 
-            // GoFile links can be delegated directly if the redirect resolves to gofile.io
             val resolved = runCatching {
                 app.get(redirectUrl, referer = baseForRedirects, allowRedirects = false)
             }.getOrNull()
 
-            val location = resolved?.headers?.get("location")?.let { fixUrl(it) }
+            val location = resolved?.headers?.get("location")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { resolveUrl(redirectUrl, it) }
 
             when {
                 location != null && location.contains("gofile", ignoreCase = true) -> {
                     loadExtractor(location, baseForRedirects, subtitleCallback, callback)
                 }
-                location != null && (location.contains(".mp4", true) || location.contains(".mkv", true) || location.contains("video", true)) -> {
+                location != null && (
+                    location.contains(".mp4", true) ||
+                        location.contains(".mkv", true) ||
+                        location.contains("video", true)
+                ) -> {
                     callback(
                         newExtractorLink(
                             source = name,
@@ -66,9 +84,20 @@ open class XCloudExtractor : ExtractorAPI() {
                     )
                 }
                 else -> {
-                    // Fallback: pass resolved location or redirect URL to generic/host extractor
                     loadExtractor(location ?: redirectUrl, baseForRedirects, subtitleCallback) { link ->
-                        callback(link.copy(name = "${link.name} • $buttonLabel"))
+                        callback(
+                            newExtractorLink(
+                                source = link.source,
+                                name = "${link.name} • $buttonLabel",
+                                url = link.url,
+                                type = link.type
+                            ) {
+                                this.referer = link.referer
+                                this.quality = link.quality
+                                this.headers = link.headers
+                                this.extractorData = link.extractorData
+                            }
+                        )
                     }
                 }
             }
@@ -80,3 +109,4 @@ class XCloudSbsExtractor : XCloudExtractor() {
     override var name = "xCloud SBS"
     override var mainUrl = "https://xcloud1.sbs"
 }
+
