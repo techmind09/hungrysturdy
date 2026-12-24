@@ -4,10 +4,18 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import java.net.URI
 
-open class GDFlixExtractor : ExtractorAPI() {
+open class GDFlixExtractor : ExtractorApi() {
     override var name = "GDFlix"
     override var mainUrl = "https://new12.gdflix.io"
     override val requiresReferer = false
+
+    private fun resolveUrl(base: String, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        val cleanBase = base.trimEnd('/')
+        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+    }
 
     override suspend fun getUrl(
         url: String,
@@ -15,7 +23,7 @@ open class GDFlixExtractor : ExtractorAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val pageUrl = fixUrl(url)
+        val pageUrl = resolveUrl(mainUrl, url)
         val response = app.get(pageUrl, referer = referer ?: mainUrl)
         val doc = response.document
         val html = response.text
@@ -24,26 +32,24 @@ open class GDFlixExtractor : ExtractorAPI() {
         val origin = "https://$host"
         val quality = extractQualityFromText(doc.select("li.list-group-item").text() + " " + doc.title())
 
-        // 1. Direct server links (e.g. speed-dl.*.workers.dev)
         doc.select("a[href*='workers.dev'], a[href*='/dl/'], a[href*='.mkv'], a[href*='.mp4']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { directUrl ->
                 emitVideo(
                     label = "Direct Server",
-                    url = fixUrl(directUrl),
+                    url = resolveUrl(pageUrl, directUrl),
                     referer = pageUrl,
                     quality = quality,
                     callback = callback
                 )
             }
 
-        // 2. Cloud / TeraBox route (/cloud/<id>/<slug>)
         doc.select("a[href*='/cloud/']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { cloudHref ->
-                val cloudUrl = fixUrl(cloudHref)
+                val cloudUrl = resolveUrl(pageUrl, cloudHref)
                 val cloudRes = runCatching { app.get(cloudUrl, referer = pageUrl) }.getOrNull() ?: return@amap
                 val cloudDoc = cloudRes.document
                 val cloudLinks = cloudDoc.select("a[href]")
@@ -61,7 +67,7 @@ open class GDFlixExtractor : ExtractorAPI() {
                     loadExtractor(cloudUrl, pageUrl, subtitleCallback, callback)
                 } else {
                     cloudLinks.forEach { href ->
-                        val resolved = fixUrl(href)
+                        val resolved = resolveUrl(cloudUrl, href)
                         if (resolved.contains("gofile", true)) {
                             loadExtractor(resolved, cloudUrl, subtitleCallback, callback)
                         } else {
@@ -71,15 +77,13 @@ open class GDFlixExtractor : ExtractorAPI() {
                 }
             }
 
-        // 3. Mirror links (e.g. goflix.sbs/en/mirror/...)
         doc.select("a[href*='/mirror/'], a[href*='gofile']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { mirrorHref ->
-                loadExtractor(fixUrl(mirrorHref), pageUrl, subtitleCallback, callback)
+                loadExtractor(resolveUrl(pageUrl, mirrorHref), pageUrl, subtitleCallback, callback)
             }
 
-        // 4. AJAX POST actions (original, direct, instant, telegram) if key is present
         val key = Regex("""formData\.append\("key",\s*"([^"]+)"\)""")
             .find(html)?.groupValues?.getOrNull(1)
 
@@ -160,3 +164,4 @@ open class GDFlixExtractor : ExtractorAPI() {
         else -> Qualities.Unknown.value
     }
 }
+
