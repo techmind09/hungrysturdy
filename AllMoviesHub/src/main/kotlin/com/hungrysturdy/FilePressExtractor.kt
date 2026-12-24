@@ -17,13 +17,21 @@ open class FilePressExtractor : ExtractorAPI() {
         "telegramDownload" to "Telegram"
     )
 
+    private fun resolveUrl(base: String, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        val cleanBase = base.trimEnd('/')
+        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+    }
+
     override suspend fun getUrl(
         url: String,
         referer: String?,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val pageUrl = fixUrl(url)
+        val pageUrl = resolveUrl(mainUrl, url)
         val response = app.get(pageUrl, referer = referer ?: mainUrl)
         val doc = response.document
         val html = response.text
@@ -31,18 +39,15 @@ open class FilePressExtractor : ExtractorAPI() {
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val quality = extractQualityFromText(title)
 
-        // 1. Direct media/worker links if present in HTML or carousel images
         val directCandidates = linkedSetOf<String>()
         Regex("""https?://[^\s"'<>()]+(?:\.(?:mp4|mkv|webm|m3u8)|/dl/|/download/|/cloud/)[^\s"'<>()]*""")
             .findAll(html)
             .forEach { directCandidates.add(it.value.replace("\\/", "/")) }
 
-        // 2. Method buttons present on FilePress v2 DOM
         val methodRows = doc.select("[data-method-row]")
             .mapNotNull { it.attr("data-method-row").trim().takeIf(String::isNotEmpty) }
             .distinct()
 
-        // Try lightweight API probe on filebee/current host if an ID exists in path
         val fileId = runCatching {
             URI(pageUrl).path.trim('/').substringAfterLast('/').takeIf { it.isNotBlank() }
         }.getOrNull()
@@ -93,7 +98,6 @@ open class FilePressExtractor : ExtractorAPI() {
             }
         }
 
-        // 3. Emit any direct/host links found in page HTML
         directCandidates.amap { candidate ->
             when {
                 candidate.contains("gdflix", true) ->
@@ -137,3 +141,4 @@ open class FilePressExtractor : ExtractorAPI() {
         else -> Qualities.Unknown.value
     }
 }
+
