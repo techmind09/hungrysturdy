@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
@@ -51,9 +52,8 @@ class AllMoviesHubProvider : MainAPI() {
         if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
     }.getOrDefault(mainUrl).trimEnd('/')
 
-    private fun normalizeUrl(url: String): String {
-        return url.trim().replace(Regex("(?<!:)//+"), "/")
-    }
+    private fun normalizeUrl(url: String): String =
+        url.trim().replace(Regex("(?<!:)//+"), "/")
 
     private fun resolveUrl(base: String, raw: String): String {
         val trimmed = raw.trim()
@@ -64,10 +64,28 @@ class AllMoviesHubProvider : MainAPI() {
         return normalizeUrl(combined)
     }
 
+    private fun decodeBase64Url(input: String): String? = runCatching {
+        val normalized = input.replace('-', '+').replace('_', '/')
+        val padLen = (4 - normalized.length % 4) % 4
+        val padded = normalized + "=".repeat(padLen)
+        val bytes = Base64.decode(padded, Base64.DEFAULT)
+        val decoded = String(bytes, Charsets.UTF_8).trim()
+        if (decoded.startsWith("http://") || decoded.startsWith("https://")) normalizeUrl(decoded) else null
+    }.getOrNull()
+
     private fun resolveAssetUrl(raw: String?): String? {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isBlank()) return null
-        if (trimmed.contains("wpmerge-img.php", ignoreCase = true)) return null
+        if (trimmed.contains("no_image", ignoreCase = true)) return null
+
+        if (trimmed.contains("wpmerge-img.php", ignoreCase = true)) {
+            val uParam = Regex("""[?&]u=([^&]+)""").find(trimmed)?.groupValues?.getOrNull(1)
+            if (!uParam.isNullOrBlank()) {
+                decodeBase64Url(uParam)?.let { return it }
+            }
+            return if (trimmed.startsWith("/")) "${originOf(mainUrl)}$trimmed" else resolveUrl(mainUrl, trimmed)
+        }
+
         return if (trimmed.startsWith("/")) "${originOf(mainUrl)}$trimmed" else resolveUrl(mainUrl, trimmed)
     }
 
@@ -157,7 +175,8 @@ class AllMoviesHubProvider : MainAPI() {
             }
         )
 
-        val isSeries = rawTitle.contains("Season", true) ||
+        val isSeries = href.contains("/series/", true) ||
+            rawTitle.contains("Season", true) ||
             rawTitle.contains("Series", true) ||
             rawTitle.contains("EP-", true) ||
             rawTitle.contains("Episode", true) ||
@@ -242,7 +261,8 @@ class AllMoviesHubProvider : MainAPI() {
             }
             .distinctBy { it.second }
 
-        val isSeries = rawTitle.contains("Season", true) ||
+        val isSeries = pageUrl.contains("/series/", true) ||
+            rawTitle.contains("Season", true) ||
             rawTitle.contains("Series", true) ||
             rawTitle.contains("EP-", true) ||
             rawTitle.contains("Episode", true)
@@ -343,7 +363,6 @@ class AllMoviesHubProvider : MainAPI() {
         val bdHtml = runCatching { app.get(bdUrl, referer = referer, timeout = 25).text }.getOrNull() ?: return
         val bdDoc = Jsoup.parse(bdHtml, bdUrl)
 
-        // 1. Direct Cloudflare Worker / video links
         bdDoc.select("a[href*='workers.dev'], a[href*='.mkv'], a[href*='.mp4']").forEach { el ->
             val href = normalizeUrl(el.attr("href"))
             if (href.startsWith("http")) {
@@ -362,7 +381,6 @@ class AllMoviesHubProvider : MainAPI() {
             }
         }
 
-        // 2. 10Gbps Server button (data-dv direct link)
         bdDoc.select("button[data-dv]").forEach { btn ->
             val dvUrl = btn.attr("data-dv").trim()
             if (dvUrl.startsWith("http")) {
@@ -380,7 +398,6 @@ class AllMoviesHubProvider : MainAPI() {
             }
         }
 
-        // 3. Mirror links (xCloud, FilePress/FileBee, GDFlix, GoFile, redirects)
         val mirrorLinks = bdDoc.select("a[href]")
             .mapNotNull { a ->
                 val rawHref = a.attr("href").trim()
