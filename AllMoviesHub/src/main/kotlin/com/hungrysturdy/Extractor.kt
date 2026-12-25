@@ -1,7 +1,6 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 import java.net.URI
@@ -97,77 +96,42 @@ object Extractor {
             ?: DIRECT_MEDIA_REGEX.find(html)?.value
     }
 
-    private suspend fun resolveFilesDlViaWebView(
-        url: String,
-        referer: String,
-        label: String,
-        callback: suspend (ExtractorLink) -> Unit
-    ): Boolean {
-        val resolver = WebViewResolver(
-            interceptUrl = Regex(""".*(?:\.r2\.dev/|\.mp4|\.mkv|\.webm|\.m3u8).*""", RegexOption.IGNORE_CASE),
-            userAgent = DEFAULT_USER_AGENT,
-            timeout = 20_000L
-        )
-        val resolvedResult: Any? = runCatching {
-            resolver.resolve(url = url, referer = referer)
-        }.getOrNull()
-
-        val interceptedUrl = when (resolvedResult) {
-            is Pair<*, *> -> resolvedResult.second?.toString().orEmpty()
-            else -> resolvedResult?.toString().orEmpty()
-        }
-
-        if (interceptedUrl.startsWith("http", ignoreCase = true)) {
-            return emitDirectLink(
-                sourceName = "FilesDL R2",
-                label = label.ifBlank { "FilesDL R2" },
-                url = interceptedUrl,
-                referer = url,
-                callback = callback
-            )
-        }
-        return false
-    }
-
     suspend fun extractFilesDl(
         url: String,
         referer: String,
         label: String = "FilesDL R2",
         callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
-        val res = runCatching {
+        val res = runCatching<NiceResponse> {
             app.get(
                 url,
                 headers = baseHeaders(referer),
                 allowRedirects = true,
                 timeout = 25_000L
             )
-        }.getOrNull()
+        }.getOrNull() ?: return false
 
-        if (res != null) {
-            if (res.url.contains(".r2.dev/", ignoreCase = true)) {
-                return emitDirectLink(
-                    sourceName = "FilesDL R2",
-                    label = label.ifBlank { "FilesDL R2" },
-                    url = res.url,
-                    referer = url,
-                    callback = callback
-                )
-            }
-
-            val resolved = extractR2FromHtml(res.text, res.document)
-            if (!resolved.isNullOrBlank()) {
-                return emitDirectLink(
-                    sourceName = "FilesDL R2",
-                    label = label.ifBlank { "FilesDL R2" },
-                    url = resolved,
-                    referer = url,
-                    callback = callback
-                )
-            }
+        if (res.url.contains(".r2.dev/", ignoreCase = true)) {
+            return emitDirectLink(
+                sourceName = "FilesDL R2",
+                label = label.ifBlank { "FilesDL R2" },
+                url = res.url,
+                referer = url,
+                callback = callback
+            )
         }
 
-        return resolveFilesDlViaWebView(url, referer, label, callback)
+        val resolved = extractR2FromHtml(res.text, res.document)
+        if (!resolved.isNullOrBlank()) {
+            return emitDirectLink(
+                sourceName = "FilesDL R2",
+                label = label.ifBlank { "FilesDL R2" },
+                url = resolved,
+                referer = url,
+                callback = callback
+            )
+        }
+        return false
     }
 
     suspend fun extractPixelDrain(
@@ -194,7 +158,7 @@ object Extractor {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
-        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        val host = runCatching<String> { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
         var emitted = false
 
         when {
@@ -220,7 +184,7 @@ object Extractor {
                     callback(link)
                 }
                 if (!emitted) {
-                    val html = runCatching {
+                    val html = runCatching<String> {
                         app.get(url, headers = baseHeaders(referer), timeout = 25_000L).text
                     }.getOrDefault("")
                     val fallback = R2_URL_REGEX.find(html)?.value ?: DIRECT_MEDIA_REGEX.find(html)?.value
