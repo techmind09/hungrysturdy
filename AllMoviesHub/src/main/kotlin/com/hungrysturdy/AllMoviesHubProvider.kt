@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import java.net.URI
 
 class AllMoviesHubProvider : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
@@ -45,12 +46,24 @@ class AllMoviesHubProvider : MainAPI() {
         "$mainUrl/movies-collection/page/" to "Movies Collection"
     )
 
+    private fun originOf(url: String): String = runCatching {
+        val uri = URI(url)
+        if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
+    }.getOrDefault(mainUrl).trimEnd('/')
+
     private fun resolveUrl(base: String, raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
         if (trimmed.startsWith("//")) return "https:$trimmed"
         val cleanBase = base.trimEnd('/')
-        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+        return if (trimmed.startsWith("/")) "${originOf(cleanBase)}$trimmed" else "$cleanBase/$trimmed"
+    }
+
+    private fun resolveAssetUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        if (trimmed.contains("wpmerge-img.php", ignoreCase = true)) return null
+        return if (trimmed.startsWith("/")) "${originOf(mainUrl)}$trimmed" else resolveUrl(mainUrl, trimmed)
     }
 
     private suspend fun getWithFallback(url: String, referer: String? = null): String? {
@@ -59,7 +72,11 @@ class AllMoviesHubProvider : MainAPI() {
         }.getOrNull()
         if (!primary.isNullOrBlank()) return primary
 
-        val path = url.removePrefix(mainUrl)
+        val path = runCatching {
+            val uri = URI(url)
+            uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+        }.getOrDefault(url.removePrefix(mainUrl))
+
         for (domain in fallbackDomains) {
             if (domain == mainUrl) continue
             val res = runCatching {
@@ -88,7 +105,7 @@ class AllMoviesHubProvider : MainAPI() {
 
         val doc = Jsoup.parse(html, targetUrl)
         val items = doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult(targetUrl) }
+            .mapNotNull { it.toSearchResult(mainUrl) }
             .distinctBy { it.url }
 
         val hasNext = doc.selectFirst("div.wp-pagenavi a:matches(^${page + 1}$), div.wp-pagenavi a.next") != null
@@ -119,7 +136,7 @@ class AllMoviesHubProvider : MainAPI() {
             val src = img.attr("data-src").ifBlank {
                 img.attr("data-lazy-src").ifBlank { img.attr("src") }
             }
-            if (src.isBlank()) null else resolveUrl(baseUrl, src)
+            resolveAssetUrl(src)
         }
 
         val qualityText = selectFirst("div.poster-quality")?.text()?.trim().orEmpty()
@@ -159,7 +176,7 @@ class AllMoviesHubProvider : MainAPI() {
         val html = getWithFallback(searchUrl, mainUrl) ?: return emptyList()
         val doc = Jsoup.parse(html, searchUrl)
         return doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult(searchUrl) }
+            .mapNotNull { it.toSearchResult(mainUrl) }
             .distinctBy { it.url }
     }
 
@@ -178,21 +195,27 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val poster = (doc.selectFirst("meta[property=og:image]")?.attr("content")
-            ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.attr("src"))
-            ?.takeIf { it.isNotBlank() }
-            ?.let { resolveUrl(pageUrl, it) }
+        val poster = resolveAssetUrl(
+            doc.selectFirst("meta[property=og:image]")?.attr("content")
+                ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.let { img ->
+                    img.attr("data-src").ifBlank { img.attr("data-lazy-src").ifBlank { img.attr("src") } }
+                }
+        )
 
-        val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")
-            ?: doc.select("div.entry-content p")
-                .map { it.text().trim() }
-                .firstOrNull { it.length > 40 }
+        val plot = doc.select("div.entry-content p, .entry-content p")
+            .map { it.text().trim() }
+            .firstOrNull { p ->
+                p.length in 45..420 &&
+                    !p.startsWith("download ", ignoreCase = true) &&
+                    !p.contains("1080p", ignoreCase = true) &&
+                    !p.contains("480p", ignoreCase = true)
+            } ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
 
         val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
 
         val tags = doc.select("#metatag a, .entry-categories a, a[rel=tag]")
             .map { it.text().trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !it.startsWith("download ", ignoreCase = true) }
             .distinct()
 
         val contentLinks = doc.select("div.entry-content a[href], .dwd-button[href], a.button[href]")
@@ -200,7 +223,8 @@ class AllMoviesHubProvider : MainAPI() {
                 val href = el.attr("data-bd-href").ifBlank { el.attr("href") }.trim()
                 if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:")) return@mapNotNull null
                 if (href.contains("telegram", true) || href.contains("t.me", true)) return@mapNotNull null
-                val full = resolveUrl(pageUrl, href)
+                val full = resolveUrl(mainUrl, href)
+                if (!isSupportedMirrorOrHost(full)) return@mapNotNull null
                 val label = el.text().trim().ifBlank { "Server" }
                 label to full
             }
@@ -212,7 +236,7 @@ class AllMoviesHubProvider : MainAPI() {
             rawTitle.contains("Episode", true)
 
         val recommendations = doc.select("article.post-item")
-            .mapNotNull { it.toSearchResult(pageUrl) }
+            .mapNotNull { it.toSearchResult(mainUrl) }
             .filter { it.url != pageUrl }
             .distinctBy { it.url }
 
@@ -245,6 +269,32 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 
+    private fun isSupportedMirrorOrHost(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("bollydrive") ||
+            u.contains("xcloud") ||
+            u.contains("filepress") ||
+            u.contains("filebee") ||
+            u.contains("gdflix") ||
+            u.contains("gofile") ||
+            u.contains("pixeldrain") ||
+            u.contains("hubcloud") ||
+            u.contains("gdflix")
+    }
+
+    private fun isLikelyPlayableUrl(url: String): Boolean {
+        val u = url.lowercase()
+        if (u.endsWith(".html") || u.endsWith(".htm") || u.endsWith(".php")) return false
+        return u.contains(".mp4") ||
+            u.contains(".mkv") ||
+            u.contains(".webm") ||
+            u.contains(".m3u8") ||
+            u.contains("workers.dev") ||
+            u.contains("r2.dev") ||
+            u.contains("gofile.io") ||
+            u.contains("pixeldrain.com/api/file")
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -262,40 +312,44 @@ class AllMoviesHubProvider : MainAPI() {
 
         if (entries.isEmpty()) return false
 
-        entries.amap { (label, rawUrl) ->
-            val link = resolveUrl(mainUrl, rawUrl)
-            when {
-                link.contains("bollydrive", ignoreCase = true) -> {
-                    val bdHtml = runCatching { app.get(link, referer = mainUrl).text }.getOrNull()
-                        ?: return@amap
-                    val bdDoc = Jsoup.parse(bdHtml, link)
-                    val mirrorLinks = bdDoc.select("a[href]")
-                        .mapNotNull { a ->
-                            val rawMirror = a.attr("href").trim()
-                            if (rawMirror.isBlank()) return@mapNotNull null
-                            val href = resolveUrl(link, rawMirror)
-                            val mirrorName = a.text().trim().ifBlank { label }
-                            mirrorName to href
-                        }
-                        .filter { (_, href) ->
-                            href.contains("xcloud", true) ||
-                                href.contains("filepress", true) ||
-                                href.contains("filebee", true) ||
-                                href.contains("gdflix", true) ||
-                                href.contains("gofile", true) ||
-                                href.contains("pixeldrain", true)
-                        }
-                        .distinctBy { it.second }
-
-                    mirrorLinks.amap { (mirrorName, mirrorUrl) ->
-                        dispatchExtractor(mirrorUrl, link, mirrorName, subtitleCallback, callback)
-                    }
-                }
-                else -> dispatchExtractor(link, mainUrl, label, subtitleCallback, callback)
+        var emittedAny = false
+        val safeCallback: (ExtractorLink) -> Unit = { link ->
+            if (isLikelyPlayableUrl(link.url)) {
+                emittedAny = true
+                callback(link)
             }
         }
 
-        return true
+        entries.amap { (label, rawUrl) ->
+            val link = resolveUrl(mainUrl, rawUrl)
+            runCatching {
+                when {
+                    link.contains("bollydrive", ignoreCase = true) -> {
+                        val bdHtml = app.get(link, referer = mainUrl, timeout = 20).text
+                        val bdDoc = Jsoup.parse(bdHtml, link)
+                        val mirrorLinks = bdDoc.select("a[href]")
+                            .mapNotNull { a ->
+                                val rawMirror = a.attr("href").trim()
+                                if (rawMirror.isBlank()) return@mapNotNull null
+                                val href = resolveUrl(link, rawMirror)
+                                if (!isSupportedMirrorOrHost(href)) return@mapNotNull null
+                                val mirrorName = a.text().trim().ifBlank { label }
+                                mirrorName to href
+                            }
+                            .distinctBy { it.second }
+
+                        mirrorLinks.take(8).amap { (mirrorName, mirrorUrl) ->
+                            runCatching {
+                                dispatchExtractor(mirrorUrl, link, mirrorName, subtitleCallback, safeCallback)
+                            }
+                        }
+                    }
+                    else -> dispatchExtractor(link, mainUrl, label, subtitleCallback, safeCallback)
+                }
+            }
+        }
+
+        return emittedAny
     }
 
     private suspend fun dispatchExtractor(
@@ -313,15 +367,18 @@ class AllMoviesHubProvider : MainAPI() {
             mirrorUrl.contains("gdflix", ignoreCase = true) ->
                 GDFlixExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
             else -> {
+                if (mirrorUrl.contains("gamovideo", ignoreCase = true)) return
                 val collected = mutableListOf<ExtractorLink>()
-                loadExtractor(mirrorUrl, referer, subtitleCallback) { ext ->
-                    collected.add(ext)
+                runCatching {
+                    loadExtractor(mirrorUrl, referer, subtitleCallback) { ext ->
+                        collected.add(ext)
+                    }
                 }
                 for (ext in collected) {
                     callback(
                         newExtractorLink(
                             source = ext.source,
-                            name = "${ext.name} •$mirrorName",
+                            name = "${ext.name} • $mirrorName",
                             url = ext.url,
                             type = ext.type
                         ) {
