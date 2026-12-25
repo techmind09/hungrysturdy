@@ -17,12 +17,18 @@ open class FilePressExtractor : ExtractorApi() {
         "telegramDownload" to "Telegram"
     )
 
+    private fun normalizeUrl(url: String): String =
+        url.trim().replace(Regex("(?<!:)//+"), "/")
+
     private fun resolveUrl(base: String, raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
-        if (trimmed.startsWith("//")) return "https:$trimmed"
-        val cleanBase = base.trimEnd('/')
-        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return normalizeUrl(trimmed)
+        if (trimmed.startsWith("//")) return normalizeUrl("https:$trimmed")
+        val origin = runCatching {
+            val uri = URI(base)
+            if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
+        }.getOrDefault(mainUrl).trimEnd('/')
+        return normalizeUrl(if (trimmed.startsWith("/")) "$origin$trimmed" else "$origin/$trimmed")
     }
 
     override suspend fun getUrl(
@@ -32,7 +38,7 @@ open class FilePressExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val pageUrl = resolveUrl(mainUrl, url)
-        val response = app.get(pageUrl, referer = referer ?: mainUrl)
+        val response = runCatching { app.get(pageUrl, referer = referer ?: mainUrl, timeout = 25) }.getOrNull() ?: return
         val doc = response.document
         val html = response.text
 
@@ -42,7 +48,11 @@ open class FilePressExtractor : ExtractorApi() {
         val directCandidates = linkedSetOf<String>()
         Regex("""https?://[^\s"'<>()]+(?:\.(?:mp4|mkv|webm|m3u8)|/dl/|/download/|/cloud/)[^\s"'<>()]*""")
             .findAll(html)
-            .forEach { directCandidates.add(it.value.replace("\\/", "/")) }
+            .forEach { directCandidates.add(normalizeUrl(it.value.replace("\\/", "/"))) }
+
+        doc.select("a[href*='workers.dev'], a[href*='gofile.io'], a[href*='pixeldrain.com'], a[href*='.mkv'], a[href*='.mp4']")
+            .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
+            .forEach { directCandidates.add(resolveUrl(pageUrl, it)) }
 
         val methodRows = doc.select("[data-method-row]")
             .mapNotNull { it.attr("data-method-row").trim().takeIf(String::isNotEmpty) }
@@ -80,17 +90,17 @@ open class FilePressExtractor : ExtractorApi() {
                         )
                     }.getOrNull() ?: continue
 
-                    val body = res.text
                     Regex("""https?://[^\s"'<>\\]+""")
-                        .findAll(body)
-                        .map { it.value.replace("\\/", "/") }
+                        .findAll(res.text)
+                        .map { normalizeUrl(it.value.replace("\\/", "/")) }
                         .filter { candidate ->
                             candidate.contains(".mp4", true) ||
                                 candidate.contains(".mkv", true) ||
                                 candidate.contains(".m3u8", true) ||
                                 candidate.contains("workers.dev", true) ||
-                                candidate.contains("r2", true)
+                                candidate.contains("r2.dev", true)
                         }
+                        .distinct()
                         .forEach { streamUrl ->
                             emitLink(label, streamUrl, pageUrl, quality, callback)
                         }
@@ -99,15 +109,33 @@ open class FilePressExtractor : ExtractorApi() {
         }
 
         directCandidates.toList().amap { candidate ->
-            when {
-                candidate.contains("gdflix", true) ->
-                    GDFlixExtractor().getUrl(candidate, pageUrl, subtitleCallback, callback)
-                candidate.contains("gofile", true) ->
-                    loadExtractor(candidate, pageUrl, subtitleCallback, callback)
-                candidate.contains(".mp4", true) || candidate.contains(".mkv", true) || candidate.contains(".m3u8", true) ->
-                    emitLink("Direct", candidate, pageUrl, quality, callback)
-                else ->
-                    loadExtractor(candidate, pageUrl, subtitleCallback, callback)
+            runCatching {
+                when {
+                    candidate.contains("gdflix", true) ->
+                        GDFlixExtractor().getUrl(candidate, pageUrl, subtitleCallback, callback)
+                    candidate.contains(".mp4", true) || candidate.contains(".mkv", true) || candidate.contains(".m3u8", true) || candidate.contains("workers.dev", true) ->
+                        emitLink("Direct", candidate, pageUrl, quality, callback)
+                    else -> {
+                        if (candidate.contains("gamovideo", true)) return@runCatching
+                        val collected = mutableListOf<ExtractorLink>()
+                        loadExtractor(candidate, pageUrl, subtitleCallback) { collected.add(it) }
+                        for (ext in collected) {
+                            callback(
+                                newExtractorLink(
+                                    source = ext.source,
+                                    name = "${ext.name} • $name",
+                                    url = ext.url,
+                                    type = ext.type
+                                ) {
+                                    this.referer = ext.referer
+                                    this.quality = ext.quality
+                                    this.headers = ext.headers
+                                    this.extractorData = ext.extractorData
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
