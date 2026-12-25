@@ -1,0 +1,135 @@
+[
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Anime.cs3",
+    "status": 1,
+    "version": 12,
+    "name": "Anime",
+    "internalName": "Anime",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Anime Atlas | Hindi, English and Other Languages \u2022 Anime Movies, Series and Cartoons",
+    "fileSize": 361109,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries",
+      "Anime",
+      "Cartoon"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-a485c2342416e82816c342f1f6448582dd5e38741825dd84fc43c0d665059e02"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Big Boss.cs3",
+    "status": 1,
+    "version": 9,
+    "name": "Big Boss",
+    "internalName": "Big Boss",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Big Boss Hub | Indian Reality Shows \u2022 Hindi Episodes and Web Series",
+    "fileSize": 538215,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "TvSeries"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-73a4f28a8bf97ce02ed6a60b8e0af91c47376da96569255f19feefd5cf4129c3"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/KDrama.cs3",
+    "status": 1,
+    "version": 12,
+    "name": "KDrama",
+    "internalName": "KDrama",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "KDrama Select | Hindi and Asian Drama \u2022 Episodic Stories and Web Series",
+    "fileSize": 512258,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries",
+      "Anime",
+      "Cartoon",
+      "AsianDrama"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-407c89ec5005adbc2e4525d7b6d3dba3e54e252beafa291f37eb7efde1f0cd24"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/MovieFox.cs3",
+    "status": 1,
+    "version": 34,
+    "name": "MovieFox",
+    "internalName": "MovieFox",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "MovieFox Studio | Hindi & English Cinema and Series \u2022 Advanced Server Controls \u2022 Playback Tools and Diagnostics",
+    "fileSize": 8666610,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-8f527a9d1d01182519ea0659545393132166bf687d9e31af2330fd567a269991"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Multi.cs3",
+    "status": 1,
+    "version": 10,
+    "name": "Multi",
+    "internalName": "Multi",
+    "authors": [
+      "hungrysturdy"
+    ],
+    "description": "Multi - Indian Hindi+English+Other Movies&Web Series",
+    "fileSize": 327872,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries",
+      "Anime",
+      "Cartoon",
+      "AsianDrama"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-16ab0b1286a9ae20869853b2fc0f6a46aa44893e132e627317602447b08cbfe7"
+  },
+  {
+    "url": "https://raw.githubusercontent.com/techmind09/hungrysturdy/builds/Multi2.cs3",
+    "status": 1,
+    "version": 7,
+    "name": "Multi2",
+    "internalName": "Multi2",
+    "authors": [
+      "sturdyfishstick1"
+    ],
+    "description": "Multi2 Cinema | Hindi & English Movies \u2022 Web Series and Mixed Catalogs",
+    "fileSize": 309546,
+    "repositoryUrl": "https://github.com/techmind09/hungrysturdy",
+    "language": "hi",
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "iconUrl": "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png",
+    "apiVersion": 1,
+    "fileHash": "sha256-9f24c33449d9a302168416f774f2421ca1a0dc976f9de446e6d452a6d222edb8"
+  }
+]
