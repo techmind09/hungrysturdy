@@ -1,13 +1,14 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 import java.net.URI
 
 object Extractor {
     private const val DEFAULT_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
 
     private val DIRECT_MEDIA_REGEX = Regex(
         """https?://[^\s"'<>\\]+(?:\.mp4|\.mkv|\.webm|\.m3u8)(?:\?[^\s"'<>\\]*)?""",
@@ -29,8 +30,9 @@ object Extractor {
     private fun baseHeaders(referer: String): Map<String, String> = mapOf(
         "User-Agent" to DEFAULT_USER_AGENT,
         "Referer" to referer,
-        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language" to "en-IN,en-US;q=0.9,hi;q=0.8"
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language" to "en-IN,en-US;q=0.9,hi;q=0.8",
+        "Upgrade-Insecure-Requests" to "1"
     )
 
     fun parseQuality(label: String): Int {
@@ -86,51 +88,87 @@ object Extractor {
         return true
     }
 
+    private fun extractR2FromHtml(html: String, doc: Document): String? {
+        return TARGET_URL_REGEX.find(html)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("#downloadLinkBox")?.text()?.trim()?.takeIf { it.startsWith("http") }
+            ?: R2_URL_REGEX.find(html)?.value
+            ?: doc.selectFirst("a[href*='.r2.dev/'], a[href*='.mp4'], a[href*='.mkv']")
+                ?.attr("href")?.trim()
+            ?: DIRECT_MEDIA_REGEX.find(html)?.value
+    }
+
+    private suspend fun resolveFilesDlViaWebView(
+        url: String,
+        referer: String,
+        label: String,
+        callback: suspend (ExtractorLink) -> Unit
+    ): Boolean {
+        val resolver = WebViewResolver(
+            interceptUrl = Regex(""".*(?:\.r2\.dev/|\.mp4|\.mkv|\.webm|\.m3u8).*""", RegexOption.IGNORE_CASE),
+            additionalHeaders = baseHeaders(referer),
+            userAgent = DEFAULT_USER_AGENT,
+            timeout = 20_000L
+        )
+        val (_, interceptedUrl) = runCatching {
+            resolver.resolve(
+                url = url,
+                referer = referer,
+                method = "GET"
+            )
+        }.getOrNull() ?: return false
+
+        if (interceptedUrl.isNotBlank()) {
+            return emitDirectLink(
+                sourceName = "FilesDL R2",
+                label = label.ifBlank { "FilesDL R2" },
+                url = interceptedUrl,
+                referer = url,
+                callback = callback
+            )
+        }
+        return false
+    }
+
     suspend fun extractFilesDl(
         url: String,
         referer: String,
         label: String = "FilesDL R2",
         callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
-        val res = app.get(
-            url,
-            headers = baseHeaders(referer),
-            allowRedirects = true,
-            timeout = 30_000L
-        )
-        val finalUrl = res.url
-        val html = res.text
-        val doc: Document = res.document
-
-        // Agar redirect hokar seedha r2.dev par pahunch gaya ho
-        if (finalUrl.contains(".r2.dev/", ignoreCase = true)) {
-            return emitDirectLink(
-                sourceName = "FilesDL R2",
-                label = label.ifBlank { "FilesDL R2" },
-                url = finalUrl,
-                referer = url,
-                callback = callback
+        val res = runCatching {
+            app.get(
+                url,
+                headers = baseHeaders(referer),
+                allowRedirects = true,
+                timeout = 25_000L
             )
+        }.getOrNull()
+
+        if (res != null) {
+            if (res.url.contains(".r2.dev/", ignoreCase = true)) {
+                return emitDirectLink(
+                    sourceName = "FilesDL R2",
+                    label = label.ifBlank { "FilesDL R2" },
+                    url = res.url,
+                    referer = url,
+                    callback = callback
+                )
+            }
+
+            val resolved = extractR2FromHtml(res.text, res.document)
+            if (!resolved.isNullOrBlank()) {
+                return emitDirectLink(
+                    sourceName = "FilesDL R2",
+                    label = label.ifBlank { "FilesDL R2" },
+                    url = resolved,
+                    referer = url,
+                    callback = callback
+                )
+            }
         }
 
-        val resolved = TARGET_URL_REGEX.find(html)?.groupValues?.get(1)?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("#downloadLinkBox")?.text()?.trim()?.takeIf { it.startsWith("http") }
-            ?: R2_URL_REGEX.find(html)?.value
-            ?: doc.selectFirst("a[href*='.r2.dev/'], a[href*='.mp4'], a[href*='.mkv']")
-                ?.attr("href")?.trim()
-            ?: DIRECT_MEDIA_REGEX.find(html)?.value
-
-        if (!resolved.isNullOrBlank()) {
-            return emitDirectLink(
-                sourceName = "FilesDL R2",
-                label = label.ifBlank { "FilesDL R2" },
-                url = resolved,
-                referer = url,
-                callback = callback
-            )
-        }
-        return false
+        // Fallback: JS timer / challenge ke liye WebView intercept
+        return resolveFilesDlViaWebView(url, referer, label, callback)
     }
 
     suspend fun extractPixelDrain(
@@ -197,3 +235,4 @@ object Extractor {
         return emitted
     }
 }
+
