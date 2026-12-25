@@ -105,19 +105,19 @@ object Extractor {
     ): Boolean {
         val resolver = WebViewResolver(
             interceptUrl = Regex(""".*(?:\.r2\.dev/|\.mp4|\.mkv|\.webm|\.m3u8).*""", RegexOption.IGNORE_CASE),
-            additionalHeaders = baseHeaders(referer),
             userAgent = DEFAULT_USER_AGENT,
             timeout = 20_000L
         )
-        val (_, interceptedUrl) = runCatching {
-            resolver.resolve(
-                url = url,
-                referer = referer,
-                method = "GET"
-            )
-        }.getOrNull() ?: return false
+        val resolvedResult: Any? = runCatching {
+            resolver.resolve(url = url, referer = referer)
+        }.getOrNull()
 
-        if (interceptedUrl.isNotBlank()) {
+        val interceptedUrl = when (resolvedResult) {
+            is Pair<*, *> -> resolvedResult.second?.toString().orEmpty()
+            else -> resolvedResult?.toString().orEmpty()
+        }
+
+        if (interceptedUrl.startsWith("http", ignoreCase = true)) {
             return emitDirectLink(
                 sourceName = "FilesDL R2",
                 label = label.ifBlank { "FilesDL R2" },
@@ -167,7 +167,6 @@ object Extractor {
             }
         }
 
-        // Fallback: JS timer / challenge ke liye WebView intercept
         return resolveFilesDlViaWebView(url, referer, label, callback)
     }
 
