@@ -10,8 +10,7 @@ class AllMoviesHubProvider(
     private val context: Context? = null
 ) : MainAPI() {
 
-    override var mainUrl = context?.let { AllMoviesHubSettingsDialog.getMirrorUrl(it) }
-        ?: AllMoviesHubSettingsDialog.DEFAULT_MIRROR_URL
+    override var mainUrl = activeMirror
     override var name = "AllMoviesHub"
     override val hasMainPage = true
     override var lang = "hi"
@@ -21,8 +20,22 @@ class AllMoviesHubProvider(
         TvType.Anime
     )
 
-    private val seenGlobalUrls: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
-    private val seenGlobalTitles: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    companion object {
+        @Volatile
+        private var activeMirror: String = AllMoviesHubSettingsDialog.DEFAULT_MIRROR_URL
+
+        private val seenUrls = Collections.synchronizedSet(mutableSetOf<String>())
+        private val seenTitles = Collections.synchronizedSet(mutableSetOf<String>())
+
+        fun applySettings(context: Context) {
+            activeMirror = AllMoviesHubSettingsDialog.getMirrorUrl(context)
+        }
+
+        fun clearCache() {
+            seenUrls.clear()
+            seenTitles.clear()
+        }
+    }
 
     private val defaultHeaders
         get() = mapOf(
@@ -32,13 +45,9 @@ class AllMoviesHubProvider(
 
     fun refreshFromPrefs(ctx: Context? = context) {
         if (ctx != null) {
-            mainUrl = AllMoviesHubSettingsDialog.getMirrorUrl(ctx)
+            applySettings(ctx)
         }
-    }
-
-    fun clearPosterDedupeCache() {
-        seenGlobalUrls.clear()
-        seenGlobalTitles.clear()
+        mainUrl = activeMirror
     }
 
     override val mainPage = mainPageOf(
@@ -75,7 +84,7 @@ class AllMoviesHubProvider(
     ): HomePageResponse {
         refreshFromPrefs()
         if (page <= 1 && request.name == "Latest Releases") {
-            clearPosterDedupeCache()
+            clearCache()
         }
 
         val dedupeEnabled = context?.let { AllMoviesHubSettingsDialog.isDedupePostersEnabled(it) } ?: true
@@ -88,19 +97,25 @@ class AllMoviesHubProvider(
         )
 
         val localSeenUrls = mutableSetOf<String>()
+        val localSeenPosters = mutableSetOf<String>()
         val items = mutableListOf<SearchResponse>()
 
         for (el in rawElements) {
             val item = el.toSearchResult() ?: continue
             val normalizedUrl = item.url.trim().trimEnd('/').lowercase()
             val normalizedTitle = normalizeDedupKey(item.name)
+            val normalizedPoster = item.posterUrl?.trim()?.lowercase().orEmpty()
 
             if (!localSeenUrls.add(normalizedUrl)) continue
 
             if (dedupeEnabled) {
-                val alreadyShown = !seenGlobalUrls.add(normalizedUrl) ||
-                    (normalizedTitle.isNotBlank() && !seenGlobalTitles.add(normalizedTitle))
-                if (alreadyShown) continue
+                val duplicatePosterInRow = normalizedPoster.isNotBlank() &&
+                    !normalizedPoster.endsWith("/favicon.ico") &&
+                    !localSeenPosters.add(normalizedPoster)
+                val duplicateGlobal = !seenUrls.add(normalizedUrl) ||
+                    (normalizedTitle.isNotBlank() && !seenTitles.add(normalizedTitle))
+
+                if (duplicatePosterInRow || duplicateGlobal) continue
             }
 
             items.add(item)
