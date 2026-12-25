@@ -12,44 +12,55 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
-object AllMoviesHubSettingsDialog {
-    const val PREFS_NAME = "allmovieshub_prefs"
-    const val KEY_MIRROR_URL = "mirror_url"
-    const val KEY_USE_DIRECT_MIRRORS = "use_direct_mirrors"
-    const val KEY_AUTO_QUALITY = "auto_quality"
-    const val KEY_DEDUPE_POSTERS = "dedupe_posters"
-    const val DEFAULT_MIRROR_URL = "https://allmovies.cam"
+class AllMoviesHubSettingsDialog(
+    private val context: Context,
+    private val onClearCache: (() -> Unit)? = null,
+    private val onSaved: (() -> Unit)? = null
+) {
+    companion object {
+        const val PREFS_NAME = "allmovieshub_prefs"
+        const val KEY_MIRROR_URL = "mirror_url"
+        const val KEY_USE_DIRECT_MIRRORS = "use_direct_mirrors"
+        const val KEY_AUTO_QUALITY = "auto_quality"
+        const val KEY_DEDUPE_POSTERS = "dedupe_posters"
+        const val DEFAULT_MIRROR_URL = "https://allmovies.cam"
 
-    private val mirrors = listOf(
-        "https://allmovies.cam",
-        "https://allmovieshub.ac",
-        "https://allmovieshub.in"
-    )
+        private val mirrors = listOf(
+            "https://allmovies.cam",
+            "https://allmovieshub.ac",
+            "https://allmovieshub.in"
+        )
 
-    fun getMirrorUrl(context: Context): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_MIRROR_URL, DEFAULT_MIRROR_URL)
-            ?.trim()
-            ?.trimEnd('/')
-            ?.ifBlank { DEFAULT_MIRROR_URL }
-            ?: DEFAULT_MIRROR_URL
+        fun getMirrorUrl(context: Context): String =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_MIRROR_URL, DEFAULT_MIRROR_URL)
+                ?.trim()?.trimEnd('/')?.ifBlank { DEFAULT_MIRROR_URL }
+                ?: DEFAULT_MIRROR_URL
+
+        fun isDirectMirrorsEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_USE_DIRECT_MIRRORS, true)
+
+        fun isAutoQualityEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_QUALITY, true)
+
+        fun isDedupePostersEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_DEDUPE_POSTERS, true)
+
+        fun show(
+            context: Context,
+            onClearCache: (() -> Unit)? = null,
+            onSaved: (() -> Unit)? = null
+        ) {
+            AllMoviesHubSettingsDialog(context, onClearCache, onSaved).show()
+        }
     }
 
-    fun isDirectMirrorsEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_USE_DIRECT_MIRRORS, true)
-
-    fun isAutoQualityEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_AUTO_QUALITY, true)
-
-    fun isDedupePostersEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_DEDUPE_POSTERS, true)
-
-    fun show(context: Context, onSaved: (() -> Unit)? = null) {
+    fun show() {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        var selectedMirror = getMirrorUrl(context)
+        val selectedMirror = getMirrorUrl(context)
 
         val dialog = Dialog(context).apply {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -70,15 +81,8 @@ object AllMoviesHubSettingsDialog {
             setPadding(0, 0, 0, 20)
         })
 
-        root.addView(TextView(context).apply {
-            text = "Active Domain / Mirror"
-            textSize = 13f
-            setTextColor(Color.parseColor("#A1A1AA"))
-            setPadding(0, 0, 0, 10)
-        })
-
         mirrors.forEach { mirror ->
-            val btn = Button(context).apply {
+            root.addView(Button(context).apply {
                 text = mirror.removePrefix("https://")
                 isAllCaps = false
                 setBackgroundColor(
@@ -87,56 +91,61 @@ object AllMoviesHubSettingsDialog {
                 )
                 setTextColor(Color.WHITE)
                 setOnClickListener {
-                    selectedMirror = mirror
                     prefs.edit().putString(KEY_MIRROR_URL, mirror).apply()
                     onSaved?.invoke()
                     dialog.dismiss()
                 }
-            }
-            val lp = LinearLayout.LayoutParams(
+            }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 10 }
-            root.addView(btn, lp)
+            ).apply { bottomMargin = 10 })
         }
 
         root.addView(Switch(context).apply {
-            text = "Prevent duplicate posters across categories"
+            text = "Deduplicate posters across categories"
             isChecked = isDedupePostersEnabled(context)
             setTextColor(Color.WHITE)
-            setPadding(0, 14, 0, 12)
+            setPadding(0, 12, 0, 12)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(KEY_DEDUPE_POSTERS, checked).apply()
-                onSaved?.invoke()
             }
         })
 
         root.addView(Switch(context).apply {
-            text = "Resolve BollyDrive / xCloud / GDFlix mirrors"
+            text = "Resolve direct mirrors"
             isChecked = isDirectMirrorsEnabled(context)
             setTextColor(Color.WHITE)
             setPadding(0, 8, 0, 12)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(KEY_USE_DIRECT_MIRRORS, checked).apply()
-                onSaved?.invoke()
             }
         })
 
         root.addView(Switch(context).apply {
-            text = "Prefer quality badges on posters"
+            text = "Prefer quality badges"
             isChecked = isAutoQualityEnabled(context)
             setTextColor(Color.WHITE)
-            setPadding(0, 8, 0, 22)
+            setPadding(0, 8, 0, 20)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(KEY_AUTO_QUALITY, checked).apply()
-                onSaved?.invoke()
             }
         })
 
         root.addView(Button(context).apply {
-            text = "Done"
+            text = "Clear Cache"
             isAllCaps = false
             setBackgroundColor(Color.parseColor("#3F3F46"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { onClearCache?.invoke() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = 10 })
+
+        root.addView(Button(context).apply {
+            text = "Save & Done"
+            isAllCaps = false
+            setBackgroundColor(Color.parseColor("#16A34A"))
             setTextColor(Color.WHITE)
             setOnClickListener {
                 onSaved?.invoke()
