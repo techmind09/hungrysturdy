@@ -9,12 +9,18 @@ open class GDFlixExtractor : ExtractorApi() {
     override var mainUrl = "https://new12.gdflix.io"
     override val requiresReferer = false
 
+    private fun normalizeUrl(url: String): String =
+        url.trim().replace(Regex("(?<!:)//+"), "/")
+
     private fun resolveUrl(base: String, raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
-        if (trimmed.startsWith("//")) return "https:$trimmed"
-        val cleanBase = base.trimEnd('/')
-        return if (trimmed.startsWith("/")) "$cleanBase$trimmed" else "$cleanBase/$trimmed"
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return normalizeUrl(trimmed)
+        if (trimmed.startsWith("//")) return normalizeUrl("https:$trimmed")
+        val origin = runCatching {
+            val uri = URI(base)
+            if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
+        }.getOrDefault(mainUrl).trimEnd('/')
+        return normalizeUrl(if (trimmed.startsWith("/")) "$origin$trimmed" else "$origin/$trimmed")
     }
 
     override suspend fun getUrl(
@@ -24,7 +30,7 @@ open class GDFlixExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val pageUrl = resolveUrl(mainUrl, url)
-        val response = app.get(pageUrl, referer = referer ?: mainUrl)
+        val response = runCatching { app.get(pageUrl, referer = referer ?: mainUrl, timeout = 25) }.getOrNull() ?: return
         val doc = response.document
         val html = response.text
 
@@ -32,58 +38,51 @@ open class GDFlixExtractor : ExtractorApi() {
         val origin = "https://$host"
         val quality = extractQualityFromText(doc.select("li.list-group-item").text() + " " + doc.title())
 
+        // 1. Direct server / worker links (e.g. cloud-dl.*.workers.dev, speed-dl.*.workers.dev)
         doc.select("a[href*='workers.dev'], a[href*='/dl/'], a[href*='.mkv'], a[href*='.mp4']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { directUrl ->
-                emitVideo(
-                    label = "Direct Server",
-                    url = resolveUrl(pageUrl, directUrl),
-                    referer = pageUrl,
-                    quality = quality,
-                    callback = callback
-                )
+                emitVideo("Direct Server", resolveUrl(pageUrl, directUrl), pageUrl, quality, callback)
             }
 
+        // 2. 10Gbps Server button (data-dv direct link)
+        doc.select("button[data-dv]")
+            .mapNotNull { it.attr("data-dv").trim().takeIf { u -> u.startsWith("http") } }
+            .distinct()
+            .amap { dvUrl ->
+                emitVideo("Server 10Gbps", normalizeUrl(dvUrl), pageUrl, quality, callback)
+            }
+
+        // 3. Cloud / TeraBox route (/cloud/<id>/<slug>)
         doc.select("a[href*='/cloud/']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { cloudHref ->
                 val cloudUrl = resolveUrl(pageUrl, cloudHref)
-                val cloudRes = runCatching { app.get(cloudUrl, referer = pageUrl) }.getOrNull() ?: return@amap
-                val cloudDoc = cloudRes.document
-                val cloudLinks = cloudDoc.select("a[href]")
-                    .map { it.attr("href").trim() }
-                    .filter { href ->
-                        href.contains(".mp4", true) ||
-                            href.contains(".mkv", true) ||
-                            href.contains("workers.dev", true) ||
-                            href.contains("pixeldrain", true) ||
-                            href.contains("gofile", true)
-                    }
-                    .distinct()
+                val cloudDoc = runCatching { app.get(cloudUrl, referer = pageUrl, timeout = 25).document }.getOrNull()
+                    ?: return@amap
 
-                if (cloudLinks.isEmpty()) {
-                    loadExtractor(cloudUrl, pageUrl, subtitleCallback, callback)
-                } else {
-                    cloudLinks.forEach { href ->
-                        val resolved = resolveUrl(cloudUrl, href)
-                        if (resolved.contains("gofile", true)) {
-                            loadExtractor(resolved, cloudUrl, subtitleCallback, callback)
-                        } else {
-                            emitVideo("Cloud", resolved, cloudUrl, quality, callback)
-                        }
-                    }
-                }
+                cloudDoc.select("a[href*='workers.dev'], a[href*='.mkv'], a[href*='.mp4']")
+                    .mapNotNull { it.attr("href").trim().takeIf { u -> u.startsWith("http") } }
+                    .distinct()
+                    .forEach { emitVideo("Cloud", normalizeUrl(it), cloudUrl, quality, callback) }
+
+                cloudDoc.select("a[href*='gofile'], a[href*='pixeldrain']")
+                    .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
+                    .distinct()
+                    .forEach { delegate(resolveUrl(cloudUrl, it), cloudUrl, "Cloud", subtitleCallback, callback) }
             }
 
-        doc.select("a[href*='/mirror/'], a[href*='gofile']")
+        // 4. Mirror links (goflix.sbs/en/mirror/..., gofile.io/d/..., 1fichier.com)
+        doc.select("a[href*='/mirror/'], a[href*='gofile'], a[href*='1fichier']")
             .mapNotNull { it.attr("href").trim().takeIf(String::isNotEmpty) }
             .distinct()
             .amap { mirrorHref ->
-                loadExtractor(resolveUrl(pageUrl, mirrorHref), pageUrl, subtitleCallback, callback)
+                delegate(resolveUrl(pageUrl, mirrorHref), pageUrl, "Mirror", subtitleCallback, callback)
             }
 
+        // 5. AJAX POST actions (original, direct, instant, telegram)
         val key = Regex("""formData\.append\("key",\s*"([^"]+)"\)""")
             .find(html)?.groupValues?.getOrNull(1)
 
@@ -97,7 +96,7 @@ open class GDFlixExtractor : ExtractorApi() {
             )
 
             actions.amap { (action, targetPath) ->
-                val postUrl = "$origin$targetPath"
+                val postUrl = normalizeUrl("$origin$targetPath")
                 val res = runCatching {
                     app.post(
                         postUrl,
@@ -114,10 +113,9 @@ open class GDFlixExtractor : ExtractorApi() {
                     )
                 }.getOrNull() ?: return@amap
 
-                val text = res.text
                 Regex("""https?://[^\s"'<>\\]+""")
-                    .findAll(text)
-                    .map { it.value.replace("\\/", "/") }
+                    .findAll(res.text)
+                    .map { normalizeUrl(it.value.replace("\\/", "/")) }
                     .filter { candidate ->
                         candidate.contains(".mp4", true) ||
                             candidate.contains(".mkv", true) ||
@@ -127,12 +125,41 @@ open class GDFlixExtractor : ExtractorApi() {
                     .distinct()
                     .forEach { candidate ->
                         if (candidate.contains("gofile", true)) {
-                            loadExtractor(candidate, pageUrl, subtitleCallback, callback)
+                            delegate(candidate, pageUrl, "POST • $action", subtitleCallback, callback)
                         } else {
                             emitVideo("POST • $action", candidate, pageUrl, quality, callback)
                         }
                     }
             }
+        }
+    }
+
+    private suspend fun delegate(
+        targetUrl: String,
+        referer: String,
+        label: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        if (targetUrl.contains("gamovideo", true)) return
+        val collected = mutableListOf<ExtractorLink>()
+        runCatching {
+            loadExtractor(targetUrl, referer, subtitleCallback) { collected.add(it) }
+        }
+        for (ext in collected) {
+            callback(
+                newExtractorLink(
+                    source = ext.source,
+                    name = "${ext.name} • $label",
+                    url = ext.url,
+                    type = ext.type
+                ) {
+                    this.referer = ext.referer
+                    this.quality = ext.quality
+                    this.headers = ext.headers
+                    this.extractorData = ext.extractorData
+                }
+            )
         }
     }
 
