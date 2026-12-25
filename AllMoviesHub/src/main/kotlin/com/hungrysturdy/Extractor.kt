@@ -2,7 +2,6 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.runBlocking
 import org.jsoup.nodes.Document
 import java.net.URI
 
@@ -64,6 +63,7 @@ object Extractor {
     ): Boolean {
         val cleanUrl = url.trim().replace("\\/", "/")
         if (!cleanUrl.startsWith("http", ignoreCase = true)) return false
+        if (cleanUrl.contains("tantan.biz", ignoreCase = true)) return false
 
         val quality = parseQuality("$label $cleanUrl")
         val type = guessStreamType(cleanUrl)
@@ -92,16 +92,33 @@ object Extractor {
         label: String = "FilesDL R2",
         callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
-        val res = app.get(url, headers = baseHeaders(referer), timeout = 30_000L)
+        val res = app.get(
+            url,
+            headers = baseHeaders(referer),
+            allowRedirects = true,
+            timeout = 30_000L
+        )
+        val finalUrl = res.url
         val html = res.text
         val doc: Document = res.document
+
+        // Agar redirect hokar seedha r2.dev par pahunch gaya ho
+        if (finalUrl.contains(".r2.dev/", ignoreCase = true)) {
+            return emitDirectLink(
+                sourceName = "FilesDL R2",
+                label = label.ifBlank { "FilesDL R2" },
+                url = finalUrl,
+                referer = url,
+                callback = callback
+            )
+        }
 
         val resolved = TARGET_URL_REGEX.find(html)?.groupValues?.get(1)?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: doc.selectFirst("#downloadLinkBox")?.text()?.trim()?.takeIf { it.startsWith("http") }
+            ?: R2_URL_REGEX.find(html)?.value
             ?: doc.selectFirst("a[href*='.r2.dev/'], a[href*='.mp4'], a[href*='.mkv']")
                 ?.attr("href")?.trim()
-            ?: R2_URL_REGEX.find(html)?.value
             ?: DIRECT_MEDIA_REGEX.find(html)?.value
 
         if (!resolved.isNullOrBlank()) {
@@ -150,7 +167,8 @@ object Extractor {
             host.contains("pixeldrain") -> {
                 if (extractPixelDrain(url, referer, label, callback)) emitted = true
             }
-            url.matches(Regex(""".*\.(mp4|mkv|webm|m3u8)(\?.*)?$""", RegexOption.IGNORE_CASE)) -> {
+            url.contains(".r2.dev/", ignoreCase = true) ||
+                url.matches(Regex(""".*\.(mp4|mkv|webm|m3u8)(\?.*)?$""", RegexOption.IGNORE_CASE)) -> {
                 if (emitDirectLink("Direct", label.ifBlank { "Direct" }, url, referer, callback)) {
                     emitted = true
                 }
@@ -179,4 +197,3 @@ object Extractor {
         return emitted
     }
 }
-
