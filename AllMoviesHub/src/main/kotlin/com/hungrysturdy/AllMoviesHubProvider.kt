@@ -1,8 +1,10 @@
 package com.hungrysturdy
 
+import android.content.Context
 import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -10,7 +12,9 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-class AllMoviesHubProvider : MainAPI() {
+class AllMoviesHubProvider(
+    private val appContext: Context? = null
+) : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
     override var name = "AllMoviesHub"
     override val hasMainPage = true
@@ -22,13 +26,71 @@ class AllMoviesHubProvider : MainAPI() {
         TvType.AsianDrama
     )
 
+    companion object {
+        @Volatile
+        private var runtimeDomain: String = "https://allmovies.cam"
+
+        @Volatile
+        private var useTmdb: Boolean = true
+
+        @Volatile
+        private var useRpdb: Boolean = true
+
+        @Volatile
+        private var rpdbKey: String = AllMoviesHubSettings.DEFAULT_RPDB_KEY
+
+        @Volatile
+        private var fastHome: Boolean = false
+
+        @Volatile
+        private var enableBollyDrive: Boolean = true
+
+        @Volatile
+        private var enableXCloud: Boolean = true
+
+        @Volatile
+        private var enableFilePress: Boolean = true
+
+        @Volatile
+        private var enableGDFlix: Boolean = true
+
+        @Volatile
+        private var enableHlsUnwrap: Boolean = true
+
+        private data class TmdbMatch(val posterUrl: String?, val backdropUrl: String?)
+        private val tmdbCache = ConcurrentHashMap<String, TmdbMatch>()
+
+        fun applySettings(context: Context) {
+            runtimeDomain = AllMoviesHubSettings.getActiveDomain(context)
+            useTmdb = AllMoviesHubSettings.isTmdbEnabled(context)
+            useRpdb = AllMoviesHubSettings.isRpdbEnabled(context)
+            rpdbKey = AllMoviesHubSettings.getRpdbKey(context)
+            fastHome = AllMoviesHubSettings.isFastHomeEnabled(context)
+            enableBollyDrive = AllMoviesHubSettings.isBollyDriveEnabled(context)
+            enableXCloud = AllMoviesHubSettings.isXCloudEnabled(context)
+            enableFilePress = AllMoviesHubSettings.isFilePressEnabled(context)
+            enableGDFlix = AllMoviesHubSettings.isGDFlixEnabled(context)
+            enableHlsUnwrap = AllMoviesHubSettings.isHlsUnwrapEnabled(context)
+        }
+
+        fun clearCache() {
+            tmdbCache.clear()
+        }
+    }
+
+    init {
+        appContext?.let { applySettings(it) }
+        mainUrl = runtimeDomain
+    }
+
+    private fun currentBaseUrl(): String {
+        mainUrl = runtimeDomain
+        return runtimeDomain
+    }
+
     private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
     private val tmdbBearerToken =
         "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlNzZkNTJmMzQ2NzAwZDBlZGYwNmZiMmU5MzhmOThhZCIsIm5iZiI6MTc3NzkwNzk4NS4xNiwic3ViIjoiNjlmOGI5MTEzODdlMWExNWY3MzI3MWQxIiwic2NvcGVzIjpbImFwaV9yZWFkIl0sInZlcnNpb24iOjF9.xKkhmPxRCBvBPok8br1xxjIMEHfkAO_jQZQ5nBkX2Cc"
-    private val rpdbKey = "t0-free-rpdb-rounded-blocks"
-
-    private data class TmdbMatch(val posterUrl: String?, val backdropUrl: String?)
-    private val tmdbCache = ConcurrentHashMap<String, TmdbMatch>()
 
     private val fallbackDomains = listOf(
         "https://allmovies.cam",
@@ -65,8 +127,8 @@ class AllMoviesHubProvider : MainAPI() {
 
     private fun originOf(url: String): String = runCatching {
         val uri = URI(url)
-        if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
-    }.getOrDefault(mainUrl).trimEnd('/')
+        if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else currentBaseUrl()
+    }.getOrDefault(currentBaseUrl()).trimEnd('/')
 
     private fun normalizeUrl(url: String): String =
         url.trim().replace(Regex("(?<!:)//+"), "/")
@@ -90,15 +152,16 @@ class AllMoviesHubProvider : MainAPI() {
     }.getOrNull()
 
     private fun resolveAssetUrl(raw: String?): String? {
+        val base = currentBaseUrl()
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isBlank()) return null
         if (trimmed.contains("no_image", ignoreCase = true)) return null
         if (trimmed.contains("wpmerge-img.php", ignoreCase = true)) {
             val uParam = Regex("""[?&]u=([^&]+)""").find(trimmed)?.groupValues?.getOrNull(1)
             if (!uParam.isNullOrBlank()) return decodeBase64Url(uParam)
-            return null
+            return if (trimmed.startsWith("/")) "${originOf(base)}$trimmed" else resolveUrl(base, trimmed)
         }
-        return if (trimmed.startsWith("/")) "${originOf(mainUrl)}$trimmed" else resolveUrl(mainUrl, trimmed)
+        return if (trimmed.startsWith("/")) "${originOf(base)}$trimmed" else resolveUrl(base, trimmed)
     }
 
     private fun cleanQueryTitle(raw: String): String = raw
@@ -130,7 +193,7 @@ class AllMoviesHubProvider : MainAPI() {
                     "Authorization" to "Bearer $tmdbBearerToken",
                     "Accept" to "application/json"
                 ),
-                timeout = 8
+                timeout = 4
             ).text
         }.getOrNull() ?: return null
 
@@ -141,23 +204,22 @@ class AllMoviesHubProvider : MainAPI() {
     }
 
     private suspend fun fetchTmdbPoster(title: String, year: Int?, isSeries: Boolean): TmdbMatch {
+        if (!useTmdb) return TmdbMatch(null, null)
+
         val primaryQuery = cleanQueryTitle(title).ifBlank { title }
-        val shortQuery = primaryQuery.split(" ").take(4).joinToString(" ").trim()
-        val cacheKey = "${if (isSeries) "tv" else "movie"}:${primaryQuery.lowercase()}:${year ?: ""}"
+        val rpdbEnabled = useRpdb
+        val activeRpdbKey = rpdbKey
+        val cacheKey = "${if (isSeries) "tv" else "movie"}:${primaryQuery.lowercase()}:${year ?: ""}:$rpdbEnabled:$activeRpdbKey"
         tmdbCache[cacheKey]?.let { return it }
 
         val primaryType = if (isSeries) "tv" else "movie"
         val secondaryType = if (isSeries) "movie" else "tv"
 
-        val hit = searchTmdb(primaryType, primaryQuery, year)
-            ?: searchTmdb(primaryType, primaryQuery, null)
-            ?: searchTmdb(secondaryType, primaryQuery, year)
-            ?: searchTmdb(secondaryType, primaryQuery, null)
-            ?: if (shortQuery.isNotBlank() && shortQuery != primaryQuery) {
-                searchTmdb(primaryType, shortQuery, null) ?: searchTmdb(secondaryType, shortQuery, null)
-            } else {
-                null
-            }
+        val hit = withTimeoutOrNull(4_500L) {
+            searchTmdb(primaryType, primaryQuery, year)
+                ?: searchTmdb(primaryType, primaryQuery, null)
+                ?: searchTmdb(secondaryType, primaryQuery, null)
+        }
 
         val match = if (hit != null) {
             val id = hit.optInt("id", -1)
@@ -165,9 +227,9 @@ class AllMoviesHubProvider : MainAPI() {
             val backdropPath = hit.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
 
             val posterUrl = when {
-                id > 0 -> {
+                rpdbEnabled && id > 0 -> {
                     val prefix = if (isSeries) "series" else "movie"
-                    "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$prefix-$id.jpg"
+                    "https://api.ratingposterdb.com/$activeRpdbKey/tmdb/poster-default/$prefix-$id.jpg"
                 }
                 posterPath != null -> "https://image.tmdb.org/t/p/w500$posterPath"
                 else -> null
@@ -186,22 +248,25 @@ class AllMoviesHubProvider : MainAPI() {
     }
 
     private suspend fun getWithFallback(url: String, referer: String? = null): String? {
+        val base = currentBaseUrl()
         val primary = runCatching {
-            app.get(url, referer = referer ?: mainUrl, timeout = 25).text
+            app.get(url, referer = referer ?: base, timeout = 12).text
         }.getOrNull()
         if (!primary.isNullOrBlank()) return primary
 
         val path = runCatching {
             val uri = URI(url)
             uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
-        }.getOrDefault(url.removePrefix(mainUrl))
+        }.getOrDefault(url.removePrefix(base))
 
-        for (domain in fallbackDomains) {
-            if (domain == mainUrl) continue
+        val candidates = (listOf(base) + fallbackDomains).distinct()
+        for (domain in candidates) {
+            if (domain == base) continue
             val res = runCatching {
-                app.get("$domain$path", referer = domain, timeout = 25).text
+                app.get("$domain$path", referer = domain, timeout = 12).text
             }.getOrNull()
             if (!res.isNullOrBlank()) {
+                runtimeDomain = domain
                 mainUrl = domain
                 return res
             }
@@ -213,23 +278,35 @@ class AllMoviesHubProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val path = runCatching { URI(request.data).rawPath }.getOrDefault(request.data.removePrefix(mainUrl))
-        val cleanBase = "$mainUrl${path.trimEnd('/')}/page/"
+        val base = currentBaseUrl()
+        val path = runCatching { URI(request.data).rawPath }.getOrDefault(request.data.removePrefix(base))
+        val cleanBase = "$base${path.trimEnd('/')}/page/"
         val targetUrl = if (page <= 1) cleanBase.removeSuffix("page/") else "${cleanBase}$page/"
 
-        val html = getWithFallback(targetUrl, mainUrl)
-            ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+        val html = withTimeoutOrNull(15_000L) {
+            getWithFallback(targetUrl, base)
+        } ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
 
         val doc = Jsoup.parse(html, targetUrl)
         val rawElements = doc.select("div.blog-items article.post-item, article.post-item")
             .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
+            .take(24)
 
-        val items = mutableListOf<SearchResponse>()
-        for (batch in rawElements.chunked(8)) {
-            val part = batch.amap { el ->
-                runCatching { el.toSearchResult(mainUrl) }.getOrNull()
-            }.filterNotNull()
-            items.addAll(part)
+        val shouldUseTmdb = useTmdb && !fastHome
+        val items = if (!shouldUseTmdb) {
+            rawElements.mapNotNull { el ->
+                runCatching { el.toSearchResultWithoutTmdb(base) }.getOrNull()
+            }
+        } else {
+            withTimeoutOrNull(12_000L) {
+                rawElements.chunked(6).flatMap { batch ->
+                    batch.amap { el ->
+                        runCatching { el.toSearchResult(base, useTmdb = true) }.getOrNull()
+                    }.filterNotNull()
+                }
+            } ?: rawElements.mapNotNull { el ->
+                runCatching { el.toSearchResultWithoutTmdb(base) }.getOrNull()
+            }
         }
 
         val hasNext = doc.selectFirst(
@@ -242,7 +319,7 @@ class AllMoviesHubProvider : MainAPI() {
         )
     }
 
-    private suspend fun Element.toSearchResult(baseUrl: String): SearchResponse? {
+    private fun Element.toSearchResultWithoutTmdb(baseUrl: String): SearchResponse? {
         val linkEl = selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img") ?: return null
         val rawHref = linkEl.attr("href").trim()
         if (rawHref.isBlank()) return null
@@ -258,8 +335,6 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
-
         val isSeries = href.contains("/series/", true) ||
             rawTitle.contains("Season", true) ||
             rawTitle.contains("Series", true) ||
@@ -267,14 +342,12 @@ class AllMoviesHubProvider : MainAPI() {
             rawTitle.contains("Episode", true) ||
             rawTitle.contains("Complete Season", true)
 
-        val tmdbPoster = fetchTmdbPoster(title, year, isSeries).posterUrl
-        val decodedFallback = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
+        val posterUrl = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
             val src = img.attr("data-src").ifBlank {
                 img.attr("data-lazy-src").ifBlank { img.attr("src") }
             }
             resolveAssetUrl(src)
         }
-        val posterUrl = tmdbPoster ?: decodedFallback
 
         val qualityText = selectFirst("div.poster-quality")?.text()?.trim().orEmpty()
         val quality = getQualityFromString(
@@ -302,20 +375,51 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 
+    private suspend fun Element.toSearchResult(baseUrl: String, useTmdb: Boolean = true): SearchResponse? {
+        val base = toSearchResultWithoutTmdb(baseUrl) ?: return null
+        val rawTitle = attr("data-title").ifBlank {
+            selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.let {
+                it.attr("title").ifBlank { it.text() }
+            }.orEmpty()
+        }.trim()
+        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
+        val isSeries = base is TvSeriesSearchResponse
+
+        val posterUrl = if (useTmdb && AllMoviesHubProvider.useTmdb) {
+            fetchTmdbPoster(base.name, year, isSeries).posterUrl ?: base.posterUrl
+        } else {
+            base.posterUrl
+        }
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(base.name, base.url, TvType.TvSeries) {
+                this.posterUrl = posterUrl
+                this.quality = base.quality
+            }
+        } else {
+            newMovieSearchResponse(base.name, base.url, TvType.Movie) {
+                this.posterUrl = posterUrl
+                this.quality = base.quality
+            }
+        }
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
-        val searchUrl = "$mainUrl/index.php?do=search&subaction=search&titleonly=3&story=${query.replace(" ", "+")}"
-        val html = getWithFallback(searchUrl, mainUrl) ?: return emptyList()
+        val base = currentBaseUrl()
+        val searchUrl = "$base/index.php?do=search&subaction=search&titleonly=3&story=${query.replace(" ", "+")}"
+        val html = getWithFallback(searchUrl, base) ?: return emptyList()
         val doc = Jsoup.parse(html, searchUrl)
         return doc.select("div.blog-items article.post-item, article.post-item")
             .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
-            .take(24)
-            .amap { it.toSearchResult(mainUrl) }
+            .take(20)
+            .amap { it.toSearchResult(base, useTmdb = useTmdb) }
             .filterNotNull()
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val pageUrl = resolveUrl(mainUrl, url)
-        val html = getWithFallback(pageUrl, mainUrl) ?: return null
+        val base = currentBaseUrl()
+        val pageUrl = resolveUrl(base, url)
+        val html = getWithFallback(pageUrl, base) ?: return null
         val doc = Jsoup.parse(html, pageUrl)
 
         val rawTitle = doc.selectFirst("h1.entry-title, h1, meta[property=og:title]")?.let {
@@ -372,7 +476,7 @@ class AllMoviesHubProvider : MainAPI() {
                 ) {
                     return@mapNotNull null
                 }
-                val full = resolveUrl(mainUrl, href)
+                val full = resolveUrl(base, href)
                 val label = el.text().trim().ifBlank { "Server" }
                 label to full
             }
@@ -382,7 +486,7 @@ class AllMoviesHubProvider : MainAPI() {
             .filter { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") != pageUrl }
             .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
             .take(8)
-            .amap { it.toSearchResult(mainUrl) }
+            .amap { it.toSearchResult(base, useTmdb = false) }
             .filterNotNull()
 
         val serializedData = contentLinks.joinToString("||") { (label, link) ->
@@ -439,6 +543,7 @@ class AllMoviesHubProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val base = currentBaseUrl()
         val entries = if (data.contains("::")) {
             data.split("||").mapNotNull { pair ->
                 val parts = pair.split("::", limit = 2)
@@ -464,15 +569,20 @@ class AllMoviesHubProvider : MainAPI() {
             }
         }
 
-        entries.amap { (label, rawUrl) ->
-            val link = resolveUrl(mainUrl, rawUrl)
-            if (link.contains("sharethis.com", ignoreCase = true)) return@amap
-            runCatching {
-                when {
-                    isBollyDriveUrl(link) ->
-                        extractFromBollyDrive(link, mainUrl, label, subtitleCallback, safeCallback)
-                    else ->
-                        dispatchExtractor(link, mainUrl, label, subtitleCallback, safeCallback)
+        withTimeoutOrNull(45_000L) {
+            entries.take(8).amap { (label, rawUrl) ->
+                val link = resolveUrl(base, rawUrl)
+                if (link.contains("sharethis.com", ignoreCase = true)) return@amap
+                runCatching {
+                    when {
+                        isBollyDriveUrl(link) -> {
+                            if (enableBollyDrive) {
+                                extractFromBollyDrive(link, base, label, subtitleCallback, safeCallback)
+                            }
+                        }
+                        else ->
+                            dispatchExtractor(link, base, label, subtitleCallback, safeCallback)
+                    }
                 }
             }
         }
@@ -487,7 +597,7 @@ class AllMoviesHubProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
-        val bdHtml = runCatching { app.get(bdUrl, referer = referer, timeout = 25).text }.getOrNull() ?: return
+        val bdHtml = runCatching { app.get(bdUrl, referer = referer, timeout = 15).text }.getOrNull() ?: return
         val bdDoc = Jsoup.parse(bdHtml, bdUrl)
 
         bdDoc.select("a[href*='workers.dev'], a[href*='.mkv'], a[href*='.mp4']").forEach { el ->
@@ -532,13 +642,12 @@ class AllMoviesHubProvider : MainAPI() {
                 val full = resolveUrl(bdUrl, rawHref)
                 val u = full.lowercase()
                 if (u.contains("sharethis.com")) return@mapNotNull null
-                val supported = isBollyDriveUrl(full) ||
-                    u.contains("xcloud") ||
-                    u.contains("filepress") ||
-                    u.contains("filebee") ||
-                    u.contains("gdflix") ||
+                val supported = (enableBollyDrive && isBollyDriveUrl(full)) ||
+                    (enableXCloud && u.contains("xcloud")) ||
+                    (enableFilePress && (u.contains("filepress") || u.contains("filebee"))) ||
+                    (enableGDFlix && u.contains("gdflix")) ||
                     u.contains("gofile.io") ||
-                    u.contains("shedv455ess") ||
+                    (enableHlsUnwrap && u.contains("shedv455ess")) ||
                     u.contains("/redirect/") ||
                     u.contains("/stream_")
                 if (!supported) return@mapNotNull null
@@ -547,7 +656,7 @@ class AllMoviesHubProvider : MainAPI() {
             }
             .distinctBy { it.second }
 
-        mirrorLinks.take(10).amap { (mirrorName, mirrorUrl) ->
+        mirrorLinks.take(8).amap { (mirrorName, mirrorUrl) ->
             runCatching {
                 dispatchExtractor(mirrorUrl, bdUrl, mirrorName, subtitleCallback, callback)
             }
@@ -561,7 +670,7 @@ class AllMoviesHubProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ) {
         val res = runCatching {
-            app.get(streamUrl, referer = referer, timeout = 20)
+            app.get(streamUrl, referer = referer, timeout = 12)
         }.getOrNull() ?: return
 
         val contentType = res.headers["content-type"].orEmpty().lowercase()
@@ -619,15 +728,26 @@ class AllMoviesHubProvider : MainAPI() {
         if (cleanUrl.contains("sharethis.com", ignoreCase = true)) return
 
         when {
-            cleanUrl.contains("shedv455ess", ignoreCase = true) ||
-                (cleanUrl.contains(".m3u8", ignoreCase = true) && cleanUrl.contains("/stream", ignoreCase = true)) ->
+            enableHlsUnwrap && (
+                cleanUrl.contains("shedv455ess", ignoreCase = true) ||
+                    (cleanUrl.contains(".m3u8", ignoreCase = true) && cleanUrl.contains("/stream", ignoreCase = true))
+            ) ->
                 resolveStreamOrUnwrapHtml(cleanUrl, referer, mirrorName, callback)
-            cleanUrl.contains("xcloud", ignoreCase = true) ->
-                XCloudExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
-            cleanUrl.contains("filepress", ignoreCase = true) || cleanUrl.contains("filebee", ignoreCase = true) ->
-                FilePressExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
-            cleanUrl.contains("gdflix", ignoreCase = true) ->
-                GDFlixExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+            cleanUrl.contains("xcloud", ignoreCase = true) -> {
+                if (enableXCloud) {
+                    XCloudExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+                }
+            }
+            cleanUrl.contains("filepress", ignoreCase = true) || cleanUrl.contains("filebee", ignoreCase = true) -> {
+                if (enableFilePress) {
+                    FilePressExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+                }
+            }
+            cleanUrl.contains("gdflix", ignoreCase = true) -> {
+                if (enableGDFlix) {
+                    GDFlixExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+                }
+            }
             isDirectStream(cleanUrl) ->
                 callback(
                     newExtractorLink(
@@ -667,4 +787,3 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 }
-
