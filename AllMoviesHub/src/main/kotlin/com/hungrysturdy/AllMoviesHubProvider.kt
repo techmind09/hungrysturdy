@@ -3,9 +3,12 @@ package com.hungrysturdy
 import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URI
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 class AllMoviesHubProvider : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
@@ -18,6 +21,14 @@ class AllMoviesHubProvider : MainAPI() {
         TvType.TvSeries,
         TvType.AsianDrama
     )
+
+    private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
+    private val tmdbBearerToken =
+        "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlNzZkNTJmMzQ2NzAwZDBlZGYwNmZiMmU5MzhmOThhZCIsIm5iZiI6MTc3NzkwNzk4NS4xNiwic3ViIjoiNjlmOGI5MTEzODdlMWExNWY3MzI3MWQxIiwic2NvcGVzIjpbImFwaV9yZWFkIl0sInZlcnNpb24iOjF9.xKkhmPxRCBvBPok8br1xxjIMEHfkAO_jQZQ5nBkX2Cc"
+    private val rpdbKey = "t0-free-rpdb-rounded-blocks"
+
+    private data class TmdbMatch(val posterUrl: String?, val backdropUrl: String?)
+    private val tmdbCache = ConcurrentHashMap<String, TmdbMatch>()
 
     private val fallbackDomains = listOf(
         "https://allmovies.cam",
@@ -89,6 +100,72 @@ class AllMoviesHubProvider : MainAPI() {
         return if (trimmed.startsWith("/")) "${originOf(mainUrl)}$trimmed" else resolveUrl(mainUrl, trimmed)
     }
 
+    private fun cleanQueryTitle(raw: String): String = raw
+        .replace(Regex("""\[[^\]]*\]"""), " ")
+        .replace(Regex("""\{[^}]*\}"""), " ")
+        .replace(Regex("""\b(Download|Full Movie|Web Series|Complete|Hindi|Dubbed|Dual Audio|Multi Audio|WEB-DL|WEBRip|HDRip|Bluray|Blu-Ray|CAMRip|HDTC|4K|UHD|HEVC|DD5\.1|480p|720p|1080p|2160p)\b""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    private suspend fun fetchTmdbPoster(title: String, year: Int?, isSeries: Boolean): TmdbMatch {
+        val cleanTitle = cleanQueryTitle(title).ifBlank { title }
+        val cacheKey = "${if (isSeries) "tv" else "movie"}:${cleanTitle.lowercase()}:${year ?: ""}"
+        tmdbCache[cacheKey]?.let { return it }
+
+        val encoded = URLEncoder.encode(cleanTitle, "UTF-8")
+        val endpoint = if (isSeries) "tv" else "movie"
+        val yearParam = year?.let { if (isSeries) "&first_air_date_year=$it" else "&year=$it" }.orEmpty()
+        val url = "https://api.themoviedb.org/3/search/$endpoint?query=$encoded$yearParam&api_key=$tmdbApiKey"
+
+        val body = runCatching {
+            app.get(
+                url,
+                headers = mapOf(
+                    "Authorization" to "Bearer $tmdbBearerToken",
+                    "Accept" to "application/json"
+                ),
+                timeout = 12
+            ).text
+        }.getOrNull()
+
+        val match = runCatching {
+            if (body.isNullOrBlank()) return@runCatching TmdbMatch(null, null)
+            val results = JSONObject(body).optJSONArray("results") ?: return@runCatching TmdbMatch(null, null)
+            if (results.length() == 0) return@runCatching TmdbMatch(null, null)
+
+            val first = results.getJSONObject(0)
+            val id = first.optInt("id", -1)
+            val posterPath = first.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
+            val backdropPath = first.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
+
+            val rpdbPoster = if (id > 0) {
+                val prefix = if (isSeries) "series" else "movie"
+                "https://api.ratingposterdb.com/$rpdbKey/tmdb/poster-default/$prefix-$id.jpg"
+            } else {
+                null
+            }
+
+            val tmdbPoster = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" }
+            val chosenPoster = when {
+                rpdbPoster != null && isUrlReachable(rpdbPoster) -> rpdbPoster
+                else -> tmdbPoster
+            }
+
+            TmdbMatch(
+                posterUrl = chosenPoster,
+                backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" }
+            )
+        }.getOrDefault(TmdbMatch(null, null))
+
+        tmdbCache[cacheKey] = match
+        return match
+    }
+
+    private suspend fun isUrlReachable(url: String): Boolean = runCatching {
+        val code = app.get(url, timeout = 6).code
+        code in 200..299
+    }.getOrDefault(false)
+
     private suspend fun getWithFallback(url: String, referer: String? = null): String? {
         val primary = runCatching {
             app.get(url, referer = referer ?: mainUrl, timeout = 25).text
@@ -127,9 +204,12 @@ class AllMoviesHubProvider : MainAPI() {
             ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
 
         val doc = Jsoup.parse(html, targetUrl)
-        val items = doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult(mainUrl) }
-            .distinctBy { it.url }
+        val rawElements = doc.select("div.blog-items article.post-item, article.post-item")
+            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
+
+        val items = rawElements.amap { el ->
+            el.toSearchResult(mainUrl)
+        }.filterNotNull()
 
         val hasNext = doc.selectFirst("div.wp-pagenavi a:matches(^${page + 1}$), div.wp-pagenavi a.next") != null
 
@@ -139,7 +219,7 @@ class AllMoviesHubProvider : MainAPI() {
         )
     }
 
-    private fun Element.toSearchResult(baseUrl: String): SearchResponse? {
+    private suspend fun Element.toSearchResult(baseUrl: String): SearchResponse? {
         val linkEl = selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img") ?: return null
         val rawHref = linkEl.attr("href").trim()
         if (rawHref.isBlank()) return null
@@ -155,11 +235,26 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val posterUrl = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
+        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
+
+        val isSeries = href.contains("/series/", true) ||
+            rawTitle.contains("Season", true) ||
+            rawTitle.contains("Series", true) ||
+            rawTitle.contains("EP-", true) ||
+            rawTitle.contains("Episode", true) ||
+            rawTitle.contains("Complete Season", true)
+
+        val fallbackPoster = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
             val src = img.attr("data-src").ifBlank {
                 img.attr("data-lazy-src").ifBlank { img.attr("src") }
             }
             resolveAssetUrl(src)
+        }
+
+        val posterUrl = if (fallbackPoster != null && !fallbackPoster.contains("wpmerge-img.php", true)) {
+            fallbackPoster
+        } else {
+            fetchTmdbPoster(title, year, isSeries).posterUrl ?: fallbackPoster
         }
 
         val qualityText = selectFirst("div.poster-quality")?.text()?.trim().orEmpty()
@@ -174,13 +269,6 @@ class AllMoviesHubProvider : MainAPI() {
                 else -> rawTitle
             }
         )
-
-        val isSeries = href.contains("/series/", true) ||
-            rawTitle.contains("Season", true) ||
-            rawTitle.contains("Series", true) ||
-            rawTitle.contains("EP-", true) ||
-            rawTitle.contains("Episode", true) ||
-            rawTitle.contains("Complete Season", true)
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
@@ -200,8 +288,9 @@ class AllMoviesHubProvider : MainAPI() {
         val html = getWithFallback(searchUrl, mainUrl) ?: return emptyList()
         val doc = Jsoup.parse(html, searchUrl)
         return doc.select("div.blog-items article.post-item, article.post-item")
-            .mapNotNull { it.toSearchResult(mainUrl) }
-            .distinctBy { it.url }
+            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
+            .amap { it.toSearchResult(mainUrl) }
+            .filterNotNull()
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -219,12 +308,26 @@ class AllMoviesHubProvider : MainAPI() {
             .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        val poster = resolveAssetUrl(
+        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
+        val isSeries = pageUrl.contains("/series/", true) ||
+            rawTitle.contains("Season", true) ||
+            rawTitle.contains("Series", true) ||
+            rawTitle.contains("EP-", true) ||
+            rawTitle.contains("Episode", true)
+
+        val fallbackPoster = resolveAssetUrl(
             doc.selectFirst("meta[property=og:image]")?.attr("content")
                 ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.let { img ->
                     img.attr("data-src").ifBlank { img.attr("data-lazy-src").ifBlank { img.attr("src") } }
                 }
         )
+
+        val tmdbMatch = fetchTmdbPoster(title, year, isSeries)
+        val poster = if (fallbackPoster != null && !fallbackPoster.contains("wpmerge-img.php", true)) {
+            fallbackPoster
+        } else {
+            tmdbMatch.posterUrl ?: fallbackPoster
+        }
 
         val plot = doc.select("div.entry-content p, .entry-content p")
             .map { it.text().trim() }
@@ -234,8 +337,6 @@ class AllMoviesHubProvider : MainAPI() {
                     !p.contains("1080p", ignoreCase = true) &&
                     !p.contains("480p", ignoreCase = true)
             } ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
-
-        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
 
         val tags = doc.select("#metatag a, .entry-categories a, a[rel=tag]")
             .map { it.text().trim() }
@@ -261,16 +362,12 @@ class AllMoviesHubProvider : MainAPI() {
             }
             .distinctBy { it.second }
 
-        val isSeries = pageUrl.contains("/series/", true) ||
-            rawTitle.contains("Season", true) ||
-            rawTitle.contains("Series", true) ||
-            rawTitle.contains("EP-", true) ||
-            rawTitle.contains("Episode", true)
-
         val recommendations = doc.select("article.post-item")
-            .mapNotNull { it.toSearchResult(mainUrl) }
-            .filter { it.url != pageUrl }
-            .distinctBy { it.url }
+            .filter { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") != pageUrl }
+            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
+            .take(10)
+            .amap { it.toSearchResult(mainUrl) }
+            .filterNotNull()
 
         val serializedData = contentLinks.joinToString("||") { (label, link) ->
             "$label::$link"
@@ -285,6 +382,7 @@ class AllMoviesHubProvider : MainAPI() {
             }
             newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = tmdbMatch.backdropUrl
                 this.plot = plot
                 this.year = year
                 this.tags = tags
@@ -293,6 +391,7 @@ class AllMoviesHubProvider : MainAPI() {
         } else {
             newMovieLoadResponse(title, pageUrl, TvType.Movie, serializedData.ifBlank { pageUrl }) {
                 this.posterUrl = poster
+                this.backgroundPosterUrl = tmdbMatch.backdropUrl
                 this.plot = plot
                 this.year = year
                 this.tags = tags
