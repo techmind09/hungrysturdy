@@ -198,7 +198,7 @@ class Mp4moviezProvider : MainAPI() {
                 this.plot = plot
                 this.tags = genres
                 this.year = year
-                addActors(cast)
+                cast?.let { addCast(it) }
                 this.duration = durationMinutes
             }
         } else {
@@ -213,7 +213,7 @@ class Mp4moviezProvider : MainAPI() {
                 this.plot = plot
                 this.tags = genres
                 this.year = year
-                addActors(cast)
+                cast?.let { addCast(it) }
                 this.duration = durationMinutes
             }
         }
@@ -309,3 +309,4 @@ class Mp4moviezProvider : MainAPI() {
         return true
     }
 }
+
