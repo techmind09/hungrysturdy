@@ -51,12 +51,17 @@ class AllMoviesHubProvider : MainAPI() {
         if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else mainUrl
     }.getOrDefault(mainUrl).trimEnd('/')
 
+    private fun normalizeUrl(url: String): String {
+        return url.trim().replace(Regex("(?<!:)//+"), "/")
+    }
+
     private fun resolveUrl(base: String, raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
-        if (trimmed.startsWith("//")) return "https:$trimmed"
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return normalizeUrl(trimmed)
+        if (trimmed.startsWith("//")) return normalizeUrl("https:$trimmed")
         val cleanBase = base.trimEnd('/')
-        return if (trimmed.startsWith("/")) "${originOf(cleanBase)}$trimmed" else "$cleanBase/$trimmed"
+        val combined = if (trimmed.startsWith("/")) "${originOf(cleanBase)}$trimmed" else "$cleanBase/$trimmed"
+        return normalizeUrl(combined)
     }
 
     private fun resolveAssetUrl(raw: String?): String? {
@@ -222,9 +227,16 @@ class AllMoviesHubProvider : MainAPI() {
             .mapNotNull { el ->
                 val href = el.attr("data-bd-href").ifBlank { el.attr("href") }.trim()
                 if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:")) return@mapNotNull null
-                if (href.contains("telegram", true) || href.contains("t.me", true)) return@mapNotNull null
+                val lower = href.lowercase()
+                if (
+                    lower.contains("telegram") ||
+                    lower.contains("t.me") ||
+                    lower.contains("instagram") ||
+                    lower.contains("youtube")
+                ) {
+                    return@mapNotNull null
+                }
                 val full = resolveUrl(mainUrl, href)
-                if (!isSupportedMirrorOrHost(full)) return@mapNotNull null
                 val label = el.text().trim().ifBlank { "Server" }
                 label to full
             }
@@ -269,30 +281,15 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 
-    private fun isSupportedMirrorOrHost(url: String): Boolean {
+    private fun isDirectStream(url: String): Boolean {
         val u = url.lowercase()
-        return u.contains("bollydrive") ||
-            u.contains("xcloud") ||
-            u.contains("filepress") ||
-            u.contains("filebee") ||
-            u.contains("gdflix") ||
-            u.contains("gofile") ||
-            u.contains("pixeldrain") ||
-            u.contains("hubcloud") ||
-            u.contains("gdflix")
-    }
-
-    private fun isLikelyPlayableUrl(url: String): Boolean {
-        val u = url.lowercase()
-        if (u.endsWith(".html") || u.endsWith(".htm") || u.endsWith(".php")) return false
         return u.contains(".mp4") ||
             u.contains(".mkv") ||
             u.contains(".webm") ||
             u.contains(".m3u8") ||
             u.contains("workers.dev") ||
-            u.contains("r2.dev") ||
-            u.contains("gofile.io") ||
-            u.contains("pixeldrain.com/api/file")
+            u.contains("googleusercontent.com") ||
+            u.contains("r2.dev")
     }
 
     override suspend fun loadLinks(
@@ -314,7 +311,8 @@ class AllMoviesHubProvider : MainAPI() {
 
         var emittedAny = false
         val safeCallback: (ExtractorLink) -> Unit = { link ->
-            if (isLikelyPlayableUrl(link.url)) {
+            val u = link.url.lowercase()
+            if (!u.endsWith(".html") && !u.endsWith(".htm") && !u.endsWith(".php")) {
                 emittedAny = true
                 callback(link)
             }
@@ -324,32 +322,89 @@ class AllMoviesHubProvider : MainAPI() {
             val link = resolveUrl(mainUrl, rawUrl)
             runCatching {
                 when {
-                    link.contains("bollydrive", ignoreCase = true) -> {
-                        val bdHtml = app.get(link, referer = mainUrl, timeout = 20).text
-                        val bdDoc = Jsoup.parse(bdHtml, link)
-                        val mirrorLinks = bdDoc.select("a[href]")
-                            .mapNotNull { a ->
-                                val rawMirror = a.attr("href").trim()
-                                if (rawMirror.isBlank()) return@mapNotNull null
-                                val href = resolveUrl(link, rawMirror)
-                                if (!isSupportedMirrorOrHost(href)) return@mapNotNull null
-                                val mirrorName = a.text().trim().ifBlank { label }
-                                mirrorName to href
-                            }
-                            .distinctBy { it.second }
-
-                        mirrorLinks.take(8).amap { (mirrorName, mirrorUrl) ->
-                            runCatching {
-                                dispatchExtractor(mirrorUrl, link, mirrorName, subtitleCallback, safeCallback)
-                            }
-                        }
-                    }
-                    else -> dispatchExtractor(link, mainUrl, label, subtitleCallback, safeCallback)
+                    link.contains("bollydrive", ignoreCase = true) ->
+                        extractFromBollyDrive(link, mainUrl, label, subtitleCallback, safeCallback)
+                    else ->
+                        dispatchExtractor(link, mainUrl, label, subtitleCallback, safeCallback)
                 }
             }
         }
 
         return emittedAny
+    }
+
+    private suspend fun extractFromBollyDrive(
+        bdUrl: String,
+        referer: String,
+        label: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val bdHtml = runCatching { app.get(bdUrl, referer = referer, timeout = 25).text }.getOrNull() ?: return
+        val bdDoc = Jsoup.parse(bdHtml, bdUrl)
+
+        // 1. Direct Cloudflare Worker / video links
+        bdDoc.select("a[href*='workers.dev'], a[href*='.mkv'], a[href*='.mp4']").forEach { el ->
+            val href = normalizeUrl(el.attr("href"))
+            if (href.startsWith("http")) {
+                val btnText = el.text().trim().ifBlank { "Cloud Resume" }
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name • $btnText",
+                        url = href,
+                        type = ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = bdUrl
+                        this.quality = Qualities.P1080.value
+                    }
+                )
+            }
+        }
+
+        // 2. 10Gbps Server button (data-dv direct link)
+        bdDoc.select("button[data-dv]").forEach { btn ->
+            val dvUrl = btn.attr("data-dv").trim()
+            if (dvUrl.startsWith("http")) {
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name • Server 10Gbps",
+                        url = dvUrl,
+                        type = ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = bdUrl
+                        this.quality = Qualities.P1080.value
+                    }
+                )
+            }
+        }
+
+        // 3. Mirror links (xCloud, FilePress/FileBee, GDFlix, GoFile, redirects)
+        val mirrorLinks = bdDoc.select("a[href]")
+            .mapNotNull { a ->
+                val rawHref = a.attr("href").trim()
+                if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return@mapNotNull null
+                val full = resolveUrl(bdUrl, rawHref)
+                val u = full.lowercase()
+                val supported = u.contains("xcloud") ||
+                    u.contains("filepress") ||
+                    u.contains("filebee") ||
+                    u.contains("gdflix") ||
+                    u.contains("gofile.io") ||
+                    u.contains("/redirect/") ||
+                    u.contains("/stream_")
+                if (!supported) return@mapNotNull null
+                val mirrorName = a.text().trim().ifBlank { label }
+                mirrorName to full
+            }
+            .distinctBy { it.second }
+
+        mirrorLinks.take(10).amap { (mirrorName, mirrorUrl) ->
+            runCatching {
+                dispatchExtractor(mirrorUrl, bdUrl, mirrorName, subtitleCallback, callback)
+            }
+        }
     }
 
     private suspend fun dispatchExtractor(
@@ -359,18 +414,31 @@ class AllMoviesHubProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
+        val cleanUrl = normalizeUrl(mirrorUrl)
         when {
-            mirrorUrl.contains("xcloud", ignoreCase = true) ->
-                XCloudExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
-            mirrorUrl.contains("filepress", ignoreCase = true) || mirrorUrl.contains("filebee", ignoreCase = true) ->
-                FilePressExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
-            mirrorUrl.contains("gdflix", ignoreCase = true) ->
-                GDFlixExtractor().getUrl(mirrorUrl, referer, subtitleCallback, callback)
+            cleanUrl.contains("xcloud", ignoreCase = true) ->
+                XCloudExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+            cleanUrl.contains("filepress", ignoreCase = true) || cleanUrl.contains("filebee", ignoreCase = true) ->
+                FilePressExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+            cleanUrl.contains("gdflix", ignoreCase = true) ->
+                GDFlixExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
+            isDirectStream(cleanUrl) ->
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name • $mirrorName",
+                        url = cleanUrl,
+                        type = if (cleanUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = referer
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
             else -> {
-                if (mirrorUrl.contains("gamovideo", ignoreCase = true)) return
+                if (cleanUrl.contains("gamovideo", ignoreCase = true)) return
                 val collected = mutableListOf<ExtractorLink>()
                 runCatching {
-                    loadExtractor(mirrorUrl, referer, subtitleCallback) { ext ->
+                    loadExtractor(cleanUrl, referer, subtitleCallback) { ext ->
                         collected.add(ext)
                     }
                 }
