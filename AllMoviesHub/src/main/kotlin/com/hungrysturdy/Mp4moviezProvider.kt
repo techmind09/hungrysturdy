@@ -4,10 +4,10 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONArray
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
-import org.json.JSONArray
 
 class Mp4moviezProvider : MainAPI() {
     override var mainUrl = "https://newmp4movies.in"
@@ -232,46 +232,6 @@ class Mp4moviezProvider : MainAPI() {
         }
     }
 
-    private suspend fun resolveFilesDl(
-        filesDlUrl: String,
-        referer: String,
-        label: String,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val res = app.get(filesDlUrl, referer = referer)
-        val html = res.text
-        val doc = res.document
-
-        val directUrl = Regex("""var\s+targetUrl\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)
-            ?: doc.selectFirst("#downloadLinkBox")?.text()?.trim()
-            ?: Regex("""https?://[^\s"'<>]+\.r2\.dev/[^\s"'<>]+""").find(html)?.value
-
-        if (!directUrl.isNullOrBlank()) {
-            val quality = parseQualityFromLabel(label)
-            callback(
-                newExtractorLink(
-                    source = "$name R2",
-                    name = label.ifBlank { "FilesDL R2" },
-                    url = directUrl,
-                    type = ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = filesDlUrl
-                    this.quality = quality
-                }
-            )
-        }
-    }
-
-    private fun parseQualityFromLabel(label: String): Int {
-        return when {
-            label.contains("2160", true) || label.contains("4k", true) -> Qualities.P2160.value
-            label.contains("1080", true) -> Qualities.P1080.value
-            label.contains("720", true) -> Qualities.P720.value
-            label.contains("480", true) -> Qualities.P480.value
-            else -> Qualities.Unknown.value
-        }
-    }
-
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -305,19 +265,33 @@ class Mp4moviezProvider : MainAPI() {
 
         if (candidates.isEmpty()) return false
 
+        var emittedCount = 0
+        val lock = Any()
+
         candidates.distinctBy { it.first }.amap { (href, label) ->
             try {
-                if (href.contains("filesdl.one", ignoreCase = true)) {
-                    resolveFilesDl(href, data, label, callback)
-                } else {
-                    loadExtractor(href, data, subtitleCallback, callback)
+                val ok = Extractor.extractAny(
+                    url = href,
+                    referer = data,
+                    label = label,
+                    subtitleCallback = subtitleCallback
+                ) { link ->
+                    synchronized(lock) { emittedCount++ }
+                    callback(link)
+                }
+                if (!ok) {
+                    // Optional fallback for custom Cloudstream extractors
+                    loadExtractor(href, data, subtitleCallback) { link ->
+                        synchronized(lock) { emittedCount++ }
+                        callback(link)
+                    }
                 }
             } catch (_: Exception) {
-                // Skip dead or expired mirror links
+                // Skip dead or expired links
             }
         }
 
-        return true
+        return emittedCount > 0
     }
 }
 
