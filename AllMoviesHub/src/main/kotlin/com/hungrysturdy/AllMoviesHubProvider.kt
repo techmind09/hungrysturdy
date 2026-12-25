@@ -1,11 +1,17 @@
 package com.hungrysturdy
 
+import android.content.Context
+import androidx.appcompat.app.AppCompatActivity
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
 
-class AllMoviesHubProvider : MainAPI() {
-    override var mainUrl = "https://allmovies.cam"
+class AllMoviesHubProvider(
+    private val context: Context? = null
+) : MainAPI() {
+
+    override var mainUrl = context?.let { AllMoviesHubSettingsDialog.getMirrorUrl(it) }
+        ?: AllMoviesHubSettingsDialog.DEFAULT_MIRROR_URL
     override var name = "AllMoviesHub"
     override val hasMainPage = true
     override var lang = "hi"
@@ -15,10 +21,21 @@ class AllMoviesHubProvider : MainAPI() {
         TvType.Anime
     )
 
-    private val defaultHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-        "Referer" to "$mainUrl/"
-    )
+    private val defaultHeaders
+        get() = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+            "Referer" to "$mainUrl/"
+        )
+
+    fun openSettings(activity: AppCompatActivity) {
+        AllMoviesHubSettingsDialog.show(activity)
+    }
+
+    fun refreshMirrorFromPrefs(ctx: Context? = context) {
+        if (ctx != null) {
+            mainUrl = AllMoviesHubSettingsDialog.getMirrorUrl(ctx)
+        }
+    }
 
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Releases",
@@ -52,6 +69,7 @@ class AllMoviesHubProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
+        refreshMirrorFromPrefs()
         val base = request.data.trimEnd('/')
         val url = if (page <= 1) "$base/" else "$base/page/$page/"
         val doc = app.get(url, headers = defaultHeaders).document
@@ -82,7 +100,8 @@ class AllMoviesHubProvider : MainAPI() {
         val poster = fixUrlNull(imgEl?.attr("src") ?: imgEl?.attr("data-src"))
 
         val qualityText = (selectFirst(".poster-quality")?.text() ?: rawTitle).uppercase()
-        val quality = when {
+        val autoQuality = context?.let { AllMoviesHubSettingsDialog.isAutoQualityEnabled(it) } ?: true
+        val quality = if (!autoQuality) null else when {
             qualityText.contains("4K") -> SearchQuality.UHD
             qualityText.contains("IMAX") || qualityText.contains("FHD") || qualityText.contains("1080P") -> SearchQuality.HD
             qualityText.contains("WEB-DL") || qualityText.contains("WEBRIP") -> SearchQuality.WebRip
@@ -107,6 +126,7 @@ class AllMoviesHubProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
+        refreshMirrorFromPrefs()
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val searchUrl = "$mainUrl/index.php?do=search&subaction=search&titleonly=3&story=$encoded"
         val doc = app.get(searchUrl, headers = defaultHeaders).document
@@ -134,6 +154,7 @@ class AllMoviesHubProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
+        refreshMirrorFromPrefs()
         val fixedUrl = fixUrl(url)
         val doc = app.get(fixedUrl, headers = defaultHeaders).document
 
@@ -219,6 +240,9 @@ class AllMoviesHubProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        refreshMirrorFromPrefs()
+        val resolveDirectMirrors = context?.let { AllMoviesHubSettingsDialog.isDirectMirrorsEnabled(it) } ?: true
+
         val parts = data.split("||")
         val pageUrl = parts.firstOrNull().orEmpty()
         var embedUrl: String? = null
@@ -261,6 +285,22 @@ class AllMoviesHubProvider : MainAPI() {
         for ((label, rawUrl) in linkEntries.distinctBy { it.second }) {
             val url = fixUrl(rawUrl)
             val quality = extractQualityFromLabel("$label $url")
+
+            if (!resolveDirectMirrors) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = name,
+                        name = label,
+                        url = url,
+                        type = ExtractorLinkType.VIDEO
+                    ) {
+                        this.quality = quality
+                        referer = "$mainUrl/"
+                    }
+                )
+                foundAny = true
+                continue
+            }
 
             when {
                 url.contains("bollydrive", ignoreCase = true) -> {
@@ -330,7 +370,6 @@ class AllMoviesHubProvider : MainAPI() {
             val doc = res.document
             var emitted = false
 
-            // 10Gbps direct photos/dv link
             doc.selectFirst("button[data-dv]")?.attr("data-dv")?.takeIf { it.isNotBlank() }?.let { dv ->
                 callback.invoke(
                     newExtractorLink(
@@ -346,7 +385,6 @@ class AllMoviesHubProvider : MainAPI() {
                 emitted = true
             }
 
-            // Mirror links on BollyDrive page
             doc.select("a.mirror-link[href], a[href*='xcloud'], a[href*='filebee'], a[href*='gdflix']").forEach { a ->
                 val mirrorUrl = fixUrl(a.attr("href"))
                 val mirrorName = a.text().trim().ifBlank { "Mirror" }
@@ -380,7 +418,6 @@ class AllMoviesHubProvider : MainAPI() {
                 }
             }
 
-            // Fallback regex for direct media URLs
             if (!emitted) {
                 Regex("""https?://[^\s"'<>]+(?:\.mp4|\.mkv|\.m3u8)(?:[^\s"'<>]*)""")
                     .findAll(html)
@@ -419,7 +456,6 @@ class AllMoviesHubProvider : MainAPI() {
             val doc = res.document
             var emitted = false
 
-            // Step 1/2 redirect links on xCloud
             doc.select("a[href*='/redirect/'], a[href*='xcloud1.sbs']").forEach { a ->
                 val href = fixUrl(a.attr("href"))
                 val text = a.text().trim().ifBlank { "xCloud" }
