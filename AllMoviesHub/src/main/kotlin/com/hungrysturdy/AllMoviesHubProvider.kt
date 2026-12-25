@@ -60,6 +60,11 @@ class AllMoviesHubProvider(
         private data class TmdbMatch(val posterUrl: String?, val backdropUrl: String?)
         private val tmdbCache = ConcurrentHashMap<String, TmdbMatch>()
 
+        private val seenUrlsByRun = ConcurrentHashMap<String, MutableSet<String>>()
+        private val seenTitlesByRun = ConcurrentHashMap<String, MutableSet<String>>()
+        @Volatile
+        private var lastHomeRunStamp: Long = 0L
+
         fun applySettings(context: Context) {
             runtimeDomain = AllMoviesHubSettings.getActiveDomain(context)
             useTmdb = AllMoviesHubSettings.isTmdbEnabled(context)
@@ -75,6 +80,25 @@ class AllMoviesHubProvider(
 
         fun clearCache() {
             tmdbCache.clear()
+            seenUrlsByRun.clear()
+            seenTitlesByRun.clear()
+            lastHomeRunStamp = 0L
+        }
+
+        private fun normalizeTitleKey(title: String, year: Int?): String {
+            val base = title
+                .lowercase()
+                .replace(Regex("""\b(19|20)\d{2}\b"""), " ")
+                .replace(
+                    Regex(
+                        """\b(season\s*\d+|s\d+|ep-\d+|hindi|dubbed|dual audio|multi audio|web-?dl|webrip|hdrip|camrip|hdtc|480p|720p|1080p|2160p|4k|org|hq)\b"""
+                    ),
+                    " "
+                )
+                .replace(Regex("""[^a-z0-9]+"""), " ")
+                .trim()
+                .replace(Regex("""\s+"""), " ")
+            return if (year != null) "$base|$year" else base
         }
     }
 
@@ -209,7 +233,7 @@ class AllMoviesHubProvider(
         val primaryQuery = cleanQueryTitle(title).ifBlank { title }
         val rpdbEnabled = useRpdb
         val activeRpdbKey = rpdbKey
-        val cacheKey = "${if (isSeries) "tv" else "movie"}:${primaryQuery.lowercase()}:${year ?: ""}:$rpdbEnabled:$activeRpdbKey"
+        val cacheKey = "${if (isSeries) "tv" else "movie"}:${primaryQuery.lowercase()}:${year ?: "any"}:$rpdbEnabled:$activeRpdbKey"
         tmdbCache[cacheKey]?.let { return it }
 
         val primaryType = if (isSeries) "tv" else "movie"
@@ -218,7 +242,7 @@ class AllMoviesHubProvider(
         val hit = withTimeoutOrNull(4_500L) {
             searchTmdb(primaryType, primaryQuery, year)
                 ?: searchTmdb(primaryType, primaryQuery, null)
-                ?: searchTmdb(secondaryType, primaryQuery, null)
+                ?: searchTmdb(secondaryType, primaryQuery, year)
         }
 
         val match = if (hit != null) {
@@ -309,12 +333,40 @@ class AllMoviesHubProvider(
             }
         }
 
+        val now = System.currentTimeMillis()
+        if (page == 1 && request.name == "Latest Updates" && now - lastHomeRunStamp > 15_000L) {
+            seenUrlsByRun.clear()
+            seenTitlesByRun.clear()
+            lastHomeRunStamp = now
+        }
+
+        val runKey = "home_p$page"
+        val seenUrls = seenUrlsByRun.computeIfAbsent(runKey) { ConcurrentHashMap.newKeySet() }
+        val seenTitles = seenTitlesByRun.computeIfAbsent(runKey) { ConcurrentHashMap.newKeySet() }
+
+        val dedupedPerRow = items.distinctBy { it.url.trimEnd('/').lowercase() }
+        val crossCategoryUnique = dedupedPerRow.filter { item ->
+            val normUrl = item.url.trimEnd('/').lowercase()
+            val year = Regex("""\b(19|20)\d{2}\b""").find(item.name)?.value?.toIntOrNull()
+            val normTitle = normalizeTitleKey(item.name, year)
+
+            val newUrl = seenUrls.add(normUrl)
+            val newTitle = normTitle.isBlank() || seenTitles.add(normTitle)
+            newUrl && newTitle
+        }
+
+        val finalItems = when {
+            request.name == "Latest Updates" -> dedupedPerRow
+            crossCategoryUnique.isNotEmpty() -> crossCategoryUnique
+            else -> dedupedPerRow
+        }
+
         val hasNext = doc.selectFirst(
             "div.wp-pagenavi a.next, div.wp-pagenavi a[href*='/page/${page + 1}/'], div.wp-pagenavi a:matches(^${page + 1}$)"
         ) != null
 
         return newHomePageResponse(
-            list = HomePageList(request.name, items.distinctBy { it.url }),
+            list = HomePageList(request.name, finalItems),
             hasNext = hasNext
         )
     }
@@ -787,3 +839,4 @@ class AllMoviesHubProvider(
         }
     }
 }
+
