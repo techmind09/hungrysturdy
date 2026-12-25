@@ -1,9 +1,9 @@
 package com.hungrysturdy
 
 import android.content.Context
-import androidx.appcompat.app.AppCompatActivity
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import java.util.Collections
 import org.jsoup.nodes.Element
 
 class AllMoviesHubProvider(
@@ -21,20 +21,24 @@ class AllMoviesHubProvider(
         TvType.Anime
     )
 
+    private val seenGlobalUrls: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private val seenGlobalTitles: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
     private val defaultHeaders
         get() = mapOf(
             "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
             "Referer" to "$mainUrl/"
         )
 
-    fun openSettings(activity: AppCompatActivity) {
-        AllMoviesHubSettingsDialog.show(activity)
-    }
-
-    fun refreshMirrorFromPrefs(ctx: Context? = context) {
+    fun refreshFromPrefs(ctx: Context? = context) {
         if (ctx != null) {
             mainUrl = AllMoviesHubSettingsDialog.getMirrorUrl(ctx)
         }
+    }
+
+    fun clearPosterDedupeCache() {
+        seenGlobalUrls.clear()
+        seenGlobalTitles.clear()
     }
 
     override val mainPage = mainPageOf(
@@ -69,13 +73,38 @@ class AllMoviesHubProvider(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        refreshMirrorFromPrefs()
+        refreshFromPrefs()
+        if (page <= 1 && request.name == "Latest Releases") {
+            clearPosterDedupeCache()
+        }
+
+        val dedupeEnabled = context?.let { AllMoviesHubSettingsDialog.isDedupePostersEnabled(it) } ?: true
         val base = request.data.trimEnd('/')
         val url = if (page <= 1) "$base/" else "$base/page/$page/"
         val doc = app.get(url, headers = defaultHeaders).document
 
-        val items = doc.select("div.blog-items article.post-item, article.quality-check-post")
-            .mapNotNull { it.toSearchResult() }
+        val rawElements = doc.select(
+            "div.blog-items article.post-item, article.quality-check-post, div.result-item, article.item"
+        )
+
+        val localSeenUrls = mutableSetOf<String>()
+        val items = mutableListOf<SearchResponse>()
+
+        for (el in rawElements) {
+            val item = el.toSearchResult() ?: continue
+            val normalizedUrl = item.url.trim().trimEnd('/').lowercase()
+            val normalizedTitle = normalizeDedupKey(item.name)
+
+            if (!localSeenUrls.add(normalizedUrl)) continue
+
+            if (dedupeEnabled) {
+                val alreadyShown = !seenGlobalUrls.add(normalizedUrl) ||
+                    (normalizedTitle.isNotBlank() && !seenGlobalTitles.add(normalizedTitle))
+                if (alreadyShown) continue
+            }
+
+            items.add(item)
+        }
 
         val hasNext = doc.select("div.blog-pagination .wp-pagenavi a").any { el ->
             val txt = el.text().trim()
@@ -89,15 +118,34 @@ class AllMoviesHubProvider(
     }
 
     private fun Element.toSearchResult(): SearchResponse? {
-        val linkEl = selectFirst("h3.entry-title a, a.blog-img") ?: return null
+        val linkEl = selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img, a[href]") ?: return null
         val href = fixUrl(linkEl.attr("href"))
-        if (href.isBlank()) return null
+        if (href.isBlank() || href == "$mainUrl/") return null
 
         val rawTitle = (attr("data-title").ifBlank { linkEl.attr("title") }.ifBlank { linkEl.text() }).trim()
         val cleanTitle = cleanTitle(rawTitle)
+        if (cleanTitle.isBlank()) return null
 
-        val imgEl = selectFirst("img.featured-image, .blog-pic-wrap img")
-        val poster = fixUrlNull(imgEl?.attr("src") ?: imgEl?.attr("data-src"))
+        val imgEl = selectFirst(
+            "img.featured-image, .blog-pic-wrap img, img[data-src], img[data-lazy-src], img"
+        )
+        val rawPoster = imgEl?.let { img ->
+            img.attr("data-lazy-src")
+                .ifBlank { img.attr("data-src") }
+                .ifBlank { img.attr("data-original") }
+                .ifBlank { img.attr("src") }
+                .ifBlank {
+                    img.attr("srcset")
+                        .split(",")
+                        .firstOrNull()
+                        ?.trim()
+                        ?.substringBefore(" ")
+                        .orEmpty()
+                }
+        }
+        val poster = fixUrlNull(rawPoster)
+            ?.takeIf { !it.contains("data:image", ignoreCase = true) && !it.contains("blank.gif", ignoreCase = true) }
+            ?: "$mainUrl/favicon.ico"
 
         val qualityText = (selectFirst(".poster-quality")?.text() ?: rawTitle).uppercase()
         val autoQuality = context?.let { AllMoviesHubSettingsDialog.isAutoQualityEnabled(it) } ?: true
@@ -126,13 +174,14 @@ class AllMoviesHubProvider(
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        refreshMirrorFromPrefs()
+        refreshFromPrefs()
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val searchUrl = "$mainUrl/index.php?do=search&subaction=search&titleonly=3&story=$encoded"
         val doc = app.get(searchUrl, headers = defaultHeaders).document
 
         val results = doc.select("div.blog-items article.post-item, article.quality-check-post")
             .mapNotNull { it.toSearchResult() }
+            .distinctBy { it.url.trim().trimEnd('/').lowercase() }
 
         if (results.isNotEmpty()) return results
 
@@ -145,16 +194,17 @@ class AllMoviesHubProvider(
             .map { el ->
                 val href = fixUrl(el.attr("href"))
                 val title = cleanTitle(el.text().trim())
+                val poster = fixUrlNull(el.selectFirst("img")?.attr("data-src") ?: el.selectFirst("img")?.attr("src"))
                 if (isSeriesTitle(el.text())) {
-                    newTvSeriesSearchResponse(title, href, TvType.TvSeries)
+                    newTvSeriesSearchResponse(title, href, TvType.TvSeries) { posterUrl = poster }
                 } else {
-                    newMovieSearchResponse(title, href, TvType.Movie)
+                    newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster }
                 }
             }
     }
 
     override suspend fun load(url: String): LoadResponse {
-        refreshMirrorFromPrefs()
+        refreshFromPrefs()
         val fixedUrl = fixUrl(url)
         val doc = app.get(fixedUrl, headers = defaultHeaders).document
 
@@ -167,6 +217,7 @@ class AllMoviesHubProvider(
 
         val poster = fixUrlNull(
             doc.selectFirst("meta[property=og:image]")?.attr("content")
+                ?: doc.selectFirst(".entry-content img")?.attr("data-src")
                 ?: doc.selectFirst(".entry-content img")?.attr("src")
         )
 
@@ -181,7 +232,7 @@ class AllMoviesHubProvider(
         val ratingText = Regex("""IMDb Rating[^0-9]*([0-9]+(?:\.[0-9]+)?)""")
             .find(doc.selectFirst(".entry-content")?.text().orEmpty())
             ?.groupValues?.getOrNull(1)
-        val rating = ratingText?.toDoubleOrNull()?.let { (it * 1000).toInt() }
+        val imdbScore = ratingText?.toDoubleOrNull()?.let { Score.from10(it) }
 
         val tags = doc.select("a[href*='/category/']")
             .map { it.text().trim() }
@@ -214,7 +265,7 @@ class AllMoviesHubProvider(
                 this.year = year
                 plot = synopsis
                 this.tags = tags
-                this.rating = rating
+                score = imdbScore
                 episodes = listOf(
                     newEpisode(payload) {
                         name = title
@@ -229,7 +280,7 @@ class AllMoviesHubProvider(
                 this.year = year
                 plot = synopsis
                 this.tags = tags
-                this.rating = rating
+                score = imdbScore
             }
         }
     }
@@ -240,7 +291,7 @@ class AllMoviesHubProvider(
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        refreshMirrorFromPrefs()
+        refreshFromPrefs()
         val resolveDirectMirrors = context?.let { AllMoviesHubSettingsDialog.isDirectMirrorsEnabled(it) } ?: true
 
         val parts = data.split("||")
@@ -304,19 +355,13 @@ class AllMoviesHubProvider(
 
             when {
                 url.contains("bollydrive", ignoreCase = true) -> {
-                    if (resolveBollyDrive(url, label, quality, subtitleCallback, callback)) {
-                        foundAny = true
-                    }
+                    if (resolveBollyDrive(url, label, quality, subtitleCallback, callback)) foundAny = true
                 }
                 url.contains("xcloud", ignoreCase = true) -> {
-                    if (resolveXCloud(url, label, quality, callback)) {
-                        foundAny = true
-                    }
+                    if (resolveXCloud(url, label, quality, callback)) foundAny = true
                 }
                 url.contains("gdflix", ignoreCase = true) -> {
-                    if (resolveGdFlix(url, label, quality, callback)) {
-                        foundAny = true
-                    }
+                    if (resolveGdFlix(url, label, quality, callback)) foundAny = true
                 }
                 url.contains("filebee", ignoreCase = true) || url.contains("filepress", ignoreCase = true) -> {
                     callback.invoke(
@@ -541,17 +586,21 @@ class AllMoviesHubProvider(
         }
     }
 
-    private fun cleanTitle(raw: String): String {
-        return raw
+    private fun normalizeDedupKey(title: String): String =
+        title.lowercase()
+            .replace(Regex("""\b(season|s)\s*\d+\b"""), "")
+            .replace(Regex("""[^a-z0-9]"""), "")
+            .trim()
+
+    private fun cleanTitle(raw: String): String =
+        raw
             .replace(Regex("""^Download\s+""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*\|\s*MoviesNation.*$""", RegexOption.IGNORE_CASE), "")
             .trim()
-    }
 
-    private fun isSeriesTitle(title: String): Boolean {
-        return title.contains(Regex("""\b(Season|S\d+|Episode|EP-\d+|Web Series|Complete Season)\b""", RegexOption.IGNORE_CASE))
-    }
+    private fun isSeriesTitle(title: String): Boolean =
+        title.contains(Regex("""\b(Season|S\d+|Episode|EP-\d+|Web Series|Complete Season)\b""", RegexOption.IGNORE_CASE))
 
     private fun extractQualityFromLabel(text: String): Int {
         val upper = text.uppercase()
