@@ -2,6 +2,7 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.runBlocking
 import org.jsoup.nodes.Document
 import java.net.URI
 
@@ -155,12 +156,15 @@ object Extractor {
                 }
             }
             else -> {
-                val before = emitted
+                val collected = mutableListOf<ExtractorLink>()
                 loadExtractor(url, referer, subtitleCallback) { link ->
+                    collected.add(link)
+                }
+                for (link in collected) {
                     emitted = true
                     callback(link)
                 }
-                if (!before && !emitted) {
+                if (!emitted) {
                     val html = runCatching {
                         app.get(url, headers = baseHeaders(referer), timeout = 25_000L).text
                     }.getOrDefault("")
@@ -175,3 +179,4 @@ object Extractor {
         return emitted
     }
 }
+
