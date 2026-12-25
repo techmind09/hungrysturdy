@@ -4,7 +4,10 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.TextNode
+import org.json.JSONArray
 
 class Mp4moviezProvider : MainAPI() {
     override var mainUrl = "https://newmp4movies.in"
@@ -89,7 +92,7 @@ class Mp4moviezProvider : MainAPI() {
             .filter { it.name.contains(query, ignoreCase = true) }
     }
 
-    private fun extractMetaValue(doc: org.jsoup.nodes.Document, label: String): String? {
+    private fun extractMetaValue(doc: Document, label: String): String? {
         return doc.select("div.jatt, div.jatt1").firstOrNull { el ->
             el.selectFirst("b")?.text()?.contains(label, ignoreCase = true) == true
         }?.let { el ->
@@ -111,7 +114,7 @@ class Mp4moviezProvider : MainAPI() {
 
         for (node in container.childNodes()) {
             when (node) {
-                is org.jsoup.nodes.TextNode -> {
+                is TextNode -> {
                     val match = episodeHeaderRegex.find(node.text())
                     if (match != null) {
                         currentEp = match.groupValues[1].toIntOrNull() ?: currentEp
@@ -130,7 +133,7 @@ class Mp4moviezProvider : MainAPI() {
                         val href = a.attr("href").trim()
                         val label = a.selectFirst(".dll")?.text()?.trim()
                             ?: a.attr("title").trim()
-                            .ifBlank { "Server" }
+                                .ifBlank { "Server" }
                         if (href.isNotBlank()) {
                             episodesMap.getOrPut(currentEp) { mutableListOf() }.add(href to label)
                         }
@@ -150,6 +153,15 @@ class Mp4moviezProvider : MainAPI() {
                 posterUrl = poster
             }
         }
+    }
+
+    private fun buildActorData(cast: List<String>?): List<ActorData>? {
+        return cast
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            ?.map { ActorData(Actor(name = it)) }
+            ?.takeIf { it.isNotEmpty() }
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -176,6 +188,7 @@ class Mp4moviezProvider : MainAPI() {
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
+        val actorData = buildActorData(cast)
         val durationText = extractMetaValue(doc, "Duration")
         val durationMinutes = durationText?.let { text ->
             val h = Regex("""(\d+)\s*h""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -198,7 +211,7 @@ class Mp4moviezProvider : MainAPI() {
                 this.plot = plot
                 this.tags = genres
                 this.year = year
-                cast?.let { addCast(it) }
+                this.actors = actorData
                 this.duration = durationMinutes
             }
         } else {
@@ -213,7 +226,7 @@ class Mp4moviezProvider : MainAPI() {
                 this.plot = plot
                 this.tags = genres
                 this.year = year
-                cast?.let { addCast(it) }
+                this.actors = actorData
                 this.duration = durationMinutes
             }
         }
@@ -268,9 +281,7 @@ class Mp4moviezProvider : MainAPI() {
         val candidates = mutableListOf<Pair<String, String>>()
 
         if (data.trimStart().startsWith("[")) {
-            val arr = runCatching {
-                org.json.JSONArray(data)
-            }.getOrNull()
+            val arr = runCatching { JSONArray(data) }.getOrNull()
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
