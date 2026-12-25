@@ -1,540 +1,216 @@
 package com.hungrysturdy
 
-import android.content.Context
-import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
-import java.net.URI
-import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 
-class AllMoviesHubProvider(
-    private val appContext: Context? = null
-) : MainAPI() {
+class AllMoviesHubProvider : MainAPI() {
     override var mainUrl = "https://allmovies.cam"
     override var name = "AllMoviesHub"
     override val hasMainPage = true
     override var lang = "hi"
-    override val hasDownloadSupport = true
     override val supportedTypes = setOf(
         TvType.Movie,
         TvType.TvSeries,
-        TvType.AsianDrama
+        TvType.Anime
     )
 
-    companion object {
-        @Volatile
-        private var runtimeDomain: String = "https://allmovies.cam"
-
-        @Volatile
-        private var useTmdb: Boolean = true
-
-        @Volatile
-        private var useRpdb: Boolean = true
-
-        @Volatile
-        private var rpdbKey: String = AllMoviesHubSettings.DEFAULT_RPDB_KEY
-
-        @Volatile
-        private var fastHome: Boolean = false
-
-        @Volatile
-        private var enableBollyDrive: Boolean = true
-
-        @Volatile
-        private var enableXCloud: Boolean = true
-
-        @Volatile
-        private var enableFilePress: Boolean = true
-
-        @Volatile
-        private var enableGDFlix: Boolean = true
-
-        @Volatile
-        private var enableHlsUnwrap: Boolean = true
-
-        private data class TmdbMatch(val posterUrl: String?, val backdropUrl: String?)
-        private val tmdbCache = ConcurrentHashMap<String, TmdbMatch>()
-
-        fun applySettings(context: Context) {
-            runtimeDomain = AllMoviesHubSettings.getActiveDomain(context)
-            useTmdb = AllMoviesHubSettings.isTmdbEnabled(context)
-            useRpdb = AllMoviesHubSettings.isRpdbEnabled(context)
-            rpdbKey = AllMoviesHubSettings.getRpdbKey(context)
-            fastHome = AllMoviesHubSettings.isFastHomeEnabled(context)
-            enableBollyDrive = AllMoviesHubSettings.isBollyDriveEnabled(context)
-            enableXCloud = AllMoviesHubSettings.isXCloudEnabled(context)
-            enableFilePress = AllMoviesHubSettings.isFilePressEnabled(context)
-            enableGDFlix = AllMoviesHubSettings.isGDFlixEnabled(context)
-            enableHlsUnwrap = AllMoviesHubSettings.isHlsUnwrapEnabled(context)
-        }
-
-        fun clearCache() {
-            tmdbCache.clear()
-        }
-    }
-
-    init {
-        appContext?.let { applySettings(it) }
-        mainUrl = runtimeDomain
-    }
-
-    private fun currentBaseUrl(): String {
-        mainUrl = runtimeDomain
-        return runtimeDomain
-    }
-
-    private val tmdbApiKey = "e76d52f346700d0edf06fb2e938f98ad"
-    private val tmdbBearerToken =
-        "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlNzZkNTJmMzQ2NzAwZDBlZGYwNmZiMmU5MzhmOThhZCIsIm5iZiI6MTc3NzkwNzk4NS4xNiwic3ViIjoiNjlmOGI5MTEzODdlMWExNWY3MzI3MWQxIiwic2NvcGVzIjpbImFwaV9yZWFkIl0sInZlcnNpb24iOjF9.xKkhmPxRCBvBPok8br1xxjIMEHfkAO_jQZQ5nBkX2Cc"
-
-    private val fallbackDomains = listOf(
-        "https://allmovies.cam",
-        "https://allmovieshub.support"
-    )
-
-    private val bollyDriveHosts = listOf(
-        "bollydrive",
-        "bollydrive.hair"
+    private val defaultHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+        "Referer" to "$mainUrl/"
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/page/" to "Latest Updates",
-        "$mainUrl/bollywood-movies/page/" to "Bollywood Movies",
-        "$mainUrl/hollywood-hindi-movies/page/" to "Hollywood Hindi Dubbed",
-        "$mainUrl/south-hindi-dubbed/page/" to "South Hindi Dubbed",
-        "$mainUrl/dual-audio-movies/page/" to "Dual Audio Movies",
-        "$mainUrl/dual-audio-series/page/" to "Dual Audio Series",
-        "$mainUrl/netflix/page/" to "Netflix",
-        "$mainUrl/amazon-prime/page/" to "Amazon Prime",
-        "$mainUrl/jiohotstar/page/" to "JioHotstar",
-        "$mainUrl/zee5/page/" to "ZEE5",
-        "$mainUrl/sonyliv/page/" to "SonyLIV",
-        "$mainUrl/mx-player/page/" to "MX Player",
-        "$mainUrl/korean-drama-hindi/page/" to "K-Drama Hindi",
-        "$mainUrl/chinese-drama-hindi/page/" to "C-Drama Hindi",
-        "$mainUrl/animation-movies/page/" to "Animation Movies",
-        "$mainUrl/1080p/page/" to "1080p Movies",
-        "$mainUrl/720p/page/" to "720p Movies",
-        "$mainUrl/480p/page/" to "480p Movies",
-        "$mainUrl/complete-season/page/" to "Complete Season",
-        "$mainUrl/movies-collection/page/" to "Movies Collection"
+        "$mainUrl/" to "Latest Releases",
+        "$mainUrl/bollywood-movies/" to "Bollywood Movies",
+        "$mainUrl/hollywood-hindi-movies/" to "Hollywood Hindi Dubbed",
+        "$mainUrl/south-hindi-dubbed/" to "South Hindi Dubbed",
+        "$mainUrl/dual-audio-movies/" to "Dual Audio Movies",
+        "$mainUrl/dual-audio-series/" to "Dual Audio Series",
+        "$mainUrl/hindi-dubbed-web-series/" to "Hindi Dubbed Web Series",
+        "$mainUrl/netflix/" to "Netflix",
+        "$mainUrl/amazon-prime/" to "Amazon Prime",
+        "$mainUrl/jiohotstar/" to "JioHotstar",
+        "$mainUrl/zee5/" to "Zee5",
+        "$mainUrl/sonyliv/" to "SonyLIV",
+        "$mainUrl/mx-player/" to "MX Player",
+        "$mainUrl/480p/" to "480p Movies",
+        "$mainUrl/720p/" to "720p Movies",
+        "$mainUrl/1080p/" to "1080p Movies",
+        "$mainUrl/action/" to "Action",
+        "$mainUrl/drama/" to "Drama",
+        "$mainUrl/thriller/" to "Thriller",
+        "$mainUrl/comedy/" to "Comedy",
+        "$mainUrl/romance/" to "Romance",
+        "$mainUrl/crime/" to "Crime",
+        "$mainUrl/animation-movies/" to "Animation Movies",
+        "$mainUrl/chinese-drama-hindi/" to "CDrama Hindi",
+        "$mainUrl/korean-drama-hindi/" to "KDrama Hindi"
     )
-
-    private fun originOf(url: String): String = runCatching {
-        val uri = URI(url)
-        if (!uri.host.isNullOrBlank()) "${uri.scheme ?: "https"}://${uri.host}" else currentBaseUrl()
-    }.getOrDefault(currentBaseUrl()).trimEnd('/')
-
-    private fun normalizeUrl(url: String): String =
-        url.trim().replace(Regex("(?<!:)//+"), "/")
-
-    private fun resolveUrl(base: String, raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return normalizeUrl(trimmed)
-        if (trimmed.startsWith("//")) return normalizeUrl("https:$trimmed")
-        val cleanBase = base.trimEnd('/')
-        val combined = if (trimmed.startsWith("/")) "${originOf(cleanBase)}$trimmed" else "$cleanBase/$trimmed"
-        return normalizeUrl(combined)
-    }
-
-    private fun decodeBase64Url(input: String): String? = runCatching {
-        val normalized = input.replace('-', '+').replace('_', '/')
-        val padLen = (4 - normalized.length % 4) % 4
-        val padded = normalized + "=".repeat(padLen)
-        val bytes = Base64.decode(padded, Base64.DEFAULT)
-        val decoded = String(bytes, Charsets.UTF_8).trim()
-        if (decoded.startsWith("http://") || decoded.startsWith("https://")) normalizeUrl(decoded) else null
-    }.getOrNull()
-
-    private fun resolveAssetUrl(raw: String?): String? {
-        val base = currentBaseUrl()
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isBlank()) return null
-        if (trimmed.contains("no_image", ignoreCase = true)) return null
-        if (trimmed.contains("wpmerge-img.php", ignoreCase = true)) {
-            val uParam = Regex("""[?&]u=([^&]+)""").find(trimmed)?.groupValues?.getOrNull(1)
-            if (!uParam.isNullOrBlank()) return decodeBase64Url(uParam)
-            return if (trimmed.startsWith("/")) "${originOf(base)}$trimmed" else resolveUrl(base, trimmed)
-        }
-        return if (trimmed.startsWith("/")) "${originOf(base)}$trimmed" else resolveUrl(base, trimmed)
-    }
-
-    private fun cleanQueryTitle(raw: String): String = raw
-        .replace(Regex("""\[[^\]]*\]"""), " ")
-        .replace(Regex("""\{[^}]*\}"""), " ")
-        .replace(Regex("""\([^)]*\)"""), " ")
-        .replace(
-            Regex(
-                """\b(Download|Full Movie|Web Series|Complete|Hindi|Dubbed|Dual Audio|Multi Audio|WEB-DL|WEBRip|HDRip|Bluray|Blu-Ray|CAMRip|HDTC|4K|UHD|HEVC|DD5\.1|480p|720p|1080p|2160p|Collection|Season\s*\d*|EP-\d+|V\d+|ORG|HQ|Cleaned)\b""",
-                RegexOption.IGNORE_CASE
-            ),
-            " "
-        )
-        .replace(Regex("""[:|–—\-]+"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-
-    private suspend fun searchTmdb(endpoint: String, query: String, year: Int?): JSONObject? {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val yearParam = year?.let {
-            if (endpoint == "tv") "&first_air_date_year=$it" else "&year=$it"
-        }.orEmpty()
-        val url = "https://api.themoviedb.org/3/search/$endpoint?query=$encoded$yearParam&api_key=$tmdbApiKey"
-
-        val body = runCatching {
-            app.get(
-                url,
-                headers = mapOf(
-                    "Authorization" to "Bearer $tmdbBearerToken",
-                    "Accept" to "application/json"
-                ),
-                timeout = 4
-            ).text
-        }.getOrNull() ?: return null
-
-        return runCatching {
-            val results = JSONObject(body).optJSONArray("results") ?: return@runCatching null
-            if (results.length() > 0) results.getJSONObject(0) else null
-        }.getOrNull()
-    }
-
-    private suspend fun fetchTmdbPoster(title: String, year: Int?, isSeries: Boolean): TmdbMatch {
-        if (!useTmdb) return TmdbMatch(null, null)
-
-        val primaryQuery = cleanQueryTitle(title).ifBlank { title }
-        val rpdbEnabled = useRpdb
-        val activeRpdbKey = rpdbKey
-        val cacheKey = "${if (isSeries) "tv" else "movie"}:${primaryQuery.lowercase()}:${year ?: ""}:$rpdbEnabled:$activeRpdbKey"
-        tmdbCache[cacheKey]?.let { return it }
-
-        val primaryType = if (isSeries) "tv" else "movie"
-        val secondaryType = if (isSeries) "movie" else "tv"
-
-        val hit = withTimeoutOrNull(4_500L) {
-            searchTmdb(primaryType, primaryQuery, year)
-                ?: searchTmdb(primaryType, primaryQuery, null)
-                ?: searchTmdb(secondaryType, primaryQuery, null)
-        }
-
-        val match = if (hit != null) {
-            val id = hit.optInt("id", -1)
-            val posterPath = hit.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
-            val backdropPath = hit.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
-
-            val posterUrl = when {
-                rpdbEnabled && id > 0 -> {
-                    val prefix = if (isSeries) "series" else "movie"
-                    "https://api.ratingposterdb.com/$activeRpdbKey/tmdb/poster-default/$prefix-$id.jpg"
-                }
-                posterPath != null -> "https://image.tmdb.org/t/p/w500$posterPath"
-                else -> null
-            }
-
-            TmdbMatch(
-                posterUrl = posterUrl,
-                backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" }
-            )
-        } else {
-            TmdbMatch(null, null)
-        }
-
-        tmdbCache[cacheKey] = match
-        return match
-    }
-
-    private suspend fun getWithFallback(url: String, referer: String? = null): String? {
-        val base = currentBaseUrl()
-        val primary = runCatching {
-            app.get(url, referer = referer ?: base, timeout = 12).text
-        }.getOrNull()
-        if (!primary.isNullOrBlank()) return primary
-
-        val path = runCatching {
-            val uri = URI(url)
-            uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
-        }.getOrDefault(url.removePrefix(base))
-
-        val candidates = (listOf(base) + fallbackDomains).distinct()
-        for (domain in candidates) {
-            if (domain == base) continue
-            val res = runCatching {
-                app.get("$domain$path", referer = domain, timeout = 12).text
-            }.getOrNull()
-            if (!res.isNullOrBlank()) {
-                runtimeDomain = domain
-                mainUrl = domain
-                return res
-            }
-        }
-        return null
-    }
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val base = currentBaseUrl()
-        val path = runCatching { URI(request.data).rawPath }.getOrDefault(request.data.removePrefix(base))
-        val cleanBase = "$base${path.trimEnd('/')}/page/"
-        val targetUrl = if (page <= 1) cleanBase.removeSuffix("page/") else "${cleanBase}$page/"
+        val base = request.data.trimEnd('/')
+        val url = if (page <= 1) "$base/" else "$base/page/$page/"
+        val doc = app.get(url, headers = defaultHeaders).document
 
-        val html = withTimeoutOrNull(15_000L) {
-            getWithFallback(targetUrl, base)
-        } ?: return newHomePageResponse(HomePageList(request.name, emptyList()), hasNext = false)
+        val items = doc.select("div.blog-items article.post-item, article.quality-check-post")
+            .mapNotNull { it.toSearchResult() }
 
-        val doc = Jsoup.parse(html, targetUrl)
-        val rawElements = doc.select("div.blog-items article.post-item, article.post-item")
-            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
-            .take(24)
-
-        val shouldUseTmdb = useTmdb && !fastHome
-        val items = if (!shouldUseTmdb) {
-            rawElements.mapNotNull { el ->
-                runCatching { el.toSearchResultWithoutTmdb(base) }.getOrNull()
-            }
-        } else {
-            withTimeoutOrNull(12_000L) {
-                rawElements.chunked(6).flatMap { batch ->
-                    batch.amap { el ->
-                        runCatching { el.toSearchResult(base, useTmdb = true) }.getOrNull()
-                    }.filterNotNull()
-                }
-            } ?: rawElements.mapNotNull { el ->
-                runCatching { el.toSearchResultWithoutTmdb(base) }.getOrNull()
-            }
+        val hasNext = doc.select("div.blog-pagination .wp-pagenavi a").any { el ->
+            val txt = el.text().trim()
+            txt == (page + 1).toString() || txt.contains("Next", ignoreCase = true)
         }
 
-        val hasNext = doc.selectFirst(
-            "div.wp-pagenavi a.next, div.wp-pagenavi a[href*='/page/${page + 1}/'], div.wp-pagenavi a:matches(^${page + 1}$)"
-        ) != null
-
         return newHomePageResponse(
-            list = HomePageList(request.name, items.distinctBy { it.url }),
+            list = HomePageList(request.name, items),
             hasNext = hasNext
         )
     }
 
-    private fun Element.toSearchResultWithoutTmdb(baseUrl: String): SearchResponse? {
-        val linkEl = selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img") ?: return null
-        val rawHref = linkEl.attr("href").trim()
-        if (rawHref.isBlank()) return null
-        val href = resolveUrl(baseUrl, rawHref)
+    private fun Element.toSearchResult(): SearchResponse? {
+        val linkEl = selectFirst("h3.entry-title a, a.blog-img") ?: return null
+        val href = fixUrl(linkEl.attr("href"))
+        if (href.isBlank()) return null
 
-        val rawTitle = attr("data-title").ifBlank {
-            linkEl.attr("title").ifBlank { linkEl.text() }
-        }.trim()
-        if (rawTitle.isBlank()) return null
+        val rawTitle = (attr("data-title").ifBlank { linkEl.attr("title") }.ifBlank { linkEl.text() }).trim()
+        val cleanTitle = cleanTitle(rawTitle)
 
-        val title = rawTitle
-            .replace(Regex("""^Download\s+""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
+        val imgEl = selectFirst("img.featured-image, .blog-pic-wrap img")
+        val poster = fixUrlNull(imgEl?.attr("src") ?: imgEl?.attr("data-src"))
 
-        val isSeries = href.contains("/series/", true) ||
-            rawTitle.contains("Season", true) ||
-            rawTitle.contains("Series", true) ||
-            rawTitle.contains("EP-", true) ||
-            rawTitle.contains("Episode", true) ||
-            rawTitle.contains("Complete Season", true)
-
-        val posterUrl = selectFirst("img.featured-image, img.xfieldimage, img")?.let { img ->
-            val src = img.attr("data-src").ifBlank {
-                img.attr("data-lazy-src").ifBlank { img.attr("src") }
-            }
-            resolveAssetUrl(src)
+        val qualityText = (selectFirst(".poster-quality")?.text() ?: rawTitle).uppercase()
+        val quality = when {
+            qualityText.contains("4K") -> SearchQuality.UHD
+            qualityText.contains("IMAX") || qualityText.contains("FHD") || qualityText.contains("1080P") -> SearchQuality.HD
+            qualityText.contains("WEB-DL") || qualityText.contains("WEBRIP") -> SearchQuality.WebRip
+            qualityText.contains("BLU-RAY") || qualityText.contains("BLURAY") -> SearchQuality.BlueRay
+            qualityText.contains("HDTC") -> SearchQuality.HdCam
+            qualityText.contains("CAM") -> SearchQuality.CamRip
+            else -> null
         }
 
-        val qualityText = selectFirst("div.poster-quality")?.text()?.trim().orEmpty()
-        val quality = getQualityFromString(
-            when {
-                qualityText.contains("4K", true) -> "4K"
-                qualityText.contains("Blu-Ray", true) || qualityText.contains("Bluray", true) -> "Bluray"
-                qualityText.contains("WEB-DL", true) -> "WebDL"
-                qualityText.contains("WEBRIP", true) -> "WebRip"
-                qualityText.contains("HDTC", true) -> "HDTC"
-                qualityText.contains("CAM", true) -> "Cam"
-                else -> rawTitle
-            }
-        )
-
+        val isSeries = isSeriesTitle(rawTitle)
         return if (isSeries) {
-            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                this.posterUrl = posterUrl
+            newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
+                posterUrl = poster
                 this.quality = quality
             }
         } else {
-            newMovieSearchResponse(title, href, TvType.Movie) {
-                this.posterUrl = posterUrl
+            newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
+                posterUrl = poster
                 this.quality = quality
-            }
-        }
-    }
-
-    private suspend fun Element.toSearchResult(baseUrl: String, useTmdb: Boolean = true): SearchResponse? {
-        val base = toSearchResultWithoutTmdb(baseUrl) ?: return null
-        val rawTitle = attr("data-title").ifBlank {
-            selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.let {
-                it.attr("title").ifBlank { it.text() }
-            }.orEmpty()
-        }.trim()
-        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
-        val isSeries = base is TvSeriesSearchResponse
-
-        val posterUrl = if (useTmdb && AllMoviesHubProvider.useTmdb) {
-            fetchTmdbPoster(base.name, year, isSeries).posterUrl ?: base.posterUrl
-        } else {
-            base.posterUrl
-        }
-
-        return if (isSeries) {
-            newTvSeriesSearchResponse(base.name, base.url, TvType.TvSeries) {
-                this.posterUrl = posterUrl
-                this.quality = base.quality
-            }
-        } else {
-            newMovieSearchResponse(base.name, base.url, TvType.Movie) {
-                this.posterUrl = posterUrl
-                this.quality = base.quality
             }
         }
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val base = currentBaseUrl()
-        val searchUrl = "$base/index.php?do=search&subaction=search&titleonly=3&story=${query.replace(" ", "+")}"
-        val html = getWithFallback(searchUrl, base) ?: return emptyList()
-        val doc = Jsoup.parse(html, searchUrl)
-        return doc.select("div.blog-items article.post-item, article.post-item")
-            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
-            .take(20)
-            .amap { it.toSearchResult(base, useTmdb = useTmdb) }
-            .filterNotNull()
+        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val searchUrl = "$mainUrl/index.php?do=search&subaction=search&titleonly=3&story=$encoded"
+        val doc = app.get(searchUrl, headers = defaultHeaders).document
+
+        val results = doc.select("div.blog-items article.post-item, article.quality-check-post")
+            .mapNotNull { it.toSearchResult() }
+
+        if (results.isNotEmpty()) return results
+
+        return doc.select("a[href*='.html']")
+            .filter { el ->
+                val text = el.text().trim()
+                text.contains(query, ignoreCase = true) && text.length > 6
+            }
+            .distinctBy { fixUrl(it.attr("href")) }
+            .map { el ->
+                val href = fixUrl(el.attr("href"))
+                val title = cleanTitle(el.text().trim())
+                if (isSeriesTitle(el.text())) {
+                    newTvSeriesSearchResponse(title, href, TvType.TvSeries)
+                } else {
+                    newMovieSearchResponse(title, href, TvType.Movie)
+                }
+            }
     }
 
-    override suspend fun load(url: String): LoadResponse? {
-        val base = currentBaseUrl()
-        val pageUrl = resolveUrl(base, url)
-        val html = getWithFallback(pageUrl, base) ?: return null
-        val doc = Jsoup.parse(html, pageUrl)
+    override suspend fun load(url: String): LoadResponse {
+        val fixedUrl = fixUrl(url)
+        val doc = app.get(fixedUrl, headers = defaultHeaders).document
 
-        val rawTitle = doc.selectFirst("h1.entry-title, h1, meta[property=og:title]")?.let {
-            if (it.tagName() == "meta") it.attr("content") else it.text()
-        }?.trim().orEmpty()
-        if (rawTitle.isBlank()) return null
+        val rawTitle = (
+            doc.selectFirst("h1.entry-title")?.text()
+                ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
+                ?: doc.title()
+            ).trim()
+        val title = cleanTitle(rawTitle)
 
-        val title = rawTitle
-            .replace(Regex("""^Download\s+""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
-            .trim()
-
-        val year = Regex("""\b(19|20)\d{2}\b""").find(rawTitle)?.value?.toIntOrNull()
-        val isSeries = pageUrl.contains("/series/", true) ||
-            rawTitle.contains("Season", true) ||
-            rawTitle.contains("Series", true) ||
-            rawTitle.contains("EP-", true) ||
-            rawTitle.contains("Episode", true)
-
-        val tmdbMatch = fetchTmdbPoster(title, year, isSeries)
-        val decodedFallback = resolveAssetUrl(
+        val poster = fixUrlNull(
             doc.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: doc.selectFirst("img.featured-image, img.xfieldimage, .entry-content img")?.let { img ->
-                    img.attr("data-src").ifBlank { img.attr("data-lazy-src").ifBlank { img.attr("src") } }
-                }
+                ?: doc.selectFirst(".entry-content img")?.attr("src")
         )
-        val poster = tmdbMatch.posterUrl ?: decodedFallback
 
-        val plot = doc.select("div.entry-content p, .entry-content p")
-            .map { it.text().trim() }
-            .firstOrNull { p ->
-                p.length in 45..420 &&
-                    !p.startsWith("download ", ignoreCase = true) &&
-                    !p.contains("1080p", ignoreCase = true) &&
-                    !p.contains("480p", ignoreCase = true)
-            } ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
+        val synopsis = doc.select(".entry-content div, .entry-content p")
+            .firstOrNull { el ->
+                val t = el.text().trim()
+                t.length > 50 && !t.startsWith("Download ", ignoreCase = true) && !t.contains("IMDb Rating", ignoreCase = true)
+            }?.text()?.trim()
 
-        val tags = doc.select("#metatag a, .entry-categories a, a[rel=tag]")
+        val year = Regex("""\((\d{4})\)""").find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        val ratingText = Regex("""IMDb Rating[^0-9]*([0-9]+(?:\.[0-9]+)?)""")
+            .find(doc.selectFirst(".entry-content")?.text().orEmpty())
+            ?.groupValues?.getOrNull(1)
+        val rating = ratingText?.toDoubleOrNull()?.let { (it * 1000).toInt() }
+
+        val tags = doc.select("a[href*='/category/']")
             .map { it.text().trim() }
-            .filter { it.isNotBlank() && !it.startsWith("download ", ignoreCase = true) }
+            .filter { it.isNotBlank() && !it.matches(Regex("""\d+p""", RegexOption.IGNORE_CASE)) }
             .distinct()
 
-        val contentLinks = doc.select("div.entry-content a[href], .dwd-button[href], a.button[href]")
+        val embedIframe = doc.selectFirst("#bd-indstream-container iframe[src], iframe[src*='/play/']")
+            ?.attr("src")
+            ?.let { fixUrl(it) }
+
+        val downloadLinks = doc.select("a[data-bd-href], a.movie-btn[href], a[href*='bollydrive'], a[href*='gdflix'], a[href*='filebee'], a[href*='filepress'], a[href*='xcloud']")
             .mapNotNull { el ->
-                val href = el.attr("data-bd-href").ifBlank { el.attr("href") }.trim()
-                if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript:")) return@mapNotNull null
-                val lower = href.lowercase()
-                if (
-                    lower.contains("telegram") ||
-                    lower.contains("t.me") ||
-                    lower.contains("instagram") ||
-                    lower.contains("youtube") ||
-                    lower.contains("sharethis.com")
-                ) {
-                    return@mapNotNull null
-                }
-                val full = resolveUrl(base, href)
-                val label = el.text().trim().ifBlank { "Server" }
-                label to full
+                val href = (el.attr("data-bd-href").ifBlank { el.attr("href") }).trim()
+                if (href.isBlank() || href == "#") return@mapNotNull null
+                val label = el.text().trim().ifBlank { "Download" }
+                "$label|$href"
             }
-            .distinctBy { it.second }
+            .distinct()
 
-        val recommendations = doc.select("article.post-item")
-            .filter { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") != pageUrl }
-            .distinctBy { it.selectFirst("h3.entry-title a, h2.entry-title a, a.blog-img")?.attr("href") }
-            .take(8)
-            .amap { it.toSearchResult(base, useTmdb = false) }
-            .filterNotNull()
-
-        val serializedData = contentLinks.joinToString("||") { (label, link) ->
-            "$label::$link"
+        val isSeries = isSeriesTitle(rawTitle)
+        val payload = buildString {
+            append(fixedUrl)
+            if (!embedIframe.isNullOrBlank()) append("||EMBED::$embedIframe")
+            if (downloadLinks.isNotEmpty()) append("||LINKS::${downloadLinks.joinToString(";;")}")
         }
 
         return if (isSeries) {
-            val episodes = contentLinks.mapIndexed { idx, (label, link) ->
-                newEpisode(link) {
-                    this.name = label
-                    this.episode = idx + 1
-                }
-            }
-            newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
-                this.posterUrl = poster
-                this.backgroundPosterUrl = tmdbMatch.backdropUrl
-                this.plot = plot
+            newTvSeriesLoadResponse(title, fixedUrl, TvType.TvSeries, emptyList()) {
+                posterUrl = poster
                 this.year = year
+                plot = synopsis
                 this.tags = tags
-                this.recommendations = recommendations
+                this.rating = rating
+                episodes = listOf(
+                    newEpisode(payload) {
+                        name = title
+                        season = Regex("""Season\s*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(rawTitle)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+                    }
+                )
             }
         } else {
-            newMovieLoadResponse(title, pageUrl, TvType.Movie, serializedData.ifBlank { pageUrl }) {
-                this.posterUrl = poster
-                this.backgroundPosterUrl = tmdbMatch.backdropUrl
-                this.plot = plot
+            newMovieLoadResponse(title, fixedUrl, TvType.Movie, payload) {
+                posterUrl = poster
                 this.year = year
+                plot = synopsis
                 this.tags = tags
-                this.recommendations = recommendations
+                this.rating = rating
             }
         }
-    }
-
-    private fun isBollyDriveUrl(url: String): Boolean {
-        val u = url.lowercase()
-        return bollyDriveHosts.any { u.contains(it) } || u.contains("photos-stream-api.php")
-    }
-
-    private fun isDirectStream(url: String): Boolean {
-        val u = url.lowercase()
-        if (u.contains("sharethis.com") || u.contains("photos-stream-api.php")) return false
-        return u.contains(".mp4") ||
-            u.contains(".mkv") ||
-            u.contains(".webm") ||
-            u.contains(".m3u8") ||
-            u.contains("workers.dev") ||
-            u.contains("googleusercontent.com") ||
-            u.contains("r2.dev")
     }
 
     override suspend fun loadLinks(
@@ -543,247 +219,313 @@ class AllMoviesHubProvider(
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val base = currentBaseUrl()
-        val entries = if (data.contains("::")) {
-            data.split("||").mapNotNull { pair ->
-                val parts = pair.split("::", limit = 2)
-                if (parts.size == 2) parts[0] to parts[1] else null
-            }
-        } else {
-            listOf("Download" to data)
-        }
+        val parts = data.split("||")
+        val pageUrl = parts.firstOrNull().orEmpty()
+        var embedUrl: String? = null
+        val linkEntries = mutableListOf<Pair<String, String>>()
 
-        if (entries.isEmpty()) return false
-
-        var emittedAny = false
-        val safeCallback: (ExtractorLink) -> Unit = { link ->
-            val u = link.url.lowercase()
-            if (
-                !u.endsWith(".html") &&
-                !u.endsWith(".htm") &&
-                !u.endsWith(".php") &&
-                !u.contains("sharethis.com")
-            ) {
-                emittedAny = true
-                callback(link)
-            }
-        }
-
-        withTimeoutOrNull(45_000L) {
-            entries.take(8).amap { (label, rawUrl) ->
-                val link = resolveUrl(base, rawUrl)
-                if (link.contains("sharethis.com", ignoreCase = true)) return@amap
-                runCatching {
-                    when {
-                        isBollyDriveUrl(link) -> {
-                            if (enableBollyDrive) {
-                                extractFromBollyDrive(link, base, label, subtitleCallback, safeCallback)
-                            }
+        for (part in parts.drop(1)) {
+            when {
+                part.startsWith("EMBED::") -> embedUrl = part.removePrefix("EMBED::").trim()
+                part.startsWith("LINKS::") -> {
+                    part.removePrefix("LINKS::").split(";;").forEach { entry ->
+                        val idx = entry.indexOf('|')
+                        if (idx > 0) {
+                            linkEntries.add(entry.substring(0, idx) to entry.substring(idx + 1))
                         }
-                        else ->
-                            dispatchExtractor(link, base, label, subtitleCallback, safeCallback)
                     }
                 }
             }
         }
 
-        return emittedAny
+        if (linkEntries.isEmpty() && pageUrl.isNotBlank()) {
+            val doc = app.get(pageUrl, headers = defaultHeaders).document
+            embedUrl = embedUrl ?: doc.selectFirst("#bd-indstream-container iframe[src], iframe[src*='/play/']")
+                ?.attr("src")
+                ?.let { fixUrl(it) }
+            doc.select("a[data-bd-href], a.movie-btn[href], a[href*='bollydrive'], a[href*='gdflix'], a[href*='filebee'], a[href*='filepress'], a[href*='xcloud']")
+                .forEach { el ->
+                    val href = (el.attr("data-bd-href").ifBlank { el.attr("href") }).trim()
+                    if (href.isNotBlank() && href != "#") {
+                        linkEntries.add(el.text().trim().ifBlank { "Download" } to href)
+                    }
+                }
+        }
+
+        var foundAny = false
+
+        embedUrl?.takeIf { it.isNotBlank() }?.let { emb ->
+            foundAny = loadExtractor(emb, pageUrl, subtitleCallback, callback) || foundAny
+        }
+
+        for ((label, rawUrl) in linkEntries.distinctBy { it.second }) {
+            val url = fixUrl(rawUrl)
+            val quality = extractQualityFromLabel("$label $url")
+
+            when {
+                url.contains("bollydrive", ignoreCase = true) -> {
+                    if (resolveBollyDrive(url, label, quality, subtitleCallback, callback)) {
+                        foundAny = true
+                    }
+                }
+                url.contains("xcloud", ignoreCase = true) -> {
+                    if (resolveXCloud(url, label, quality, callback)) {
+                        foundAny = true
+                    }
+                }
+                url.contains("gdflix", ignoreCase = true) -> {
+                    if (resolveGdFlix(url, label, quality, callback)) {
+                        foundAny = true
+                    }
+                }
+                url.contains("filebee", ignoreCase = true) || url.contains("filepress", ignoreCase = true) -> {
+                    callback.invoke(
+                        newExtractorLink(
+                            source = "FilePress",
+                            name = "FilePress - $label",
+                            url = url,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.quality = quality
+                            referer = "$mainUrl/"
+                        }
+                    )
+                    foundAny = true
+                }
+                else -> {
+                    val extracted = loadExtractor(url, pageUrl, subtitleCallback, callback)
+                    if (extracted) {
+                        foundAny = true
+                    } else {
+                        callback.invoke(
+                            newExtractorLink(
+                                source = name,
+                                name = label,
+                                url = url,
+                                type = ExtractorLinkType.VIDEO
+                            ) {
+                                this.quality = quality
+                                referer = "$mainUrl/"
+                            }
+                        )
+                        foundAny = true
+                    }
+                }
+            }
+        }
+
+        return foundAny
     }
 
-    private suspend fun extractFromBollyDrive(
-        bdUrl: String,
-        referer: String,
+    private suspend fun resolveBollyDrive(
+        url: String,
         label: String,
+        quality: Int,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ) {
-        val bdHtml = runCatching { app.get(bdUrl, referer = referer, timeout = 15).text }.getOrNull() ?: return
-        val bdDoc = Jsoup.parse(bdHtml, bdUrl)
+    ): Boolean {
+        return try {
+            val res = app.get(url, headers = mapOf("Referer" to "$mainUrl/"))
+            val html = res.text
+            val doc = res.document
+            var emitted = false
 
-        bdDoc.select("a[href*='workers.dev'], a[href*='.mkv'], a[href*='.mp4']").forEach { el ->
-            val href = normalizeUrl(el.attr("href"))
-            if (href.startsWith("http")) {
-                val btnText = el.text().trim().ifBlank { "Cloud Resume" }
-                callback(
+            // 10Gbps direct photos/dv link
+            doc.selectFirst("button[data-dv]")?.attr("data-dv")?.takeIf { it.isNotBlank() }?.let { dv ->
+                callback.invoke(
                     newExtractorLink(
-                        source = name,
-                        name = "$name • $btnText",
+                        source = "BollyDrive 10Gbps",
+                        name = "BollyDrive 10Gbps - $label",
+                        url = dv,
+                        type = ExtractorLinkType.VIDEO
+                    ) {
+                        this.quality = quality
+                        referer = url
+                    }
+                )
+                emitted = true
+            }
+
+            // Mirror links on BollyDrive page
+            doc.select("a.mirror-link[href], a[href*='xcloud'], a[href*='filebee'], a[href*='gdflix']").forEach { a ->
+                val mirrorUrl = fixUrl(a.attr("href"))
+                val mirrorName = a.text().trim().ifBlank { "Mirror" }
+                if (mirrorUrl.isBlank()) return@forEach
+
+                when {
+                    mirrorUrl.contains("xcloud", ignoreCase = true) -> {
+                        if (resolveXCloud(mirrorUrl, "$label ($mirrorName)", quality, callback)) emitted = true
+                    }
+                    mirrorUrl.contains("gdflix", ignoreCase = true) -> {
+                        if (resolveGdFlix(mirrorUrl, "$label ($mirrorName)", quality, callback)) emitted = true
+                    }
+                    else -> {
+                        if (loadExtractor(mirrorUrl, url, subtitleCallback, callback)) {
+                            emitted = true
+                        } else {
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = "BollyDrive",
+                                    name = "$mirrorName - $label",
+                                    url = mirrorUrl,
+                                    type = ExtractorLinkType.VIDEO
+                                ) {
+                                    this.quality = quality
+                                    referer = url
+                                }
+                            )
+                            emitted = true
+                        }
+                    }
+                }
+            }
+
+            // Fallback regex for direct media URLs
+            if (!emitted) {
+                Regex("""https?://[^\s"'<>]+(?:\.mp4|\.mkv|\.m3u8)(?:[^\s"'<>]*)""")
+                    .findAll(html)
+                    .map { it.value }
+                    .distinct()
+                    .forEach { mediaUrl ->
+                        callback.invoke(
+                            newExtractorLink(
+                                source = "BollyDrive",
+                                name = "BollyDrive - $label",
+                                url = mediaUrl,
+                                type = if (mediaUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            ) {
+                                this.quality = quality
+                                referer = url
+                            }
+                        )
+                        emitted = true
+                    }
+            }
+
+            emitted
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolveXCloud(
+        url: String,
+        label: String,
+        quality: Int,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val res = app.get(url, headers = mapOf("Referer" to "https://bollydrive.hair/"))
+            val doc = res.document
+            var emitted = false
+
+            // Step 1/2 redirect links on xCloud
+            doc.select("a[href*='/redirect/'], a[href*='xcloud1.sbs']").forEach { a ->
+                val href = fixUrl(a.attr("href"))
+                val text = a.text().trim().ifBlank { "xCloud" }
+                if (href.isBlank()) return@forEach
+
+                if (href.contains("/redirect/cloud2/") || text.contains("20GBPS", true) || text.contains("15GBPS", true) || text.contains("GoFile", true)) {
+                    callback.invoke(
+                        newExtractorLink(
+                            source = "xCloud",
+                            name = "$text - $label",
+                            url = href,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.quality = quality
+                            referer = url
+                        }
+                    )
+                    emitted = true
+                } else {
+                    try {
+                        val step2 = app.get(href, headers = mapOf("Referer" to url)).document
+                        step2.select("a[href*='/redirect/']").forEach { s ->
+                            val dlHref = fixUrl(s.attr("href"))
+                            val dlText = s.text().trim().ifBlank { "Direct" }
+                            if (dlHref.isNotBlank()) {
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = "xCloud",
+                                        name = "$dlText - $label",
+                                        url = dlHref,
+                                        type = ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.quality = quality
+                                        referer = href
+                                    }
+                                )
+                                emitted = true
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            emitted
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun resolveGdFlix(
+        url: String,
+        label: String,
+        quality: Int,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val doc = app.get(url, headers = mapOf("Referer" to "https://bollydrive.hair/")).document
+            var emitted = false
+
+            doc.select("a[href*='workers.dev'], a[href*='goflix'], a[href*='filesgram'], a[href*='/cloud/']").forEach { a ->
+                val href = fixUrl(a.attr("href"))
+                val text = a.text().trim().ifBlank { "GDFlix" }
+                if (href.isBlank()) return@forEach
+
+                callback.invoke(
+                    newExtractorLink(
+                        source = "GDFlix",
+                        name = "$text - $label",
                         url = href,
                         type = ExtractorLinkType.VIDEO
                     ) {
-                        this.referer = bdUrl
-                        this.quality = Qualities.P1080.value
+                        this.quality = quality
+                        referer = url
                     }
                 )
+                emitted = true
             }
-        }
 
-        bdDoc.select("button[data-dv]").forEach { btn ->
-            val dvUrl = btn.attr("data-dv").trim()
-            if (dvUrl.startsWith("http")) {
-                callback(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name • Server 10Gbps",
-                        url = dvUrl,
-                        type = ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = bdUrl
-                        this.quality = Qualities.P1080.value
-                    }
-                )
-            }
-        }
-
-        val mirrorLinks = bdDoc.select("a[href]")
-            .mapNotNull { a ->
-                val rawHref = a.attr("href").trim()
-                if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return@mapNotNull null
-                val full = resolveUrl(bdUrl, rawHref)
-                val u = full.lowercase()
-                if (u.contains("sharethis.com")) return@mapNotNull null
-                val supported = (enableBollyDrive && isBollyDriveUrl(full)) ||
-                    (enableXCloud && u.contains("xcloud")) ||
-                    (enableFilePress && (u.contains("filepress") || u.contains("filebee"))) ||
-                    (enableGDFlix && u.contains("gdflix")) ||
-                    u.contains("gofile.io") ||
-                    (enableHlsUnwrap && u.contains("shedv455ess")) ||
-                    u.contains("/redirect/") ||
-                    u.contains("/stream_")
-                if (!supported) return@mapNotNull null
-                val mirrorName = a.text().trim().ifBlank { label }
-                mirrorName to full
-            }
-            .distinctBy { it.second }
-
-        mirrorLinks.take(8).amap { (mirrorName, mirrorUrl) ->
-            runCatching {
-                dispatchExtractor(mirrorUrl, bdUrl, mirrorName, subtitleCallback, callback)
-            }
+            emitted
+        } catch (_: Exception) {
+            false
         }
     }
 
-    private suspend fun resolveStreamOrUnwrapHtml(
-        streamUrl: String,
-        referer: String,
-        label: String,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val res = runCatching {
-            app.get(streamUrl, referer = referer, timeout = 12)
-        }.getOrNull() ?: return
-
-        val contentType = res.headers["content-type"].orEmpty().lowercase()
-        val body = res.text
-
-        if (contentType.contains("text/html")) {
-            val extracted = Regex(
-                """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
-                RegexOption.IGNORE_CASE
-            )
-                .findAll(body)
-                .map { normalizeUrl(it.value.replace("\\/", "/")) }
-                .distinct()
-                .toList()
-
-            for (candidate in extracted) {
-                val isHls = candidate.contains(".m3u8", ignoreCase = true)
-                callback(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name • $label (HLS)",
-                        url = candidate,
-                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = streamUrl
-                        this.quality = Qualities.P1080.value
-                    }
-                )
-            }
-            return
-        }
-
-        val isHls = streamUrl.contains(".m3u8", ignoreCase = true) || contentType.contains("mpegurl")
-        callback(
-            newExtractorLink(
-                source = name,
-                name = "$name • $label",
-                url = streamUrl,
-                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-            ) {
-                this.referer = referer
-                this.quality = Qualities.P1080.value
-            }
-        )
+    private fun cleanTitle(raw: String): String {
+        return raw
+            .replace(Regex("""^Download\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*(480p|720p|1080p|2160p|4K).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\|\s*MoviesNation.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
     }
 
-    private suspend fun dispatchExtractor(
-        mirrorUrl: String,
-        referer: String,
-        mirrorName: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val cleanUrl = normalizeUrl(mirrorUrl)
-        if (cleanUrl.contains("sharethis.com", ignoreCase = true)) return
+    private fun isSeriesTitle(title: String): Boolean {
+        return title.contains(Regex("""\b(Season|S\d+|Episode|EP-\d+|Web Series|Complete Season)\b""", RegexOption.IGNORE_CASE))
+    }
 
-        when {
-            enableHlsUnwrap && (
-                cleanUrl.contains("shedv455ess", ignoreCase = true) ||
-                    (cleanUrl.contains(".m3u8", ignoreCase = true) && cleanUrl.contains("/stream", ignoreCase = true))
-            ) ->
-                resolveStreamOrUnwrapHtml(cleanUrl, referer, mirrorName, callback)
-            cleanUrl.contains("xcloud", ignoreCase = true) -> {
-                if (enableXCloud) {
-                    XCloudExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
-                }
-            }
-            cleanUrl.contains("filepress", ignoreCase = true) || cleanUrl.contains("filebee", ignoreCase = true) -> {
-                if (enableFilePress) {
-                    FilePressExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
-                }
-            }
-            cleanUrl.contains("gdflix", ignoreCase = true) -> {
-                if (enableGDFlix) {
-                    GDFlixExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
-                }
-            }
-            isDirectStream(cleanUrl) ->
-                callback(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name • $mirrorName",
-                        url = cleanUrl,
-                        type = if (cleanUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = referer
-                        this.quality = Qualities.Unknown.value
-                    }
-                )
-            else -> {
-                if (cleanUrl.contains("gamovideo", ignoreCase = true)) return
-                val collected = mutableListOf<ExtractorLink>()
-                runCatching {
-                    loadExtractor(cleanUrl, referer, subtitleCallback) { ext ->
-                        collected.add(ext)
-                    }
-                }
-                for (ext in collected) {
-                    callback(
-                        newExtractorLink(
-                            source = ext.source,
-                            name = "${ext.name} • $mirrorName",
-                            url = ext.url,
-                            type = ext.type
-                        ) {
-                            this.referer = ext.referer
-                            this.quality = ext.quality
-                            this.headers = ext.headers
-                            this.extractorData = ext.extractorData
-                        }
-                    )
-                }
-            }
+    private fun extractQualityFromLabel(text: String): Int {
+        val upper = text.uppercase()
+        return when {
+            upper.contains("2160P") || upper.contains("4K") -> Qualities.P2160.value
+            upper.contains("1080P") || upper.contains("FHD") -> Qualities.P1080.value
+            upper.contains("720P") || upper.contains("HD") -> Qualities.P720.value
+            upper.contains("480P") -> Qualities.P480.value
+            else -> Qualities.Unknown.value
         }
     }
 }
+
