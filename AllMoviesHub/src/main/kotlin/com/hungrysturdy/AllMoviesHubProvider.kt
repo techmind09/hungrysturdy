@@ -35,6 +35,11 @@ class AllMoviesHubProvider : MainAPI() {
         "https://allmovieshub.support"
     )
 
+    private val bollyDriveHosts = listOf(
+        "bollydrive",
+        "bollydrive.hair"
+    )
+
     override val mainPage = mainPageOf(
         "$mainUrl/page/" to "Latest Updates",
         "$mainUrl/bollywood-movies/page/" to "Bollywood Movies",
@@ -362,7 +367,8 @@ class AllMoviesHubProvider : MainAPI() {
                     lower.contains("telegram") ||
                     lower.contains("t.me") ||
                     lower.contains("instagram") ||
-                    lower.contains("youtube")
+                    lower.contains("youtube") ||
+                    lower.contains("sharethis.com")
                 ) {
                     return@mapNotNull null
                 }
@@ -410,8 +416,14 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 
+    private fun isBollyDriveUrl(url: String): Boolean {
+        val u = url.lowercase()
+        return bollyDriveHosts.any { u.contains(it) } || u.contains("photos-stream-api.php")
+    }
+
     private fun isDirectStream(url: String): Boolean {
         val u = url.lowercase()
+        if (u.contains("sharethis.com") || u.contains("photos-stream-api.php")) return false
         return u.contains(".mp4") ||
             u.contains(".mkv") ||
             u.contains(".webm") ||
@@ -441,7 +453,12 @@ class AllMoviesHubProvider : MainAPI() {
         var emittedAny = false
         val safeCallback: (ExtractorLink) -> Unit = { link ->
             val u = link.url.lowercase()
-            if (!u.endsWith(".html") && !u.endsWith(".htm") && !u.endsWith(".php")) {
+            if (
+                !u.endsWith(".html") &&
+                !u.endsWith(".htm") &&
+                !u.endsWith(".php") &&
+                !u.contains("sharethis.com")
+            ) {
                 emittedAny = true
                 callback(link)
             }
@@ -449,9 +466,10 @@ class AllMoviesHubProvider : MainAPI() {
 
         entries.amap { (label, rawUrl) ->
             val link = resolveUrl(mainUrl, rawUrl)
+            if (link.contains("sharethis.com", ignoreCase = true)) return@amap
             runCatching {
                 when {
-                    link.contains("bollydrive", ignoreCase = true) ->
+                    isBollyDriveUrl(link) ->
                         extractFromBollyDrive(link, mainUrl, label, subtitleCallback, safeCallback)
                     else ->
                         dispatchExtractor(link, mainUrl, label, subtitleCallback, safeCallback)
@@ -513,11 +531,14 @@ class AllMoviesHubProvider : MainAPI() {
                 if (rawHref.isBlank() || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return@mapNotNull null
                 val full = resolveUrl(bdUrl, rawHref)
                 val u = full.lowercase()
-                val supported = u.contains("xcloud") ||
+                if (u.contains("sharethis.com")) return@mapNotNull null
+                val supported = isBollyDriveUrl(full) ||
+                    u.contains("xcloud") ||
                     u.contains("filepress") ||
                     u.contains("filebee") ||
                     u.contains("gdflix") ||
                     u.contains("gofile.io") ||
+                    u.contains("shedv455ess") ||
                     u.contains("/redirect/") ||
                     u.contains("/stream_")
                 if (!supported) return@mapNotNull null
@@ -533,6 +554,60 @@ class AllMoviesHubProvider : MainAPI() {
         }
     }
 
+    private suspend fun resolveStreamOrUnwrapHtml(
+        streamUrl: String,
+        referer: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val res = runCatching {
+            app.get(streamUrl, referer = referer, timeout = 20)
+        }.getOrNull() ?: return
+
+        val contentType = res.headers["content-type"].orEmpty().lowercase()
+        val body = res.text
+
+        if (contentType.contains("text/html")) {
+            val extracted = Regex(
+                """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            )
+                .findAll(body)
+                .map { normalizeUrl(it.value.replace("\\/", "/")) }
+                .distinct()
+                .toList()
+
+            for (candidate in extracted) {
+                val isHls = candidate.contains(".m3u8", ignoreCase = true)
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = "$name • $label (HLS)",
+                        url = candidate,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = streamUrl
+                        this.quality = Qualities.P1080.value
+                    }
+                )
+            }
+            return
+        }
+
+        val isHls = streamUrl.contains(".m3u8", ignoreCase = true) || contentType.contains("mpegurl")
+        callback(
+            newExtractorLink(
+                source = name,
+                name = "$name • $label",
+                url = streamUrl,
+                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            ) {
+                this.referer = referer
+                this.quality = Qualities.P1080.value
+            }
+        )
+    }
+
     private suspend fun dispatchExtractor(
         mirrorUrl: String,
         referer: String,
@@ -541,7 +616,12 @@ class AllMoviesHubProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ) {
         val cleanUrl = normalizeUrl(mirrorUrl)
+        if (cleanUrl.contains("sharethis.com", ignoreCase = true)) return
+
         when {
+            cleanUrl.contains("shedv455ess", ignoreCase = true) ||
+                (cleanUrl.contains(".m3u8", ignoreCase = true) && cleanUrl.contains("/stream", ignoreCase = true)) ->
+                resolveStreamOrUnwrapHtml(cleanUrl, referer, mirrorName, callback)
             cleanUrl.contains("xcloud", ignoreCase = true) ->
                 XCloudExtractor().getUrl(cleanUrl, referer, subtitleCallback, callback)
             cleanUrl.contains("filepress", ignoreCase = true) || cleanUrl.contains("filebee", ignoreCase = true) ->
