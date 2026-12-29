@@ -15,6 +15,7 @@ class Plugin : Plugin() {
         }
 
         // Main Providers
+        registerMainAPI(FilmSooProvider())
         registerMainAPI(SflixProvider())
         registerMainAPI(HindiDramaProvider())
         registerMainAPI(OlaMoviesProvider())
