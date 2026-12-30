@@ -3,7 +3,6 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.network.WebViewResolver
-import com.fasterxml.jackson.annotation.JsonProperty
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -71,8 +70,38 @@ class CineGoHDProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val url = request.data + page
         val isTv = request.data.contains("/discover/tv")
-        val res = app.get(url).parsedSafe<CineGoResponse>()
-        val items = res?.results?.mapNotNull { it.toSearchResponse(isTv) } ?: emptyList()
+        val text = app.get(url, referer = "$mainUrl/").text
+        val items = mutableListOf<SearchResponse>()
+
+        try {
+            val root = JSONObject(text)
+            val arr = root.optJSONArray("results")
+                ?: root.optJSONArray("data")
+                ?: root.optJSONObject("data")?.optJSONArray("results")
+
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optInt("id", 0)
+                    val title = obj.optString("title").ifBlank { obj.optString("name") }
+                    if (id == 0 || title.isBlank()) continue
+
+                    val posterPath = obj.optString("poster_path")
+                    val poster = if (posterPath.startsWith("/")) "$tmdbImageBase$posterPath" else fixPosterUrl(posterPath)
+
+                    if (isTv) {
+                        items.add(newTvSeriesSearchResponse(title, "$mainUrl/series/$id/", TvType.TvSeries) {
+                            this.posterUrl = poster
+                        })
+                    } else {
+                        items.add(newMovieSearchResponse(title, "$mainUrl/movie/$id/", TvType.Movie) {
+                            this.posterUrl = poster
+                        })
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
         return newHomePageResponse(request.name, items)
     }
 
@@ -295,32 +324,5 @@ class CineGoHDProvider : MainAPI() {
             else -> "$mainUrl/$raw"
         }
     }
-
-    private fun CineGoItem.toSearchResponse(isTv: Boolean): SearchResponse? {
-        val titleText = title ?: name ?: return null
-        val idVal = id ?: return null
-        val poster = if (posterPath?.startsWith("/") == true) "$tmdbImageBase$posterPath" else fixPosterUrl(posterPath)
-        return if (isTv) {
-            newTvSeriesSearchResponse(titleText, "$mainUrl/series/$idVal/", TvType.TvSeries) {
-                this.posterUrl = poster
-            }
-        } else {
-            newMovieSearchResponse(titleText, "$mainUrl/movie/$idVal/", TvType.Movie) {
-                this.posterUrl = poster
-            }
-        }
-    }
-
-    data class CineGoResponse(
-        @JsonProperty("results") val results: List<CineGoItem>? = emptyList()
-    )
-
-    data class CineGoItem(
-        @JsonProperty("id") val id: Int? = null,
-        @JsonProperty("title") val title: String? = null,
-        @JsonProperty("name") val name: String? = null,
-        @JsonProperty("poster_path") val posterPath: String? = null,
-        @JsonProperty("adult") val adult: Boolean? = false
-    )
 }
 
