@@ -2,6 +2,7 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -36,19 +37,18 @@ class CineGoHDProvider : MainAPI() {
         "$ottApi?feed=/discover/movie&filters=with_original_language%3Dhi%26sort_by%3Dpopularity.desc%26page%3D" to "Bollywood (Hindi)",
         "$ottApi?feed=/discover/movie&filters=with_original_language%3Dbn%26sort_by%3Dpopularity.desc%26page%3D" to "Dhallywood (Bangla)",
 
-        // OTT Platforms (Region: IN / US)
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D8%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Netflix",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D119%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Amazon Prime",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D337%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Disney+",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D122%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - JioHotstar",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D232%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Zee5",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D237%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Sony LIV",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D1899%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Max (HBO)",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D350%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Apple TV+",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D15%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Hulu",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D283%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Crunchyroll",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D531%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Paramount+",
-        "$ottApi?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D386%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Peacock",
+        // OTT Platforms (using TMDB with_networks / with_watch_providers)
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D213%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Netflix",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D1024%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Amazon Prime",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D2739%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Disney+",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D3919%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - JioHotstar",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D3477%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Zee5",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D2552%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Apple TV+",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D49%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Max (HBO)",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D453%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Hulu",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D1112%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Crunchyroll",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D4330%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Paramount+",
+        "$ottApi?feed=/discover/tv&filters=with_networks%3D3353%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Peacock",
 
         // All Genres
         "$ottApi?feed=/discover/movie&filters=with_genres%3D28%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Action",
@@ -198,31 +198,26 @@ class CineGoHDProvider : MainAPI() {
         val tmdbId = json.optInt("tmdbId")
         val imdbId = json.optString("imdbId")
         val kind = json.optString("kind", "movie")
+        val season = json.optInt("season", 1)
+        val episode = json.optInt("episode", 1)
         val idToUse = imdbId.ifBlank { tmdbId.toString() }
 
-        // 1. Pro Server (bingeapi.st)
-        val embedUrl = if (kind == "tv") {
-            val season = json.optInt("season", 1)
-            val episode = json.optInt("episode", 1)
-            "https://bingeapi.st/embed/tv/$idToUse/$season/$episode"
-        } else {
-            "https://bingeapi.st/embed/movie/$idToUse"
-        }
-        loadExtractor(embedUrl, "$mainUrl/", subtitleCallback, callback)
+        var foundLinks = false
 
-        // 2. Direct Download API check (cghddm) - Movies only
+        // 1. Direct Download API check (cghddm) - Movies only
         if (kind == "movie") {
             try {
                 val dlRes = app.get("$mainUrl/wp-json/cghddm/v1/movie/$tmdbId").text
-                val dlJson = JSONObject(dlRes)
-                val dlUrl = dlJson.optString("url")
-                if (dlUrl.startsWith("http")) {
+                val urlRegex = Regex("""https?://[^\s"']+\.(?:m3u8|mp4|mkv)(?:\?[^\s"']*)?""", RegexOption.IGNORE_CASE)
+                val matches = urlRegex.findAll(dlRes).map { it.value }.distinct().toList()
+                matches.forEach { linkUrl ->
+                    foundLinks = true
                     callback.invoke(
                         newExtractorLink(
                             source = name,
                             name = "CineGo HD Direct",
-                            url = dlUrl,
-                            type = if (dlUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            url = linkUrl,
+                            type = if (linkUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                         ) {
                             this.referer = "$mainUrl/"
                             this.quality = Qualities.P1080.value
@@ -232,7 +227,56 @@ class CineGoHDProvider : MainAPI() {
             } catch (_: Exception) {}
         }
 
-        return true
+        // 2. Pro Server (bingeapi.st) via WebViewResolver
+        val bingeUrl = if (kind == "tv") {
+            "https://bingeapi.st/embed/tv/$idToUse/$season/$episode"
+        } else {
+            "https://bingeapi.st/embed/movie/$idToUse"
+        }
+        try {
+            val resolver = WebViewResolver(Regex("""\.m3u8|\.mp4"""))
+            val intercepted = app.get(bingeUrl, referer = "$mainUrl/", interceptor = resolver)
+            val streamUrl = intercepted.url
+            if (streamUrl.contains(".m3u8") || streamUrl.contains(".mp4")) {
+                foundLinks = true
+                callback.invoke(
+                    newExtractorLink(
+                        source = name,
+                        name = "CineGo Pro (bingeapi)",
+                        url = streamUrl,
+                        type = if (streamUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = "https://bingeapi.st/"
+                        this.quality = Qualities.P1080.value
+                    }
+                )
+            }
+        } catch (_: Exception) {}
+
+        // 3. Fallback Multi-Embed Servers via loadExtractor
+        val embedList = if (kind == "tv") {
+            listOf(
+                "https://vidsrc.to/embed/tv/$idToUse/$season/$episode",
+                "https://vidsrc.xyz/embed/tv?tmdb=$tmdbId&season=$season&episode=$episode",
+                "https://embed.su/embed/tv/$tmdbId/$season/$episode"
+            )
+        } else {
+            listOf(
+                "https://vidsrc.to/embed/movie/$idToUse",
+                "https://vidsrc.xyz/embed/movie?tmdb=$tmdbId",
+                "https://embed.su/embed/movie/$tmdbId"
+            )
+        }
+
+        embedList.apmap { embed ->
+            try {
+                if (loadExtractor(embed, "$mainUrl/", subtitleCallback, callback)) {
+                    foundLinks = true
+                }
+            } catch (_: Exception) {}
+        }
+
+        return foundLinks
     }
 
     private fun fixPosterUrl(raw: String?): String? {
