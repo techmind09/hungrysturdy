@@ -17,12 +17,12 @@ class FilmSooProvider : MainAPI() {
 
     override val mainPage = mainPageOf(
         // Featured & Main Sections
+        "$mainUrl/#trending" to "Trending on FilmSoo",
         "$mainUrl/genre/top-movie-series/page/" to "Latest Movies & Series",
-        "$mainUrl/featured-movies/page/" to "Trending on FilmSoo",
         "$mainUrl/movies/page/" to "All Movies",
         "$mainUrl/tvshows/page/" to "TV Shows & Web Series",
 
-        // OTT Platforms
+        // Active OTT Platforms (0-item DeeptoPlay & Binge removed)
         "$mainUrl/genre/netflix/page/" to "OTT - Netflix",
         "$mainUrl/genre/amazon-prime/page/" to "OTT - Amazon Prime",
         "$mainUrl/genre/jiohotstar/page/" to "OTT - JioHotstar",
@@ -32,7 +32,6 @@ class FilmSooProvider : MainAPI() {
         "$mainUrl/genre/hoichoi/page/" to "OTT - Hoichoi",
         "$mainUrl/genre/bongo-original/page/" to "OTT - BongoBD",
         "$mainUrl/genre/chorki-originals/page/" to "OTT - Chorki",
-        "$mainUrl/genre/deepto-play/page/" to "OTT - DeeptoPlay",
         "$mainUrl/genre/iscreen-originals/page/" to "OTT - iScreen",
         "$mainUrl/genre/fridaay/page/" to "OTT - Fridaay",
         "$mainUrl/genre/utshob-originals/page/" to "OTT - Utshob Originals",
@@ -40,7 +39,6 @@ class FilmSooProvider : MainAPI() {
         "$mainUrl/genre/ullu/page/" to "OTT - Ullu",
         "$mainUrl/genre/atrangii/page/" to "OTT - Atrangii",
         "$mainUrl/genre/addatimes-originals/page/" to "OTT - Addatimes",
-        "$mainUrl/genre/binge-originals/page/" to "OTT - Binge",
         "$mainUrl/genre/bioscope-originals/page/" to "OTT - Bioscope+",
 
         // Languages & Dubbed Categories
@@ -75,7 +73,7 @@ class FilmSooProvider : MainAPI() {
         "$mainUrl/genre/italian/page/" to "Language - Italian",
         "$mainUrl/genre/arabic/page/" to "Language - Arabic",
 
-        // All Genres & Special Categories
+        // Active Genres & Special Categories (0-item Kids, War & Politics, Adult removed)
         "$mainUrl/genre/action/page/" to "Genre - Action",
         "$mainUrl/genre/action-adventure/page/" to "Genre - Action & Adventure",
         "$mainUrl/genre/adventure/page/" to "Genre - Adventure",
@@ -89,7 +87,6 @@ class FilmSooProvider : MainAPI() {
         "$mainUrl/genre/fantasy/page/" to "Genre - Fantasy",
         "$mainUrl/genre/history/page/" to "Genre - History",
         "$mainUrl/genre/horror/page/" to "Genre - Horror",
-        "$mainUrl/genre/kids/page/" to "Genre - Kids",
         "$mainUrl/genre/music/page/" to "Genre - Music",
         "$mainUrl/genre/mystery/page/" to "Genre - Mystery",
         "$mainUrl/genre/reality/page/" to "Genre - Reality",
@@ -103,10 +100,8 @@ class FilmSooProvider : MainAPI() {
         "$mainUrl/genre/thriller/page/" to "Genre - Thriller",
         "$mainUrl/genre/tv-movie/page/" to "Genre - TV Movie",
         "$mainUrl/genre/war/page/" to "Genre - War",
-        "$mainUrl/genre/war-politics/page/" to "Genre - War & Politics",
         "$mainUrl/genre/western/page/" to "Genre - Western",
         "$mainUrl/genre/18-adult/page/" to "18+ [Adult]",
-        "$mainUrl/genre/adult/page/" to "Adult",
         "$mainUrl/genre/erotic/page/" to "Erotic"
     )
 
@@ -114,14 +109,24 @@ class FilmSooProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val url = if (page == 1) {
-            request.data.removeSuffix("page/")
-        } else {
-            "${request.data}$page/"
+        val isTrending = request.data.endsWith("#trending")
+        val url = when {
+            isTrending -> {
+                if (page > 1) return newHomePageResponse(request.name, emptyList(), false)
+                mainUrl
+            }
+            page == 1 -> request.data.removeSuffix("page/")
+            else -> "${request.data}$page/"
         }
 
         val document = app.get(url).document
-        val items = document.select("div.items article.item, div.content article.item")
+        val elements = if (isTrending) {
+            document.select("#featured-titles article.item")
+        } else {
+            document.select("div.items article.item, div.content article.item")
+        }
+
+        val items = elements
             .mapNotNull { it.toSearchResult() }
             .distinctBy { it.url }
 
@@ -131,15 +136,24 @@ class FilmSooProvider : MainAPI() {
                 list = items,
                 isHorizontalImages = false
             ),
-            hasNext = items.isNotEmpty()
+            hasNext = !isTrending && items.isNotEmpty()
         )
     }
 
+    private fun Element.extractPoster(): String? {
+        val img = this.selectFirst("div.poster img, div.image img, img") ?: return null
+        val raw = img.attr("src")
+            .ifBlank { img.attr("data-src") }
+            .ifBlank { img.attr("data-lazy-src") }
+            .ifBlank { img.attr("data-original") }
+        return fixUrlNull(raw)
+    }
+
     private fun Element.toSearchResult(): SearchResponse? {
-        val titleElement = this.selectFirst("div.data h3 a") ?: return null
+        val titleElement = this.selectFirst("div.data h3 a, h3 a") ?: return null
         val title = titleElement.text().trim()
         val href = fixUrlNull(titleElement.attr("href")) ?: return null
-        val posterUrl = fixUrlNull(this.selectFirst("div.poster img")?.attr("src"))
+        val posterUrl = this.extractPoster()
         val qualityText = this.selectFirst("div.mepo span.quality")?.text()?.trim()
         val typeText = this.selectFirst("span.ttype2")?.text()?.trim().orEmpty()
 
@@ -168,7 +182,7 @@ class FilmSooProvider : MainAPI() {
             val linkEl = element.selectFirst("div.details div.title a, div.data h3 a") ?: return@mapNotNull null
             val title = linkEl.text().trim()
             val href = fixUrlNull(linkEl.attr("href")) ?: return@mapNotNull null
-            val poster = fixUrlNull(element.selectFirst("div.image img, div.poster img")?.attr("src"))
+            val poster = element.extractPoster()
             val isSeries = href.contains("/tvshows/")
 
             if (isSeries) {
@@ -206,7 +220,6 @@ class FilmSooProvider : MainAPI() {
             }
         }
 
-        // Check if TV Series episodes exist in DooPlay table or links
         val episodeRows = document.select("div#seasons div.se-c ul.episodios li")
         if (url.contains("/tvshows/") && episodeRows.isNotEmpty()) {
             val episodes = episodeRows.mapNotNull { epEl ->
@@ -236,7 +249,6 @@ class FilmSooProvider : MainAPI() {
             }
         }
 
-        // For Movies & Single-page Series
         val downloadLinks = document.select("div#download td.download-action").mapNotNull { td ->
             val href = fixUrlNull(td.selectFirst("a")?.attr("href")) ?: return@mapNotNull null
             val langTag = td.selectFirst("strong.lan")?.text()?.trim().orEmpty()
@@ -280,11 +292,9 @@ class FilmSooProvider : MainAPI() {
             }
 
             try {
-                // Step 1: Resolve filmsoo.vip/links/... -> mlhbd.top/...
                 val step1Resp = app.get(rawUrl, referer = mainUrl, allowRedirects = true)
                 val step1Doc = step1Resp.document
 
-                // Extract quality links on mlhbd.top (e.g. https://mlhbd.sbs/d/...)
                 val sbsLinks = step1Doc.select("div.filmsoo-dl-item a.filmsoo-dl-action, a[href*='mlhbd.sbs/d/']")
                     .mapNotNull { fixUrlNull(it.attr("href")) }
                     .distinct()
@@ -295,12 +305,10 @@ class FilmSooProvider : MainAPI() {
                     val sbsDoc = if (sbsUrl == step1Resp.url) step1Doc else app.get(sbsUrl, referer = step1Resp.url).document
                     val html = sbsDoc.html()
 
-                    // Method A: Extract encodedDriveId for direct R2 stream / download
                     val encodedId = Regex("""encodedDriveId\s*=\s*["']([^"']+)["']""")
                         .find(html)?.groupValues?.getOrNull(1)
 
                     if (!encodedId.isNullOrBlank()) {
-                        // Direct R2 PHP endpoint (redirects to pub-*.r2.dev/*.mkv)
                         val directPhpUrl = "https://dl.mlhbd.sbs/direct.php/$encodedId"
                         val directResp = app.get(directPhpUrl, referer = sbsUrl, allowRedirects = true)
                         val finalVideoUrl = Regex("""https://pub-[a-z0-9]+\.r2\.dev/[^"'\s<>]+""")
@@ -321,7 +329,6 @@ class FilmSooProvider : MainAPI() {
                         }
                     }
 
-                    // Method B: Extract direct R2 link if present directly in iframe srcdoc
                     val directR2Match = Regex("""https://pub-[a-z0-9]+\.r2\.dev/[^"'\s<>]+""")
                         .find(html)?.value
                     if (!directR2Match.isNullOrBlank()) {
@@ -338,7 +345,6 @@ class FilmSooProvider : MainAPI() {
                         )
                     }
 
-                    // Method C: Instant API fallback (dk.instantphotos.vip)
                     val driveId = Regex("""driveId\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
                     val apiKey = Regex("""apiKey\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
                     val apiEndpoint = Regex("""apiEndpoint\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.getOrNull(1)
@@ -373,10 +379,11 @@ class FilmSooProvider : MainAPI() {
                     }
                 }
             } catch (_: Exception) {
-                // Continue to next link if one fails
+                // Skip failed link and continue
             }
         }
 
         return true
     }
 }
+
