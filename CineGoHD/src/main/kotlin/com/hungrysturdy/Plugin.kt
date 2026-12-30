@@ -10,3 +10,4 @@ class Plugin : Plugin() {
         registerMainAPI(CineGoHDProvider())
     }
 }
+
