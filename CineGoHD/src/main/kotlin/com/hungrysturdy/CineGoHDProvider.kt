@@ -37,7 +37,7 @@ class CineGoHDProvider : MainAPI() {
         "$ottApi?feed=/discover/movie&filters=with_original_language%3Dhi%26sort_by%3Dpopularity.desc%26page%3D" to "Bollywood (Hindi)",
         "$ottApi?feed=/discover/movie&filters=with_original_language%3Dbn%26sort_by%3Dpopularity.desc%26page%3D" to "Dhallywood (Bangla)",
 
-        // OTT Platforms (using TMDB with_networks / with_watch_providers)
+        // OTT Platforms (TMDB Networks)
         "$ottApi?feed=/discover/tv&filters=with_networks%3D213%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Netflix",
         "$ottApi?feed=/discover/tv&filters=with_networks%3D1024%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Amazon Prime",
         "$ottApi?feed=/discover/tv&filters=with_networks%3D2739%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Disney+",
@@ -234,15 +234,22 @@ class CineGoHDProvider : MainAPI() {
             "https://bingeapi.st/embed/movie/$idToUse"
         }
         try {
-            val resolver = WebViewResolver(Regex("""\.m3u8|\.mp4"""))
-            val intercepted = app.get(bingeUrl, referer = "$mainUrl/", interceptor = resolver)
+            val resolver = WebViewResolver(
+                interceptUrl = Regex("""https?://.*\.(m3u8|mp4)(\?.*)?""", RegexOption.IGNORE_CASE),
+                additionalUrls = listOf(Regex("""https?://.*/(playlist|master|index).*""", RegexOption.IGNORE_CASE))
+            )
+            val intercepted = app.get(
+                url = bingeUrl,
+                referer = "$mainUrl/",
+                interceptor = resolver
+            )
             val streamUrl = intercepted.url
             if (streamUrl.contains(".m3u8") || streamUrl.contains(".mp4")) {
                 foundLinks = true
                 callback.invoke(
                     newExtractorLink(
                         source = name,
-                        name = "CineGo Pro (bingeapi)",
+                        name = "CineGo Pro",
                         url = streamUrl,
                         type = if (streamUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     ) {
