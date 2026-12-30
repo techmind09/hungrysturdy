@@ -10,4 +10,14 @@ class Plugin : Plugin() {
     override fun load(context: Context) {
         // Main Providers
         registerMainAPI(DramaVerseProvider())
-        
+
+        // Ek hi jagah se poore plugin ke liye Donation Dialog
+        openSettings = { ctx ->
+            DonationDialogFragment.show(
+                context = ctx,
+                pluginName = "Hungrysturdy Plugins"
+            )
+        }
+    }
+}
+
