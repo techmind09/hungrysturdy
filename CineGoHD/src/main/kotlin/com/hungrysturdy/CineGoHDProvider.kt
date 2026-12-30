@@ -1,8 +1,8 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.network.WebViewResolver
+import com.lagradost.cloudstream3.utils.*
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -22,58 +22,73 @@ class CineGoHDProvider : MainAPI() {
     private val ottApi = "$mainUrl/wp-json/cinego/v1/ott"
 
     override val mainPage = mainPageOf(
-        // Main Sections - Movies
-        "$ottApi?feed=/discover/movie&filters=sort_by%3Dpopularity.desc%26page%3D" to "Trending Movies",
-        "$ottApi?feed=/discover/movie&filters=sort_by%3Dprimary_release_date.desc%26page%3D" to "New Releases",
-        "$ottApi?feed=/discover/movie&filters=sort_by%3Dvote_average.desc%26vote_count.gte%3D200%26page%3D" to "Top Rated Movies",
+        // Main Sections - Movies (API + HTML Fallback)
+        "$ottApi?feed=/discover/movie&filters=sort_by=popularity.desc&page=" to "Trending Movies",
+        "$ottApi?feed=/discover/movie&filters=sort_by=primary_release_date.desc&page=" to "New Releases",
+        "$ottApi?feed=/discover/movie&filters=sort_by=vote_average.desc&vote_count.gte=200&page=" to "Top Rated Movies",
 
         // Main Sections - TV Series
-        "$ottApi?feed=/discover/tv&filters=sort_by%3Dpopularity.desc%26page%3D" to "Trending TV Shows",
-        "$ottApi?feed=/discover/tv&filters=sort_by%3Dvote_average.desc%26vote_count.gte%3D150%26page%3D" to "Top Rated TV Shows",
+        "$ottApi?feed=/discover/tv&filters=sort_by=popularity.desc&page=" to "Trending TV Shows",
+        "$ottApi?feed=/discover/tv&filters=sort_by=vote_average.desc&vote_count.gte=150&page=" to "Top Rated TV Shows",
 
         // Languages / Regions
-        "$ottApi?feed=/discover/movie&filters=with_original_language%3Den%26sort_by%3Dpopularity.desc%26page%3D" to "Hollywood (English)",
-        "$ottApi?feed=/discover/movie&filters=with_original_language%3Dhi%26sort_by%3Dpopularity.desc%26page%3D" to "Bollywood (Hindi)",
-        "$ottApi?feed=/discover/movie&filters=with_original_language%3Dbn%26sort_by%3Dpopularity.desc%26page%3D" to "Dhallywood (Bangla)",
+        "$ottApi?feed=/discover/movie&filters=with_original_language=en&sort_by=popularity.desc&page=" to "Hollywood (English)",
+        "$ottApi?feed=/discover/movie&filters=with_original_language=hi&sort_by=popularity.desc&page=" to "Bollywood (Hindi)",
+        "$ottApi?feed=/discover/movie&filters=with_original_language=bn&sort_by=popularity.desc&page=" to "Dhallywood (Bangla)",
 
-        // OTT Platforms (TMDB Networks)
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D213%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Netflix",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D1024%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Amazon Prime",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D2739%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Disney+",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D3919%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - JioHotstar",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D3477%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Zee5",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D2552%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Apple TV+",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D49%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Max (HBO)",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D453%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Hulu",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D1112%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Crunchyroll",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D4330%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Paramount+",
-        "$ottApi?feed=/discover/tv&filters=with_networks%3D3353%26sort_by%3Dpopularity.desc%26page%3D" to "OTT - Peacock",
+        // OTT Platforms (TMDB Networks / Watch Providers)
+        "$ottApi?feed=/discover/tv&filters=with_networks=213&sort_by=popularity.desc&page=" to "OTT - Netflix",
+        "$ottApi?feed=/discover/tv&filters=with_networks=1024&sort_by=popularity.desc&page=" to "OTT - Amazon Prime",
+        "$ottApi?feed=/discover/tv&filters=with_networks=2739&sort_by=popularity.desc&page=" to "OTT - Disney+",
+        "$ottApi?feed=/discover/tv&filters=with_networks=3919&sort_by=popularity.desc&page=" to "OTT - JioHotstar",
+        "$ottApi?feed=/discover/tv&filters=with_networks=3477&sort_by=popularity.desc&page=" to "OTT - Zee5",
+        "$ottApi?feed=/discover/tv&filters=with_networks=2552&sort_by=popularity.desc&page=" to "OTT - Apple TV+",
+        "$ottApi?feed=/discover/tv&filters=with_networks=49&sort_by=popularity.desc&page=" to "OTT - Max (HBO)",
+        "$ottApi?feed=/discover/tv&filters=with_networks=453&sort_by=popularity.desc&page=" to "OTT - Hulu",
+        "$ottApi?feed=/discover/tv&filters=with_networks=1112&sort_by=popularity.desc&page=" to "OTT - Crunchyroll",
+        "$ottApi?feed=/discover/tv&filters=with_networks=4330&sort_by=popularity.desc&page=" to "OTT - Paramount+",
+        "$ottApi?feed=/discover/tv&filters=with_networks=3353&sort_by=popularity.desc&page=" to "OTT - Peacock",
 
         // All Genres
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D28%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Action",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D12%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Adventure",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D16%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Animation",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D35%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Comedy",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D80%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Crime",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D99%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Documentary",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D18%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Drama",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D10751%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Family",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D14%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Fantasy",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D36%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - History",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D27%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Horror",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D9648%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Mystery",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D10749%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Romance",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D878%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Sci-Fi",
-        "$ottApi?feed=/discover/movie&filters=with_genres%3D53%26sort_by%3Dpopularity.desc%26page%3D" to "Genre - Thriller"
+        "$ottApi?feed=/discover/movie&filters=with_genres=28&sort_by=popularity.desc&page=" to "Genre - Action",
+        "$ottApi?feed=/discover/movie&filters=with_genres=12&sort_by=popularity.desc&page=" to "Genre - Adventure",
+        "$ottApi?feed=/discover/movie&filters=with_genres=16&sort_by=popularity.desc&page=" to "Genre - Animation",
+        "$ottApi?feed=/discover/movie&filters=with_genres=35&sort_by=popularity.desc&page=" to "Genre - Comedy",
+        "$ottApi?feed=/discover/movie&filters=with_genres=80&sort_by=popularity.desc&page=" to "Genre - Crime",
+        "$ottApi?feed=/discover/movie&filters=with_genres=99&sort_by=popularity.desc&page=" to "Genre - Documentary",
+        "$ottApi?feed=/discover/movie&filters=with_genres=18&sort_by=popularity.desc&page=" to "Genre - Drama",
+        "$ottApi?feed=/discover/movie&filters=with_genres=10751&sort_by=popularity.desc&page=" to "Genre - Family",
+        "$ottApi?feed=/discover/movie&filters=with_genres=14&sort_by=popularity.desc&page=" to "Genre - Fantasy",
+        "$ottApi?feed=/discover/movie&filters=with_genres=36&sort_by=popularity.desc&page=" to "Genre - History",
+        "$ottApi?feed=/discover/movie&filters=with_genres=27&sort_by=popularity.desc&page=" to "Genre - Horror",
+        "$ottApi?feed=/discover/movie&filters=with_genres=9648&sort_by=popularity.desc&page=" to "Genre - Mystery",
+        "$ottApi?feed=/discover/movie&filters=with_genres=10749&sort_by=popularity.desc&page=" to "Genre - Romance",
+        "$ottApi?feed=/discover/movie&filters=with_genres=878&sort_by=popularity.desc&page=" to "Genre - Sci-Fi",
+        "$ottApi?feed=/discover/movie&filters=with_genres=53&sort_by=popularity.desc&page=" to "Genre - Thriller"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val url = request.data + page
         val isTv = request.data.contains("/discover/tv")
-        val text = app.get(url, referer = "$mainUrl/").text
         val items = mutableListOf<SearchResponse>()
 
+        // 1. Properly encode nested `filters` param for WordPress REST API
+        val parts = request.data.split("filters=")
+        val apiUrl = if (parts.size == 2) {
+            val basePart = parts[0]
+            val rawFilters = parts[1] + page
+            val encodedFilters = URLEncoder.encode(rawFilters, "UTF-8")
+            "${basePart}filters=$encodedFilters"
+        } else {
+            request.data + page
+        }
+
         try {
+            val text = app.get(
+                url = apiUrl,
+                referer = "$mainUrl/",
+                headers = mapOf("Accept" to "application/json")
+            ).text
+
             val root = JSONObject(text)
             val arr = root.optJSONArray("results")
                 ?: root.optJSONArray("data")
@@ -102,12 +117,47 @@ class CineGoHDProvider : MainAPI() {
             }
         } catch (_: Exception) {}
 
-        return newHomePageResponse(request.name, items)
+        // 2. HTML Fallback if REST API returns empty (uses actual CineGoHD homepage structure)
+        if (items.isEmpty() && page == 1) {
+            try {
+                val doc = app.get(mainUrl, referer = "$mainUrl/").document
+                val sectionSelector = when (request.name) {
+                    "Trending Movies" -> "#cg21-trending .card"
+                    "New Releases" -> "#featuredReleasesGrid .card"
+                    "Hollywood (English)" -> "#englishMoviesGrid .card"
+                    "Bollywood (Hindi)" -> "#hindiMoviesGrid .card"
+                    "Dhallywood (Bangla)" -> "#banglaMoviesGrid .card"
+                    "Trending TV Shows", "Top Rated TV Shows" -> "#seriesGrid .card"
+                    else -> ".cgTrack .card, article.card"
+                }
+
+                doc.select(sectionSelector).forEach { el ->
+                    val link = if (el.tagName() == "a") el.attr("href") else el.selectFirst("a")?.attr("href") ?: return@forEach
+                    val title = el.selectFirst("h3")?.text()?.trim() ?: el.attr("title").ifBlank { return@forEach }
+                    val img = el.selectFirst("img")
+                    val rawPoster = img?.attr("data-src")?.ifBlank { img.attr("src") }
+                    val poster = fixPosterUrl(rawPoster)
+                    val tvItem = link.contains("/series/") || link.contains("/tv/")
+
+                    if (tvItem) {
+                        items.add(newTvSeriesSearchResponse(title, fixUrl(link), TvType.TvSeries) {
+                            this.posterUrl = poster
+                        })
+                    } else {
+                        items.add(newMovieSearchResponse(title, fixUrl(link), TvType.Movie) {
+                            this.posterUrl = poster
+                        })
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        return newHomePageResponse(request.name, items.distinctBy { it.url })
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val doc = app.get("$mainUrl/search/?q=$encoded").document
+        val doc = app.get("$mainUrl/search/?q=$encoded", referer = "$mainUrl/").document
         val results = mutableListOf<SearchResponse>()
 
         doc.select("article.card, .filmTile, a.card").forEach { el ->
@@ -128,11 +178,11 @@ class CineGoHDProvider : MainAPI() {
                 })
             }
         }
-        return results
+        return results.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val doc = app.get(url).document
+        val doc = app.get(url, referer = "$mainUrl/").document
         val seedJson = doc.selectFirst("script#cgSeed")?.data() ?: return null
         val jsonObj = JSONObject(seedJson)
         val item = jsonObj.optJSONObject("item") ?: return null
@@ -236,7 +286,7 @@ class CineGoHDProvider : MainAPI() {
         // 1. Direct Download API check (cghddm) - Movies only
         if (kind == "movie") {
             try {
-                val dlRes = app.get("$mainUrl/wp-json/cghddm/v1/movie/$tmdbId").text
+                val dlRes = app.get("$mainUrl/wp-json/cghddm/v1/movie/$tmdbId", referer = "$mainUrl/").text
                 val urlRegex = Regex("""https?://[^\s"']+\.(?:m3u8|mp4|mkv)(?:\?[^\s"']*)?""", RegexOption.IGNORE_CASE)
                 val matches = urlRegex.findAll(dlRes).map { it.value }.distinct().toList()
                 matches.forEach { linkUrl ->
@@ -258,9 +308,9 @@ class CineGoHDProvider : MainAPI() {
 
         // 2. Pro Server (bingeapi.st) via WebViewResolver
         val bingeUrl = if (kind == "tv") {
-            "https://bingeapi.st/embed/tv/$idToUse/$season/$episode"
+            "https://bingeapi.st/embed/tv/$tmdbId/$season/$episode"
         } else {
-            "https://bingeapi.st/embed/movie/$idToUse"
+            "https://bingeapi.st/embed/movie/$tmdbId"
         }
         try {
             val resolver = WebViewResolver(
@@ -294,13 +344,17 @@ class CineGoHDProvider : MainAPI() {
             listOf(
                 "https://vidsrc.to/embed/tv/$idToUse/$season/$episode",
                 "https://vidsrc.xyz/embed/tv?tmdb=$tmdbId&season=$season&episode=$episode",
-                "https://embed.su/embed/tv/$tmdbId/$season/$episode"
+                "https://embed.su/embed/tv/$tmdbId/$season/$episode",
+                "https://autoembed.co/tv/tmdb/$tmdbId-$season-$episode",
+                "https://multiembed.mov/?video_id=$tmdbId&tmdb=1&s=$season&e=$episode"
             )
         } else {
             listOf(
                 "https://vidsrc.to/embed/movie/$idToUse",
                 "https://vidsrc.xyz/embed/movie?tmdb=$tmdbId",
-                "https://embed.su/embed/movie/$tmdbId"
+                "https://embed.su/embed/movie/$tmdbId",
+                "https://autoembed.co/movie/tmdb/$tmdbId",
+                "https://multiembed.mov/?video_id=$tmdbId&tmdb=1"
             )
         }
 
