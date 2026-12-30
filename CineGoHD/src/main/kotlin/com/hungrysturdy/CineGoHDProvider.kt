@@ -275,7 +275,7 @@ class CineGoHDProvider : MainAPI() {
             )
         }
 
-        embedList.apmap { embed ->
+        embedList.forEach { embed ->
             try {
                 if (loadExtractor(embed, "$mainUrl/", subtitleCallback, callback)) {
                     foundLinks = true
