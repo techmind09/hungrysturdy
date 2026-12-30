@@ -8,7 +8,7 @@ import java.net.URLEncoder
 
 class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
-    override var name = "CineGo HD"
+    override var name = "CineGoHD"
     override val hasMainPage = true
     override var lang = "en"
     override val hasDownloadSupport = true
