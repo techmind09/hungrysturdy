@@ -93,7 +93,6 @@ class CineGoHDProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val url = when {
             request.data.contains("/wp-json/cinego/v1/ott") -> {
-                // /ott endpoint expects page inside the encoded 'filters' query parameter
                 "${request.data}%26page%3D$page"
             }
             request.data.contains("?") -> "${request.data}&page=$page"
@@ -105,13 +104,11 @@ class CineGoHDProvider : MainAPI() {
         try {
             val responseText = app.get(url).text.trim()
             if (responseText.startsWith("[")) {
-                // /wp-json/cinego-home/v1/shelf returns a JSONArray directly
                 val array = JSONArray(responseText)
                 for (i in 0 until array.length()) {
                     parseShelfItem(array.getJSONObject(i))?.let { items.add(it) }
                 }
             } else if (responseText.startsWith("{")) {
-                // /wp-json/cinego/v1/feed & /ott return TMDB-style {"results": [...]}
                 val obj = JSONObject(responseText)
                 val results = obj.optJSONArray("results") ?: JSONArray()
                 val defaultType = if (request.data.contains("/tv")) "tv" else "movie"
@@ -431,7 +428,11 @@ class CineGoHDProvider : MainAPI() {
                     .ifEmpty { resJson.optJSONObject("servers")?.optString(serverKey) ?: "" }
 
                 if (embedUrl.startsWith("http")) {
+                    val tempLinks = mutableListOf<ExtractorLink>()
                     loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                        tempLinks.add(link)
+                    }
+                    tempLinks.forEach { link ->
                         callback.invoke(
                             newExtractorLink(
                                 source = "$name ($serverLabel)",
@@ -454,3 +455,4 @@ class CineGoHDProvider : MainAPI() {
         return true
     }
 }
+
