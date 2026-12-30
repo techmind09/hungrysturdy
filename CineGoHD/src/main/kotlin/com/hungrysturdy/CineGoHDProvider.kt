@@ -6,9 +6,9 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import org.json.JSONObject
 import java.net.URLEncoder
 
-class CineGoProvider : MainAPI() {
+class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
-    override var name = "CineGoHD"
+    override var name = "CineGo HD"
     override val hasMainPage = true
     override var lang = "en"
     override val hasDownloadSupport = true
@@ -117,7 +117,7 @@ class CineGoProvider : MainAPI() {
         val backdropPath = item.optString("backdrop_path")
         val year = item.optString("release_date").ifBlank { item.optString("first_air_date") }
             .take(4).toIntOrNull()
-        val rating = item.optDouble("vote_average", 0.0).toFloat()
+        val ratingVal = item.optDouble("vote_average", 0.0)
 
         val posterUrl = if (posterPath.startsWith("/")) "$tmdbImageBase$posterPath" else fixPosterUrl(posterPath)
         val backgroundUrl = if (backdropPath.startsWith("/")) "$tmdbBackdropBase$backdropPath" else posterUrl
@@ -167,7 +167,7 @@ class CineGoProvider : MainAPI() {
                 this.plot = overview
                 this.year = year
                 this.tags = tags
-                this.rating = (rating * 1000).toInt()
+                this.score = Score.from10(ratingVal)
             }
         } else {
             val dataString = JSONObject().apply {
@@ -182,7 +182,7 @@ class CineGoProvider : MainAPI() {
                 this.plot = overview
                 this.year = year
                 this.tags = tags
-                this.rating = (rating * 1000).toInt()
+                this.score = Score.from10(ratingVal)
                 this.duration = item.optInt("runtime").takeIf { it > 0 }
             }
         }
