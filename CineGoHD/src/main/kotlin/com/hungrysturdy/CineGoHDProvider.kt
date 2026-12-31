@@ -14,71 +14,6 @@ import java.util.Collections
 
 private const val TAG = "CineGoHD"
 
-class Play4uExtractor : ExtractorApi() {
-    override val name = "Play4u"
-    override val mainUrl = "https://play4u.top"
-    override val requiresReferer = true
-
-    override suspend fun getUrl(
-        url: String,
-        referer: String?,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val effectiveReferer = referer ?: mainUrl
-        try {
-            val res = app.get(
-                url,
-                referer = effectiveReferer,
-                headers = mapOf("User-Agent" to USER_AGENT)
-            )
-            val body = res.text
-
-            val mediaRegex = Regex(
-                """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
-                RegexOption.IGNORE_CASE
-            )
-            val foundUrls = mediaRegex.findAll(body)
-                .map { it.value.replace("\\/", "/").replace("\\u0026", "&") }
-                .distinct()
-                .toList()
-
-            for (mediaUrl in foundUrls) {
-                val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
-                callback(
-                    newExtractorLink(
-                        source = name,
-                        name = if (isHls) "$name HLS" else "$name Direct",
-                        url = mediaUrl,
-                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = url
-                        this.quality = Qualities.Unknown.value
-                        this.headers = mapOf(
-                            "User-Agent" to USER_AGENT,
-                            "Referer" to url
-                        )
-                    }
-                )
-            }
-
-            if (foundUrls.isEmpty()) {
-                val doc = res.document
-                val iframes = doc.select("iframe[src]")
-                    .map { fixUrl(it.attr("src")) }
-                    .filter { it.startsWith("http") && it != url }
-                    .distinct()
-
-                for (iframeUrl in iframes) {
-                    loadExtractor(iframeUrl, url, subtitleCallback, callback)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Play4uExtractor error for $url: ${e.message}")
-        }
-    }
-}
-
 class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
     override var name = "CineGoHD"
@@ -96,6 +31,8 @@ class CineGoHDProvider : MainAPI() {
     private val tmdbPosterBase = "https://image.tmdb.org/t/p/w500"
     private val tmdbBackdropBase = "https://image.tmdb.org/t/p/w1280"
     private val bingeBase = "https://bingeapi.st"
+    private val play4uExtractor = Play4uExtractor()
+    private val elysianoraExtractor = ElysianoraExtractor()
 
     override val mainPage = mainPageOf(
         // --- Home Shelves & Highlights ---
@@ -644,11 +581,13 @@ class CineGoHDProvider : MainAPI() {
                 embedUrl,
                 headers = mapOf(
                     "User-Agent" to USER_AGENT,
-                    "Referer" to "$mainUrl/"
-                )
+                    "Referer" to "$mainUrl/",
+                    "Origin" to mainUrl
+                ),
+                timeout = 15
             )
             val body = res.text
-            Log.d(TAG, "BingeAPI embed [$embedUrl] len=${body.length}")
+            Log.d(TAG, "BingeAPI [$tmdbId] status=${res.code} len=${body.length}")
 
             val mediaRegex = Regex(
                 """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
@@ -662,25 +601,34 @@ class CineGoHDProvider : MainAPI() {
             var added = false
             for (mediaUrl in directUrls) {
                 val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
-                collectedLinks.add(
-                    newExtractorLink(
-                        source = "$name (Pro)",
-                        name = if (isHls) "Pro HLS" else "Pro Direct",
-                        url = mediaUrl,
-                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = "$bingeBase/"
-                        this.quality = Qualities.Unknown.value
-                        this.headers = mapOf(
-                            "User-Agent" to USER_AGENT,
-                            "Referer" to "$bingeBase/"
-                        )
+                if (mediaUrl.contains("elysianora.top", ignoreCase = true)) {
+                    val before = collectedLinks.size
+                    elysianoraExtractor.getUrl(mediaUrl, "$bingeBase/", subtitleCallback) { link ->
+                        collectedLinks.add(link)
                     }
-                )
-                added = true
+                    if (collectedLinks.size > before) added = true
+                } else {
+                    collectedLinks.add(
+                        newExtractorLink(
+                            source = "$name (Pro)",
+                            name = if (isHls) "Pro HLS" else "Pro Direct",
+                            url = mediaUrl,
+                            type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "$bingeBase/"
+                            this.quality = Qualities.Unknown.value
+                            this.headers = mapOf(
+                                "User-Agent" to USER_AGENT,
+                                "Referer" to "$bingeBase/",
+                                "Origin" to bingeBase
+                            )
+                        }
+                    )
+                    added = true
+                }
             }
 
-            if (!added) {
+            if (!added && body.contains("iframe", ignoreCase = true)) {
                 val before = collectedLinks.size
                 loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
                     collectedLinks.add(link)
@@ -689,7 +637,7 @@ class CineGoHDProvider : MainAPI() {
             }
             added
         } catch (e: Exception) {
-            Log.e(TAG, "resolveBingeApi error: ${e.message}")
+            Log.e(TAG, "resolveBingeApi error [$tmdbId]: ${e.message}")
             false
         }
     }
@@ -717,13 +665,12 @@ class CineGoHDProvider : MainAPI() {
             "Referer" to pageUrl
         )
         val collectedLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-        var foundAny = false
 
         // 1. Direct Download Manager API (cghddm)
         if (type == "movie") {
             try {
                 val dlUrl = "$mainUrl/wp-json/cghddm/v1/movie/$tmdbId"
-                val dlRes = app.get(dlUrl, headers = commonHeaders).text
+                val dlRes = app.get(dlUrl, headers = commonHeaders, timeout = 15).text
                 Log.d(TAG, "cghddm [$tmdbId]: ${dlRes.take(400)}")
                 val downloadUrls = extractUrlsFromJson(dlRes)
                 for (downloadUrl in downloadUrls) {
@@ -745,17 +692,13 @@ class CineGoHDProvider : MainAPI() {
                                 this.headers = commonHeaders
                             }
                         )
-                        foundAny = true
-                    } else {
-                        val directLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                        val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
-                            directLinks.add(link)
+                    } else if (downloadUrl.contains("elysianora.top", true)) {
+                        elysianoraExtractor.getUrl(downloadUrl, pageUrl, subtitleCallback) { link ->
+                            collectedLinks.add(link)
                         }
-                        if (directLinks.isNotEmpty()) {
-                            collectedLinks.addAll(directLinks)
-                            foundAny = true
-                        } else if (ok) {
-                            foundAny = true
+                    } else {
+                        loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
+                            collectedLinks.add(link)
                         }
                     }
                 }
@@ -766,7 +709,7 @@ class CineGoHDProvider : MainAPI() {
 
         // 2. Pro (binge) & Lite (play4u) Availability API + Direct BingeAPI Embed fallback
         val servers = listOf("binge" to "CineGo Pro", "play4u" to "CineGo Lite")
-        val results = coroutineScope {
+        coroutineScope {
             val availJobs = servers.map { (serverKey, serverLabel) ->
                 async {
                     try {
@@ -776,7 +719,7 @@ class CineGoHDProvider : MainAPI() {
                             "$mainUrl/wp-json/cinego/v1/availability?type=movie&id=$tmdbId&server=$serverKey"
                         }
 
-                        val res = app.get(availUrl, headers = commonHeaders).text
+                        val res = app.get(availUrl, headers = commonHeaders, timeout = 15).text
                         Log.d(TAG, "availability [$serverKey] [$tmdbId]: ${res.take(400)}")
                         val embedUrls = extractUrlsFromJson(res, serverKey)
                         if (embedUrls.isEmpty()) return@async false
@@ -803,7 +746,7 @@ class CineGoHDProvider : MainAPI() {
                                 )
                             } else if (serverKey == "play4u") {
                                 val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                                Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
+                                play4uExtractor.getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
                                     play4uLinks.add(link)
                                 }
                                 if (play4uLinks.isEmpty()) {
@@ -846,11 +789,12 @@ class CineGoHDProvider : MainAPI() {
             (availJobs + bingeJob).awaitAll()
         }
 
-        for (link in collectedLinks) {
+        val uniqueLinks = collectedLinks.distinctBy { it.url }
+        for (link in uniqueLinks) {
             callback(link)
         }
-
-        return foundAny || results.any { it } || collectedLinks.isNotEmpty()
+        Log.d(TAG, "loadLinks [$tmdbId] total=${uniqueLinks.size}")
+        return uniqueLinks.isNotEmpty()
     }
 }
 
