@@ -143,25 +143,7 @@ class CineGoHDProvider : MainAPI() {
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DAE%26with_watch_providers%3D1715%26sort_by%3Dpopularity.desc" to "OTT: Shahid VIP",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DPH%26with_watch_providers%3D158%26sort_by%3Dpopularity.desc" to "OTT: Viu",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D581%26sort_by%3Dpopularity.desc" to "OTT: iQIYI",
-        "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D532%26sort_by%3Dpopularity.desc" to "OTT: aha",
-
-        // --- All Genres ---
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=28&sort_by=popularity.desc" to "Genre: Action",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=12&sort_by=popularity.desc" to "Genre: Adventure",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=16&sort_by=popularity.desc" to "Genre: Animation",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=35&sort_by=popularity.desc" to "Genre: Comedy",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=80&sort_by=popularity.desc" to "Genre: Crime",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=99&sort_by=popularity.desc" to "Genre: Documentary",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=18&sort_by=popularity.desc" to "Genre: Drama",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=10751&sort_by=popularity.desc" to "Genre: Family",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=14&sort_by=popularity.desc" to "Genre: Fantasy",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=36&sort_by=popularity.desc" to "Genre: History",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=27&sort_by=popularity.desc" to "Genre: Horror",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=10402&sort_by=popularity.desc" to "Genre: Music",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=9648&sort_by=popularity.desc" to "Genre: Mystery",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=10749&sort_by=popularity.desc" to "Genre: Romance",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=878&sort_by=popularity.desc" to "Genre: Sci-Fi",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_genres=53&sort_by=popularity.desc" to "Genre: Thriller"
+        "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D532%26sort_by%3Dpopularity.desc" to "OTT: aha"
     )
 
     private fun resolveImageUrl(path: String?, base: String = tmdbPosterBase): String? {
@@ -180,7 +162,7 @@ class CineGoHDProvider : MainAPI() {
         return when {
             lower.contains("anime") || lower.contains("crunchyroll") -> TvType.Anime
             lower.contains("korean") || lower.contains("drama") || requestUrl.contains("s=korea") -> TvType.AsianDrama
-            lower.contains("documentary") || requestUrl.contains("with_genres=99") -> TvType.Documentary
+            lower.contains("documentary") -> TvType.Documentary
             isTv -> TvType.TvSeries
             else -> TvType.Movie
         }
