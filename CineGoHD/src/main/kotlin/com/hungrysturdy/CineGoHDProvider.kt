@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-class CineGoProvider : MainAPI() {
+class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
     override var name = "CineGoHD"
     override val hasMainPage = true
