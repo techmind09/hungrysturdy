@@ -27,6 +27,7 @@ class SflixProvider : MainAPI() {
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
 
         val WEB_DOMAINS = listOf(
+            "https://moviesstreaming.site",
             "https://h5-api.aoneroom.com",
             "https://sflix.film"
         )
@@ -56,7 +57,7 @@ class SflixProvider : MainAPI() {
     }
 
     override var mainUrl = "https://sflix.film"
-    private val playerUrl = "https://mzfi.me"
+    private val playerUrl = "https://moviesstreaming.site"
     override var name = "Sflix"
     var iconUrl: String? =
         "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png"
@@ -607,34 +608,41 @@ class SflixProvider : MainAPI() {
         val emittedUrls = mutableSetOf<String>()
 
         for (server in servers) {
+            var serverFound = false
             for (domain in WEB_DOMAINS) {
                 try {
-                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?seep=all&subjectId=${server.id}" +
                         "&se=$season&ep=$episode&detailPath=${server.path}" +
                         "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                    val referer = "$playerUrl/spa/videoPlayPage/movies/${server.path}?id=${server.id}&type=/movie/detail&lang=en"
-                    val webHeaders = mapOf(
+                    val origin = if (domain.contains("aoneroom")) playerUrl else domain
+                    val referer = "$origin/"
+                    val webHeaders = mutableMapOf(
                         "User-Agent" to WEB_USER_AGENT,
                         "Referer" to referer,
-                        "Origin" to playerUrl,
+                        "Origin" to origin,
                         "Accept" to "application/json",
                         "Cookie" to userCookies,
-                        "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
-                        "x-request-lang" to "en",
-                        "x-vip-restrict" to "0",
+                        "X-Client-Info" to "{\"timezone\":\"Asia/Calcutta\"}",
+                        "X-Request-Lang" to "en",
+                        "x-fetc-url" to "h5sec",
+                        "x-fetch-thief" to "everyday",
+                        "x-fetch-thief1" to "everyday1",
+                        "X-Vip-Restrict" to "0",
                         "x-no-high-risk-restrict" to "0"
                     )
+                    if (isTokenValid(bearerToken)) {
+                        webHeaders["Authorization"] = "Bearer $bearerToken"
+                    }
 
                     val resp = app.get(playUrl, headers = webHeaders)
                     if (resp.code != 200) continue
                     var dataNode = mapper.readTree(resp.text).get("data")
 
-                    // The web cookie is short-lived. Fall back to the signed mobile
-                    // request so an expired bootstrap cookie does not disable every server.
+                    // Fallback to signed mobile auth headers if web response has no streams
                     if (!hasPlayableStreams(dataNode)) {
                         val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
                             put("Referer", referer)
-                            put("Origin", playerUrl)
+                            put("Origin", origin)
                         }
                         dataNode = runCatching {
                             mapper.readTree(app.get(playUrl, headers = mobileHeaders).text).get("data")
@@ -643,11 +651,13 @@ class SflixProvider : MainAPI() {
                     if (dataNode == null) continue
 
                     suspend fun emitStream(item: JsonNode, kind: String) {
-                        val streamUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return
+                        val streamUrl = item.get("url")?.asText()
+                            ?.replace("\\/", "/")
+                            ?.takeUnless { it.isBlank() } ?: return
                         if (!emittedUrls.add(streamUrl)) return
 
                         val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
-                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
+                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-Mb-Token"
                         val resolutions = item.get("resolutions")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
@@ -664,14 +674,18 @@ class SflixProvider : MainAPI() {
                             .maxOrNull() ?: 480
 
                         val qualityLabel = if (isDash && resolutions.contains(",")) {
-                            "1080p/720p/480p Auto"
+                            val cleanRes = resolutions.split(",")
+                                .mapNotNull { it.trim().toIntOrNull() }
+                                .sortedDescending()
+                                .joinToString("/") { "${it}p" }
+                            "$cleanRes Auto"
                         } else {
                             "${maxRes}p"
                         }
 
                         val streamHeaders = mutableMapOf(
-                            "Origin" to playerUrl,
-                            "Referer" to "$playerUrl/",
+                            "Origin" to origin,
+                            "Referer" to referer,
                             "User-Agent" to WEB_USER_AGENT,
                             "Accept" to "*/*"
                         )
@@ -681,6 +695,7 @@ class SflixProvider : MainAPI() {
                         }
 
                         anyFound = true
+                        serverFound = true
                         callback.invoke(
                             newExtractorLink(
                                 source = name,
@@ -688,7 +703,7 @@ class SflixProvider : MainAPI() {
                                 url = streamUrl,
                                 type = linkType
                             ) {
-                                this.referer = "$playerUrl/"
+                                this.referer = referer
                                 this.headers = streamHeaders
                                 this.quality = maxRes
                             }
@@ -697,14 +712,14 @@ class SflixProvider : MainAPI() {
                         loadCaptions(streamId, server.label, server.id, subtitleCallback)
                     }
 
-                    // 1. DASH streams (1080p, 720p, 480p with X-MB-Token)
+                    // 1. DASH streams (with X-Mb-Token & Origin/Referer)
                     dataNode.get("dash")?.takeIf { it.isArray }?.forEach { emitStream(it, "DASH") }
                     // 2. HLS streams
                     dataNode.get("hls")?.takeIf { it.isArray }?.forEach { emitStream(it, "HLS") }
-                    // 3. Direct MP4 streams (480p free stream)
+                    // 3. Direct MP4 streams
                     dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitStream(it, "MP4") }
 
-                    if (anyFound) break
+                    if (serverFound) break
                 } catch (_: Exception) {
                     continue
                 }
@@ -714,3 +729,4 @@ class SflixProvider : MainAPI() {
         return anyFound
     }
 }
+
