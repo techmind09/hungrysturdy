@@ -4,7 +4,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
 
-class CineGoProvider : MainAPI() {
+class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
     override var name = "CineGoHD"
     override val hasMainPage = true
@@ -74,6 +74,14 @@ class CineGoProvider : MainAPI() {
         "$mainUrl/ott/aha-532/" to "aha"
     )
 
+    private fun parseScore(raw: String?): Double? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.replace("★", "")
+            .replace("Rating", "", ignoreCase = true)
+            .trim()
+        return Regex("""\d+(?:\.\d+)?""").find(cleaned)?.value?.toDoubleOrNull()
+    }
+
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
@@ -100,7 +108,7 @@ class CineGoProvider : MainAPI() {
         val href = linkEl?.attr("href")?.let { fixUrl(it) } ?: return null
 
         val title = selectFirst("h3")?.text()?.trim()
-            ?: attr("title").trim()
+            ?: attr("title").trim().ifBlank { null }
             ?: return null
 
         val posterUrl = selectFirst("img")?.let {
@@ -109,12 +117,7 @@ class CineGoProvider : MainAPI() {
 
         val yearText = selectFirst(".c-meta span")?.text()
         val year = Regex("""\b(19|20)\d{2}\b""").find(yearText ?: "")?.value?.toIntOrNull()
-
-        val rating = selectFirst(".imdb")?.text()
-            ?.replace("★", "")
-            ?.replace("Rating", "")
-            ?.trim()
-            ?.toRatingInt()
+        val scoreVal = parseScore(selectFirst(".imdb")?.text())
 
         val isSeries = href.contains("/series/") ||
                 yearText?.contains("Series", ignoreCase = true) == true ||
@@ -124,13 +127,13 @@ class CineGoProvider : MainAPI() {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = posterUrl
                 this.year = year
-                this.rating = rating
+                addScore(scoreVal?.toString())
             }
         } else {
             newMovieSearchResponse(title, href, TvType.Movie) {
                 this.posterUrl = posterUrl
                 this.year = year
-                this.rating = rating
+                addScore(scoreVal?.toString())
             }
         }
     }
@@ -153,11 +156,7 @@ class CineGoProvider : MainAPI() {
 
         val metaText = document.select("#mMeta, .meta-row").text()
         val year = Regex("""\b(19|20)\d{2}\b""").find(metaText)?.value?.toIntOrNull()
-        val rating = document.selectFirst(".imdb")?.text()
-            ?.replace("★", "")
-            ?.replace("Rating", "")
-            ?.trim()
-            ?.toRatingInt()
+        val scoreVal = parseScore(document.selectFirst(".imdb")?.text())
 
         val isSeries = url.contains("/series/") ||
                 document.select("#epBox").isNotEmpty() ||
@@ -207,7 +206,7 @@ class CineGoProvider : MainAPI() {
                 this.backgroundPosterUrl = backdrop
                 this.plot = description
                 this.year = year
-                this.rating = rating
+                addScore(scoreVal?.toString())
                 this.recommendations = recommendations
             }
         } else {
@@ -216,7 +215,7 @@ class CineGoProvider : MainAPI() {
                 this.backgroundPosterUrl = backdrop
                 this.plot = description
                 this.year = year
-                this.rating = rating
+                addScore(scoreVal?.toString())
                 this.recommendations = recommendations
             }
         }
@@ -285,7 +284,6 @@ class CineGoProvider : MainAPI() {
             }
         }
 
-        // Fallback REST availability endpoint
         val tmdbMatch = Regex("""/(movie|tv|series)/(\d+)""").find(data)
         if (tmdbMatch != null) {
             val type = if (tmdbMatch.groupValues[1] == "movie") "movie" else "tv"
@@ -337,6 +335,16 @@ class Play4uExtractor : ExtractorApi() {
     override val mainUrl = "https://play4u.org"
     override val requiresReferer = true
 
+    private fun resolveUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$mainUrl$trimmed"
+            else -> "$mainUrl/$trimmed"
+        }
+    }
+
     override suspend fun getUrl(
         url: String,
         referer: String?,
@@ -350,24 +358,19 @@ class Play4uExtractor : ExtractorApi() {
 
         val sources = linkedSetOf<String>()
 
-        // 1. Direct <source> / <video> tags
         document.select("video source[src], source[src]").forEach { el ->
-            val src = el.attr("src").trim()
-            if (src.isNotBlank()) sources.add(fixUrl(src))
+            resolveUrl(el.attr("src"))?.let { sources.add(it) }
         }
 
-        // 2. Unpack Dean Edwards packed JS if present
         val unpacked = getAndUnpack(html)
         val searchBlob = "$html\n${unpacked ?: ""}"
 
-        // 3. Extract m3u8 / mp4 streams
         Regex("""https?://[^"'\s\\<>]+\.(?:m3u8|mp4)[^"'\s\\<>]*""")
             .findAll(searchBlob)
             .forEach { match ->
                 sources.add(match.value.replace("\\/", "/"))
             }
 
-        // 4. Extract subtitles (.vtt / .srt) if present
         Regex("""https?://[^"'\s\\<>]+\.(?:vtt|srt)[^"'\s\\<>]*""")
             .findAll(searchBlob)
             .forEach { match ->
@@ -391,9 +394,8 @@ class Play4uExtractor : ExtractorApi() {
             )
         }
 
-        // 5. Fallback to standard extractors if no direct media URL was found
         if (sources.isEmpty()) {
-            val nestedIframe = document.selectFirst("iframe[src]")?.attr("src")?.let { fixUrlNull(it) }
+            val nestedIframe = resolveUrl(document.selectFirst("iframe[src]")?.attr("src"))
             if (nestedIframe != null && nestedIframe != url) {
                 loadExtractor(nestedIframe, url, subtitleCallback, callback)
             }
