@@ -1,4 +1,4 @@
-package com.india
+package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
