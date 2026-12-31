@@ -1,23 +1,16 @@
 package com.hungrysturdy
 
 import android.content.Context
-import com.hungrysturdy.donation.DonationDialogFragment
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
-        // Main Providers
-        registerMainAPI(PrmoviesProvider())
-        registerMainAPI(KatDramaProvider())
-        registerMainAPI(DramaVerseProvider())
-        registerMainAPI(GokuHDProvider())
-        registerMainAPI(ToonPlayProvider())
+        // Main Provider
         registerMainAPI(SkymoviesHD())
 
-        // Extractors Registration
-        registerExtractorAPI(GokuHDExtractor())
+        // Shared / SkyMovies Extractors
         registerExtractorAPI(KatFastDlServer())
         registerExtractorAPI(KatHubCloudExtractor())
         registerExtractorAPI(HubCloudDrive())
@@ -47,18 +40,6 @@ class Plugin : Plugin() {
         registerExtractorAPI(SkyMultiCloudNew3())
         registerExtractorAPI(SkyDlInstantExtractor())
         registerExtractorAPI(SkyHowBlogsExtractor())
-
-        // ToonPlay Extractors
-        registerExtractorAPI(FlixCloudExtractor())
-        registerExtractorAPI(AbyssPlayerExtractor())
-        registerExtractorAPI(RavokExtractor())
-
-        // Ek hi jagah se poore plugin ke liye Donation Dialog
-        openSettings = { ctx ->
-            DonationDialogFragment.show(
-                context = ctx,
-                pluginName = "Hungrysturdy Plugins"
-            )
-        }
     }
 }
+
