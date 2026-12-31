@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import java.util.Collections
 
 class Play4uExtractor : ExtractorApi() {
     override val name = "Play4u"
@@ -26,7 +27,10 @@ class Play4uExtractor : ExtractorApi() {
         val body = res.text
 
         // 1. Direct m3u8 / mp4 / mkv matches in embed HTML/JS
-        val mediaRegex = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        val mediaRegex = Regex(
+            """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
+            RegexOption.IGNORE_CASE
+        )
         val foundUrls = mediaRegex.findAll(body)
             .map { it.value.replace("\\/", "/") }
             .distinct()
@@ -497,6 +501,7 @@ class CineGoHDProvider : MainAPI() {
 
         if (tmdbId == 0) return false
 
+        val collectedLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
         var foundAny = false
 
         // 1. Direct Download Manager API (cghddm)
@@ -512,7 +517,10 @@ class CineGoHDProvider : MainAPI() {
                     .ifEmpty { dlJson.optString("link") }
 
                 if (downloadUrl.startsWith("http")) {
-                    foundAny = loadExtractor(downloadUrl, pageUrl, subtitleCallback, callback) || foundAny
+                    val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
+                        collectedLinks.add(link)
+                    }
+                    if (ok) foundAny = true
                 }
             } catch (_: Exception) {
             }
@@ -539,33 +547,33 @@ class CineGoHDProvider : MainAPI() {
 
                         if (!embedUrl.startsWith("http")) return@async false
 
+                        val beforeCount = collectedLinks.size
                         if (serverKey == "play4u") {
-                            var emitted = false
                             Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
-                                emitted = true
-                                callback(link)
+                                collectedLinks.add(link)
                             }
-                            emitted || loadExtractor(embedUrl, pageUrl, subtitleCallback, callback)
+                            if (collectedLinks.size == beforeCount) {
+                                loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                    collectedLinks.add(link)
+                                }
+                            }
                         } else {
-                            var emitted = false
-                            val ok = loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
-                                emitted = true
-                                callback(
-                                    newExtractorLink(
-                                        source = "$name ($serverLabel)",
-                                        name = "$serverLabel - ${link.name}",
-                                        url = link.url,
-                                        type = link.type
-                                    ) {
-                                        this.referer = link.referer
-                                        this.quality = link.quality
-                                        this.headers = link.headers
-                                        this.extractorData = link.extractorData
-                                    }
-                                )
+                            loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                val wrapped = newExtractorLink(
+                                    source = "$name ($serverLabel)",
+                                    name = "$serverLabel - ${link.name}",
+                                    url = link.url,
+                                    type = link.type
+                                ) {
+                                    this.referer = link.referer
+                                    this.quality = link.quality
+                                    this.headers = link.headers
+                                    this.extractorData = link.extractorData
+                                }
+                                collectedLinks.add(wrapped)
                             }
-                            ok || emitted
                         }
+                        collectedLinks.size > beforeCount
                     } catch (_: Exception) {
                         false
                     }
@@ -573,7 +581,11 @@ class CineGoHDProvider : MainAPI() {
             }.awaitAll()
         }
 
-        return foundAny || results.any { it }
+        for (link in collectedLinks) {
+            callback(link)
+        }
+
+        return foundAny || results.any { it } || collectedLinks.isNotEmpty()
     }
 }
 
