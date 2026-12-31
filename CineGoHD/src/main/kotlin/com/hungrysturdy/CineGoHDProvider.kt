@@ -127,13 +127,13 @@ class CineGoHDProvider : MainAPI() {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = posterUrl
                 this.year = year
-                addScore(scoreVal?.toString())
+                score = scoreVal?.let { Score.from10(it) }
             }
         } else {
             newMovieSearchResponse(title, href, TvType.Movie) {
                 this.posterUrl = posterUrl
                 this.year = year
-                addScore(scoreVal?.toString())
+                score = scoreVal?.let { Score.from10(it) }
             }
         }
     }
@@ -206,7 +206,7 @@ class CineGoHDProvider : MainAPI() {
                 this.backgroundPosterUrl = backdrop
                 this.plot = description
                 this.year = year
-                addScore(scoreVal?.toString())
+                score = scoreVal?.let { Score.from10(it) }
                 this.recommendations = recommendations
             }
         } else {
@@ -215,7 +215,7 @@ class CineGoHDProvider : MainAPI() {
                 this.backgroundPosterUrl = backdrop
                 this.plot = description
                 this.year = year
-                addScore(scoreVal?.toString())
+                score = scoreVal?.let { Score.from10(it) }
                 this.recommendations = recommendations
             }
         }
