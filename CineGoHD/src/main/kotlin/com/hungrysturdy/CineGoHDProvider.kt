@@ -1,268 +1,223 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
-import org.json.JSONObject
-import java.net.URLEncoder
+import org.jsoup.nodes.Element
 
-class CineGoHDProvider : MainAPI() {
+class CineGoProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
     override var name = "CineGoHD"
     override val hasMainPage = true
-    override var lang = "en"
+    override var lang = "hi"
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(
         TvType.Movie,
-        TvType.TvSeries
+        TvType.TvSeries,
+        TvType.Anime,
+        TvType.AsianDrama
     )
-
-    private val tmdbImageBase = "https://image.tmdb.org/t/p/w500"
-    private val tmdbBackdropBase = "https://image.tmdb.org/t/p/w1280"
-    private val ottApi = "$mainUrl/wp-json/cinego/v1/ott"
 
     override val mainPage = mainPageOf(
-        // Main Sections - Movies (API + HTML Fallback)
-        "$ottApi?feed=/discover/movie&filters=sort_by=popularity.desc&page=" to "Trending Movies",
-        "$ottApi?feed=/discover/movie&filters=sort_by=primary_release_date.desc&page=" to "New Releases",
-        "$ottApi?feed=/discover/movie&filters=sort_by=vote_average.desc&vote_count.gte=200&page=" to "Top Rated Movies",
+        // Main Sections
+        "$mainUrl/" to "Trending & Latest",
+        "$mainUrl/movies/" to "All Movies",
+        "$mainUrl/series/" to "TV & Web Series",
+        "$mainUrl/trending/" to "Trending Now",
 
-        // Main Sections - TV Series
-        "$ottApi?feed=/discover/tv&filters=sort_by=popularity.desc&page=" to "Trending TV Shows",
-        "$ottApi?feed=/discover/tv&filters=sort_by=vote_average.desc&vote_count.gte=150&page=" to "Top Rated TV Shows",
+        // Languages
+        "$mainUrl/movies/language/hi/" to "Hindi Movies",
+        "$mainUrl/movies/language/en/" to "English Movies",
+        "$mainUrl/movies/language/bn/" to "Bangla Movies",
+        "$mainUrl/movies/country/IN/language/hi/" to "Bollywood",
+        "$mainUrl/movies/country/US/language/en/" to "Hollywood",
+        "$mainUrl/movies/country/BD/language/bn/" to "Dhallywood",
 
-        // Languages / Regions
-        "$ottApi?feed=/discover/movie&filters=with_original_language=en&sort_by=popularity.desc&page=" to "Hollywood (English)",
-        "$ottApi?feed=/discover/movie&filters=with_original_language=hi&sort_by=popularity.desc&page=" to "Bollywood (Hindi)",
-        "$ottApi?feed=/discover/movie&filters=with_original_language=bn&sort_by=popularity.desc&page=" to "Dhallywood (Bangla)",
+        // Genres / Categories
+        "$mainUrl/genre/action/" to "Action",
+        "$mainUrl/genre/adventure/" to "Adventure",
+        "$mainUrl/genre/sci-fi/" to "Sci-Fi",
+        "$mainUrl/genre/horror/" to "Horror",
+        "$mainUrl/genre/thriller/" to "Thriller",
+        "$mainUrl/genre/drama/" to "Drama",
+        "$mainUrl/genre/romance/" to "Romance",
+        "$mainUrl/genre/animation/" to "Animation",
+        "$mainUrl/genre/comedy/" to "Comedy",
+        "$mainUrl/genre/crime/" to "Crime",
+        "$mainUrl/genre/fantasy/" to "Fantasy",
+        "$mainUrl/genre/mystery/" to "Mystery",
+        "$mainUrl/genre/history/" to "History",
+        "$mainUrl/genre/family/" to "Family",
+        "$mainUrl/genre/documentary/" to "Documentary",
 
-        // OTT Platforms (TMDB Networks / Watch Providers)
-        "$ottApi?feed=/discover/tv&filters=with_networks=213&sort_by=popularity.desc&page=" to "OTT - Netflix",
-        "$ottApi?feed=/discover/tv&filters=with_networks=1024&sort_by=popularity.desc&page=" to "OTT - Amazon Prime",
-        "$ottApi?feed=/discover/tv&filters=with_networks=2739&sort_by=popularity.desc&page=" to "OTT - Disney+",
-        "$ottApi?feed=/discover/tv&filters=with_networks=3919&sort_by=popularity.desc&page=" to "OTT - JioHotstar",
-        "$ottApi?feed=/discover/tv&filters=with_networks=3477&sort_by=popularity.desc&page=" to "OTT - Zee5",
-        "$ottApi?feed=/discover/tv&filters=with_networks=2552&sort_by=popularity.desc&page=" to "OTT - Apple TV+",
-        "$ottApi?feed=/discover/tv&filters=with_networks=49&sort_by=popularity.desc&page=" to "OTT - Max (HBO)",
-        "$ottApi?feed=/discover/tv&filters=with_networks=453&sort_by=popularity.desc&page=" to "OTT - Hulu",
-        "$ottApi?feed=/discover/tv&filters=with_networks=1112&sort_by=popularity.desc&page=" to "OTT - Crunchyroll",
-        "$ottApi?feed=/discover/tv&filters=with_networks=4330&sort_by=popularity.desc&page=" to "OTT - Paramount+",
-        "$ottApi?feed=/discover/tv&filters=with_networks=3353&sort_by=popularity.desc&page=" to "OTT - Peacock",
-
-        // All Genres
-        "$ottApi?feed=/discover/movie&filters=with_genres=28&sort_by=popularity.desc&page=" to "Genre - Action",
-        "$ottApi?feed=/discover/movie&filters=with_genres=12&sort_by=popularity.desc&page=" to "Genre - Adventure",
-        "$ottApi?feed=/discover/movie&filters=with_genres=16&sort_by=popularity.desc&page=" to "Genre - Animation",
-        "$ottApi?feed=/discover/movie&filters=with_genres=35&sort_by=popularity.desc&page=" to "Genre - Comedy",
-        "$ottApi?feed=/discover/movie&filters=with_genres=80&sort_by=popularity.desc&page=" to "Genre - Crime",
-        "$ottApi?feed=/discover/movie&filters=with_genres=99&sort_by=popularity.desc&page=" to "Genre - Documentary",
-        "$ottApi?feed=/discover/movie&filters=with_genres=18&sort_by=popularity.desc&page=" to "Genre - Drama",
-        "$ottApi?feed=/discover/movie&filters=with_genres=10751&sort_by=popularity.desc&page=" to "Genre - Family",
-        "$ottApi?feed=/discover/movie&filters=with_genres=14&sort_by=popularity.desc&page=" to "Genre - Fantasy",
-        "$ottApi?feed=/discover/movie&filters=with_genres=36&sort_by=popularity.desc&page=" to "Genre - History",
-        "$ottApi?feed=/discover/movie&filters=with_genres=27&sort_by=popularity.desc&page=" to "Genre - Horror",
-        "$ottApi?feed=/discover/movie&filters=with_genres=9648&sort_by=popularity.desc&page=" to "Genre - Mystery",
-        "$ottApi?feed=/discover/movie&filters=with_genres=10749&sort_by=popularity.desc&page=" to "Genre - Romance",
-        "$ottApi?feed=/discover/movie&filters=with_genres=878&sort_by=popularity.desc&page=" to "Genre - Sci-Fi",
-        "$ottApi?feed=/discover/movie&filters=with_genres=53&sort_by=popularity.desc&page=" to "Genre - Thriller"
+        // OTT Platforms
+        "$mainUrl/ott/netflix-8/" to "Netflix",
+        "$mainUrl/ott/amazon-prime-video-119/" to "Amazon Prime Video",
+        "$mainUrl/ott/disney-plus-337/" to "Disney Plus",
+        "$mainUrl/ott/hbo-max-1899/" to "HBO Max",
+        "$mainUrl/ott/apple-tv-350/" to "Apple TV+",
+        "$mainUrl/ott/hulu-15/" to "Hulu",
+        "$mainUrl/ott/paramount-plus-531/" to "Paramount Plus",
+        "$mainUrl/ott/crunchyroll-283/" to "Crunchyroll",
+        "$mainUrl/ott/zee5-232/" to "Zee5",
+        "$mainUrl/ott/sony-liv-237/" to "Sony Liv",
+        "$mainUrl/ott/jiohotstar-2336/" to "JioHotstar",
+        "$mainUrl/ott/hoichoi-315/" to "Hoichoi",
+        "$mainUrl/ott/peacock-premium-386/" to "Peacock Premium",
+        "$mainUrl/ott/mubi-11/" to "MUBI",
+        "$mainUrl/ott/rakuten-viki-344/" to "Rakuten Viki",
+        "$mainUrl/ott/tubi-tv-73/" to "Tubi TV",
+        "$mainUrl/ott/pluto-tv-300/" to "Pluto TV",
+        "$mainUrl/ott/discovery-524/" to "Discovery+",
+        "$mainUrl/ott/shahid-vip-1715/" to "Shahid VIP",
+        "$mainUrl/ott/viu-158/" to "Viu",
+        "$mainUrl/ott/iqiyi-581/" to "iQIYI",
+        "$mainUrl/ott/aha-532/" to "aha"
     )
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val isTv = request.data.contains("/discover/tv")
-        val items = mutableListOf<SearchResponse>()
+    override suspend fun getMainPage(
+        page: Int,
+        request: MainPageRequest
+    ): HomePageResponse {
+        val url = if (page == 1) request.data else "${request.data}page/$page/"
+        val document = app.get(url).document
 
-        // 1. Properly encode nested `filters` param for WordPress REST API
-        val parts = request.data.split("filters=")
-        val apiUrl = if (parts.size == 2) {
-            val basePart = parts[0]
-            val rawFilters = parts[1] + page
-            val encodedFilters = URLEncoder.encode(rawFilters, "UTF-8")
-            "${basePart}filters=$encodedFilters"
-        } else {
-            request.data + page
-        }
+        val items = document.select("a.card, article.card, .cgTrack .card").mapNotNull {
+            it.toSearchResult()
+        }.distinctBy { it.url }
 
-        try {
-            val text = app.get(
-                url = apiUrl,
-                referer = "$mainUrl/",
-                headers = mapOf("Accept" to "application/json")
-            ).text
+        return newHomePageResponse(
+            list = HomePageList(
+                name = request.name,
+                list = items,
+                isHorizontalImages = false
+            ),
+            hasNext = items.isNotEmpty()
+        )
+    }
 
-            val root = JSONObject(text)
-            val arr = root.optJSONArray("results")
-                ?: root.optJSONArray("data")
-                ?: root.optJSONObject("data")?.optJSONArray("results")
+    private fun Element.toSearchResult(): SearchResponse? {
+        val linkEl = if (tagName() == "a") this else selectFirst("a[href]")
+        val href = linkEl?.attr("href")?.let { fixUrl(it) } ?: return null
 
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val id = obj.optInt("id", 0)
-                    val title = obj.optString("title").ifBlank { obj.optString("name") }
-                    if (id == 0 || title.isBlank()) continue
+        val title = selectFirst("h3")?.text()?.trim()
+            ?: attr("title").trim()
+            ?: return null
 
-                    val posterPath = obj.optString("poster_path")
-                    val poster = if (posterPath.startsWith("/")) "$tmdbImageBase$posterPath" else fixPosterUrl(posterPath)
+        val posterUrl = selectFirst("img")?.let {
+            it.attr("src").ifBlank { it.attr("data-src") }
+        }?.let { fixUrlNull(it) }
 
-                    if (isTv) {
-                        items.add(newTvSeriesSearchResponse(title, "$mainUrl/series/$id/", TvType.TvSeries) {
-                            this.posterUrl = poster
-                        })
-                    } else {
-                        items.add(newMovieSearchResponse(title, "$mainUrl/movie/$id/", TvType.Movie) {
-                            this.posterUrl = poster
-                        })
-                    }
-                }
+        val yearText = selectFirst(".c-meta span")?.text()
+        val year = Regex("""\b(19|20)\d{2}\b""").find(yearText ?: "")?.value?.toIntOrNull()
+
+        val rating = selectFirst(".imdb")?.text()
+            ?.replace("★", "")
+            ?.replace("Rating", "")
+            ?.trim()
+            ?.toRatingInt()
+
+        val isSeries = href.contains("/series/") ||
+                yearText?.contains("Series", ignoreCase = true) == true ||
+                yearText?.contains("TV", ignoreCase = true) == true
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                this.posterUrl = posterUrl
+                this.year = year
+                this.rating = rating
             }
-        } catch (_: Exception) {}
-
-        // 2. HTML Fallback if REST API returns empty (uses actual CineGoHD homepage structure)
-        if (items.isEmpty() && page == 1) {
-            try {
-                val doc = app.get(mainUrl, referer = "$mainUrl/").document
-                val sectionSelector = when (request.name) {
-                    "Trending Movies" -> "#cg21-trending .card"
-                    "New Releases" -> "#featuredReleasesGrid .card"
-                    "Hollywood (English)" -> "#englishMoviesGrid .card"
-                    "Bollywood (Hindi)" -> "#hindiMoviesGrid .card"
-                    "Dhallywood (Bangla)" -> "#banglaMoviesGrid .card"
-                    "Trending TV Shows", "Top Rated TV Shows" -> "#seriesGrid .card"
-                    else -> ".cgTrack .card, article.card"
-                }
-
-                doc.select(sectionSelector).forEach { el ->
-                    val link = if (el.tagName() == "a") el.attr("href") else el.selectFirst("a")?.attr("href") ?: return@forEach
-                    val title = el.selectFirst("h3")?.text()?.trim() ?: el.attr("title").ifBlank { return@forEach }
-                    val img = el.selectFirst("img")
-                    val rawPoster = img?.attr("data-src")?.ifBlank { img.attr("src") }
-                    val poster = fixPosterUrl(rawPoster)
-                    val tvItem = link.contains("/series/") || link.contains("/tv/")
-
-                    if (tvItem) {
-                        items.add(newTvSeriesSearchResponse(title, fixUrl(link), TvType.TvSeries) {
-                            this.posterUrl = poster
-                        })
-                    } else {
-                        items.add(newMovieSearchResponse(title, fixUrl(link), TvType.Movie) {
-                            this.posterUrl = poster
-                        })
-                    }
-                }
-            } catch (_: Exception) {}
+        } else {
+            newMovieSearchResponse(title, href, TvType.Movie) {
+                this.posterUrl = posterUrl
+                this.year = year
+                this.rating = rating
+            }
         }
-
-        return newHomePageResponse(request.name, items.distinctBy { it.url })
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val doc = app.get("$mainUrl/search/?q=$encoded", referer = "$mainUrl/").document
-        val results = mutableListOf<SearchResponse>()
-
-        doc.select("article.card, .filmTile, a.card").forEach { el ->
-            val link = if (el.tagName() == "a") el.attr("href") else el.selectFirst("a")?.attr("href") ?: return@forEach
-            val title = el.selectFirst("h3, .filmTitle, .title")?.text()?.trim() ?: el.attr("title").ifBlank { return@forEach }
-            val img = el.selectFirst("img")
-            val rawPoster = img?.attr("data-src")?.ifBlank { img.attr("src") }
-            val poster = fixPosterUrl(rawPoster)
-            val isTv = link.contains("/series/") || link.contains("/tv/")
-
-            if (isTv) {
-                results.add(newTvSeriesSearchResponse(title, fixUrl(link), TvType.TvSeries) {
-                    this.posterUrl = poster
-                })
-            } else {
-                results.add(newMovieSearchResponse(title, fixUrl(link), TvType.Movie) {
-                    this.posterUrl = poster
-                })
-            }
-        }
-        return results.distinctBy { it.url }
+        val url = "$mainUrl/search/?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+        val document = app.get(url).document
+        return document.select("a.card, article.card, .title-result").mapNotNull {
+            it.toSearchResult()
+        }.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val doc = app.get(url, referer = "$mainUrl/").document
-        val seedJson = doc.selectFirst("script#cgSeed")?.data() ?: return null
-        val jsonObj = JSONObject(seedJson)
-        val item = jsonObj.optJSONObject("item") ?: return null
-        val kind = jsonObj.optString("kind", if (url.contains("/series/") || url.contains("/tv/")) "tv" else "movie")
+        val document = app.get(url).document
 
-        val tmdbId = item.optInt("id")
-        val imdbId = item.optString("imdb_id", "").takeIf { it.isNotBlank() }
-        val title = item.optString("title").ifBlank { item.optString("name", "Unknown") }
-        val overview = item.optString("overview")
-        val posterPath = item.optString("poster_path")
-        val backdropPath = item.optString("backdrop_path")
-        val year = item.optString("release_date").ifBlank { item.optString("first_air_date") }
-            .take(4).toIntOrNull()
-        val ratingVal = item.optDouble("vote_average", 0.0)
+        val title = document.selectFirst("#mTitle, h1")?.text()?.trim() ?: return null
+        val poster = document.selectFirst("#mPoster, .poster img")?.attr("src")?.let { fixUrlNull(it) }
+        val backdrop = document.selectFirst("#mBackdrop, .bgimg")?.attr("src")?.let { fixUrlNull(it) }
+        val description = document.selectFirst("#mSyn, p.syn")?.text()?.trim()
 
-        val posterUrl = if (posterPath.startsWith("/")) "$tmdbImageBase$posterPath" else fixPosterUrl(posterPath)
-        val backgroundUrl = if (backdropPath.startsWith("/")) "$tmdbBackdropBase$backdropPath" else posterUrl
+        val metaText = document.select("#mMeta, .meta-row").text()
+        val year = Regex("""\b(19|20)\d{2}\b""").find(metaText)?.value?.toIntOrNull()
+        val rating = document.selectFirst(".imdb")?.text()
+            ?.replace("★", "")
+            ?.replace("Rating", "")
+            ?.trim()
+            ?.toRatingInt()
 
-        val genresArr = item.optJSONArray("genres")
-        val tags = mutableListOf<String>()
-        if (genresArr != null) {
-            for (i in 0 until genresArr.length()) {
-                tags.add(genresArr.getJSONObject(i).optString("name"))
-            }
+        val isSeries = url.contains("/series/") ||
+                document.select("#epBox").isNotEmpty() ||
+                metaText.contains("TV Series", ignoreCase = true)
+
+        val recommendations = document.select("#relGrid .card, #relGrid article").mapNotNull {
+            it.toSearchResult()
         }
 
-        return if (kind == "tv") {
+        if (isSeries) {
             val episodes = mutableListOf<Episode>()
-            val seasonsArr = item.optJSONArray("seasons")
-            if (seasonsArr != null) {
-                for (s in 0 until seasonsArr.length()) {
-                    val seasonObj = seasonsArr.getJSONObject(s)
-                    val seasonNum = seasonObj.optInt("season_number")
-                    val epCount = seasonObj.optInt("episode_count")
-                    if (seasonNum <= 0 || epCount <= 0) continue
+            val seriesId = Regex("""/series/(\d+)""").find(url)?.groupValues?.getOrNull(1)
 
-                    for (e in 1..epCount) {
-                        val epData = JSONObject().apply {
-                            put("tmdbId", tmdbId)
-                            put("imdbId", imdbId ?: "")
-                            put("kind", "tv")
-                            put("season", seasonNum)
-                            put("episode", e)
-                        }.toString()
-
-                        episodes.add(
-                            newEpisode(epData) {
-                                this.name = "Episode $e"
-                                this.season = seasonNum
-                                this.episode = e
-                                this.posterUrl = posterUrl
-                            }
-                        )
-                    }
+            document.select("#epGrid button[data-ep]").forEach { btn ->
+                val epNum = btn.attr("data-ep").toIntOrNull() ?: return@forEach
+                val epName = btn.selectFirst("b")?.text()?.trim() ?: "Episode $epNum"
+                val epThumb = btn.selectFirst("img")?.attr("src")?.let { fixUrlNull(it) }
+                val seasonNum = document.selectFirst("#seasonSelect")?.`val`()?.toIntOrNull() ?: 1
+                val epUrl = if (seriesId != null) {
+                    "$mainUrl/series/$seriesId/season/$seasonNum/episode/$epNum/"
+                } else {
+                    url
                 }
+
+                episodes.add(
+                    newEpisode(epUrl) {
+                        this.name = epName
+                        this.season = seasonNum
+                        this.episode = epNum
+                        this.posterUrl = epThumb
+                    }
+                )
             }
 
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-                this.posterUrl = posterUrl
-                this.backgroundPosterUrl = backgroundUrl
-                this.plot = overview
+            if (episodes.isEmpty()) {
+                episodes.add(
+                    newEpisode(url) {
+                        this.name = "Watch Series"
+                        this.season = 1
+                        this.episode = 1
+                    }
+                )
+            }
+
+            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
+                this.plot = description
                 this.year = year
-                this.tags = tags
-                this.score = Score.from10(ratingVal)
+                this.rating = rating
+                this.recommendations = recommendations
             }
         } else {
-            val dataString = JSONObject().apply {
-                put("tmdbId", tmdbId)
-                put("imdbId", imdbId ?: "")
-                put("kind", "movie")
-            }.toString()
-
-            newMovieLoadResponse(title, url, TvType.Movie, dataString) {
-                this.posterUrl = posterUrl
-                this.backgroundPosterUrl = backgroundUrl
-                this.plot = overview
+            return newMovieLoadResponse(title, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.backgroundPosterUrl = backdrop
+                this.plot = description
                 this.year = year
-                this.tags = tags
-                this.score = Score.from10(ratingVal)
-                this.duration = item.optInt("runtime").takeIf { it > 0 }
+                this.rating = rating
+                this.recommendations = recommendations
             }
         }
     }
@@ -273,109 +228,175 @@ class CineGoHDProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val json = JSONObject(data)
-        val tmdbId = json.optInt("tmdbId")
-        val imdbId = json.optString("imdbId")
-        val kind = json.optString("kind", "movie")
-        val season = json.optInt("season", 1)
-        val episode = json.optInt("episode", 1)
-        val idToUse = imdbId.ifBlank { tmdbId.toString() }
+        val document = app.get(data).document
 
-        var foundLinks = false
+        val servers = linkedMapOf<String, String>()
+        document.select("button.cgPick[data-server]").forEach { btn ->
+            val key = btn.attr("data-server").trim().lowercase()
+            val label = btn.text().trim().ifBlank { key }
+            if (key.isNotEmpty()) {
+                servers[key] = label
+            }
+        }
 
-        // 1. Direct Download API check (cghddm) - Movies only
-        if (kind == "movie") {
-            try {
-                val dlRes = app.get("$mainUrl/wp-json/cghddm/v1/movie/$tmdbId", referer = "$mainUrl/").text
-                val urlRegex = Regex("""https?://[^\s"']+\.(?:m3u8|mp4|mkv)(?:\?[^\s"']*)?""", RegexOption.IGNORE_CASE)
-                val matches = urlRegex.findAll(dlRes).map { it.value }.distinct().toList()
-                matches.forEach { linkUrl ->
-                    foundLinks = true
-                    callback.invoke(
-                        newExtractorLink(
-                            source = name,
-                            name = "CineGo HD Direct",
-                            url = linkUrl,
-                            type = if (linkUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = "$mainUrl/"
-                            this.quality = Qualities.P1080.value
-                        }
-                    )
+        val iframeSrc = document.selectFirst("iframe[src]")
+            ?.attr("src")
+            ?.let { fixUrlNull(it) }
+            ?.takeIf { !it.contains("about:blank") }
+
+        if (iframeSrc != null) {
+            dispatchEmbed(iframeSrc, data, subtitleCallback, callback)
+        }
+
+        val imdbId = Regex("""(tt\d{5,})""")
+            .find(iframeSrc ?: "")?.groupValues?.getOrNull(1)
+            ?: Regex("""(tt\d{5,})""").find(data)?.groupValues?.getOrNull(1)
+            ?: Regex("""(tt\d{5,})""").find(document.html())?.groupValues?.getOrNull(1)
+
+        val epMatch = Regex("""/season/(\d+)/episode/(\d+)""").find(data)
+        val season = epMatch?.groupValues?.getOrNull(1)
+        val episode = epMatch?.groupValues?.getOrNull(2)
+
+        if (imdbId != null) {
+            val candidates = mutableListOf<String>()
+
+            if (servers.containsKey("play4u") || iframeSrc?.contains("play4u") == true) {
+                val play4uUrl = if (season != null && episode != null) {
+                    "https://play4u.org/$imdbId-$season-$episode"
+                } else {
+                    "https://play4u.org/$imdbId"
                 }
-            } catch (_: Exception) {}
+                candidates.add(play4uUrl)
+            }
+
+            if (servers.containsKey("binge")) {
+                val bingeUrl = if (season != null && episode != null) {
+                    "$mainUrl/embed/binge/$imdbId/$season/$episode"
+                } else {
+                    "$mainUrl/embed/binge/$imdbId"
+                }
+                candidates.add(bingeUrl)
+            }
+
+            candidates.distinct().forEach { embedUrl ->
+                if (embedUrl != iframeSrc) {
+                    dispatchEmbed(embedUrl, "$mainUrl/", subtitleCallback, callback)
+                }
+            }
         }
 
-        // 2. Pro Server (bingeapi.st) via WebViewResolver
-        val bingeUrl = if (kind == "tv") {
-            "https://bingeapi.st/embed/tv/$tmdbId/$season/$episode"
-        } else {
-            "https://bingeapi.st/embed/movie/$tmdbId"
-        }
-        try {
-            val resolver = WebViewResolver(
-                interceptUrl = Regex("""https?://.*\.(m3u8|mp4)(\?.*)?""", RegexOption.IGNORE_CASE),
-                additionalUrls = listOf(Regex("""https?://.*/(playlist|master|index).*""", RegexOption.IGNORE_CASE))
-            )
-            val intercepted = app.get(
-                url = bingeUrl,
-                referer = "$mainUrl/",
-                interceptor = resolver
-            )
-            val streamUrl = intercepted.url
-            if (streamUrl.contains(".m3u8") || streamUrl.contains(".mp4")) {
-                foundLinks = true
+        // Fallback REST availability endpoint
+        val tmdbMatch = Regex("""/(movie|tv|series)/(\d+)""").find(data)
+        if (tmdbMatch != null) {
+            val type = if (tmdbMatch.groupValues[1] == "movie") "movie" else "tv"
+            val tmdbId = tmdbMatch.groupValues[2]
+            val apiUrl = "$mainUrl/wp-json/cinego/v1/availability?type=$type&id=$tmdbId"
+            val res = runCatching { app.get(apiUrl, referer = data).text }.getOrDefault("")
+            Regex("""https?://[^"'\s\\]+\.(?:m3u8|mp4)[^"'\s\\]*""").findAll(res).forEach { match ->
+                val streamUrl = match.value.replace("\\/", "/")
                 callback.invoke(
                     newExtractorLink(
                         source = name,
-                        name = "CineGo Pro",
+                        name = "$name Direct",
                         url = streamUrl,
                         type = if (streamUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     ) {
-                        this.referer = "https://bingeapi.st/"
-                        this.quality = Qualities.P1080.value
+                        this.referer = "$mainUrl/"
                     }
                 )
             }
-        } catch (_: Exception) {}
-
-        // 3. Fallback Multi-Embed Servers via loadExtractor
-        val embedList = if (kind == "tv") {
-            listOf(
-                "https://vidsrc.to/embed/tv/$idToUse/$season/$episode",
-                "https://vidsrc.xyz/embed/tv?tmdb=$tmdbId&season=$season&episode=$episode",
-                "https://embed.su/embed/tv/$tmdbId/$season/$episode",
-                "https://autoembed.co/tv/tmdb/$tmdbId-$season-$episode",
-                "https://multiembed.mov/?video_id=$tmdbId&tmdb=1&s=$season&e=$episode"
-            )
-        } else {
-            listOf(
-                "https://vidsrc.to/embed/movie/$idToUse",
-                "https://vidsrc.xyz/embed/movie?tmdb=$tmdbId",
-                "https://embed.su/embed/movie/$tmdbId",
-                "https://autoembed.co/movie/tmdb/$tmdbId",
-                "https://multiembed.mov/?video_id=$tmdbId&tmdb=1"
-            )
         }
 
-        embedList.forEach { embed ->
-            try {
-                if (loadExtractor(embed, "$mainUrl/", subtitleCallback, callback)) {
-                    foundLinks = true
-                }
-            } catch (_: Exception) {}
-        }
-
-        return foundLinks
+        return true
     }
 
-    private fun fixPosterUrl(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        return when {
-            raw.startsWith("http") -> raw
-            raw.startsWith("//") -> "https:$raw"
-            raw.startsWith("/") -> "$tmdbImageBase$raw"
-            else -> "$mainUrl/$raw"
+    private suspend fun dispatchEmbed(
+        embedUrl: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        if (embedUrl.contains("play4u.org", ignoreCase = true)) {
+            Play4uExtractor().getUrl(embedUrl, referer, subtitleCallback, callback)
+            return
+        }
+
+        val loaded = loadExtractor(embedUrl, referer, subtitleCallback, callback)
+        if (!loaded) {
+            val subDoc = runCatching { app.get(embedUrl, referer = referer).document }.getOrNull()
+            val nestedIframe = subDoc?.selectFirst("iframe[src]")?.attr("src")?.let { fixUrlNull(it) }
+            if (nestedIframe != null && nestedIframe != embedUrl) {
+                dispatchEmbed(nestedIframe, embedUrl, subtitleCallback, callback)
+            }
+        }
+    }
+}
+
+class Play4uExtractor : ExtractorApi() {
+    override val name = "Play4u (Lite)"
+    override val mainUrl = "https://play4u.org"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val effectiveReferer = referer ?: "$mainUrl/"
+        val response = app.get(url, referer = effectiveReferer)
+        val html = response.text
+        val document = response.document
+
+        val sources = linkedSetOf<String>()
+
+        // 1. Direct <source> / <video> tags
+        document.select("video source[src], source[src]").forEach { el ->
+            val src = el.attr("src").trim()
+            if (src.isNotBlank()) sources.add(fixUrl(src))
+        }
+
+        // 2. Unpack Dean Edwards packed JS if present
+        val unpacked = getAndUnpack(html)
+        val searchBlob = "$html\n${unpacked ?: ""}"
+
+        // 3. Extract m3u8 / mp4 streams
+        Regex("""https?://[^"'\s\\<>]+\.(?:m3u8|mp4)[^"'\s\\<>]*""")
+            .findAll(searchBlob)
+            .forEach { match ->
+                sources.add(match.value.replace("\\/", "/"))
+            }
+
+        // 4. Extract subtitles (.vtt / .srt) if present
+        Regex("""https?://[^"'\s\\<>]+\.(?:vtt|srt)[^"'\s\\<>]*""")
+            .findAll(searchBlob)
+            .forEach { match ->
+                val subUrl = match.value.replace("\\/", "/")
+                subtitleCallback.invoke(
+                    newSubtitleFile("English / Auto", subUrl)
+                )
+            }
+
+        sources.forEach { streamUrl ->
+            val isM3u8 = streamUrl.contains(".m3u8", ignoreCase = true)
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = if (isM3u8) "$name HLS" else "$name MP4",
+                    url = streamUrl,
+                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = url
+                }
+            )
+        }
+
+        // 5. Fallback to standard extractors if no direct media URL was found
+        if (sources.isEmpty()) {
+            val nestedIframe = document.selectFirst("iframe[src]")?.attr("src")?.let { fixUrlNull(it) }
+            if (nestedIframe != null && nestedIframe != url) {
+                loadExtractor(nestedIframe, url, subtitleCallback, callback)
+            }
         }
     }
 }
