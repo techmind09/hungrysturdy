@@ -34,7 +34,6 @@ class Play4uExtractor : ExtractorApi() {
             )
             val body = res.text
 
-            // 1. Direct m3u8 / mp4 / mkv matches in embed HTML/JS
             val mediaRegex = Regex(
                 """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
@@ -63,7 +62,6 @@ class Play4uExtractor : ExtractorApi() {
                 )
             }
 
-            // 2. Fallback to nested iframes if no direct stream was found
             if (foundUrls.isEmpty()) {
                 val doc = res.document
                 val iframes = doc.select("iframe[src]")
@@ -97,6 +95,7 @@ class CineGoHDProvider : MainAPI() {
 
     private val tmdbPosterBase = "https://image.tmdb.org/t/p/w500"
     private val tmdbBackdropBase = "https://image.tmdb.org/t/p/w1280"
+    private val bingeBase = "https://bingeapi.st"
 
     override val mainPage = mainPageOf(
         // --- Home Shelves & Highlights ---
@@ -645,6 +644,74 @@ class CineGoHDProvider : MainAPI() {
             .distinct()
     }
 
+    private suspend fun resolveBingeApi(
+        type: String,
+        tmdbId: Int,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        collectedLinks: MutableList<ExtractorLink>
+    ): Boolean {
+        val embedUrl = if (type == "tv") {
+            "$bingeBase/embed/tv/$tmdbId/$season/$episode"
+        } else {
+            "$bingeBase/embed/movie/$tmdbId"
+        }
+        return try {
+            val res = app.get(
+                embedUrl,
+                headers = mapOf(
+                    "User-Agent" to USER_AGENT,
+                    "Referer" to "$mainUrl/"
+                )
+            )
+            val body = res.text
+            Log.d(TAG, "BingeAPI embed [$embedUrl] len=${body.length}")
+
+            val mediaRegex = Regex(
+                """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            )
+            val directUrls = mediaRegex.findAll(body)
+                .map { it.value.replace("\\/", "/").replace("\\u0026", "&") }
+                .distinct()
+                .toList()
+
+            var added = false
+            for (mediaUrl in directUrls) {
+                val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
+                collectedLinks.add(
+                    newExtractorLink(
+                        source = "$name (Pro)",
+                        name = if (isHls) "Pro HLS" else "Pro Direct",
+                        url = mediaUrl,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = "$bingeBase/"
+                        this.quality = Qualities.Unknown.value
+                        this.headers = mapOf(
+                            "User-Agent" to USER_AGENT,
+                            "Referer" to "$bingeBase/"
+                        )
+                    }
+                )
+                added = true
+            }
+
+            if (!added) {
+                val before = collectedLinks.size
+                loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
+                    collectedLinks.add(link)
+                }
+                added = collectedLinks.size > before
+            }
+            added
+        } catch (e: Exception) {
+            Log.e(TAG, "resolveBingeApi error: ${e.message}")
+            false
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -715,10 +782,10 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        // 2. Pro (binge) & Lite (play4u) Availability API
+        // 2. Pro (binge) & Lite (play4u) Availability API + Direct BingeAPI Embed fallback
         val servers = listOf("binge" to "CineGo Pro", "play4u" to "CineGo Lite")
         val results = coroutineScope {
-            servers.map { (serverKey, serverLabel) ->
+            val availJobs = servers.map { (serverKey, serverLabel) ->
                 async {
                     try {
                         val availUrl = if (type == "tv") {
@@ -790,7 +857,11 @@ class CineGoHDProvider : MainAPI() {
                         false
                     }
                 }
-            }.awaitAll()
+            }
+            val bingeJob = async {
+                resolveBingeApi(type, tmdbId, season, episode, subtitleCallback, collectedLinks)
+            }
+            (availJobs + bingeJob).awaitAll()
         }
 
         for (link in collectedLinks) {
