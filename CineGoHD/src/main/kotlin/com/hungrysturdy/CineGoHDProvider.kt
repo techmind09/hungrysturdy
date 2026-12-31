@@ -5,12 +5,11 @@ import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import java.util.Collections
 
 class Play4uExtractor : ExtractorApi() {
     override val name = "Play4u"
@@ -502,8 +501,7 @@ class CineGoHDProvider : MainAPI() {
 
         if (tmdbId == 0) return false
 
-        val mutex = Mutex()
-        val collectedLinks = mutableListOf<ExtractorLink>()
+        val collectedLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
         var foundAny = false
 
         // 1. Direct Download Manager API (cghddm)
@@ -519,12 +517,16 @@ class CineGoHDProvider : MainAPI() {
                     .ifEmpty { dlJson.optString("link") }
 
                 if (downloadUrl.startsWith("http")) {
+                    val directLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                     val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
-                        mutex.withLock {
-                            collectedLinks.add(link)
-                        }
+                        directLinks.add(link)
                     }
-                    if (ok) foundAny = true
+                    if (directLinks.isNotEmpty()) {
+                        collectedLinks.addAll(directLinks)
+                        foundAny = true
+                    } else if (ok) {
+                        foundAny = true
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -551,9 +553,9 @@ class CineGoHDProvider : MainAPI() {
 
                         if (!embedUrl.startsWith("http")) return@async false
 
-                        val beforeCount = mutex.withLock { collectedLinks.size }
+                        val beforeCount = collectedLinks.size
                         if (serverKey == "play4u") {
-                            val play4uLinks = mutableListOf<ExtractorLink>()
+                            val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                             Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
                                 play4uLinks.add(link)
                             }
@@ -562,11 +564,9 @@ class CineGoHDProvider : MainAPI() {
                                     play4uLinks.add(link)
                                 }
                             }
-                            mutex.withLock {
-                                collectedLinks.addAll(play4uLinks)
-                            }
+                            collectedLinks.addAll(play4uLinks)
                         } else {
-                            val serverLinks = mutableListOf<ExtractorLink>()
+                            val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                             loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
                                 serverLinks.add(link)
                             }
@@ -583,12 +583,9 @@ class CineGoHDProvider : MainAPI() {
                                     this.extractorData = link.extractorData
                                 }
                             }
-                            mutex.withLock {
-                                collectedLinks.addAll(wrappedLinks)
-                            }
+                            collectedLinks.addAll(wrappedLinks)
                         }
-                        val afterCount = mutex.withLock { collectedLinks.size }
-                        afterCount > beforeCount
+                        collectedLinks.size > beforeCount
                     } catch (_: Exception) {
                         false
                     }
