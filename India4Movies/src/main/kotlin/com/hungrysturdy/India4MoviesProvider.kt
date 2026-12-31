@@ -100,7 +100,6 @@ class India4MoviesProvider : MainAPI() {
         val pathEncoded = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val queryEncoded = URLEncoder.encode(trimmed, "UTF-8")
 
-        // Primary: /search/<query>/
         val primaryDoc = runCatching {
             app.get("$mainUrl/search/$pathEncoded/", referer = "$mainUrl/").document
         }.getOrNull()
@@ -112,7 +111,6 @@ class India4MoviesProvider : MainAPI() {
 
         if (primaryResults.isNotEmpty()) return primaryResults
 
-        // Fallback: /?s=<query>
         val fallbackDoc = runCatching {
             app.get("$mainUrl/?s=$queryEncoded", referer = "$mainUrl/").document
         }.getOrNull()
@@ -204,7 +202,6 @@ class India4MoviesProvider : MainAPI() {
                     .find(rawTitle)?.groupValues?.get(1)?.toIntOrNull()
                 ?: 1
 
-            // Map: episodeNumber -> Pair(episodeName, MutableList<QualityLink>)
             val episodeMap = linkedMapOf<Int, Pair<String, MutableList<QualityLink>>>()
 
             val viewButtons = buttons.filter {
@@ -219,7 +216,6 @@ class India4MoviesProvider : MainAPI() {
             fetchedViews.forEach { (btn, viewDoc) ->
                 if (viewDoc == null) return@forEach
 
-                // Format 1: Directory list UI (div.directory-list a.dir-item)
                 val dirItems = viewDoc.select("div.directory-list a.dir-item")
                 if (dirItems.isNotEmpty()) {
                     dirItems.forEachIndexed { idx, item ->
@@ -236,7 +232,6 @@ class India4MoviesProvider : MainAPI() {
                     return@forEach
                 }
 
-                // Format 2: Premium buttons linking to episode /view/ pages (Episode 1, Episode 2, ...)
                 val epBtns = viewDoc.select("a.premium-btn").filter { a ->
                     val href = a.absUrl("href").ifBlank { a.attr("href").trim() }
                     val text = a.selectFirst("div.btn-text-wrapper")?.text()?.trim() ?: a.text().trim()
@@ -260,7 +255,6 @@ class India4MoviesProvider : MainAPI() {
                 }
             }
 
-            // Format 3: Direct episode buttons on the post itself
             if (episodeMap.isEmpty()) {
                 val directEpBtns = buttons.filter {
                     Regex("""(?:Episode|Ep)\s*\d+""", RegexOption.IGNORE_CASE).containsMatchIn(it.label)
@@ -337,16 +331,24 @@ class India4MoviesProvider : MainAPI() {
                 item.url.contains("multicloudlinks.com", ignoreCase = true) -> {
                     MultiCloudLinksExtractor().getUrl(item.url, mainUrl, subtitleCallback, emit)
                 }
-                item.url.contains("dlinstant.xyz", ignoreCase = true) -> {
+                item.url.contains("dlinstant.xyz", ignoreCase = true) ||
+                    item.url.contains("reqinstant.", ignoreCase = true) -> {
                     DlInstantExtractor().getUrl(item.url, mainUrl, subtitleCallback, emit)
                 }
-                item.url.contains("send.now", ignoreCase = true) ||
-                    item.url.contains("gofile.io", ignoreCase = true) ||
-                    item.url.contains("vikingfile.com", ignoreCase = true) ||
-                    item.url.contains("buzzheavier.com", ignoreCase = true) ||
-                    item.url.contains("bzzhr.co", ignoreCase = true) ||
-                    item.url.substringBefore("?").matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE)) -> {
-                    KMCloudExtractor().extractServer(item.url, mainUrl, item.label, subtitleCallback, emit)
+                item.url.substringBefore("?").matches(Regex(".*\\.(m3u8|mp4|mkv|webm)$", RegexOption.IGNORE_CASE)) -> {
+                    val mediaUrl = item.url
+                    val isM3u8 = mediaUrl.substringBefore("?").endsWith(".m3u8", ignoreCase = true)
+                    emit(
+                        newExtractorLink(
+                            source = name,
+                            name = item.label.ifBlank { "$name Direct" },
+                            url = mediaUrl,
+                            type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = mainUrl
+                            this.quality = extractQuality(item.label)
+                        }
+                    )
                 }
                 else -> {
                     if (loadExtractor(item.url, mainUrl, subtitleCallback, emit)) {
@@ -358,3 +360,4 @@ class India4MoviesProvider : MainAPI() {
         return foundLinks
     }
 }
+
