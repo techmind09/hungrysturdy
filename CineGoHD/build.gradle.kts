@@ -7,5 +7,6 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png"
+    iconUrl = "https://www.google.com/s2/favicons?domain=cinegohd.top&sz=128
+"
 }
