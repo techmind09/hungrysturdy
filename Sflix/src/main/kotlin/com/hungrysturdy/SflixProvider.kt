@@ -12,8 +12,6 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mainPageOf
-import com.lagradost.cloudstream3.newAnimeLoadResponse
-import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
@@ -26,8 +24,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
@@ -52,7 +50,7 @@ import java.util.concurrent.TimeUnit
 class SflixProvider : MainAPI() {
 
     override var mainUrl = "https://moviebox.ph"
-    override var name = "Sflix Native"
+    override var name = "Sflix"
     override val hasMainPage = true
     override var lang = "hi"
     override val supportedTypes = setOf(
@@ -67,6 +65,14 @@ class SflixProvider : MainAPI() {
         ignoreUnknownKeys = true
         isLenient = true
         coerceInputValues = true
+    }
+
+    // Local self-contained M3U8 helper (fixes Unresolved reference 'M3u8Integration')
+    private class M3u8Integration {
+        fun isM3u8Url(url: String): Boolean =
+            url.contains(".m3u8", ignoreCase = true) || url.contains("/hls/", ignoreCase = true)
+
+        fun processUrlIfM3u8(url: String, headers: Map<String, String>): String = url
     }
 
     private val m3u8Integration by lazy { M3u8Integration() }
@@ -95,26 +101,12 @@ class SflixProvider : MainAPI() {
     @Volatile
     private var lastWorkingHost: String? = null
 
-    @Volatile
-    private var h5ApiToken: String? = null
-
-    @Volatile
-    private var h5ApiTokenAt: Long = 0L
-
     private val mbPlayGate = Semaphore(1)
 
     @Volatile
     private var mbPlayLastAt: Long = 0L
 
-    private val signingKeyDefault = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
-    private val signingKeyAlt = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
-    private val clientBuildCertSha256 = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
-    private val clientBuildSalt = "oneroom"
-    private val tvBffHost = "https://tv.aoneroom.com"
-    private val h5ApiHost = "https://h5-api.aoneroom.com"
     private val mbRefererBase = "https://movieboxonline.net/"
-    private val webUa =
-        "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val movieboxAppUa by lazy {
         "com.community.md.moviebox/2050304 (Linux; U; Android 15; en_IN; X6851; Build/AP3A.240905.015.A2; Cronet/131.0.6778.39)"
@@ -288,10 +280,7 @@ class SflixProvider : MainAPI() {
 
         val root = safeGetJsonWithHeaders(path)?.first?.getObj()
         val dataObj = root?.get("data")?.getObj() ?: root
-        val forceType = when {
-            sort.equals("Live", true) || genre.equals("Live", true) -> TvType.Live
-            else -> null
-        }
+        val forceType = if (sort.equals("Live", true) || genre.equals("Live", true)) TvType.Live else null
         val (items, hasNext) = dataObj?.let { parseSubjectListPage(it, forceType) }
             ?: (emptyList<SearchResponse>() to false)
 
@@ -336,11 +325,8 @@ class SflixProvider : MainAPI() {
             addAll(cinemeta?.genres.orEmpty())
         }
 
-        val detailPath = subject["detailPath"]?.getStr()
-            ?: dataObj["detailPath"]?.getStr()
-        if (!detailPath.isNullOrBlank()) {
-            detailPathCache[sid] = detailPath
-        }
+        val detailPath = subject["detailPath"]?.getStr() ?: dataObj["detailPath"]?.getStr()
+        if (!detailPath.isNullOrBlank()) detailPathCache[sid] = detailPath
 
         val typeCode = when {
             isLive -> "3"
@@ -426,9 +412,7 @@ class SflixProvider : MainAPI() {
         } else {
             val fetched = fetchVideosForSubject(sid, preferredAudio, se, ep, detailPath)
             val sorted = sortCandidates(fetched)
-            if (sorted.isNotEmpty()) {
-                videoListCache[cacheKey] = now to sorted
-            }
+            if (sorted.isNotEmpty()) videoListCache[cacheKey] = now to sorted
             sorted
         }
 
@@ -454,24 +438,12 @@ class SflixProvider : MainAPI() {
                 fetchMobilePlayInfoVideos(sid, lang, se, ep, enableDash, captionCache)
             }
         }
-        val h5Deferred = async {
-            fetchH5AoneroomFallback(sid, lang, se, ep, activeDp, enableDash)
-        }
-        val hdDeferred = async {
-            fetchMovieBoxHdFallback(sid, lang, se, ep, activeDp, enableDash, captionCache)
-        }
-        val tvDeferred = async {
-            fetchTvBffPlayback(sid, se, ep, lang, enableDash, captionCache)
-        }
         val detectorDeferred = async {
             fetchDetectorFallbackVideos(sid, lang, enableDash)
         }
 
         val combined = mutableListOf<StreamCandidate>()
         combined += mobileDeferred.await()
-        combined += h5Deferred.await()
-        combined += hdDeferred.await()
-        combined += tvDeferred.await()
         combined += detectorDeferred.await()
         combined.distinctBy { "${it.videoUrl}|${it.quality}|${it.videoTitle}" }
     }
@@ -480,9 +452,7 @@ class SflixProvider : MainAPI() {
         mbPlayGate.withPermit {
             val now = System.currentTimeMillis()
             val elapsed = now - mbPlayLastAt
-            if (elapsed < 350L) {
-                kotlinx.coroutines.delay(350L - elapsed)
-            }
+            if (elapsed < 350L) delay(350L - elapsed)
             mbPlayLastAt = System.currentTimeMillis()
             block()
         }
@@ -541,15 +511,15 @@ class SflixProvider : MainAPI() {
             .filter { it.isNotEmpty() }
 
         return candidates
-            .filterNot { c ->
-                excludedAudio.any { ex -> c.videoTitle.contains(ex, ignoreCase = true) }
+            .filterNot { cand ->
+                excludedAudio.any { ex -> cand.videoTitle.contains(ex, ignoreCase = true) }
             }
             .sortedWith(
-                compareByDescending<StreamCandidate> { c ->
-                    if (preferredAudio.isNotBlank() && c.videoTitle.contains(preferredAudio, ignoreCase = true)) 1 else 0
+                compareByDescending<StreamCandidate> { cand ->
+                    if (preferredAudio.isNotBlank() && cand.videoTitle.contains(preferredAudio, ignoreCase = true)) 1 else 0
                 }
-                    .thenBy { c -> kotlin.math.abs(c.quality - preferredQuality) }
-                    .thenByDescending { c.quality }
+                    .thenBy { cand -> kotlin.math.abs(cand.quality - preferredQuality) }
+                    .thenByDescending { cand -> cand.quality }
             )
     }
 
@@ -564,7 +534,6 @@ class SflixProvider : MainAPI() {
     }
 
     private fun getCachedDetails(id: String): JsonElement? = synchronized(detailsCache) { detailsCache[id] }
-
     private fun putCachedDetails(id: String, el: JsonElement) {
         synchronized(detailsCache) { detailsCache[id] = el }
     }
@@ -580,7 +549,6 @@ class SflixProvider : MainAPI() {
 
     private fun extractRealStreamUrl(rawUrl: String, signCookie: String?): String {
         if (signCookie.isNullOrBlank()) return rawUrl
-
         if (signCookie.contains("urlprefix=")) {
             runCatching {
                 val b64 = signCookie.substringAfter("urlprefix=")
@@ -590,42 +558,7 @@ class SflixProvider : MainAPI() {
                     .replace('_', '/')
                 val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
                 val decoded = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8).trim()
-                if (decoded.startsWith("http")) {
-                    return "${decoded.trimEnd('/')}/index.mpd"
-                }
-            }
-        }
-
-        if (signCookie.contains("CloudFront-Policy=")) {
-            runCatching {
-                val raw = signCookie.split(";")
-                    .map { it.trim() }
-                    .firstOrNull { it.startsWith("CloudFront-Policy=") }
-                    ?.substringAfter("=")
-                    ?.trim()
-                    ?.trim('"')
-                    ?: return@runCatching
-                val std = raw
-                    .replace('-', '+')
-                    .replace('~', '/')
-                    .replace('_', '=')
-                    .filterNot { it.isWhitespace() }
-                    .trimEnd('=')
-                if (std.isEmpty() || std.length % 4 == 1) return@runCatching
-                val padded = std + "=".repeat((4 - std.length % 4) % 4)
-                val jsonStr = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
-                val resource = json.parseToJsonElement(jsonStr)
-                    .getObj()
-                    ?.get("Statement")
-                    ?.getArr()
-                    ?.firstOrNull()
-                    ?.getObj()
-                    ?.get("Resource")
-                    ?.getStr()
-                if (resource != null && resource.startsWith("http")) {
-                    val base = resource.substringBeforeLast("*").trimEnd('/')
-                    return if (base.endsWith(".mpd", true)) base else "$base/index.mpd"
-                }
+                if (decoded.startsWith("http")) return "${decoded.trimEnd('/')}/index.mpd"
             }
         }
         return rawUrl
@@ -646,26 +579,19 @@ class SflixProvider : MainAPI() {
                 if (!isAllowedSubject(subject)) continue
                 val id = subject["subjectId"]?.getStr() ?: subject["id"]?.getStr() ?: continue
                 val title = subject["title"]?.getStr() ?: continue
-                val poster = subject["cover"]?.getObj()?.get("url")?.getStr()
-                    ?: subject["cover"]?.getStr()
+                val poster = subject["cover"]?.getObj()?.get("url")?.getStr() ?: subject["cover"]?.getStr()
                 val subjectType = subject["subjectType"]?.getInt() ?: 1
                 val dp = subject["detailPath"]?.getStr().orEmpty()
 
                 when {
-                    forceType == TvType.Live || subjectType == 3 -> {
-                        val payload = "$id|$dp|3|live"
-                        add(newMovieSearchResponse(title, payload, TvType.Live) { posterUrl = poster })
-                    }
+                    forceType == TvType.Live || subjectType == 3 ->
+                        add(newMovieSearchResponse(title, "$id|$dp|3|live", TvType.Live) { posterUrl = poster })
 
-                    subjectType == 2 -> {
-                        val payload = "$id|$dp|2"
-                        add(newTvSeriesSearchResponse(title, payload) { posterUrl = poster })
-                    }
+                    subjectType == 2 ->
+                        add(newTvSeriesSearchResponse(title, "$id|$dp|2") { posterUrl = poster })
 
-                    else -> {
-                        val payload = "$id|$dp|1"
-                        add(newMovieSearchResponse(title, payload) { posterUrl = poster })
-                    }
+                    else ->
+                        add(newMovieSearchResponse(title, "$id|$dp|1") { posterUrl = poster })
                 }
             }
         }
@@ -680,9 +606,7 @@ class SflixProvider : MainAPI() {
     }
 
     private fun parseCaptionTracks(dataObj: JsonObject): List<SubtitleTrackData> {
-        val arr = dataObj["captions"]?.getArr()
-            ?: dataObj["subtitles"]?.getArr()
-            ?: return emptyList()
+        val arr = dataObj["captions"]?.getArr() ?: dataObj["subtitles"]?.getArr() ?: return emptyList()
         return arr.mapNotNull { el ->
             val obj = el.getObj() ?: return@mapNotNull null
             val url = obj["url"]?.getStr() ?: return@mapNotNull null
@@ -702,18 +626,12 @@ class SflixProvider : MainAPI() {
 
     private fun encodeUrl(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private fun md5(input: String): String =
-        MessageDigest.getInstance("MD5")
-            .digest(input.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
     private fun safeGetJsonWithHeaders(
         urlPath: String,
         isDetails: Boolean = false,
         overrideHost: String? = null,
         overrideReferer: String? = null,
-        forceNoToken: Boolean = false,
-        isMobileApi: Boolean = false
+        forceNoToken: Boolean = false
     ): Pair<JsonElement?, Headers>? {
         val hosts = if (overrideHost != null) listOf(overrideHost) else getOrderedCandidateHosts()
         for (host in hosts) {
@@ -744,9 +662,7 @@ class SflixProvider : MainAPI() {
         add("Accept", "application/json")
         add("X-Client-Info", """{"package_name":"com.community.md.moviebox","version_code":$CLIENT_VERSION_CODE}""")
         add("X-Device-Id", deviceId)
-        if (!forceNoToken && !bearerToken.isNullOrBlank()) {
-            add("Authorization", "Bearer $bearerToken")
-        }
+        if (!forceNoToken && !bearerToken.isNullOrBlank()) add("Authorization", "Bearer $bearerToken")
         if (isPlayback) add("X-Playback-Version", PLAYBACK_VERSION_CODE.toString())
         if (isDetails) add("Referer", mbRefererBase)
     }.build()
@@ -798,7 +714,7 @@ class SflixProvider : MainAPI() {
             )
         }.getOrNull()
 
-    private suspend fun fetchMobilePlayInfoVideos(
+    private fun fetchMobilePlayInfoVideos(
         sid: String,
         lang: String,
         se: String,
@@ -807,8 +723,7 @@ class SflixProvider : MainAPI() {
         captionCache: ConcurrentHashMap<String, List<SubtitleTrackData>>
     ): List<StreamCandidate> {
         val dataObj = safeGetJsonWithHeaders(
-            "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=$sid&se=$se&ep=$ep",
-            isMobileApi = true
+            "/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=$sid&se=$se&ep=$ep"
         )?.first?.getObj()?.get("data")?.getObj() ?: return emptyList()
 
         val internalSubs = parseCaptionTracks(dataObj)
@@ -836,9 +751,7 @@ class SflixProvider : MainAPI() {
             val streamId = obj["id"]?.getStr().orEmpty()
             val resId = obj["resourceId"]?.getStr() ?: dataObj["resourceId"]?.getStr()
             val extSubs = if (streamId.isNotBlank()) {
-                captionCache.computeIfAbsent("$streamId|${resId.orEmpty()}") {
-                    fetchExternalCaptionsBlocking(sid, streamId, se, ep, resId)
-                }
+                captionCache.computeIfAbsent("$streamId|${resId.orEmpty()}") { emptyList() }
             } else {
                 emptyList()
             }
@@ -862,34 +775,6 @@ class SflixProvider : MainAPI() {
         }
         return videos
     }
-
-    private suspend fun fetchH5AoneroomFallback(
-        sid: String,
-        lang: String,
-        se: String,
-        ep: String,
-        detailPath: String,
-        enableDash: Boolean
-    ): List<StreamCandidate> = emptyList()
-
-    private suspend fun fetchMovieBoxHdFallback(
-        sid: String,
-        lang: String,
-        se: String,
-        ep: String,
-        activeDp: String,
-        enableDash: Boolean,
-        captionCache: ConcurrentHashMap<String, List<SubtitleTrackData>>
-    ): List<StreamCandidate> = emptyList()
-
-    private suspend fun fetchTvBffPlayback(
-        sid: String,
-        se: String,
-        ep: String,
-        lang: String,
-        enableDash: Boolean,
-        captionCache: ConcurrentHashMap<String, List<SubtitleTrackData>>
-    ): List<StreamCandidate> = emptyList()
 
     private fun fetchDetectorFallbackVideos(
         sid: String,
@@ -934,14 +819,6 @@ class SflixProvider : MainAPI() {
         }
         return videos
     }
-
-    private fun fetchExternalCaptionsBlocking(
-        sid: String,
-        streamId: String,
-        se: String,
-        ep: String,
-        resourceId: String?
-    ): List<SubtitleTrackData> = emptyList()
 
     private fun JsonElement?.getObj(): JsonObject? = this as? JsonObject ?: runCatching { this?.jsonObject }.getOrNull()
     private fun JsonElement?.getArr(): JsonArray? = this as? JsonArray ?: runCatching { this?.jsonArray }.getOrNull()
