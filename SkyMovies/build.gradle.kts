@@ -7,5 +7,5 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://new7.skymovieshd.clinic/"
+    iconUrl = "https://new7.skymovieshd.clinic"
 }
