@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import android.util.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
@@ -10,6 +11,8 @@ import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 import java.util.Collections
+
+private const val TAG = "CineGoHD"
 
 class Play4uExtractor : ExtractorApi() {
     override val name = "Play4u"
@@ -23,45 +26,57 @@ class Play4uExtractor : ExtractorApi() {
         callback: (ExtractorLink) -> Unit
     ) {
         val effectiveReferer = referer ?: mainUrl
-        val res = app.get(url, referer = effectiveReferer)
-        val body = res.text
-
-        // 1. Direct m3u8 / mp4 / mkv matches in embed HTML/JS
-        val mediaRegex = Regex(
-            """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
-            RegexOption.IGNORE_CASE
-        )
-        val foundUrls = mediaRegex.findAll(body)
-            .map { it.value.replace("\\/", "/") }
-            .distinct()
-            .toList()
-
-        for (mediaUrl in foundUrls) {
-            val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = if (isHls) "$name HLS" else "$name Direct",
-                    url = mediaUrl,
-                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = effectiveReferer
-                    this.quality = Qualities.Unknown.value
-                }
+        try {
+            val res = app.get(
+                url,
+                referer = effectiveReferer,
+                headers = mapOf("User-Agent" to USER_AGENT)
             )
-        }
+            val body = res.text
 
-        // 2. Fallback to nested iframes if no direct stream was found
-        if (foundUrls.isEmpty()) {
-            val doc = res.document
-            val iframes = doc.select("iframe[src]")
-                .map { fixUrl(it.attr("src")) }
-                .filter { it.startsWith("http") && it != url }
+            // 1. Direct m3u8 / mp4 / mkv matches in embed HTML/JS
+            val mediaRegex = Regex(
+                """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            )
+            val foundUrls = mediaRegex.findAll(body)
+                .map { it.value.replace("\\/", "/").replace("\\u0026", "&") }
                 .distinct()
+                .toList()
 
-            for (iframeUrl in iframes) {
-                loadExtractor(iframeUrl, url, subtitleCallback, callback)
+            for (mediaUrl in foundUrls) {
+                val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = if (isHls) "$name HLS" else "$name Direct",
+                        url = mediaUrl,
+                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = url
+                        this.quality = Qualities.Unknown.value
+                        this.headers = mapOf(
+                            "User-Agent" to USER_AGENT,
+                            "Referer" to url
+                        )
+                    }
+                )
             }
+
+            // 2. Fallback to nested iframes if no direct stream was found
+            if (foundUrls.isEmpty()) {
+                val doc = res.document
+                val iframes = doc.select("iframe[src]")
+                    .map { fixUrl(it.attr("src")) }
+                    .filter { it.startsWith("http") && it != url }
+                    .distinct()
+
+                for (iframeUrl in iframes) {
+                    loadExtractor(iframeUrl, url, subtitleCallback, callback)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Play4uExtractor error for $url: ${e.message}")
         }
     }
 }
@@ -152,7 +167,7 @@ class CineGoHDProvider : MainAPI() {
 
     private fun resolveImageUrl(path: String?, base: String = tmdbPosterBase): String? {
         val clean = path?.trim().orEmpty()
-        if (clean.isEmpty()) return null
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
         return when {
             clean.startsWith("http://") || clean.startsWith("https://") -> clean
             clean.startsWith("//") -> "https:$clean"
@@ -221,7 +236,8 @@ class CineGoHDProvider : MainAPI() {
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "getMainPage error for ${request.name}: ${e.message}")
             if (page == 1) {
                 val doc = app.get(mainUrl).document
                 doc.select("article.card, a.card").forEach { el ->
@@ -272,8 +288,8 @@ class CineGoHDProvider : MainAPI() {
         requestName: String,
         requestUrl: String
     ): SearchResponse? {
-        val id = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: return null
-        val title = obj.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
+        val id = obj.optString("id").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) } ?: return null
+        val title = obj.optString("title").trim().takeIf { it.isNotEmpty() && !it.equals("null", true) } ?: return null
         val type = obj.optString("type", "movie").lowercase()
         val posterUrl = resolveImageUrl(obj.optString("poster"), tmdbPosterBase)
         val year = obj.optString("year").take(4).toIntOrNull()
@@ -309,7 +325,7 @@ class CineGoHDProvider : MainAPI() {
         if (id == 0) return null
 
         val title = obj.optString("title").ifEmpty { obj.optString("name") }.trim()
-        if (title.isEmpty()) return null
+        if (title.isEmpty() || title.equals("null", true)) return null
 
         val mediaType = obj.optString("media_type", fallbackType)
         val isTv = mediaType == "tv" || obj.has("first_air_date")
@@ -397,7 +413,6 @@ class CineGoHDProvider : MainAPI() {
         if (tmdbId == 0) return emptyList()
         val out = mutableListOf<SearchResponse>()
 
-        // Similar feed
         try {
             val feedPath = if (isTv) "%2Ftv%2F$tmdbId%2Fsimilar" else "%2Fmovie%2F$tmdbId%2Fsimilar"
             val simUrl = "$mainUrl/wp-json/cinego/v1/feed?feed=$feedPath&filters=language%3Den-US%26page%3D1"
@@ -410,7 +425,6 @@ class CineGoHDProvider : MainAPI() {
         } catch (_: Exception) {
         }
 
-        // Filmography (director & support) for movies
         if (!isTv) {
             for (part in listOf("director", "support")) {
                 try {
@@ -440,11 +454,11 @@ class CineGoHDProvider : MainAPI() {
             val item = seedJson.optJSONObject("item") ?: return null
 
             val tmdbId = item.optInt("id", 0)
-            val imdbId = item.optString("imdb_id").takeIf { it.isNotEmpty() }
+            val imdbId = item.optString("imdb_id").takeIf { it.isNotEmpty() && !it.equals("null", true) }
             val title = item.optString("title").ifEmpty { item.optString("name") }.trim()
             if (title.isEmpty()) return null
 
-            val overview = item.optString("overview").takeIf { it.isNotEmpty() }
+            val overview = item.optString("overview").takeIf { it.isNotEmpty() && !it.equals("null", true) }
             val posterUrl = resolveImageUrl(item.optString("poster_path"), tmdbPosterBase)
             val backdropUrl = resolveImageUrl(item.optString("backdrop_path"), tmdbBackdropBase)
 
@@ -579,32 +593,28 @@ class CineGoHDProvider : MainAPI() {
         if (trimmed.startsWith("http")) return listOf(trimmed)
 
         val found = mutableListOf<String>()
-        val keys = listOfNotNull(serverKey, "url", "download_url", "link", "embed", "src", "stream", "player", "iframe")
+        val urlRegex = Regex("""https?://[^\s"'<>\\]+""")
 
-        fun collectFromObject(obj: JSONObject?) {
-            if (obj == null) return
-            for (k in keys) {
-                val v = obj.optString(k).trim()
-                if (v.startsWith("http")) found.add(v)
-            }
-            obj.optJSONObject("data")?.let { collectFromObject(it) }
-            obj.optJSONObject("servers")?.let { serversObj ->
-                if (serverKey != null) {
-                    val v = serversObj.optString(serverKey).trim()
-                    if (v.startsWith("http")) found.add(v)
+        fun collectAny(value: Any?) {
+            when (value) {
+                is String -> {
+                    val clean = value.replace("\\/", "/").replace("\\u0026", "&").trim()
+                    if (clean.startsWith("http://") || clean.startsWith("https://")) {
+                        found.add(clean)
+                    }
                 }
-                val keysIter = serversObj.keys()
-                while (keysIter.hasNext()) {
-                    val v = serversObj.optString(keysIter.next()).trim()
-                    if (v.startsWith("http")) found.add(v)
+                is JSONObject -> {
+                    if (serverKey != null && value.has(serverKey)) {
+                        collectAny(value.opt(serverKey))
+                    }
+                    val iter = value.keys()
+                    while (iter.hasNext()) {
+                        collectAny(value.opt(iter.next()))
+                    }
                 }
-            }
-            obj.optJSONArray("sources")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val item = arr.opt(i)
-                    when (item) {
-                        is String -> if (item.startsWith("http")) found.add(item)
-                        is JSONObject -> collectFromObject(item)
+                is JSONArray -> {
+                    for (i in 0 until value.length()) {
+                        collectAny(value.opt(i))
                     }
                 }
             }
@@ -612,22 +622,27 @@ class CineGoHDProvider : MainAPI() {
 
         try {
             when {
-                trimmed.startsWith("{") -> collectFromObject(JSONObject(trimmed))
-                trimmed.startsWith("[") -> {
-                    val arr = JSONArray(trimmed)
-                    for (i in 0 until arr.length()) {
-                        val item = arr.opt(i)
-                        when (item) {
-                            is String -> if (item.startsWith("http")) found.add(item)
-                            is JSONObject -> collectFromObject(item)
-                        }
-                    }
+                trimmed.startsWith("{") -> collectAny(JSONObject(trimmed))
+                trimmed.startsWith("[") -> collectAny(JSONArray(trimmed))
+                else -> urlRegex.findAll(trimmed).forEach {
+                    found.add(it.value.replace("\\/", "/").replace("\\u0026", "&"))
                 }
             }
         } catch (_: Exception) {
+            urlRegex.findAll(trimmed).forEach {
+                found.add(it.value.replace("\\/", "/").replace("\\u0026", "&"))
+            }
         }
 
-        return found.map { fixUrl(it.replace("\\/", "/")) }.distinct()
+        return found
+            .filter {
+                !it.contains("image.tmdb.org") &&
+                    !it.endsWith(".jpg", true) &&
+                    !it.endsWith(".png", true) &&
+                    !it.endsWith(".webp", true)
+            }
+            .map { fixUrl(it) }
+            .distinct()
     }
 
     override suspend fun loadLinks(
@@ -643,32 +658,60 @@ class CineGoHDProvider : MainAPI() {
         val episode = json.optInt("episode", 1)
         val pageUrl = json.optString("pageUrl", mainUrl)
 
-        if (tmdbId == 0) return false
+        if (tmdbId == 0) {
+            Log.e(TAG, "loadLinks: tmdbId is 0 for data=$data")
+            return false
+        }
 
+        val commonHeaders = mapOf(
+            "User-Agent" to USER_AGENT,
+            "Referer" to pageUrl
+        )
         val collectedLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
         var foundAny = false
 
         // 1. Direct Download Manager API (cghddm)
         if (type == "movie") {
             try {
-                val dlRes = app.get(
-                    "$mainUrl/wp-json/cghddm/v1/movie/$tmdbId",
-                    referer = pageUrl
-                ).text
+                val dlUrl = "$mainUrl/wp-json/cghddm/v1/movie/$tmdbId"
+                val dlRes = app.get(dlUrl, headers = commonHeaders).text
+                Log.d(TAG, "cghddm [$tmdbId]: ${dlRes.take(400)}")
                 val downloadUrls = extractUrlsFromJson(dlRes)
                 for (downloadUrl in downloadUrls) {
-                    val directLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                    val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
-                        directLinks.add(link)
-                    }
-                    if (directLinks.isNotEmpty()) {
-                        collectedLinks.addAll(directLinks)
+                    val isDirectMedia = downloadUrl.contains(".m3u8", true) ||
+                        downloadUrl.contains(".mp4", true) ||
+                        downloadUrl.contains(".mkv", true)
+
+                    if (isDirectMedia) {
+                        val isHls = downloadUrl.contains(".m3u8", true)
+                        collectedLinks.add(
+                            newExtractorLink(
+                                source = "$name Direct",
+                                name = if (isHls) "$name Direct HLS" else "$name Direct",
+                                url = downloadUrl,
+                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            ) {
+                                this.referer = pageUrl
+                                this.quality = Qualities.Unknown.value
+                                this.headers = commonHeaders
+                            }
+                        )
                         foundAny = true
-                    } else if (ok) {
-                        foundAny = true
+                    } else {
+                        val directLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+                        val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
+                            directLinks.add(link)
+                        }
+                        if (directLinks.isNotEmpty()) {
+                            collectedLinks.addAll(directLinks)
+                            foundAny = true
+                        } else if (ok) {
+                            foundAny = true
+                        }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e(TAG, "cghddm error for $tmdbId: ${e.message}")
             }
         }
 
@@ -684,13 +727,32 @@ class CineGoHDProvider : MainAPI() {
                             "$mainUrl/wp-json/cinego/v1/availability?type=movie&id=$tmdbId&server=$serverKey"
                         }
 
-                        val res = app.get(availUrl, referer = pageUrl).text
+                        val res = app.get(availUrl, headers = commonHeaders).text
+                        Log.d(TAG, "availability [$serverKey] [$tmdbId]: ${res.take(400)}")
                         val embedUrls = extractUrlsFromJson(res, serverKey)
                         if (embedUrls.isEmpty()) return@async false
 
                         val beforeCount = collectedLinks.size
                         for (embedUrl in embedUrls) {
-                            if (serverKey == "play4u") {
+                            val isDirectMedia = embedUrl.contains(".m3u8", true) ||
+                                embedUrl.contains(".mp4", true) ||
+                                embedUrl.contains(".mkv", true)
+
+                            if (isDirectMedia) {
+                                val isHls = embedUrl.contains(".m3u8", true)
+                                collectedLinks.add(
+                                    newExtractorLink(
+                                        source = "$name ($serverLabel)",
+                                        name = if (isHls) "$serverLabel HLS" else "$serverLabel Direct",
+                                        url = embedUrl,
+                                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                    ) {
+                                        this.referer = pageUrl
+                                        this.quality = Qualities.Unknown.value
+                                        this.headers = commonHeaders
+                                    }
+                                )
+                            } else if (serverKey == "play4u") {
                                 val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                                 Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
                                     play4uLinks.add(link)
@@ -723,7 +785,8 @@ class CineGoHDProvider : MainAPI() {
                             }
                         }
                         collectedLinks.size > beforeCount
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.e(TAG, "availability [$serverKey] error for $tmdbId: ${e.message}")
                         false
                     }
                 }
