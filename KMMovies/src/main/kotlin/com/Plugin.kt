@@ -8,5 +8,11 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(KMMoviesProvider())
+
+        // KMMovies Extractors
+        registerExtractorAPI(KMCloudExtractor())
+        registerExtractorAPI(VikingFileExtractor())
+        registerExtractorAPI(BuzzheavierExtractor())
+        registerExtractorAPI(SendNowExtractor())
     }
 }
