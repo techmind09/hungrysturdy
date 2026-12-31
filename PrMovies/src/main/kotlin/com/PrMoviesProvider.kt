@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class PrmoviesProvider : MainAPI() {
+class PrMoviesProvider : MainAPI() {
     override var mainUrl = "https://prmovies.style"
     override var name = "Prmovies"
     override val hasMainPage = true
