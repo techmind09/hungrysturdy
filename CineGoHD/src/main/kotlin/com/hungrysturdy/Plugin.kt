@@ -8,6 +8,7 @@ import android.content.Context
 class Plugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(CineGoHDProvider())
+        registerExtractorAPI(Play4uExtractor())
     }
 }
 
