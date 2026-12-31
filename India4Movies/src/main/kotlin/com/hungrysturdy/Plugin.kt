@@ -12,5 +12,10 @@ class Plugin : Plugin() {
         registerExtractorAPI(MultiCloudLinksExtractor())
         registerExtractorAPI(DlInstantExtractor())
         registerExtractorAPI(ReqInstantExtractor())
+        // KMMovies Extractors
+        registerExtractorAPI(KMCloudExtractor())
+        registerExtractorAPI(VikingFileExtractor())
+        registerExtractorAPI(BuzzheavierExtractor())
+        registerExtractorAPI(SendNowExtractor())
     }
 }
