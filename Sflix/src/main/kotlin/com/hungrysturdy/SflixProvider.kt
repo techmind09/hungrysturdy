@@ -26,9 +26,11 @@ class SflixProvider : MainAPI() {
         const val WEB_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
 
+        const val H5_API_BASE = "https://h5-api.aoneroom.com"
+
         val WEB_DOMAINS = listOf(
             "https://moviesstreaming.site",
-            "https://h5-api.aoneroom.com",
+            H5_API_BASE,
             "https://sflix.film",
             "https://tv.aoneroom.com",
             "https://movieboxonline.net"
@@ -55,21 +57,48 @@ class SflixProvider : MainAPI() {
         var bearerToken: String? =
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjkwMDk5MDY1MDczODI2NzAwNzIsImF0cCI6MywiZXh0IjoiMTc5ODcwNjk5MSIsImV4cCI6MTgwNjQ4Mjk5MSwiaWF0IjoxNzk4NzA2NjkxfQ.IU6YatKMCAZ9gH-r7cGnqwXcc0iNv_IKIgL2E5JVcUw"
 
+        // Optional full X-User JSON captured from webview (auto-refreshed from token if needed)
+        var xUserHeaderJson: String? = null
+
         fun decodeJwtExpiry(token: String): Long {
             return try {
                 val payload = token.split(".").getOrNull(1) ?: return 0L
                 val std = payload.replace("-", "+").replace("_", "/")
                 val padded = std + "=".repeat((4 - (std.length % 4)) % 4)
                 val json = String(Base64.getUrlDecoder().decode(padded))
-                JSONObject(json).getLong("exp")
-            } catch (e: Exception) {
+                val obj = JSONObject(json)
+                val exp = obj.optLong("exp", 0L)
+                if (exp > 10_000_000_000L) exp / 1000L else exp
+            } catch (_: Exception) {
                 0L
             }
         }
 
         fun isTokenValid(token: String?): Boolean {
             if (token.isNullOrBlank()) return false
-            return decodeJwtExpiry(token) > (System.currentTimeMillis() / 1000) + 3600
+            val exp = decodeJwtExpiry(token)
+            if (exp <= 0L) return true
+            return exp > (System.currentTimeMillis() / 1000L) + 300L
+        }
+
+        fun buildXUserHeader(token: String?): String? {
+            if (!xUserHeaderJson.isNullOrBlank()) {
+                val existingToken = runCatching { JSONObject(xUserHeaderJson!!).optString("token") }.getOrNull()
+                if (token.isNullOrBlank() || existingToken == token) return xUserHeaderJson
+            }
+            if (token.isNullOrBlank()) return null
+            val uid = runCatching {
+                val payload = token.split(".").getOrNull(1) ?: return@runCatching ""
+                val std = payload.replace("-", "+").replace("_", "/")
+                val padded = std + "=".repeat((4 - (std.length % 4)) % 4)
+                JSONObject(String(Base64.getUrlDecoder().decode(padded))).optString("uid")
+            }.getOrDefault("")
+            return JSONObject().apply {
+                put("token", token)
+                put("userId", uid)
+                put("userType", 0)
+                put("appType", 3)
+            }.toString()
         }
     }
 
@@ -172,7 +201,7 @@ class SflixProvider : MainAPI() {
             val bodyLength = body?.toByteArray()?.size?.toString() ?: ""
             method.uppercase(Locale.ROOT) + "\n" + (accept ?: "") + "\n" + (contentType ?: "") + "\n" +
                 bodyLength + "\n" + timestamp + "\n" + bodyHash + "\n" + canonicalUrl
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             method.uppercase(Locale.ROOT) + "\n" + (accept ?: "") + "\n" + (contentType ?: "") + "\n\n" + timestamp + "\n\n"
         }
     }
@@ -209,9 +238,11 @@ class SflixProvider : MainAPI() {
                     "x-client-status" to "0"
                 )
                 val resp = app.get(bootstrapUrl, headers = headers)
-                val token = resp.headers["x-user"]?.let { runCatching { JSONObject(it).optString("token") }.getOrNull() }
+                val rawXUser = resp.headers["x-user"]
+                val token = rawXUser?.let { runCatching { JSONObject(it).optString("token") }.getOrNull() }
                 if (!token.isNullOrBlank()) {
                     bearerToken = token
+                    xUserHeaderJson = rawXUser
                     return token
                 }
             } catch (_: Exception) {
@@ -234,6 +265,7 @@ class SflixProvider : MainAPI() {
         )
         val token = fetchAnonymousToken()
         if (token.isNotBlank()) headers["Authorization"] = "Bearer $token"
+        buildXUserHeader(token)?.let { headers["X-User"] = it }
         return headers
     }
 
@@ -366,11 +398,30 @@ class SflixProvider : MainAPI() {
         return items
     }
 
+    private suspend fun fetchBffDetail(detailPath: String): JsonNode? {
+        if (detailPath.isBlank()) return null
+        return runCatching {
+            val url = "$H5_API_BASE/wefeed-h5api-bff/detail?detailPath=${URLEncoder.encode(detailPath, "UTF-8")}"
+            val token = fetchAnonymousToken()
+            val headers = mutableMapOf(
+                "User-Agent" to WEB_USER_AGENT,
+                "Origin" to playerUrl,
+                "Referer" to "$playerUrl/",
+                "Accept" to "application/json, text/plain, */*"
+            ).apply {
+                if (token.isNotBlank()) put("Authorization", "Bearer $token")
+                buildXUserHeader(token)?.let { put("X-User", it) }
+            }
+            val resp = app.get(url, headers = headers)
+            if (resp.code == 200) mapper.readTree(resp.text).get("data") else null
+        }.getOrNull()
+    }
+
     override suspend fun load(url: String): LoadResponse? {
         val document = fetchDocument(url)
         val nuxtPosters = extractNuxtPosterMap(document)
 
-        var title = document.selectFirst("h1.content-title")?.text()?.trim() ?: document.selectFirst("h2.title")?.text()?.trim() ?: return null
+        var title = document.selectFirst("h1.content-title")?.text()?.trim() ?: document.selectFirst("h2.title")?.text()?.trim().orEmpty()
         var poster = document.selectFirst("div.info-image img")?.let { normalizePosterUrl(it.attr("data-src").ifEmpty { it.attr("src") }) }
             ?: normalizePosterUrl(document.selectFirst("meta[property=og:image]")?.attr("content"))
         var description = document.selectFirst("p.content-desc")?.text()?.trim() ?: document.selectFirst("meta[property=og:description]")?.attr("content")
@@ -494,6 +545,63 @@ class SflixProvider : MainAPI() {
                 }
             }
         }
+
+        // BFF detail fallback when SSR lacks subjectId or episodes
+        if (subjectId.isEmpty() || episodes.isEmpty()) {
+            val detailData = fetchBffDetail(detailPath)
+            val subj = detailData?.get("subject")
+            if (subj != null && !subj.isMissingNode) {
+                subjectId = subj.get("subjectId")?.asText()?.takeIf { it.isNotBlank() } ?: subjectId
+                subjectType = subj.get("subjectType")?.asInt(subjectType) ?: subjectType
+                if (title.isBlank()) title = subj.get("title")?.asText()?.trim().orEmpty()
+                if (description.isNullOrBlank()) description = subj.get("description")?.asText()?.trim()
+                if (poster.isNullOrBlank()) {
+                    poster = normalizePosterUrl(subj.get("cover")?.get("url")?.asText())
+                }
+                if (ratingStr.isNullOrBlank()) {
+                    ratingStr = subj.get("imdbRatingValue")?.asText()?.takeIf { it.isNotBlank() }
+                }
+                val dubs = subj.get("dubs")
+                if (dubs != null && dubs.isArray && dubServers.length() == 0) {
+                    dubs.forEachIndexed { idx, d ->
+                        val dId = d.get("subjectId")?.asText().orEmpty()
+                        if (dId.isNotBlank()) {
+                            dubServers.put(JSONObject().apply {
+                                put("name", d.get("lanName")?.asText()?.ifBlank { "Server ${idx + 1}" } ?: "Server ${idx + 1}")
+                                put("id", dId)
+                                put("path", d.get("detailPath")?.asText()?.ifBlank { detailPath } ?: detailPath)
+                            })
+                        }
+                    }
+                }
+            }
+            val seasonsNode = detailData?.get("resource")?.get("seasons")
+            if (seasonsNode != null && seasonsNode.isArray && episodes.isEmpty()) {
+                seasonsNode.forEachIndexed { sIdx, se ->
+                    val seasonNum = se.get("se")?.asInt(sIdx + 1) ?: (sIdx + 1)
+                    val maxEp = se.get("maxEp")?.asInt(1) ?: 1
+                    if (subjectType == 2 || maxEp > 1 || seasonsNode.size() > 1) {
+                        for (ep in 1..maxEp) {
+                            val playData = JSONObject().apply {
+                                put("detailPath", detailPath)
+                                put("subjectId", subjectId)
+                                put("season", seasonNum.coerceAtLeast(1))
+                                put("episode", ep)
+                                put("isSeries", true)
+                                put("dubs", dubServers)
+                            }.toString()
+                            episodes.add(newEpisode(playData) {
+                                this.name = "Episode $ep"
+                                this.season = seasonNum.coerceAtLeast(1)
+                                this.episode = ep
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
+        if (title.isBlank()) return null
 
         if (subjectId.isEmpty()) {
             val canonicalHref = document.selectFirst("link[rel=canonical]")?.attr("href") ?: ""
@@ -665,6 +773,7 @@ class SflixProvider : MainAPI() {
                             "X-Vip-Restrict" to "0"
                         ).apply {
                             if (token.isNotBlank()) put("Authorization", "Bearer $token")
+                            buildXUserHeader(token)?.let { put("X-User", it) }
                         }
                     }
 
@@ -697,6 +806,7 @@ class SflixProvider : MainAPI() {
                         val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
                         val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
                         val resolutions = item.get("resolutions")?.asText() ?: ""
+                        val codecs = item.get("codecs")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
                         val isDash = kind == "DASH" || streamUrl.contains(".mpd", true)
@@ -711,6 +821,11 @@ class SflixProvider : MainAPI() {
                             .mapNotNull { it.trim().toIntOrNull() }
                             .maxOrNull() ?: 480
 
+                        val isHevc = codecs.contains("hev", true) ||
+                            codecs.contains("hvc", true) ||
+                            streamUrl.contains("h265", true) ||
+                            streamUrl.contains("hevc", true)
+
                         val qualityLabel = if (isDash && resolutions.contains(",")) {
                             val cleanRes = resolutions.split(",")
                                 .mapNotNull { it.trim().toIntOrNull() }
@@ -720,6 +835,8 @@ class SflixProvider : MainAPI() {
                         } else {
                             "${maxRes}p"
                         }
+
+                        val codecSuffix = if (isHevc) " HEVC" else ""
 
                         val streamHeaders = mutableMapOf(
                             "Origin" to origin,
@@ -737,7 +854,7 @@ class SflixProvider : MainAPI() {
                         callback.invoke(
                             newExtractorLink(
                                 source = name,
-                                name = "$name - ${server.label} [$kind $qualityLabel]",
+                                name = "$name - ${server.label} [$kind$codecSuffix $qualityLabel]",
                                 url = streamUrl,
                                 type = linkType
                             ) {
