@@ -26,5 +26,4 @@ include(":CineGoHD")
 include(":FilmSoo")
 include(":Sflix")
 include(":KMMovies")
-include(":PrMovies")
-include(":India4Movies")
+include(":PrMovies"
