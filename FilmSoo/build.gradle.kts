@@ -7,5 +7,5 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://raw.githubusercontent.com/techmind09/hungrysturdy/refs/heads/main/246481509.png"
+    iconUrl = "https://filmsoo.vip/wp-content/uploads/2026/09/logo.png"
 }
