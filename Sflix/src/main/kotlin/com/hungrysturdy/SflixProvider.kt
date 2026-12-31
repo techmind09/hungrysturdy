@@ -36,7 +36,10 @@ class SflixProvider : MainAPI() {
             "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
 
         private const val SECRET_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
-        var bearerToken: String? = null
+
+        // Fresh vd_token captured from moviesstreaming.site
+        var bearerToken: String? =
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjkwMDk5MDY1MDczODI2NzAwNzIsImF0cCI6MywiZXh0IjoiMTc5ODcwNjk5MSIsImV4cCI6MTgwNjQ4Mjk5MSwiaWF0IjoxNzk4NzA2NjkxfQ.IU6YatKMCAZ9gH-r7cGnqwXcc0iNv_IKIgL2E5JVcUw"
 
         fun decodeJwtExpiry(token: String): Long {
             return try {
@@ -79,10 +82,7 @@ class SflixProvider : MainAPI() {
             "\"system_language\":\"en\",\"net\":\"NETWORK_WIFI\",\"region\":\"IN\",\"timezone\":\"Asia/Calcutta\",\"sp_code\":\"\"}"
 
     private val userCookies =
-        "sflix_i18n_lang=en; _ga=GA1.1.622965780.1794742147; " +
-            "sflix_token=%22eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjE5NjY4NTU1NTcyNzgwNjIyNzYsImF0cCI6MywiZXh0IjoiMTc5NDc0MjE0NyIsImV4cCI6MTgwMjUxODE0NywiaWF0IjoxNzk0NzQxODQ3fQ.8aOIckQOSKyISQdl85SAJvuMlhXfWodHmcPOIvlg0pM%22; " +
-            "vrk4n8fqhwc3jzy7pbsmgt6dx5lha2u9=01a1b98c-7aec-7761-b581-b09b7730a724_2; " +
-            "dom3ic8zudi28v8lr6fgphwffqoz0j6c=01a1b98c-7aec-7761-b581-b09b7730a724"
+        "sflix_i18n_lang=en; _ga=GA1.1.2033964818.1798706991"
 
     private val defaultPosterHeaders = mapOf(
         "Referer" to "$mainUrl/",
@@ -608,37 +608,36 @@ class SflixProvider : MainAPI() {
         val emittedUrls = mutableSetOf<String>()
 
         for (server in servers) {
-            var serverFound = false
+            var serverHasDash = false
             for (domain in WEB_DOMAINS) {
                 try {
-                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
-                        "&se=$season&ep=$episode&detailPath=${server.path}" +
-                        "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?seep=all&subjectId=${server.id}" +
+                        "&se=$season&ep=$episode&detailPath=${server.path}&streamSignType=1"
                     val origin = if (domain.contains("aoneroom")) playerUrl else domain
-                    val referer = "$playerUrl/play/${server.path}?id=${server.id}"
+                    val referer = "$playerUrl/play/${server.path}?utm_source=sflixfilm"
+
+                    val token = fetchAnonymousToken()
                     val webHeaders = mutableMapOf(
                         "User-Agent" to WEB_USER_AGENT,
                         "Referer" to referer,
                         "Origin" to origin,
                         "Accept" to "application/json",
-                        "Cookie" to userCookies,
-                        "X-Client-Info" to "{\"timezone\":\"Asia/Calcutta\"}",
                         "X-Request-Lang" to "en",
+                        "X-Client-Info" to "{\"timezone\":\"Asia/Calcutta\"}",
                         "x-fetc-url" to "h5sec",
                         "x-fetch-thief" to "everyday",
                         "x-fetch-thief1" to "everyday1",
-                        "X-Vip-Restrict" to "0",
-                        "x-no-high-risk-restrict" to "0"
+                        "X-Vip-Restrict" to "0"
                     )
-                    if (isTokenValid(bearerToken)) {
-                        webHeaders["Authorization"] = "Bearer $bearerToken"
+                    if (token.isNotBlank()) {
+                        webHeaders["Authorization"] = "Bearer $token"
                     }
 
                     val resp = app.get(playUrl, headers = webHeaders)
                     if (resp.code != 200) continue
                     var dataNode = mapper.readTree(resp.text).get("data")
 
-                    // Fallback to signed mobile auth headers if web response has no streams
+                    // Fallback to signed mobile headers if no playable streams returned
                     if (!hasPlayableStreams(dataNode)) {
                         val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
                             put("Referer", referer)
@@ -656,8 +655,12 @@ class SflixProvider : MainAPI() {
                             ?.takeUnless { it.isBlank() } ?: return
                         if (!emittedUrls.add(streamUrl)) return
 
+                        val duration = item.get("duration")?.asInt() ?: 0
+                        // Skip short 23s "App Upgrade Notice" clip if a real video exists
+                        if (kind == "MP4" && duration in 1..40) return
+
                         val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
-                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-Mb-Token"
+                        val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
                         val resolutions = item.get("resolutions")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
@@ -695,7 +698,7 @@ class SflixProvider : MainAPI() {
                         }
 
                         anyFound = true
-                        serverFound = true
+                        if (isDash) serverHasDash = true
                         callback.invoke(
                             newExtractorLink(
                                 source = name,
@@ -712,14 +715,14 @@ class SflixProvider : MainAPI() {
                         loadCaptions(streamId, server.label, server.id, subtitleCallback)
                     }
 
-                    // 1. DASH streams (with X-Mb-Token & Origin/Referer)
+                    // 1. DASH streams (with X-MB-Token & Origin/Referer)
                     dataNode.get("dash")?.takeIf { it.isArray }?.forEach { emitStream(it, "DASH") }
                     // 2. HLS streams
                     dataNode.get("hls")?.takeIf { it.isArray }?.forEach { emitStream(it, "HLS") }
-                    // 3. Direct MP4 streams
+                    // 3. Direct MP4 streams (1080p / 480p)
                     dataNode.get("streams")?.takeIf { it.isArray }?.forEach { emitStream(it, "MP4") }
 
-                    if (serverFound) break
+                    if (serverHasDash) break
                 } catch (_: Exception) {
                     continue
                 }
