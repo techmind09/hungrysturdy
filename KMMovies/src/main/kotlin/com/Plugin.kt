@@ -13,10 +13,6 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
-        openSettings = { ctx ->
-            Multi2Donation.open(ctx, "KMMovies")
-        }
-
         // Main Provider
         registerMainAPI(KMMoviesProvider())
 
