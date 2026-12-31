@@ -174,7 +174,10 @@ class CineGoHDProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val url = when {
+            request.data.contains("/wp-json/cinego-home/v1/filmography") -> request.data
             request.data.contains("/wp-json/cinego/v1/ott") -> "${request.data}%26page%3D$page"
+            request.data.contains("filters=") && request.data.contains("page%3D") ->
+                request.data.replace(Regex("page%3D\\d+"), "page%3D$page")
             request.data.contains("?") -> "${request.data}&page=$page"
             else -> "${request.data}?page=$page"
         }
@@ -194,12 +197,27 @@ class CineGoHDProvider : MainAPI() {
                 }
                 responseText.startsWith("{") -> {
                     val obj = JSONObject(responseText)
-                    totalPages = obj.optInt("total_pages", Int.MAX_VALUE).coerceAtLeast(1)
-                    val results = obj.optJSONArray("results") ?: JSONArray()
-                    val defaultType = if (request.data.contains("/tv")) "tv" else "movie"
-                    for (i in 0 until results.length()) {
-                        val itemObj = results.optJSONObject(i) ?: continue
-                        parseTmdbItem(itemObj, defaultType, request.name, request.data)?.let { items.add(it) }
+                    when {
+                        obj.has("films") -> {
+                            val personName = obj.optString("name").trim()
+                            val films = obj.optJSONArray("films") ?: JSONArray()
+                            for (i in 0 until films.length()) {
+                                val filmObj = films.optJSONObject(i) ?: continue
+                                parseFilmographyItem(filmObj, request.name, request.data, personName)
+                                    ?.let { items.add(it) }
+                            }
+                            totalPages = 1
+                        }
+                        else -> {
+                            totalPages = obj.optInt("total_pages", Int.MAX_VALUE).coerceAtLeast(1)
+                            val results = obj.optJSONArray("results") ?: JSONArray()
+                            val defaultType = if (request.data.contains("/tv")) "tv" else "movie"
+                            for (i in 0 until results.length()) {
+                                val itemObj = results.optJSONObject(i) ?: continue
+                                parseTmdbItem(itemObj, defaultType, request.name, request.data)
+                                    ?.let { items.add(it) }
+                            }
+                        }
                     }
                 }
             }
@@ -221,6 +239,32 @@ class CineGoHDProvider : MainAPI() {
             ),
             hasNext = deduped.isNotEmpty() && page < totalPages
         )
+    }
+
+    private fun parseFilmographyItem(
+        obj: JSONObject,
+        requestName: String,
+        requestUrl: String,
+        personName: String = ""
+    ): SearchResponse? {
+        val id = obj.optInt("id", 0)
+        if (id == 0) return null
+
+        val rawTitle = obj.optString("title").ifEmpty { obj.optString("name") }.trim()
+        if (rawTitle.isEmpty()) return null
+
+        val title = if (personName.isNotEmpty()) "$rawTitle ($personName)" else rawTitle
+        val posterUrl = resolveImageUrl(obj.optString("poster_path"), tmdbPosterBase)
+        val year = obj.optString("release_date").take(4).toIntOrNull()
+        val rating = obj.optDouble("vote_average", 0.0)
+        val tvType = inferTvType(requestName, requestUrl, isTv = false)
+        val itemUrl = "$mainUrl/movie/$id/"
+
+        return newMovieSearchResponse(title, itemUrl, tvType) {
+            this.posterUrl = posterUrl
+            this.year = year
+            if (rating > 0) this.score = Score.from10(rating)
+        }
     }
 
     private fun parseShelfItem(
@@ -349,6 +393,43 @@ class CineGoHDProvider : MainAPI() {
         return resultsList.distinctBy { it.url }
     }
 
+    private suspend fun fetchExtraRecommendations(tmdbId: Int, isTv: Boolean): List<SearchResponse> {
+        if (tmdbId == 0) return emptyList()
+        val out = mutableListOf<SearchResponse>()
+
+        // Similar feed
+        try {
+            val feedPath = if (isTv) "%2Ftv%2F$tmdbId%2Fsimilar" else "%2Fmovie%2F$tmdbId%2Fsimilar"
+            val simUrl = "$mainUrl/wp-json/cinego/v1/feed?feed=$feedPath&filters=language%3Den-US%26page%3D1"
+            val simJson = JSONObject(app.get(simUrl, referer = mainUrl).text)
+            val results = simJson.optJSONArray("results") ?: JSONArray()
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                parseTmdbItem(item, if (isTv) "tv" else "movie")?.let { out.add(it) }
+            }
+        } catch (_: Exception) {
+        }
+
+        // Filmography (director & support) for movies
+        if (!isTv) {
+            for (part in listOf("director", "support")) {
+                try {
+                    val filmUrl = "$mainUrl/wp-json/cinego-home/v1/filmography?movie=$tmdbId&part=$part"
+                    val filmJson = JSONObject(app.get(filmUrl, referer = mainUrl).text)
+                    val personName = filmJson.optString("name").trim()
+                    val films = filmJson.optJSONArray("films") ?: JSONArray()
+                    for (i in 0 until films.length()) {
+                        val filmObj = films.optJSONObject(i) ?: continue
+                        parseFilmographyItem(filmObj, "", "", personName)?.let { out.add(it) }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        return out.distinctBy { it.url }
+    }
+
     override suspend fun load(url: String): LoadResponse? {
         val doc = app.get(url, referer = mainUrl).document
         val seedText = doc.selectFirst("script#cgSeed")?.data()?.trim()
@@ -382,7 +463,7 @@ class CineGoHDProvider : MainAPI() {
                 }
             }
 
-            val recommendations = doc.select("section.cgMoreFilms article.filmTile").mapNotNull { tile ->
+            val htmlRecs = doc.select("section.cgMoreFilms article.filmTile").mapNotNull { tile ->
                 val a = tile.selectFirst("a") ?: return@mapNotNull null
                 val recHref = fixUrl(a.attr("href"))
                 val recTitle = tile.selectFirst(".filmTitle")?.text()?.trim() ?: return@mapNotNull null
@@ -396,6 +477,12 @@ class CineGoHDProvider : MainAPI() {
                         this.posterUrl = recPoster
                     }
                 }
+            }
+
+            val recommendations = if (htmlRecs.isNotEmpty()) {
+                htmlRecs.distinctBy { it.url }
+            } else {
+                fetchExtraRecommendations(tmdbId, kind == "tv")
             }
 
             return if (kind == "tv") {
@@ -486,6 +573,63 @@ class CineGoHDProvider : MainAPI() {
         }
     }
 
+    private fun extractUrlsFromJson(raw: String, serverKey: String? = null): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.startsWith("http")) return listOf(trimmed)
+
+        val found = mutableListOf<String>()
+        val keys = listOfNotNull(serverKey, "url", "download_url", "link", "embed", "src", "stream", "player", "iframe")
+
+        fun collectFromObject(obj: JSONObject?) {
+            if (obj == null) return
+            for (k in keys) {
+                val v = obj.optString(k).trim()
+                if (v.startsWith("http")) found.add(v)
+            }
+            obj.optJSONObject("data")?.let { collectFromObject(it) }
+            obj.optJSONObject("servers")?.let { serversObj ->
+                if (serverKey != null) {
+                    val v = serversObj.optString(serverKey).trim()
+                    if (v.startsWith("http")) found.add(v)
+                }
+                val keysIter = serversObj.keys()
+                while (keysIter.hasNext()) {
+                    val v = serversObj.optString(keysIter.next()).trim()
+                    if (v.startsWith("http")) found.add(v)
+                }
+            }
+            obj.optJSONArray("sources")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i)
+                    when (item) {
+                        is String -> if (item.startsWith("http")) found.add(item)
+                        is JSONObject -> collectFromObject(item)
+                    }
+                }
+            }
+        }
+
+        try {
+            when {
+                trimmed.startsWith("{") -> collectFromObject(JSONObject(trimmed))
+                trimmed.startsWith("[") -> {
+                    val arr = JSONArray(trimmed)
+                    for (i in 0 until arr.length()) {
+                        val item = arr.opt(i)
+                        when (item) {
+                            is String -> if (item.startsWith("http")) found.add(item)
+                            is JSONObject -> collectFromObject(item)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return found.map { fixUrl(it.replace("\\/", "/")) }.distinct()
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -511,12 +655,8 @@ class CineGoHDProvider : MainAPI() {
                     "$mainUrl/wp-json/cghddm/v1/movie/$tmdbId",
                     referer = pageUrl
                 ).text
-                val dlJson = JSONObject(dlRes)
-                val downloadUrl = dlJson.optString("url")
-                    .ifEmpty { dlJson.optString("download_url") }
-                    .ifEmpty { dlJson.optString("link") }
-
-                if (downloadUrl.startsWith("http")) {
+                val downloadUrls = extractUrlsFromJson(dlRes)
+                for (downloadUrl in downloadUrls) {
                     val directLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                     val ok = loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
                         directLinks.add(link)
@@ -545,45 +685,42 @@ class CineGoHDProvider : MainAPI() {
                         }
 
                         val res = app.get(availUrl, referer = pageUrl).text
-                        val resJson = JSONObject(res)
-                        val embedUrl = resJson.optString("url")
-                            .ifEmpty { resJson.optString("embed") }
-                            .ifEmpty { resJson.optString("src") }
-                            .ifEmpty { resJson.optJSONObject("servers")?.optString(serverKey) ?: "" }
-
-                        if (!embedUrl.startsWith("http")) return@async false
+                        val embedUrls = extractUrlsFromJson(res, serverKey)
+                        if (embedUrls.isEmpty()) return@async false
 
                         val beforeCount = collectedLinks.size
-                        if (serverKey == "play4u") {
-                            val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                            Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
-                                play4uLinks.add(link)
-                            }
-                            if (play4uLinks.isEmpty()) {
-                                loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                        for (embedUrl in embedUrls) {
+                            if (serverKey == "play4u") {
+                                val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+                                Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
                                     play4uLinks.add(link)
                                 }
-                            }
-                            collectedLinks.addAll(play4uLinks)
-                        } else {
-                            val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                            loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
-                                serverLinks.add(link)
-                            }
-                            val wrappedLinks = serverLinks.map { link ->
-                                newExtractorLink(
-                                    source = "$name ($serverLabel)",
-                                    name = "$serverLabel - ${link.name}",
-                                    url = link.url,
-                                    type = link.type
-                                ) {
-                                    this.referer = link.referer
-                                    this.quality = link.quality
-                                    this.headers = link.headers
-                                    this.extractorData = link.extractorData
+                                if (play4uLinks.isEmpty()) {
+                                    loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                        play4uLinks.add(link)
+                                    }
                                 }
+                                collectedLinks.addAll(play4uLinks)
+                            } else {
+                                val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+                                loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                    serverLinks.add(link)
+                                }
+                                val wrappedLinks = serverLinks.map { link ->
+                                    newExtractorLink(
+                                        source = "$name ($serverLabel)",
+                                        name = "$serverLabel - ${link.name}",
+                                        url = link.url,
+                                        type = link.type
+                                    ) {
+                                        this.referer = link.referer
+                                        this.quality = link.quality
+                                        this.headers = link.headers
+                                        this.extractorData = link.extractorData
+                                    }
+                                }
+                                collectedLinks.addAll(wrappedLinks)
                             }
-                            collectedLinks.addAll(wrappedLinks)
                         }
                         collectedLinks.size > beforeCount
                     } catch (_: Exception) {
