@@ -7,5 +7,5 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://www.pngwing.com/en/free-png-axhtm"
+    iconUrl = "https://new6.skymovieshd.clinic/images/logo2.png"
 }
