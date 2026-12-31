@@ -29,11 +29,25 @@ class SflixProvider : MainAPI() {
         val WEB_DOMAINS = listOf(
             "https://moviesstreaming.site",
             "https://h5-api.aoneroom.com",
-            "https://sflix.film"
+            "https://sflix.film",
+            "https://tv.aoneroom.com",
+            "https://movieboxonline.net"
         )
 
-        private const val TOKEN_BOOTSTRAP_URL =
-            "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
+        val API_HOSTS = listOf(
+            "https://api3.aoneroom.com",
+            "https://api4sg.aoneroom.com",
+            "https://api6.aoneroom.com",
+            "https://api7.aoneroom.com",
+            "https://api5.aoneroom.com",
+            "https://api4.aoneroom.com",
+            "https://netfilm.world",
+            "https://apig.inmoviebox.com",
+            "https://api.inmoviebox.com"
+        )
+
+        private const val TOKEN_BOOTSTRAP_PATH =
+            "/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
 
         private const val SECRET_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
 
@@ -181,28 +195,30 @@ class SflixProvider : MainAPI() {
 
     private suspend fun fetchAnonymousToken(forceRefresh: Boolean = false): String {
         if (!forceRefresh && isTokenValid(bearerToken)) return bearerToken!!
-        return try {
-            val ts = System.currentTimeMillis()
-            val headers = mapOf(
-                "user-agent" to modernUserAgent,
-                "accept" to "application/json",
-                "content-type" to "application/json",
-                "x-client-token" to generateXClientToken(ts),
-                "x-tr-signature" to generateXTrSignature("GET", "application/json", "application/json", TOKEN_BOOTSTRAP_URL, null, ts),
-                "x-client-info" to modernClientInfo,
-                "x-client-status" to "0"
-            )
-            val resp = app.get(TOKEN_BOOTSTRAP_URL, headers = headers)
-            val token = resp.headers["x-user"]?.let { runCatching { JSONObject(it).optString("token") }.getOrNull() }
-            if (!token.isNullOrBlank()) {
-                bearerToken = token
-                token
-            } else {
-                bearerToken ?: ""
+        for (host in API_HOSTS) {
+            try {
+                val bootstrapUrl = "$host$TOKEN_BOOTSTRAP_PATH"
+                val ts = System.currentTimeMillis()
+                val headers = mapOf(
+                    "user-agent" to modernUserAgent,
+                    "accept" to "application/json",
+                    "content-type" to "application/json",
+                    "x-client-token" to generateXClientToken(ts),
+                    "x-tr-signature" to generateXTrSignature("GET", "application/json", "application/json", bootstrapUrl, null, ts),
+                    "x-client-info" to modernClientInfo,
+                    "x-client-status" to "0"
+                )
+                val resp = app.get(bootstrapUrl, headers = headers)
+                val token = resp.headers["x-user"]?.let { runCatching { JSONObject(it).optString("token") }.getOrNull() }
+                if (!token.isNullOrBlank()) {
+                    bearerToken = token
+                    return token
+                }
+            } catch (_: Exception) {
+                continue
             }
-        } catch (e: Exception) {
-            bearerToken ?: ""
         }
+        return bearerToken ?: ""
     }
 
     private suspend fun buildMobileAuthHeaders(url: String): Map<String, String> {
@@ -545,22 +561,28 @@ class SflixProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit
     ) {
         val seen = HashSet<String>()
-        try {
-            val subLink = "https://api6.aoneroom.com/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$subjectId&streamId=$streamId"
-            val subHeaders = buildMobileAuthHeaders(subLink)
-            val subResponse = app.get(subLink, headers = subHeaders)
-            val subRoot = mapper.readTree(subResponse.text).get("data")?.get("extCaptions")
-            if (subRoot != null && subRoot.isArray) {
-                for (caption in subRoot) {
-                    val url = caption.get("url")?.asText()?.takeUnless { it.isBlank() } ?: continue
-                    if (!seen.add(url)) continue
-                    val rawLang = caption.get("lanName")?.asText()?.takeUnless { it.isBlank() }
-                        ?: caption.get("language")?.asText()?.takeUnless { it.isBlank() }
-                        ?: "English"
-                    subtitleCallback.invoke(newSubtitleFile("$rawLang ($languageLabel)", url))
+        for (host in API_HOSTS) {
+            try {
+                val subLink = "$host/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId=$subjectId&streamId=$streamId"
+                val subHeaders = buildMobileAuthHeaders(subLink)
+                val subResponse = app.get(subLink, headers = subHeaders)
+                if (subResponse.code != 200) continue
+                val subRoot = mapper.readTree(subResponse.text).get("data")?.get("extCaptions")
+                if (subRoot != null && subRoot.isArray) {
+                    for (caption in subRoot) {
+                        val url = caption.get("url")?.asText()?.takeUnless { it.isBlank() } ?: continue
+                        if (!seen.add(url)) continue
+                        val rawLang = caption.get("lanName")?.asText()?.takeUnless { it.isBlank() }
+                            ?: caption.get("language")?.asText()?.takeUnless { it.isBlank() }
+                            ?: "English"
+                        subtitleCallback.invoke(newSubtitleFile("$rawLang ($languageLabel)", url))
+                    }
+                    if (seen.isNotEmpty()) break
                 }
+            } catch (_: Exception) {
+                continue
             }
-        } catch (_: Exception) {}
+        }
     }
 
     private fun hasPlayableStreams(data: JsonNode?): Boolean {
@@ -606,39 +628,52 @@ class SflixProvider : MainAPI() {
 
         var anyFound = false
         val emittedUrls = mutableSetOf<String>()
+        val allHosts = (WEB_DOMAINS + API_HOSTS).distinct()
 
         for (server in servers) {
             var serverHasDash = false
-            for (domain in WEB_DOMAINS) {
+            for (domain in allHosts) {
                 try {
-                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?seep=all&subjectId=${server.id}" +
-                        "&se=$season&ep=$episode&detailPath=${server.path}&streamSignType=1"
-                    val origin = if (domain.contains("aoneroom")) playerUrl else domain
+                    val isMobileHost = API_HOSTS.contains(domain)
+                    val playUrl = if (isMobileHost) {
+                        "$domain/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${server.id}&se=$season&ep=$episode"
+                    } else {
+                        "$domain/wefeed-h5api-bff/subject/play?seep=all&subjectId=${server.id}" +
+                            "&se=$season&ep=$episode&detailPath=${server.path}&streamSignType=1"
+                    }
+
+                    val origin = if (domain.contains("aoneroom") || isMobileHost) playerUrl else domain
                     val referer = "$playerUrl/play/${server.path}?utm_source=sflixfilm"
 
                     val token = fetchAnonymousToken()
-                    val webHeaders = mutableMapOf(
-                        "User-Agent" to WEB_USER_AGENT,
-                        "Referer" to referer,
-                        "Origin" to origin,
-                        "Accept" to "application/json",
-                        "X-Request-Lang" to "en",
-                        "X-Client-Info" to "{\"timezone\":\"Asia/Calcutta\"}",
-                        "x-fetc-url" to "h5sec",
-                        "x-fetch-thief" to "everyday",
-                        "x-fetch-thief1" to "everyday1",
-                        "X-Vip-Restrict" to "0"
-                    )
-                    if (token.isNotBlank()) {
-                        webHeaders["Authorization"] = "Bearer $token"
+                    val headers = if (isMobileHost) {
+                        buildMobileAuthHeaders(playUrl).toMutableMap().apply {
+                            put("Referer", referer)
+                            put("Origin", origin)
+                        }
+                    } else {
+                        mutableMapOf(
+                            "User-Agent" to WEB_USER_AGENT,
+                            "Referer" to referer,
+                            "Origin" to origin,
+                            "Accept" to "application/json",
+                            "X-Request-Lang" to "en",
+                            "X-Client-Info" to "{\"timezone\":\"Asia/Calcutta\"}",
+                            "x-fetc-url" to "h5sec",
+                            "x-fetch-thief" to "everyday",
+                            "x-fetch-thief1" to "everyday1",
+                            "X-Vip-Restrict" to "0"
+                        ).apply {
+                            if (token.isNotBlank()) put("Authorization", "Bearer $token")
+                        }
                     }
 
-                    val resp = app.get(playUrl, headers = webHeaders)
+                    val resp = app.get(playUrl, headers = headers)
                     if (resp.code != 200) continue
                     var dataNode = mapper.readTree(resp.text).get("data")
 
                     // Fallback to signed mobile headers if no playable streams returned
-                    if (!hasPlayableStreams(dataNode)) {
+                    if (!hasPlayableStreams(dataNode) && !isMobileHost) {
                         val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
                             put("Referer", referer)
                             put("Origin", origin)
