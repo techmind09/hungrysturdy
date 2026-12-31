@@ -7,5 +7,5 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://kmmovies.guru/cdn-cgi/speculation"
+    iconUrl = "https://kmmovies.casa/wp-content/uploads/2026/02/cropped-favicon-270x270.png"
 }
