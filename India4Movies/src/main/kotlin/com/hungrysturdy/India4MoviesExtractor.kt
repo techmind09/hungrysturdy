@@ -39,11 +39,9 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
             if (href.isBlank() || href == "#") return@amap
 
             when {
-                // 1. Watch Online (/watch/)
                 href.contains("/watch/", ignoreCase = true) -> {
                     extractWatch(href, callback, quality)
                 }
-                // 2. Turbo Download (R2) - Direct stream/download URL
                 href.contains("multidownload.", ignoreCase = true) -> {
                     callback.invoke(
                         newExtractorLink(
@@ -57,16 +55,13 @@ open class MultiCloudLinksExtractor : ExtractorApi() {
                         }
                     )
                 }
-                // 3. Instant Download (10 Gbps)
                 href.contains("reqinstant.", ignoreCase = true) ||
                         href.contains("dlinstant.", ignoreCase = true) -> {
                     DlInstantExtractor().getUrl(href, viewUrl, subtitleCallback, callback)
                 }
-                // 4. Nested /view/ link (safety fallback)
                 href.contains("multicloudlinks.com/view/", ignoreCase = true) -> {
                     if (href != viewUrl) extractView(href, subtitleCallback, callback)
                 }
-                // 5. Mirrors (GDFlix, FilePress, VikingFile, etc.)
                 else -> {
                     loadExtractor(href, viewUrl, subtitleCallback, callback)
                 }
@@ -173,3 +168,4 @@ internal fun extractQuality(text: String): Int {
         else -> Qualities.Unknown.value
     }
 }
+
