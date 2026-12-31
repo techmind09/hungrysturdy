@@ -2,10 +2,65 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+
+class Play4uExtractor : ExtractorApi() {
+    override val name = "Play4u"
+    override val mainUrl = "https://play4u.top"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val effectiveReferer = referer ?: mainUrl
+        val res = app.get(url, referer = effectiveReferer)
+        val body = res.text
+
+        // 1. Direct m3u8 / mp4 / mkv matches in embed HTML/JS
+        val mediaRegex = Regex("""https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        val foundUrls = mediaRegex.findAll(body)
+            .map { it.value.replace("\\/", "/") }
+            .distinct()
+            .toList()
+
+        for (mediaUrl in foundUrls) {
+            val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = if (isHls) "$name HLS" else "$name Direct",
+                    url = mediaUrl,
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = effectiveReferer
+                    this.quality = Qualities.Unknown.value
+                }
+            )
+        }
+
+        // 2. Fallback to nested iframes if no direct stream was found
+        if (foundUrls.isEmpty()) {
+            val doc = res.document
+            val iframes = doc.select("iframe[src]")
+                .map { fixUrl(it.attr("src")) }
+                .filter { it.startsWith("http") && it != url }
+                .distinct()
+
+            for (iframeUrl in iframes) {
+                loadExtractor(iframeUrl, url, subtitleCallback, callback)
+            }
+        }
+    }
+}
 
 class CineGoHDProvider : MainAPI() {
     override var mainUrl = "https://cinegohd.top"
@@ -465,44 +520,60 @@ class CineGoHDProvider : MainAPI() {
 
         // 2. Pro (binge) & Lite (play4u) Availability API
         val servers = listOf("binge" to "CineGo Pro", "play4u" to "CineGo Lite")
-        servers.amap { (serverKey, serverLabel) ->
-            try {
-                val availUrl = if (type == "tv") {
-                    "$mainUrl/wp-json/cinego/v1/availability?type=tv&id=$tmdbId&season=$season&episode=$episode&server=$serverKey"
-                } else {
-                    "$mainUrl/wp-json/cinego/v1/availability?type=movie&id=$tmdbId&server=$serverKey"
-                }
+        val results = coroutineScope {
+            servers.map { (serverKey, serverLabel) ->
+                async {
+                    try {
+                        val availUrl = if (type == "tv") {
+                            "$mainUrl/wp-json/cinego/v1/availability?type=tv&id=$tmdbId&season=$season&episode=$episode&server=$serverKey"
+                        } else {
+                            "$mainUrl/wp-json/cinego/v1/availability?type=movie&id=$tmdbId&server=$serverKey"
+                        }
 
-                val res = app.get(availUrl, referer = pageUrl).text
-                val resJson = JSONObject(res)
-                val embedUrl = resJson.optString("url")
-                    .ifEmpty { resJson.optString("embed") }
-                    .ifEmpty { resJson.optString("src") }
-                    .ifEmpty { resJson.optJSONObject("servers")?.optString(serverKey) ?: "" }
+                        val res = app.get(availUrl, referer = pageUrl).text
+                        val resJson = JSONObject(res)
+                        val embedUrl = resJson.optString("url")
+                            .ifEmpty { resJson.optString("embed") }
+                            .ifEmpty { resJson.optString("src") }
+                            .ifEmpty { resJson.optJSONObject("servers")?.optString(serverKey) ?: "" }
 
-                if (embedUrl.startsWith("http")) {
-                    val ok = loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
-                        callback.invoke(
-                            newExtractorLink(
-                                source = "$name ($serverLabel)",
-                                name = "$serverLabel - ${link.name}",
-                                url = link.url,
-                                type = link.type
-                            ) {
-                                this.referer = link.referer
-                                this.quality = link.quality
-                                this.headers = link.headers
-                                this.extractorData = link.extractorData
+                        if (!embedUrl.startsWith("http")) return@async false
+
+                        if (serverKey == "play4u") {
+                            var emitted = false
+                            Play4uExtractor().getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
+                                emitted = true
+                                callback(link)
                             }
-                        )
+                            emitted || loadExtractor(embedUrl, pageUrl, subtitleCallback, callback)
+                        } else {
+                            var emitted = false
+                            val ok = loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                emitted = true
+                                callback(
+                                    newExtractorLink(
+                                        source = "$name ($serverLabel)",
+                                        name = "$serverLabel - ${link.name}",
+                                        url = link.url,
+                                        type = link.type
+                                    ) {
+                                        this.referer = link.referer
+                                        this.quality = link.quality
+                                        this.headers = link.headers
+                                        this.extractorData = link.extractorData
+                                    }
+                                )
+                            }
+                            ok || emitted
+                        }
+                    } catch (_: Exception) {
+                        false
                     }
-                    if (ok) foundAny = true
                 }
-            } catch (_: Exception) {
-            }
+            }.awaitAll()
         }
 
-        return foundAny
+        return foundAny || results.any { it }
     }
 }
 
