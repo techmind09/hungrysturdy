@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class PrmoviesProvider : MainAPI() {
-    override var mainUrl = "https://prmovies.moe"
+    override var mainUrl = "https://prmovies.style"
     override var name = "Prmovies"
     override val hasMainPage = true
     override var lang = "en"
@@ -425,3 +425,4 @@ class PrmoviesProvider : MainAPI() {
         return true
     }
 }
+
