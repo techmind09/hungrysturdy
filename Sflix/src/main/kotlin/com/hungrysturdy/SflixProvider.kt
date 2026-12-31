@@ -611,11 +611,11 @@ class SflixProvider : MainAPI() {
             var serverFound = false
             for (domain in WEB_DOMAINS) {
                 try {
-                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?seep=all&subjectId=${server.id}" +
+                    val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
                         "&se=$season&ep=$episode&detailPath=${server.path}" +
                         "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
                     val origin = if (domain.contains("aoneroom")) playerUrl else domain
-                    val referer = "$origin/"
+                    val referer = "$playerUrl/play/${server.path}?id=${server.id}"
                     val webHeaders = mutableMapOf(
                         "User-Agent" to WEB_USER_AGENT,
                         "Referer" to referer,
@@ -685,7 +685,7 @@ class SflixProvider : MainAPI() {
 
                         val streamHeaders = mutableMapOf(
                             "Origin" to origin,
-                            "Referer" to referer,
+                            "Referer" to "$playerUrl/",
                             "User-Agent" to WEB_USER_AGENT,
                             "Accept" to "*/*"
                         )
@@ -703,7 +703,7 @@ class SflixProvider : MainAPI() {
                                 url = streamUrl,
                                 type = linkType
                             ) {
-                                this.referer = referer
+                                this.referer = "$playerUrl/"
                                 this.headers = streamHeaders
                                 this.quality = maxRes
                             }
