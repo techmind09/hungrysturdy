@@ -7,7 +7,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(CineGoHDProvider())
+        registerMainAPI(CineGoProvider())
         registerExtractorAPI(Play4uExtractor())
     }
 }
