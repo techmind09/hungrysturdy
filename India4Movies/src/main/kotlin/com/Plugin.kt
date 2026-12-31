@@ -5,16 +5,29 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class India4MoviesPlugin : Plugin() {
+class Plugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(India4Movies())
-        registerExtractorAPI(MultiCloudExtractor())
-        registerExtractorAPI(GDFlix())
-        registerExtractorAPI(GDLink())
-        registerExtractorAPI(GDFlixApp())
-        registerExtractorAPI(GdFlix1())
-        registerExtractorAPI(GdFlix2())
-        registerExtractorAPI(GDFlixNet())
-        registerExtractorAPI(Gofile())
+        // Main Provider
+        registerMainAPI(India4MoviesProvider())
+
+        // India4Movies / MultiCloud Extractors
+        registerExtractorAPI(MultiCloudLinksExtractor())
+        registerExtractorAPI(DlInstantExtractor())
+        registerExtractorAPI(ReqInstantExtractor())
+
+        // Mirrors used by MultiCloudLinks / India4Movies
+        registerExtractorAPI(GDFlixExtractor())
+        registerExtractorAPI(HubCloudExtractor())
+        registerExtractorAPI(HubCloudCxExtractor())
+        registerExtractorAPI(HubCloudInExtractor())
+        registerExtractorAPI(HubCdnClubExtractor())
+        registerExtractorAPI(HubCloudFooExtractor())
+        registerExtractorAPI(MCloudExtractor())
+        registerExtractorAPI(VegaDriveExtractor())
+        registerExtractorAPI(DotflixExtractor())
+        registerExtractorAPI(GDriveExtractor())
+        registerExtractorAPI(PixeldrainExtractor())
+        registerExtractorAPI(PixeldrainDevExtractor())
     }
 }
+
