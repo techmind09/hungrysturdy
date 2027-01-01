@@ -287,7 +287,7 @@ class PrmoviesProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         var emitted = false
-        val safeCallback: (ExtractorLink) -> Unit = { link ->
+        val safeCallback: suspend (ExtractorLink) -> Unit = { link ->
             emitted = true
             callback(link)
         }
@@ -319,7 +319,7 @@ class PrmoviesProvider : MainAPI() {
         doc: Element,
         pageUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
 
@@ -329,17 +329,22 @@ class PrmoviesProvider : MainAPI() {
             val tabId = anchor.attr("href").removePrefix("#").trim()
             if (tabId.isBlank()) continue
             val server = li.selectFirst(".les-title strong")?.text()?.trim().orEmpty()
-            val qual = li.selectFirst(".les-content")?.text()?.trim().orEmpty()
+            val qual = anchor.text().trim().ifBlank {
+                li.selectFirst(".les-content")?.text()?.trim().orEmpty()
+            }
             val label = listOf(server, qual).filter { it.isNotBlank() }.joinToString(" • ")
             if (label.isNotBlank()) tabLabels[tabId] = label
         }
 
+        val downloadElements = doc.select(
+            "#list-downloads a[href], #list-dl a[href], [id='lnk list-downloads'] a[href]"
+        )
         val downloadMeta = mutableMapOf<String, String>()
-        for (a in doc.select("#list-downloads a[href]")) {
+        for (a in downloadElements) {
             val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
-            val cols = a.select(".lnk-dl").map { it.text().trim() }
-            val lang = cols.getOrNull(1)?.takeIf { it.isNotBlank() }
-            val qual = cols.getOrNull(2)?.takeIf { it.isNotBlank() }
+            val lang = a.selectFirst(".lang_tit")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            val qual = a.select(".lnk-dl").map { it.text().trim() }
+                .firstOrNull { it.contains("p", true) || it.contains("4k", true) }
             val meta = listOfNotNull(lang, qual).joinToString(" • ")
             if (meta.isNotBlank()) {
                 downloadMeta[normalizeMediaKey(href)] = meta
@@ -348,9 +353,7 @@ class PrmoviesProvider : MainAPI() {
 
         val seenKeys = LinkedHashSet<String>()
 
-        val iframeSelectors =
-            "#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe"
-        for (iframe in doc.select(iframeSelectors)) {
+        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe")) {
             val rawSrc = iframe.attr("src").ifBlank { null }
                 ?: iframe.attr("data-src").ifBlank { null }
                 ?: iframe.attr("data-lazy-src").ifBlank { null }
@@ -372,7 +375,7 @@ class PrmoviesProvider : MainAPI() {
             }
         }
 
-        for (a in doc.select("#list-downloads a[href]")) {
+        for (a in downloadElements) {
             val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val key = normalizeMediaKey(href)
             if (!seenKeys.add(key)) continue
@@ -391,7 +394,7 @@ class PrmoviesProvider : MainAPI() {
         doc: Element,
         pageUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
         val seenKeys = LinkedHashSet<String>()
@@ -419,7 +422,7 @@ class PrmoviesProvider : MainAPI() {
         label: String,
         quality: Int,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
         return when {
             embedUrl.contains("vidsrc", true) -> resolveVidsrc(embedUrl, referer, callback)
@@ -428,7 +431,7 @@ class PrmoviesProvider : MainAPI() {
                 var extracted = false
                 loadExtractor(embedUrl, referer, subtitleCallback) { link ->
                     extracted = true
-                    callback(link)
+                    runCatching { callback(link) }
                 }
                 if (extracted) {
                     true
@@ -440,14 +443,32 @@ class PrmoviesProvider : MainAPI() {
         }
     }
 
+    private fun unpackIfNeeded(text: String): String {
+        val packedMatches = Regex("""eval\(function\(p,a,c,k,e,d\)[\s\S]*?\.split\('\|'\)\)\)""")
+            .findAll(text)
+            .map { it.value }
+            .toList()
+        if (packedMatches.isEmpty()) return text
+
+        val unpacked = packedMatches.mapNotNull { packed ->
+            try {
+                JsUnpacker(packed).unpack()
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return if (unpacked.isEmpty()) text else "$text\n${unpacked.joinToString("\n")}"
+    }
+
     private suspend fun emitDirectMediaFromText(
         text: String,
         referer: String,
         label: String,
-        callback: (ExtractorLink) -> Unit,
+        callback: suspend (ExtractorLink) -> Unit,
         quality: Int = Qualities.Unknown.value
     ): Boolean {
-        val cleaned = text.replace("\\/", "/")
+        val expanded = unpackIfNeeded(text)
+        val cleaned = expanded.replace("\\/", "/")
         val mediaUrls = linkedSetOf<String>()
 
         Regex("""file\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
@@ -465,8 +486,8 @@ class PrmoviesProvider : MainAPI() {
             referer
         }
 
-        mediaUrls.forEach { rawUrl ->
-            val url = normalizeUrl(rawUrl, referer) ?: return@forEach
+        for (rawUrl in mediaUrls) {
+            val url = normalizeUrl(rawUrl, referer) ?: continue
             val type = if (url.contains(".mp4", true)) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
             callback(
                 newExtractorLink(
@@ -503,7 +524,7 @@ class PrmoviesProvider : MainAPI() {
         embedUrl: String,
         label: String,
         quality: Int = Qualities.Unknown.value,
-        callback: (ExtractorLink) -> Unit
+        callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
         return try {
             val clean = normalizeUrl(embedUrl, mainUrl) ?: return false
@@ -533,7 +554,7 @@ class PrmoviesProvider : MainAPI() {
     private suspend fun resolveVidsrc(
         embedUrl: String,
         referer: String,
-        callback: (ExtractorLink) -> Unit
+        callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
         return try {
             val clean = normalizeUrl(embedUrl, referer) ?: return false
