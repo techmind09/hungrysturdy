@@ -16,11 +16,12 @@ class PrmoviesProvider : MainAPI() {
     override var name = "Prmovies"
     override val hasMainPage = true
     override var lang = "en"
-    override val hasDownloadSupport = false
+    override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val mirrorDomains = listOf(
         "https://prmovies.style",
+        "https://prmovies.moe",
         "https://prmovies.com.cv",
         "https://prmovies.kids",
         "https://prmovies.coupons",
@@ -264,10 +265,10 @@ class PrmoviesProvider : MainAPI() {
             val html = getPage(pageUrl)?.text ?: return false
             val doc = Jsoup.parse(html)
 
-            if (pageUrl.contains("/episode/", true)) {
-                found = resolveEpisodePage(doc, pageUrl, callback)
+            found = if (pageUrl.contains("/episode/", true)) {
+                resolveEpisodePage(doc, pageUrl, callback)
             } else {
-                found = resolvePagePlayer(doc, pageUrl, callback)
+                resolvePagePlayer(doc, pageUrl, callback)
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -275,72 +276,153 @@ class PrmoviesProvider : MainAPI() {
         return found
     }
 
-    private suspend fun resolvePagePlayer(doc: Element, pageUrl: String, callback: (ExtractorLink) -> Unit): Boolean {
+    private suspend fun resolvePagePlayer(
+        doc: Element,
+        pageUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
         var found = false
+
         val tabLabels = mutableMapOf<String, String>()
         for (li in doc.select(".player_nav .idTabs li")) {
             val anchor = li.selectFirst("a[href^=#]") ?: continue
-            val tabId = anchor.attr("href").removePrefix("#")
-            val label = li.selectFirst(".les-content")?.text()?.trim()
-            if (tabId.isNotBlank() && !label.isNullOrBlank()) tabLabels[tabId] = label
+            val tabId = anchor.attr("href").removePrefix("#").trim()
+            if (tabId.isBlank()) continue
+            val server = li.selectFirst(".les-title strong")?.text()?.trim().orEmpty()
+            val qual = li.selectFirst(".les-content")?.text()?.trim().orEmpty()
+            val label = listOf(server, qual).filter { it.isNotBlank() }.joinToString(" • ")
+            if (label.isNotBlank()) tabLabels[tabId] = label
         }
 
+        val downloadMeta = mutableMapOf<String, String>()
+        for (a in doc.select("#list-downloads a[href]")) {
+            val href = fixUrlNull(a.attr("href")) ?: continue
+            val cols = a.select(".lnk-dl").map { it.text().trim() }
+            val lang = cols.getOrNull(1)?.takeIf { it.isNotBlank() }
+            val qual = cols.getOrNull(2)?.takeIf { it.isNotBlank() }
+            val meta = listOfNotNull(lang, qual).joinToString(" • ")
+            if (meta.isNotBlank()) {
+                downloadMeta[normalizeMediaKey(href)] = meta
+            }
+        }
+
+        val seenKeys = LinkedHashSet<String>()
+
+        // 1. Player iframes
         for (iframe in doc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
-            val src = iframe.attr("src") ?: continue
-            if (src.contains("speedostream", true) && src.contains("embed-")) {
-                val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
-                val label = tabLabels[tabId] ?: "Prmovies"
-                if (resolveSpeedostream(src, label, callback)) found = true
-            }
-        }
+            val src = fixUrlNull(iframe.attr("src")) ?: continue
+            val key = normalizeMediaKey(src)
+            if (!seenKeys.add(key)) continue
 
-        if (!found) {
-            for (a in doc.select("#list-downloads a[href*=speedostream]")) {
-                val href = a.attr("href")
-                if (href.isBlank() || href.contains("embed-")) continue
-                val label = a.selectFirst(".serv_tit")?.text()?.ifBlank { null } ?: "Prmovies"
-                if (resolveSpeedostream(href, "$label • Download", callback)) found = true
-            }
-        }
-        return found
-    }
-
-    private suspend fun resolveEpisodePage(doc: Element, pageUrl: String, callback: (ExtractorLink) -> Unit): Boolean {
-        var found = false
-        for (iframe in doc.select("#player2 iframe[src], div.movieplay iframe[src]")) {
-            val src = iframe.attr("src") ?: continue
             if (src.contains("vidsrc", true)) {
                 if (resolveVidsrc(src, pageUrl, callback)) found = true
-            } else if (src.contains("speedostream", true) && src.contains("embed-")) {
-                if (resolveSpeedostream(src, "Prmovies", callback)) found = true
+            } else if (src.contains("speedostream", true)) {
+                val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
+                val label = listOfNotNull(tabLabels[tabId], downloadMeta[key])
+                    .distinct()
+                    .joinToString(" | ")
+                    .ifBlank { "Prmovies" }
+                val quality = parseQuality(label)
+                if (resolveSpeedostream(src, label, quality, callback)) found = true
+            }
+        }
+
+        // 2. Download links (#list-downloads)
+        for (a in doc.select("#list-downloads a[href]")) {
+            val href = fixUrlNull(a.attr("href")) ?: continue
+            val key = normalizeMediaKey(href)
+            if (!seenKeys.add(key)) continue
+
+            val label = downloadMeta[key]?.let { "$it • Download" } ?: "Prmovies • Download"
+            val quality = parseQuality(label)
+            if (href.contains("speedostream", true)) {
+                if (resolveSpeedostream(href, label, quality, callback)) found = true
+            } else {
+                loadExtractor(href, pageUrl, {}, callback)
+                found = true
+            }
+        }
+
+        return found
+    }
+
+    private suspend fun resolveEpisodePage(
+        doc: Element,
+        pageUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        var found = false
+        val seenKeys = LinkedHashSet<String>()
+
+        for (iframe in doc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
+            val src = fixUrlNull(iframe.attr("src")) ?: continue
+            val key = normalizeMediaKey(src)
+            if (!seenKeys.add(key)) continue
+
+            if (src.contains("vidsrc", true)) {
+                if (resolveVidsrc(src, pageUrl, callback)) found = true
+            } else if (src.contains("speedostream", true)) {
+                if (resolveSpeedostream(src, "Prmovies", Qualities.Unknown.value, callback)) found = true
             }
         }
         return found
     }
 
-    private suspend fun resolveSpeedostream(embedUrl: String, label: String, callback: (ExtractorLink) -> Unit): Boolean {
+    private fun normalizeMediaKey(url: String): String {
+        val id = Regex("""embed-([a-zA-Z0-9]+)""").find(url)?.groupValues?.get(1)
+            ?: Regex("""/([a-zA-Z0-9]+)\.html(?:$|\?)""").find(url)?.groupValues?.get(1)
+        return id?.lowercase() ?: url.substringBefore("?").lowercase()
+    }
+
+    private fun parseQuality(label: String): Int = when {
+        label.contains("2160", true) || label.contains("4k", true) -> Qualities.P2160.value
+        label.contains("1080", true) -> Qualities.P1080.value
+        label.contains("720", true) -> Qualities.P720.value
+        label.contains("480", true) -> Qualities.P480.value
+        label.contains("360", true) -> Qualities.P360.value
+        else -> Qualities.Unknown.value
+    }
+
+    private suspend fun resolveSpeedostream(
+        embedUrl: String,
+        label: String,
+        quality: Int = Qualities.Unknown.value,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
         return try {
             val clean = fixUrlNull(embedUrl) ?: return false
-            val host = try { Uri.parse(clean).host ?: "speedostream1.com" } catch (e: Exception) { "speedostream1.com" }
-            val r = getPage(clean, referer = "https://$host/") ?: return false
+            val uri = Uri.parse(clean)
+            val host = uri.host ?: "speedostream1.com"
+            val baseOrigin = "${uri.scheme ?: "https"}://$host/"
+
+            val mediaId = Regex("""embed-([a-zA-Z0-9]+)""").find(clean)?.groupValues?.get(1)
+                ?: Regex("""/([a-zA-Z0-9]+)\.html""").find(clean)?.groupValues?.get(1)
+            val targetEmbedUrl = if (!clean.contains("embed-", true) && mediaId != null) {
+                "${uri.scheme ?: "https"}://$host/embed-$mediaId.html"
+            } else {
+                clean
+            }
+
+            val r = getPage(targetEmbedUrl, referer = baseOrigin) ?: return false
             if (!r.isSuccessful) return false
             val text = r.text
             if (text.contains("Embeds disabled", true)) return false
 
             val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
                 ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+                ?: Regex("""https?:[^"'\\\s]+\.m3u8[^"'\\\s]*""").find(text)?.groupValues?.get(0)
             if (m3u8.isNullOrBlank()) return false
 
             callback(
                 newExtractorLink(
                     source = name,
-                    name = label.take(40).ifBlank { name },
+                    name = label.take(50).ifBlank { name },
                     url = m3u8,
                     type = ExtractorLinkType.M3U8
                 ) {
-                    this.quality = Qualities.Unknown.value
-                    this.referer = "https://$host/"
-                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to "https://$host/")
+                    this.quality = quality
+                    this.referer = baseOrigin
+                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to baseOrigin)
                 }
             )
             true
@@ -349,7 +431,11 @@ class PrmoviesProvider : MainAPI() {
         }
     }
 
-    private suspend fun resolveVidsrc(embedUrl: String, referer: String, callback: (ExtractorLink) -> Unit): Boolean {
+    private suspend fun resolveVidsrc(
+        embedUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
         return try {
             val clean = fixUrlNull(embedUrl) ?: return false
             val r1 = getPage(clean, referer = referer) ?: return false
@@ -358,7 +444,10 @@ class PrmoviesProvider : MainAPI() {
             var target: String? = null
             d1.select("iframe[src]").forEach {
                 val s = it.attr("src")
-                if (s.isNotBlank()) { target = if (s.startsWith("http")) s else fixUrlNull(s); return@forEach }
+                if (s.isNotBlank()) {
+                    target = if (s.startsWith("http")) s else fixUrlNull(s)
+                    return@forEach
+                }
             }
             val playerUrl = target ?: return false
             if (!playerUrl.startsWith("http")) return false
@@ -389,3 +478,4 @@ class PrmoviesProvider : MainAPI() {
         }
     }
 }
+
