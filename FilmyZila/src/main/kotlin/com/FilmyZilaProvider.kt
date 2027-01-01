@@ -124,8 +124,8 @@ class FilmyZilaProvider : MainAPI() {
         val plot = infoMap["description"]
         val actors = infoMap["starcast"]
             ?.split(",")
-            ?.map { Actor(it.trim()) }
-            ?.filter { it.name.isNotBlank() }
+            ?.map { ActorData(Actor(it.trim())) }
+            ?.filter { it.actor.name.isNotBlank() }
 
         val recommendations = document.select("div.head:contains(Related Movies) ~ div.fz-movie-row")
             .mapNotNull { it.toSearchResult() }
@@ -254,7 +254,7 @@ class FilmyZilaProvider : MainAPI() {
             val lower = targetUrl.lowercase()
 
             when {
-                "/cloud/" in lower || "files-dl" in lower || "filesdl" in lower || "/l.php" in lower -> {
+                "/cloud/" in lower || "files-dl" in lower || "filesdl" in lower || "/l.php" in lower || "/l.p" in lower -> {
                     var emitted = false
                     runCatching {
                         filesDlExtractor.getUrl(
