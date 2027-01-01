@@ -6,16 +6,20 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Document
@@ -97,6 +101,7 @@ class SflixProvider : MainAPI() {
     private val random = SecureRandom()
     private val deviceId: String = generateDeviceId()
     private val mapper = jacksonObjectMapper()
+    private val okHttpClient by lazy { OkHttpClient.Builder().build() }
     private val kotlinxJson = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -759,9 +764,17 @@ class SflixProvider : MainAPI() {
                     put("Content-Type", "application/json")
                     put("Referer", MB_REFERER_BASE)
                 }
-                val resp = app.post(url, headers = headers, data = body)
-                if (resp.code != 200) continue
-                val root = runCatching { kotlinxJson.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: continue
+                val reqBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
+                val reqBuilder = Request.Builder().url(url).post(reqBody)
+                headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+                val (code, respText) = withContext(Dispatchers.IO) {
+                    okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        resp.code to (resp.body?.string().orEmpty())
+                    }
+                }
+                if (code != 200) continue
+                val root = runCatching { kotlinxJson.parseToJsonElement(respText) as? JsonObject }.getOrNull() ?: continue
                 val items = ((root["data"] as? JsonObject)?.get("items") as? JsonArray) ?: continue
 
                 val scored = items.mapNotNull { el ->
