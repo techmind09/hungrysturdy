@@ -166,7 +166,6 @@ class Mp4MoviezProvider : MainAPI() {
             if (parsed.isNotEmpty()) return parsed
         }
 
-        // Fallback search endpoint for OTT / genre / country slugs that return 404 or empty grids
         val slug = url.substringAfterLast("/").removeSuffix(".html")
             .replace("-", " ")
             .removePrefix("bigg boss ")
@@ -232,7 +231,7 @@ class Mp4MoviezProvider : MainAPI() {
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
-            ?.map { Actor(it) }
+            ?.map { ActorData(Actor(it)) }
 
         val downloadPageLink = document.selectFirst("div.mast a[href]")?.attr("href")?.let { fixUrl(it) }
             ?: url
@@ -244,7 +243,7 @@ class Mp4MoviezProvider : MainAPI() {
             this.tags = tags
             this.score = score
             if (!actors.isNullOrEmpty()) {
-                addActors(actors)
+                this.actors = actors
             }
         }
     }
@@ -369,3 +368,4 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 }
+
