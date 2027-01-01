@@ -8,5 +8,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class Plugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(FilmyZilaProvider())
+        registerExtractorAPI(FilesDlExtractor())
     }
 }
+
