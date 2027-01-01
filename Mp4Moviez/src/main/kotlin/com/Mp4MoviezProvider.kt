@@ -2,238 +2,175 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import java.util.concurrent.atomic.AtomicBoolean
-import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class Mp4MoviezProvider : MainAPI() {
-    override var mainUrl = "https://www.mp4moviez.capital"
+    override var mainUrl = "https://mp4moviez.in"
     override var name = "Mp4Moviez"
     override val hasMainPage = true
     override var lang = "hi"
-    override val hasDownloadSupport = true
     override val supportedTypes = setOf(
         TvType.Movie,
         TvType.TvSeries,
-        TvType.NSFW
+        TvType.AsianDrama
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/cat/bollywood-movies.html" to "Bollywood Movies",
-        "$mainUrl/cat/hollywood-movies.html" to "Hollywood Movies",
-        "$mainUrl/cat/telugu-movies.html" to "Telugu Movies",
-        "$mainUrl/cat/tamil-movies.html" to "Tamil Movies",
-        "$mainUrl/cat/south-indian-movies.html" to "South Indian Movies",
-        "$mainUrl/cat/web-series.html" to "Web Series",
-        "$mainUrl/cat/hindi-web-series.html" to "Hindi Web Series",
-        "$mainUrl/cat/korean-drama.html" to "Korean Drama",
-        "$mainUrl/cat/18-movies.html" to "18+ Movies",
-        "$mainUrl/cat/hot-hindi-web-series.html" to "Hot Hindi Web Series"
+        "$mainUrl/" to "Latest Updates",
+        "$mainUrl/353/latest-bollywood-movies-(2026).html" to "Latest Bollywood Movies (2026)",
+        "$mainUrl/360/latest-south-indian-hindi-dubbed-movies-(2026).html" to "Latest South Hindi Dubbed (2026)",
+        "$mainUrl/359/latest-hollywood-hindi-dubbed-movies-(2026).html" to "Hollywood Hindi Dubbed (2026)",
+        "$mainUrl/185/latest-hindi-complete-web-series.html" to "Latest Hindi Complete Web Series",
+        "$mainUrl/1/bollywood-movies.html" to "Bollywood Movies",
+        "$mainUrl/13/tv-series-and-shows-hindi.html" to "TV Series and Shows Hindi"
     )
 
-    private val headers = mapOf(
-        "User-Agent" to USER_AGENT,
-        "Referer" to "$mainUrl/"
-    )
+    override suspend fun getMainPage(
+        page: Int,
+        request: MainPageRequest
+    ): HomePageResponse {
+        val targetUrl = if (page <= 1) request.data else "${request.data}&p=$page"
+        val document = app.get(targetUrl).document
 
-    private val knownHosts = listOf(
-        "gofile.io",
-        "voe.sx",
-        "brittanytotalunder.com",
-        "megaup.net",
-        "links4mad.online",
-        "hubcloud",
-        "gdflix",
-        "pixeldrain",
-        "streamtape",
-        "dood",
-        "mixdrop",
-        "filelions",
-        "streamwish"
-    )
+        val items = mutableListOf<SearchResponse>()
 
-    private fun isTargetHost(url: String): Boolean =
-        knownHosts.any { url.contains(it, ignoreCase = true) }
-
-    private fun cleanUrl(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("javascript:", true) || trimmed == "#") return null
-        return when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            trimmed.startsWith("//") -> "https:$trimmed"
-            else -> fixUrl(trimmed)
-        }
-    }
-
-    private fun inferType(urlOrTitle: String, categoryName: String = ""): TvType {
-        val hay = "$urlOrTitle $categoryName".lowercase()
-        return when {
-            hay.contains("18+") || hay.contains("/18-movies") || hay.contains("hot-hindi") -> TvType.NSFW
-            hay.contains("series") || hay.contains("drama") || hay.contains("season") || hay.contains("ep-") -> TvType.TvSeries
-            else -> TvType.Movie
-        }
-    }
-
-    private fun extractCandidateUrls(doc: Document): List<String> {
-        val urls = LinkedHashSet<String>()
-
-        doc.select("a[href], iframe[src], source[src], [data-href], [data-url]").forEach { el ->
-            val raw = when {
-                el.hasAttr("href") -> el.attr("href")
-                el.hasAttr("src") -> el.attr("src")
-                el.hasAttr("data-href") -> el.attr("data-href")
-                else -> el.attr("data-url")
-            }
-            cleanUrl(raw)?.let { urls.add(it) }
+        document.select("div.fl").forEach { element ->
+            element.toMovieSearchResponse()?.let { items.add(it) }
         }
 
-        // Fallback: catch JS open/location URLs inside buttons/scripts
-        val html = doc.html()
-        Regex("""https?://[^\s"'<>()]+""")
-            .findAll(html)
-            .map { it.value.trimEnd('\\', ',', ';') }
-            .filter { isTargetHost(it) }
-            .forEach { urls.add(it) }
+        if (items.isEmpty()) {
+            document.select("div.movies, div.movie").forEach { element ->
+                val link = element.selectFirst("a") ?: return@forEach
+                val href = fixUrlNull(link.attr("href")) ?: return@forEach
+                val title = link.text().trim()
+                if (title.isBlank()) return@forEach
 
-        return urls.toList()
-    }
+                val poster = fixUrlNull(element.selectFirst("img")?.attr("src"))
+                val isSeries = title.contains("series", ignoreCase = true) ||
+                    title.contains("shows", ignoreCase = true)
 
-    private fun extractCards(doc: Document, categoryName: String): List<SearchResponse> {
-        val containers = listOf(
-            "div.fl",
-            "div.movie-box",
-            "div.thumb-box",
-            "div.item",
-            "article"
-        )
-
-        var elements: List<Element> = emptyList()
-        for (selector in containers) {
-            val found = doc.select(selector)
-            if (found.isNotEmpty()) {
-                elements = found
-                break
+                if (isSeries) {
+                    items.add(newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                        posterUrl = poster
+                    })
+                } else {
+                    items.add(newMovieSearchResponse(title, href, TvType.Movie) {
+                        posterUrl = poster
+                    })
+                }
             }
         }
 
-        val seenUrls = HashSet<String>()
-        return elements.mapNotNull { el ->
-            val linkEl = el.selectFirst("a[href]") ?: return@mapNotNull null
-            val href = cleanUrl(linkEl.attr("href")) ?: return@mapNotNull null
-            if (href == mainUrl || href.endsWith("/") || !seenUrls.add(href)) return@mapNotNull null
-
-            val imgEl = el.selectFirst("img")
-            val rawPoster = imgEl?.attr("data-src")?.ifBlank { null }
-                ?: imgEl?.attr("data-lazy-src")?.ifBlank { null }
-                ?: imgEl?.attr("src")
-            val poster = cleanUrl(rawPoster)
-
-            val rawTitle = imgEl?.attr("alt")?.ifBlank { null }
-                ?: linkEl.attr("title")?.ifBlank { null }
-                ?: el.selectFirst(".title, .name, h2, h3")?.text()?.ifBlank { null }
-                ?: linkEl.text()
-            val title = rawTitle.trim()
-            if (title.isBlank()) return@mapNotNull null
-
-            val tvType = inferType(href, categoryName)
-            newMovieSearchResponse(title, href, tvType) {
-                this.posterUrl = poster
-            }
-        }
-    }
-
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val base = request.data.trimEnd('/')
-        val pageUrls = if (page == 1) {
-            listOf(base)
-        } else {
-            listOf("$base?page=$page", "$base/page/$page")
-        }
-
-        var items: List<SearchResponse> = emptyList()
-        for (target in pageUrls) {
-            val res = app.get(target, headers = headers)
-            if (!res.isSuccessful) continue
-            val parsed = extractCards(res.document, request.name)
-            if (parsed.isNotEmpty()) {
-                items = parsed
-                break
-            }
-        }
-
-        if (items.isEmpty() && page == 1) {
-            val homeDoc = app.get(mainUrl, headers = headers).document
-            items = extractCards(homeDoc, request.name).take(12)
-        }
-
+        val hasNext = document.select("a.next, a.pagess").isNotEmpty()
         return newHomePageResponse(
-            list = listOf(HomePageList(request.name, items)),
-            hasNext = items.size >= 10
+            list = HomePageList(request.name, items),
+            hasNext = hasNext
         )
+    }
+
+    private fun Element.toMovieSearchResponse(): SearchResponse? {
+        val anchor = selectFirst("a") ?: return null
+        val href = fixUrlNull(anchor.attr("href")) ?: return null
+        val img = selectFirst("img")
+        val poster = fixUrlNull(img?.attr("src"))
+
+        val rawTitle = selectFirst("span.moviename")?.text()?.trim()
+            ?: anchor.select("div > div").lastOrNull()?.text()?.trim()
+            ?: img?.attr("alt")?.trim()
+            ?: return null
+
+        val cleanTitle = rawTitle
+            .removeSuffix("Added")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val categoryText = selectFirst("span.duration")?.text().orEmpty()
+        val isSeries = cleanTitle.contains("series", ignoreCase = true) ||
+            categoryText.contains("series", ignoreCase = true) ||
+            categoryText.contains("tv", ignoreCase = true)
+
+        return if (isSeries) {
+            newTvSeriesSearchResponse(cleanTitle, href, TvType.TvSeries) {
+                posterUrl = poster
+            }
+        } else {
+            newMovieSearchResponse(cleanTitle, href, TvType.Movie) {
+                posterUrl = poster
+            }
+        }
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val candidates = listOf(
-            "$mainUrl/search/$encoded.html",
-            "$mainUrl/?s=$encoded"
-        )
-        for (url in candidates) {
-            val res = app.get(url, headers = headers)
-            if (!res.isSuccessful) continue
-            val results = extractCards(res.document, query)
-            if (results.isNotEmpty()) return results
-        }
-        return emptyList()
+        val searchUrl = "$mainUrl/search/$encoded.html"
+        val document = app.get(searchUrl).document
+
+        return document.select("div.fl").mapNotNull { it.toMovieSearchResponse() }
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val cleanTarget = cleanUrl(url) ?: throw ErrorLoadingException("Invalid URL")
-        val res = app.get(cleanTarget, headers = headers)
-        if (!res.isSuccessful) {
-            throw ErrorLoadingException("Failed to load page (${res.code})")
-        }
-        val doc = res.document
+        val doc = app.get(url).document
 
-        val slugTitle = cleanTarget.substringAfterLast("/")
-            .substringBeforeLast(".")
-            .replace("-", " ")
-            .replace("_", " ")
-            .trim()
-            .ifBlank { "Unknown" }
+        val title = doc.selectFirst("div.moviename")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: doc.selectFirst("div.update")?.text()?.trim()
+            ?: doc.selectFirst("title")?.text()?.substringBefore(" Free Download")?.trim()
+            ?: "Unknown"
 
-        val title = doc.selectFirst("h1, h2.title, .movie-title, meta[property=og:title]")
-            ?.let { el -> if (el.tagName() == "meta") el.attr("content") else el.text() }
-            ?.trim()
-            ?.ifBlank { null }
-            ?: slugTitle
-
-        val poster = cleanUrl(
-            doc.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: doc.selectFirst("img.poster, div.thumb img, .movie-poster img")?.let {
-                    it.attr("data-src").ifBlank { it.attr("src") }
-                }
+        val poster = fixUrlNull(
+            doc.selectFirst("img.posterss")?.attr("src")
+                ?: doc.selectFirst("div.space2 img")?.attr("src")
         )
 
-        val plot = doc.selectFirst("meta[property=og:description]")?.attr("content")
-            ?: doc.selectFirst("div.description, p.plot, .synopsis, .storyline")?.text()
-            ?.trim()
+        val plot = doc.selectFirst("div.description")?.text()?.trim()
+        val tags = doc.select("div.genre")
+            .firstOrNull { it.parent()?.selectFirst("b")?.text()?.contains("Genre", true) == true }
+            ?.text()
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
 
-        val hostLinks = extractCandidateUrls(doc)
-            .filter { isTargetHost(it) || it.contains("download", ignoreCase = true) }
-            .distinct()
+        val ratingText = doc.selectFirst("div.duration")?.text()?.trim()
+        val rating = ratingText?.toDoubleOrNull()
 
-        val payload = if (hostLinks.isNotEmpty()) {
-            (listOf(cleanTarget) + hostLinks).distinct().joinToString("||")
+        val year = doc.selectFirst("div.releasedate")?.text()
+            ?.let { Regex("\\b(19|20)\\d{2}\\b").find(it)?.value?.toIntOrNull() }
+
+        val actors = doc.select("div.jatt1")
+            .firstOrNull { it.selectFirst("b")?.text()?.contains("Staring", true) == true }
+            ?.selectFirst("div.category")
+            ?.text()
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.map { ActorData(Actor(it)) }
+
+        // Detail page se quality/download hub page ka link
+        val downloadHubUrl = doc.select("div.mast a")
+            .firstOrNull { !it.attr("href").contains("dl.php") }
+            ?.let { fixUrlNull(it.attr("href")) }
+            ?: url
+
+        val isSeries = title.contains("series", ignoreCase = true) ||
+            title.contains("season", ignoreCase = true)
+
+        return if (isSeries) {
+            newTvSeriesLoadResponse(title, downloadHubUrl, TvType.TvSeries, emptyList()) {
+                posterUrl = poster
+                this.plot = plot
+                this.tags = tags
+                this.year = year
+                this.actors = actors
+            }
         } else {
-            cleanTarget
-        }
-
-        val tvType = inferType(cleanTarget, title)
-        return newMovieLoadResponse(title, cleanTarget, tvType, payload) {
-            this.posterUrl = poster
-            this.plot = plot
+            newMovieLoadResponse(title, downloadHubUrl, TvType.Movie, emptyList()) {
+                posterUrl = poster
+                this.plot = plot
+                this.tags = tags
+                this.year = year
+                this.actors = actors
+                score = rating?.let { Score.from10(it) }
+            }
         }
     }
 
@@ -243,78 +180,113 @@ class Mp4MoviezProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val rawLinks = data.split("||").map { it.trim() }.filter { it.isNotBlank() }
-        if (rawLinks.isEmpty()) return false
+        val doc = app.get(data).document
+        var foundAny = false
 
-        val expanded = LinkedHashSet<String>()
-        val intermediatePages = rawLinks.filter { link ->
-            link.startsWith(mainUrl, ignoreCase = true) ||
-                link.contains("links4mad.online", ignoreCase = true)
-        }
+        // 1. Quality page ke `div.mast a` links (dl.php & mp4moviez4k.com/drive/...)
+        val mastAnchors = doc.select("div.mast a")
+        for (anchor in mastAnchors) {
+            val href = anchor.attr("href").trim()
+            if (href.isBlank()) continue
+            val resolved = fixUrlNull(href) ?: href
+            val label = anchor.text().trim()
 
-        // 1st hop + 2nd hop (for shorteners/redirect pages)
-        val queue = ArrayDeque<Pair<String, Int>>()
-        intermediatePages.forEach { queue.add(it to 0) }
-        val visitedPages = HashSet<String>()
-
-        while (queue.isNotEmpty()) {
-            val (pageUrl, depth) = queue.removeFirst()
-            if (depth > 2 || !visitedPages.add(pageUrl)) continue
-
-            val res = runCatching { app.get(pageUrl, headers = headers) }.getOrNull() ?: continue
-            if (!res.isSuccessful) continue
-
-            for (candidate in extractCandidateUrls(res.document)) {
-                if (isTargetHost(candidate)) {
-                    expanded.add(candidate)
-                    if (candidate.contains("links4mad.online", ignoreCase = true) && depth < 2) {
-                        queue.add(candidate to depth + 1)
+            when {
+                resolved.contains("mp4moviez4k.com/drive/") -> {
+                    if (extractDriveLinks(resolved, callback)) {
+                        foundAny = true
                     }
+                }
+                resolved.contains("dl.php") -> {
+                    val quality = parseQualityFromText(label + " " + resolved)
+                    callback(
+                        newExtractorLink(
+                            source = "$name DL",
+                            name = label.ifBlank { "Mp4Moviez Download" },
+                            url = resolved,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = data
+                            this.quality = quality
+                        }
+                    )
+                    foundAny = true
                 }
             }
         }
 
-        rawLinks.filterNot { it.startsWith(mainUrl, ignoreCase = true) }.forEach { expanded.add(it) }
-        val targets = expanded.toList()
-        if (targets.isEmpty()) return false
-
-        val foundAny = AtomicBoolean(false)
-
-        targets.amap { rawLink ->
-            try {
-                when {
-                    rawLink.contains("gofile.io", ignoreCase = true) -> {
-                        GofileExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny.set(true)
-                            callback(it)
-                        }
-                    }
-                    rawLink.contains("voe.sx", ignoreCase = true) ||
-                        rawLink.contains("brittanytotalunder.com", ignoreCase = true) -> {
-                        VoeExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny.set(true)
-                            callback(it)
-                        }
-                    }
-                    rawLink.contains("megaup.net", ignoreCase = true) -> {
-                        MegaUpExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny.set(true)
-                            callback(it)
-                        }
-                    }
-                    else -> {
-                        loadExtractor(rawLink, mainUrl, subtitleCallback) {
-                            foundAny.set(true)
-                            callback(it)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Keep resolving remaining mirrors
-            }
+        // 2. Agar `data` khud hi drive page ho
+        if (!foundAny && data.contains("mp4moviez4k.com/drive/")) {
+            foundAny = extractDriveLinks(data, callback)
         }
 
-        return foundAny.get()
+        return foundAny
+    }
+
+    private suspend fun extractDriveLinks(
+        driveUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val driveBase = driveUrl.substringBefore("/drive/")
+        val initialResponse = app.get(driveUrl, referer = mainUrl)
+        var doc = initialResponse.document
+
+        // Agar `/dl/` links pehle se maujood nahi hain, toh `/generate` POST karein
+        var dlAnchors = doc.select("a[href*='/dl/']")
+        if (dlAnchors.isEmpty()) {
+            val formAction = doc.selectFirst("form[action*='/generate']")?.attr("action")
+                ?: "${driveUrl.trimEnd('/')}/generate"
+            val postUrl = if (formAction.startsWith("http")) formAction else "$driveBase$formAction"
+
+            val postDoc = app.post(
+                url = postUrl,
+                referer = driveUrl,
+                cookies = initialResponse.cookies
+            ).document
+            doc = postDoc
+            dlAnchors = doc.select("a[href*='/dl/']")
+        }
+
+        val headerTitle = doc.selectFirst("div.file-header")?.text()?.trim().orEmpty()
+        val quality = parseQualityFromText(headerTitle)
+
+        var emitted = false
+        val seenUrls = mutableSetOf<String>()
+
+        for (a in dlAnchors) {
+            val href = a.attr("href").trim()
+            if (href.isBlank()) continue
+            val fullUrl = if (href.startsWith("http")) href else "$driveBase$href"
+            if (!seenUrls.add(fullUrl)) continue
+
+            val serverLabel = a.text().replace(Regex("\\s+"), " ").trim()
+                .ifBlank { "Direct Server" }
+
+            callback(
+                newExtractorLink(
+                    source = "Mp4MoviezHD",
+                    name = "$serverLabel (${Qualities.getStringByInt(quality)})",
+                    url = fullUrl,
+                    type = ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = driveUrl
+                    this.quality = quality
+                }
+            )
+            emitted = true
+        }
+
+        return emitted
+    }
+
+    private fun parseQualityFromText(text: String): Int = when {
+        text.contains("2160", true) || text.contains("4k", true) -> Qualities.P2160.value
+        text.contains("1080", true) -> Qualities.P1080.value
+        text.contains("720", true) -> Qualities.P720.value
+        text.contains("480", true) -> Qualities.P480.value
+        text.contains("360", true) -> Qualities.P360.value
+        text.contains("240", true) -> Qualities.P240.value
+        else -> Qualities.Unknown.value
     }
 }
 
