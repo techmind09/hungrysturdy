@@ -535,7 +535,6 @@ class CineGoHDProvider : MainAPI() {
                 play4uBaseUrl = mainUrlVal.trimEnd('/')
             }
         } catch (_: Exception) {
-            // Keep default play4uBaseUrl
         }
     }
 
@@ -625,9 +624,14 @@ class CineGoHDProvider : MainAPI() {
         val limit = if (box.has("m") && !box.isNull("m")) box.optInt("m", -1) else -1
         if (limit < 0) return null
 
+        val prefix = s.toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256")
         for (n in 0..limit) {
-            val hash = sha256Bytes("$s$n".toByteArray(Charsets.UTF_8))
-            if (hash.contentEquals(target)) return n
+            val numBytes = n.toString().toByteArray(Charsets.UTF_8)
+            digest.reset()
+            digest.update(prefix)
+            digest.update(numBytes)
+            if (digest.digest().contentEquals(target)) return n
         }
         return null
     }
@@ -1266,6 +1270,21 @@ class CineGoHDProvider : MainAPI() {
                                     referer = pageUrl,
                                     isM3u8 = isHls
                                 )
+                            } else if (serverKey == "play4u") {
+                                val resolved = resolvePlay4uPayloadHtml(
+                                    targetUrl = embedUrl,
+                                    type = type,
+                                    season = season,
+                                    episode = episode,
+                                    out = collectedLinks
+                                )
+                                if (!resolved) {
+                                    val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+                                    loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
+                                        serverLinks.add(link)
+                                    }
+                                    wrapAndAddExtractorLinks(serverLinks, serverLabel, collectedLinks)
+                                }
                             } else {
                                 val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                                 loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
