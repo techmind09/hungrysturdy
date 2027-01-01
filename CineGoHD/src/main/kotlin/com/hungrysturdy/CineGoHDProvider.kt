@@ -790,7 +790,7 @@ class CineGoHDProvider : MainAPI() {
         return if (maxH > 0) maxH.toString() else null
     }
 
-    private fun addCineGoLink(
+    private suspend fun addCineGoLink(
         out: MutableList<ExtractorLink>,
         suffix: String,
         url: String,
@@ -806,12 +806,13 @@ class CineGoHDProvider : MainAPI() {
             if (!audio.isNullOrBlank()) append(" · ").append(audio)
         }
         val qualInt = quality?.toIntOrNull() ?: Qualities.Unknown.value
+        val linkType = if (isM3u8 || url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
         out.add(
             newExtractorLink(
                 source = name,
                 name = label,
                 url = url,
-                type = if (isM3u8 || url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                type = linkType
             ) {
                 this.referer = referer
                 this.quality = qualInt
