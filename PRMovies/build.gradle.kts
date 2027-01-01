@@ -7,6 +7,5 @@ cloudstream {
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "Cartoon")
     language = "hi"
-    iconUrl = "https://www.google.com/s2/favicons?domain=prmovies.style&sz=128
-"
+    iconUrl = "https://www.google.com/s2/favicons?domain=prmovies.style&sz=128"
 }
