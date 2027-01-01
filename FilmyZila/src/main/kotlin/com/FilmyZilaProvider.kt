@@ -52,23 +52,84 @@ class FilmyZilaProvider : MainAPI() {
         }.getOrElse { fixUrl(trimmed) }
     }
 
+    private fun stripBracketedBlocks(text: String, openCh: Char, closeCh: Char): String {
+        val sb = StringBuilder(text.length)
+        var depth = 0
+        for (ch in text) {
+            when (ch) {
+                openCh -> {
+                    depth++
+                    sb.append(' ')
+                }
+                closeCh -> {
+                    if (depth > 0) depth--
+                    sb.append(' ')
+                }
+                else -> if (depth == 0) sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun collapseSpaces(text: String): String {
+        val sb = StringBuilder(text.length)
+        var prevSpace = false
+        for (ch in text.trim()) {
+            if (ch.isWhitespace()) {
+                if (!prevSpace) {
+                    sb.append(' ')
+                    prevSpace = true
+                }
+            } else {
+                sb.append(ch)
+                prevSpace = false
+            }
+        }
+        return sb.toString()
+    }
+
     private fun cleanTitle(raw: String): String {
-        return raw
-            .replace(Regex("""\[[^\]]*]|\{[^}]*}|\([^)]*HQCam[^)]*\)""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        val noSquare = stripBracketedBlocks(raw, '[', ']')
+        val noCurly = stripBracketedBlocks(noSquare, '{', '}')
+        return collapseSpaces(noCurly)
     }
 
     private fun extractYear(text: String?): Int? {
         if (text.isNullOrBlank()) return null
-        return Regex("""\b(19\d{2}|20\d{2})\b""").find(text)?.value?.toIntOrNull()
+        var i = 0
+        while (i + 3 < text.length) {
+            if (text[i].isDigit() && text[i + 1].isDigit() && text[i + 2].isDigit() && text[i + 3].isDigit()) {
+                val boundaryBefore = i == 0 || !text[i - 1].isDigit()
+                val boundaryAfter = i + 4 == text.length || !text[i + 4].isDigit()
+                if (boundaryBefore && boundaryAfter) {
+                    val year = text.substring(i, i + 4).toIntOrNull()
+                    if (year != null && year in 1900..2099) return year
+                }
+            }
+            i++
+        }
+        return null
     }
 
     private fun parseDurationMinutes(text: String?): Int? {
         if (text.isNullOrBlank()) return null
-        val h = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val m = Regex("""(\d+)\s*m""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val total = h * 60 + m
+        val lower = text.lowercase()
+        var hours = 0
+        var mins = 0
+
+        val hIdx = lower.indexOf('h')
+        if (hIdx > 0) {
+            val start = (hIdx - 2).coerceAtLeast(0)
+            hours = lower.substring(start, hIdx).filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+
+        val mIdx = lower.indexOf('m')
+        if (mIdx > 0) {
+            val start = (mIdx - 2).coerceAtLeast(0)
+            mins = lower.substring(start, mIdx).filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+
+        val total = hours * 60 + mins
         return if (total > 0) total else null
     }
 
@@ -152,6 +213,13 @@ class FilmyZilaProvider : MainAPI() {
         }?.selectFirst("span")?.text()?.trim()?.takeIf { it.isNotBlank() }
     }
 
+    private fun looksLikeSeries(title: String): Boolean {
+        val lower = title.lowercase()
+        if ("web series" in lower || "episode" in lower) return true
+        val idx = lower.indexOf("s0")
+        return idx >= 0 && idx + 2 < lower.length && lower[idx + 2].isDigit()
+    }
+
     override suspend fun load(url: String): LoadResponse {
         val doc = app.get(url, headers = defaultHeaders, referer = mainUrl).document
 
@@ -185,9 +253,7 @@ class FilmyZilaProvider : MainAPI() {
 
         val recommendations = parseRowElements(doc.select("div.fz-movie-row"))
 
-        val isSeries = title.contains(Regex("""\bS\d{1,2}\b|Web Series|Episode""", RegexOption.IGNORE_CASE))
-
-        return if (isSeries) {
+        return if (looksLikeSeries(title)) {
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, emptyList()) {
                 this.posterUrl = poster
                 this.plot = plot
@@ -232,7 +298,7 @@ class FilmyZilaProvider : MainAPI() {
         val base = response.url.ifBlank { filesDlUrl }
         doc.select("div.buttons a.dl-button[href]").forEach { a ->
             val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
-            val label = a.text().replace(Regex("""\s+"""), " ").trim().ifBlank { "FilesDL" }
+            val label = collapseSpaces(a.text()).ifBlank { "FilesDL" }
             out.add(label to resolved)
         }
     }
