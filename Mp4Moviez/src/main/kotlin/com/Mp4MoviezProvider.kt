@@ -50,13 +50,17 @@ class Mp4MoviezProvider : MainAPI() {
                     title.contains("shows", ignoreCase = true)
 
                 if (isSeries) {
-                    items.add(newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                        posterUrl = poster
-                    })
+                    items.add(
+                        newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
+                            posterUrl = poster
+                        }
+                    )
                 } else {
-                    items.add(newMovieSearchResponse(title, href, TvType.Movie) {
-                        posterUrl = poster
-                    })
+                    items.add(
+                        newMovieSearchResponse(title, href, TvType.Movie) {
+                            posterUrl = poster
+                        }
+                    )
                 }
             }
         }
@@ -130,8 +134,7 @@ class Mp4MoviezProvider : MainAPI() {
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
 
-        val ratingText = doc.selectFirst("div.duration")?.text()?.trim()
-        val rating = ratingText?.toDoubleOrNull()
+        val rating = doc.selectFirst("div.duration")?.text()?.trim()?.toDoubleOrNull()
 
         val year = doc.selectFirst("div.releasedate")?.text()
             ?.let { Regex("\\b(19|20)\\d{2}\\b").find(it)?.value?.toIntOrNull() }
@@ -145,7 +148,6 @@ class Mp4MoviezProvider : MainAPI() {
             ?.filter { it.isNotBlank() }
             ?.map { ActorData(Actor(it)) }
 
-        // Detail page se quality/download hub page ka link
         val downloadHubUrl = doc.select("div.mast a")
             .firstOrNull { !it.attr("href").contains("dl.php") }
             ?.let { fixUrlNull(it.attr("href")) }
@@ -183,7 +185,6 @@ class Mp4MoviezProvider : MainAPI() {
         val doc = app.get(data).document
         var foundAny = false
 
-        // 1. Quality page ke `div.mast a` links (dl.php & mp4moviez4k.com/drive/...)
         val mastAnchors = doc.select("div.mast a")
         for (anchor in mastAnchors) {
             val href = anchor.attr("href").trim()
@@ -192,13 +193,25 @@ class Mp4MoviezProvider : MainAPI() {
             val label = anchor.text().trim()
 
             when {
+                resolved.contains("gofile.io", ignoreCase = true) -> {
+                    loadExtractor(resolved, data, subtitleCallback, callback)
+                    foundAny = true
+                }
+                resolved.contains("voe.", ignoreCase = true) -> {
+                    loadExtractor(resolved, data, subtitleCallback, callback)
+                    foundAny = true
+                }
+                resolved.contains("megaup.", ignoreCase = true) -> {
+                    loadExtractor(resolved, data, subtitleCallback, callback)
+                    foundAny = true
+                }
                 resolved.contains("mp4moviez4k.com/drive/") -> {
                     if (extractDriveLinks(resolved, callback)) {
                         foundAny = true
                     }
                 }
                 resolved.contains("dl.php") -> {
-                    val quality = parseQualityFromText(label + " " + resolved)
+                    val quality = parseQualityFromText("$label $resolved")
                     callback(
                         newExtractorLink(
                             source = "$name DL",
@@ -215,7 +228,6 @@ class Mp4MoviezProvider : MainAPI() {
             }
         }
 
-        // 2. Agar `data` khud hi drive page ho
         if (!foundAny && data.contains("mp4moviez4k.com/drive/")) {
             foundAny = extractDriveLinks(data, callback)
         }
@@ -231,19 +243,17 @@ class Mp4MoviezProvider : MainAPI() {
         val initialResponse = app.get(driveUrl, referer = mainUrl)
         var doc = initialResponse.document
 
-        // Agar `/dl/` links pehle se maujood nahi hain, toh `/generate` POST karein
         var dlAnchors = doc.select("a[href*='/dl/']")
         if (dlAnchors.isEmpty()) {
             val formAction = doc.selectFirst("form[action*='/generate']")?.attr("action")
                 ?: "${driveUrl.trimEnd('/')}/generate"
             val postUrl = if (formAction.startsWith("http")) formAction else "$driveBase$formAction"
 
-            val postDoc = app.post(
+            doc = app.post(
                 url = postUrl,
                 referer = driveUrl,
                 cookies = initialResponse.cookies
             ).document
-            doc = postDoc
             dlAnchors = doc.select("a[href*='/dl/']")
         }
 
