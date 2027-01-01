@@ -825,6 +825,28 @@ class CineGoHDProvider : MainAPI() {
         )
     }
 
+    private suspend fun wrapAndAddExtractorLinks(
+        rawLinks: List<ExtractorLink>,
+        prefix: String,
+        out: MutableList<ExtractorLink>
+    ) {
+        for (link in rawLinks) {
+            out.add(
+                newExtractorLink(
+                    source = name,
+                    name = "$name · $prefix · ${link.name}",
+                    url = link.url,
+                    type = link.type
+                ) {
+                    this.referer = link.referer
+                    this.quality = link.quality
+                    this.headers = link.headers
+                    this.extractorData = link.extractorData
+                }
+            )
+        }
+    }
+
     private suspend fun resolvePlay4uPayloadHtml(
         targetUrl: String,
         type: String,
@@ -997,23 +1019,14 @@ class CineGoHDProvider : MainAPI() {
 
         if (!resolvedAny) {
             for (watchUrl in candidateWatchUrls.take(3)) {
-                val before = localLinks.size
+                val rawFallback = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                 loadExtractor(watchUrl, "$play4uBaseUrl/", subtitleCallback) { link ->
-                    localLinks.add(
-                        newExtractorLink(
-                            source = name,
-                            name = "$name · ${link.name}",
-                            url = link.url,
-                            type = link.type
-                        ) {
-                            this.referer = link.referer
-                            this.quality = link.quality
-                            this.headers = link.headers
-                            this.extractorData = link.extractorData
-                        }
-                    )
+                    rawFallback.add(link)
                 }
-                if (localLinks.size > before) break
+                if (rawFallback.isNotEmpty()) {
+                    wrapAndAddExtractorLinks(rawFallback, "Play4u", localLinks)
+                    break
+                }
             }
         }
 
@@ -1118,23 +1131,14 @@ class CineGoHDProvider : MainAPI() {
             for (mediaUrl in directUrls) {
                 val isHls = mediaUrl.contains(".m3u8", ignoreCase = true)
                 if (mediaUrl.contains("elysianora.top", ignoreCase = true)) {
-                    val before = collectedLinks.size
+                    val rawEl = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                     elysianoraExtractor.getUrl(mediaUrl, "$bingeBase/", subtitleCallback) { link ->
-                        collectedLinks.add(
-                            newExtractorLink(
-                                source = name,
-                                name = "$name · ${link.name}",
-                                url = link.url,
-                                type = link.type
-                            ) {
-                                this.referer = link.referer
-                                this.quality = link.quality
-                                this.headers = link.headers
-                                this.extractorData = link.extractorData
-                            }
-                        )
+                        rawEl.add(link)
                     }
-                    if (collectedLinks.size > before) added = true
+                    if (rawEl.isNotEmpty()) {
+                        wrapAndAddExtractorLinks(rawEl, "Pro", collectedLinks)
+                        added = true
+                    }
                 } else {
                     addCineGoLink(
                         out = collectedLinks,
@@ -1148,23 +1152,14 @@ class CineGoHDProvider : MainAPI() {
             }
 
             if (!added && body.contains("iframe", ignoreCase = true)) {
-                val before = collectedLinks.size
+                val rawIframe = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                 loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
-                    collectedLinks.add(
-                        newExtractorLink(
-                            source = name,
-                            name = "$name · ${link.name}",
-                            url = link.url,
-                            type = link.type
-                        ) {
-                            this.referer = link.referer
-                            this.quality = link.quality
-                            this.headers = link.headers
-                            this.extractorData = link.extractorData
-                        }
-                    )
+                    rawIframe.add(link)
                 }
-                added = collectedLinks.size > before
+                if (rawIframe.isNotEmpty()) {
+                    wrapAndAddExtractorLinks(rawIframe, "Pro", collectedLinks)
+                    added = true
+                }
             }
             added
         } catch (e: Exception) {
@@ -1221,37 +1216,17 @@ class CineGoHDProvider : MainAPI() {
                             isM3u8 = isHls
                         )
                     } else if (downloadUrl.contains("elysianora.top", true)) {
+                        val rawEl = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                         elysianoraExtractor.getUrl(downloadUrl, pageUrl, subtitleCallback) { link ->
-                            collectedLinks.add(
-                                newExtractorLink(
-                                    source = name,
-                                    name = "$name · ${link.name}",
-                                    url = link.url,
-                                    type = link.type
-                                ) {
-                                    this.referer = link.referer
-                                    this.quality = link.quality
-                                    this.headers = link.headers
-                                    this.extractorData = link.extractorData
-                                }
-                            )
+                            rawEl.add(link)
                         }
+                        wrapAndAddExtractorLinks(rawEl, "Direct", collectedLinks)
                     } else {
+                        val rawExt = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                         loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
-                            collectedLinks.add(
-                                newExtractorLink(
-                                    source = name,
-                                    name = "$name · ${link.name}",
-                                    url = link.url,
-                                    type = link.type
-                                ) {
-                                    this.referer = link.referer
-                                    this.quality = link.quality
-                                    this.headers = link.headers
-                                    this.extractorData = link.extractorData
-                                }
-                            )
+                            rawExt.add(link)
                         }
+                        wrapAndAddExtractorLinks(rawExt, "Direct", collectedLinks)
                     }
                 }
             } catch (e: Exception) {
@@ -1296,21 +1271,7 @@ class CineGoHDProvider : MainAPI() {
                                 loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
                                     serverLinks.add(link)
                                 }
-                                collectedLinks.addAll(
-                                    serverLinks.map { link ->
-                                        newExtractorLink(
-                                            source = name,
-                                            name = "$name · $serverLabel · ${link.name}",
-                                            url = link.url,
-                                            type = link.type
-                                        ) {
-                                            this.referer = link.referer
-                                            this.quality = link.quality
-                                            this.headers = link.headers
-                                            this.extractorData = link.extractorData
-                                        }
-                                    }
-                                )
+                                wrapAndAddExtractorLinks(serverLinks, serverLabel, collectedLinks)
                             }
                         }
                         collectedLinks.size > beforeCount
