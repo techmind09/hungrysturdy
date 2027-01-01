@@ -168,24 +168,59 @@ class SflixProvider : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/" to "Featured",
-        "$mainUrl/ranking-list?id=5514044369772445984&page_from=more_SUBJECTS_MOVIE" to "Trending Now",
-        "$mainUrl/ranking-list?id=5692654647815587592&page_from=more_SUBJECTS_MOVIE" to "Cinema",
-        "$mainUrl/upcoming" to "Coming Soon",
-        "$mainUrl/ranking-list?id=1067246098818943288&page_from=more_SUBJECTS_MOVIE" to "Top Series",
-        "$mainUrl/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Hollywood",
-        "$mainUrl/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Bollywood",
-        "$mainUrl/ranking-list?id=3859721901924910512&page_from=more_SUBJECTS_MOVIE" to "South Indian",
-        "$mainUrl/ranking-list?id=4903182713986896328&page_from=more_SUBJECTS_MOVIE" to "Indian Drama",
-        "$mainUrl/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Hot Short TV",
-        "$mainUrl/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "K-Drama",
-        "$mainUrl/ranking-list?id=8624142774394406504&page_from=more_SUBJECTS_MOVIE" to "C-Drama",
-        "$mainUrl/ranking-list?id=8434602210994128512&page_from=more_SUBJECTS_MOVIE" to "Top Anime",
-        "$mainUrl/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Turkish Drama",
-        "$mainUrl/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Western TV",
-        "$mainUrl/ranking-list?id=2602566563471442096&page_from=more_SUBJECTS_MOVIE" to "Trending Punjabi",
-        "$mainUrl/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Popular Movies",
-        "$mainUrl/ranking-list?id=4516404531735022304&page_from=more_SUBJECTS_MOVIE" to "Action & Thriller",
+        // 1. Trending & Featured (Line by Line)
+        "$mainUrl/" to "Trending - Featured",
+        "$mainUrl/ranking-list?id=5514044369772445984&page_from=more_SUBJECTS_MOVIE" to "Trending - Trending Now",
+        "$mainUrl/ranking-list?id=1232643093049001320&page_from=more_SUBJECTS_MOVIE" to "Trending - Popular Series",
+        "$mainUrl/ranking-list?id=997144265920760504&page_from=more_SUBJECTS_MOVIE" to "Trending - Popular Movies",
+        "$mainUrl/ranking-list?id=5692654647815587592&page_from=more_SUBJECTS_MOVIE" to "Trending - Cinema",
+        "$mainUrl/upcoming" to "Trending - Coming Soon",
+        "$mainUrl/ranking-list?id=1067246098818943288&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Series",
+        "$mainUrl/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Movies",
+
+        // 2. OTT Platforms
+        "$mainUrl/ranking-list?platform=Netflix&page_from=OTT" to "OTT - Netflix",
+        "$mainUrl/ranking-list?platform=PrimeVideo&page_from=OTT" to "OTT - Amazon Prime Video",
+        "$mainUrl/ranking-list?platform=DisneyPlus&page_from=OTT" to "OTT - Disney+",
+        "$mainUrl/ranking-list?platform=JioHotstar&page_from=OTT" to "OTT - JioHotstar",
+        "$mainUrl/ranking-list?platform=AppleTV&page_from=OTT" to "OTT - Apple TV+",
+        "$mainUrl/ranking-list?platform=Hulu&page_from=OTT" to "OTT - Hulu",
+        "$mainUrl/ranking-list?platform=Max&page_from=OTT" to "OTT - Max",
+        "$mainUrl/ranking-list?platform=ParamountPlus&page_from=OTT" to "OTT - Paramount+",
+        "$mainUrl/ranking-list?platform=Peacock&page_from=OTT" to "OTT - Peacock",
+        "$mainUrl/ranking-list?platform=Zee5&page_from=OTT" to "OTT - Zee5",
+        "$mainUrl/ranking-list?platform=SonyLIV&page_from=OTT" to "OTT - SonyLIV",
+        "$mainUrl/ranking-list?id=3741804521853438336&page_from=more_SUBJECTS_MOVIE" to "OTT - BET+",
+        "$mainUrl/ranking-list?platform=Viu&page_from=OTT" to "OTT - Viu",
+
+        // 3. Categories & Genres
+        "$mainUrl/ranking-list?id=6978603205429526968&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Thriller",
+        "$mainUrl/ranking-list?id=4516404531735022304&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Adventure",
+        "$mainUrl/ranking-list?id=8785384881686725944&page_from=more_SUBJECTS_MOVIE" to "Category - Comedy",
+        "$mainUrl/ranking-list?id=7219449993227633120&page_from=more_SUBJECTS_MOVIE" to "Category - Epic Fantasy",
+        "$mainUrl/ranking-list?id=6934224112055632896&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Fantasy",
+        "$mainUrl/ranking-list?id=1746633591129342248&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Romance",
+        "$mainUrl/ranking-list?id=7317586330186645624&page_from=more_SUBJECTS_MOVIE" to "Category - Superhero Series",
+        "$mainUrl/ranking-list?id=3130672938110833528&page_from=more_SUBJECTS_MOVIE" to "Category - Adult Animation",
+        "$mainUrl/ranking-list?id=8434602210994128512&page_from=more_SUBJECTS_MOVIE" to "Category - Top Anime",
+        "$mainUrl/ranking-list?id=5475136475249497544&page_from=more_SUBJECTS_MOVIE" to "Category - Gangster & Crime",
+        "$mainUrl/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Category - Hot Short TV",
+        "$mainUrl/ranking-list?id=4771418302981753176&page_from=more_SUBJECTS_MOVIE" to "Category - Holiday Specials",
+        "$mainUrl/ranking-list?id=8892055635953697752&page_from=more_SUBJECTS_MOVIE" to "Category - BL Story",
+
+        // 4. Countries & Regional
+        "$mainUrl/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Country - Hollywood (USA)",
+        "$mainUrl/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Country - Western TV",
+        "$mainUrl/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Country - Bollywood (India)",
+        "$mainUrl/ranking-list?id=3859721901924910512&page_from=more_SUBJECTS_MOVIE" to "Country - South Indian",
+        "$mainUrl/ranking-list?id=4903182713986896328&page_from=more_SUBJECTS_MOVIE" to "Country - Indian Drama",
+        "$mainUrl/ranking-list?id=2602566563471442096&page_from=more_SUBJECTS_MOVIE" to "Country - Punjabi",
+        "$mainUrl/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "Country - South Korea (K-Drama)",
+        "$mainUrl/ranking-list?id=8624142774394406504&page_from=more_SUBJECTS_MOVIE" to "Country - China (C-Drama)",
+        "$mainUrl/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Country - Turkey",
+        "$mainUrl/ranking-list?genre=Nollywood&page_from=COUNTRY" to "Country - Nigeria (Nollywood)",
+        "$mainUrl/ranking-list?country=UK&page_from=COUNTRY" to "Country - United Kingdom",
+        "$mainUrl/ranking-list?country=Japan&page_from=COUNTRY" to "Country - Japan",
     )
 
     private fun generateDeviceId(): String {
@@ -422,8 +457,9 @@ class SflixProvider : MainAPI() {
     private fun normalizePosterUrl(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val trimmed = raw.trim()
-        if (trimmed.startsWith("data:")) return null
-        return fixUrlNull(trimmed.substringBefore("?x-oss-process=").substringBefore("?"))
+        if (trimmed.startsWith("data:") || trimmed.contains("lookr.cloud")) return null
+        val clean = trimmed.substringBefore("?x-oss-process=")
+        return fixUrlNull(clean)
     }
 
     private suspend fun fetchDocument(url: String): Document {
@@ -435,8 +471,28 @@ class SflixProvider : MainAPI() {
         return res.document
     }
 
-    private fun extractNuxtPosterMap(document: Document): Map<String, String> {
+    private fun extractJsonLdPosterMap(document: Document): Map<String, String> {
         val map = mutableMapOf<String, String>()
+        document.select("script[type=application/ld+json]").forEach { script ->
+            runCatching {
+                val root = JSONObject(script.data())
+                val arr = root.optJSONArray("itemListElement") ?: return@runCatching
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i)?.optJSONObject("item") ?: continue
+                    val itemUrl = item.optString("url")
+                    val img = normalizePosterUrl(item.optString("image"))
+                    val slug = itemUrl.substringAfter("/detail/", "").substringBefore("?")
+                    if (slug.isNotBlank() && !img.isNullOrBlank()) {
+                        map[slug] = img
+                    }
+                }
+            }
+        }
+        return map
+    }
+
+    private fun extractNuxtPosterMap(document: Document): Map<String, String> {
+        val map = extractJsonLdPosterMap(document).toMutableMap()
         val nuxtRaw = document.selectFirst("script#__NUXT_DATA__")?.data() ?: return map
         runCatching {
             val arr = JSONArray(nuxtRaw)
@@ -468,13 +524,17 @@ class SflixProvider : MainAPI() {
         if (request.data.trimEnd('/') == mainUrl) {
             val homeLists = document.select("section.comp-box").mapNotNull { section ->
                 val sectionTitle = section.selectFirst("h2.action-title")?.text()?.trim() ?: return@mapNotNull null
+                if (sectionTitle.equals("Popular Explore", ignoreCase = true)) return@mapNotNull null
                 val items = section.select("a.video-item").mapNotNull { it.toSearchResult(nuxtPosters) }.distinctBy { it.url }
                 if (items.isEmpty()) null else HomePageList(sectionTitle, items)
             }
             if (homeLists.isNotEmpty()) return newHomePageResponse(homeLists, hasNext = false)
         }
 
-        var items = document.select("a.video-item, a[href*='/detail/']").mapNotNull { it.toSearchResult(nuxtPosters) }.distinctBy { it.url }
+        var items = document.select("a.video-item, a[href*='/detail/']")
+            .filter { el -> el.closest("[data-wefeed-ad-module]") == null }
+            .mapNotNull { it.toSearchResult(nuxtPosters) }
+            .distinctBy { it.url }
         if (items.isEmpty()) items = extractItemsFromNuxt(document)
 
         return newHomePageResponse(listOf(HomePageList(request.name, items)), hasNext = items.isNotEmpty())
