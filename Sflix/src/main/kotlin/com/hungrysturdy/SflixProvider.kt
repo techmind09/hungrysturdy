@@ -114,6 +114,8 @@ class SflixProvider : MainAPI() {
 
     private data class StreamCandidate(
         val serverLabel: String,
+        val matchedTitle: String,
+        val titleScore: Double,
         val videoUrl: String,
         val videoTitle: String,
         val headers: Map<String, String>,
@@ -123,7 +125,13 @@ class SflixProvider : MainAPI() {
         val subtitleTracks: List<SubtitleTrackData>,
     )
 
-    private data class ServerEntry(val label: String, val id: String, val path: String)
+    private data class ServerEntry(
+        val label: String,
+        val id: String,
+        val path: String,
+        val matchedTitle: String = "",
+        val score: Double = 1.0,
+    )
 
     private val modernUserAgent =
         "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
@@ -183,6 +191,44 @@ class SflixProvider : MainAPI() {
 
     private fun md5(input: ByteArray): String =
         MessageDigest.getInstance("MD5").digest(input).joinToString("") { String.format("%02x", it) }
+
+    private fun escapeJson(value: String): String = buildString {
+        for (c in value) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(c)
+            }
+        }
+    }
+
+    private fun normalizeTitle(raw: String): String =
+        raw.lowercase(Locale.ROOT)
+            .replace(
+                Regex("""\b(hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|dubbed|dual audio|web-?dl|hdrip|cam|uncut|extended)\b"""),
+                " ",
+            )
+            .replace(Regex("""[\(\[\{].*?[\)\]\}]"""), " ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+            .replace(Regex("""\s+"""), " ")
+
+    private fun titleSimilarity(a: String, b: String): Double {
+        val na = normalizeTitle(a)
+        val nb = normalizeTitle(b)
+        if (na.isBlank() || nb.isBlank()) return 0.0
+        if (na == nb) return 1.0
+        val ta = na.split(" ").toSet()
+        val tb = nb.split(" ").toSet()
+        val inter = ta.intersect(tb).size.toDouble()
+        val union = ta.union(tb).size.toDouble()
+        val jaccard = if (union == 0.0) 0.0 else inter / union
+        val containsBonus = if (na.contains(nb) || nb.contains(na)) 0.25 else 0.0
+        return (jaccard + containsBonus).coerceAtMost(1.0)
+    }
 
     private fun generateXClientToken(timestamp: Long = System.currentTimeMillis()): String {
         val ts = timestamp.toString()
@@ -261,14 +307,19 @@ class SflixProvider : MainAPI() {
         }
     }
 
-    private suspend fun buildMobileAuthHeaders(url: String, useAltKey: Boolean = false): Map<String, String> {
+    private suspend fun buildMobileAuthHeaders(
+        url: String,
+        useAltKey: Boolean = false,
+        method: String = "GET",
+        body: String? = null,
+    ): Map<String, String> {
         val ts = System.currentTimeMillis()
         val headers = mutableMapOf(
             "user-agent" to modernUserAgent,
             "accept" to "application/json",
             "content-type" to "application/json",
             "x-client-token" to generateXClientToken(ts),
-            "x-tr-signature" to generateXTrSignature("GET", "application/json", "application/json", url, null, ts, useAltKey),
+            "x-tr-signature" to generateXTrSignature(method, "application/json", "application/json", url, body, ts, useAltKey),
             "x-client-info" to modernClientInfo,
             "x-client-status" to "0",
             "x-client-version-code" to CLIENT_VERSION_CODE.toString(),
@@ -585,6 +636,7 @@ class SflixProvider : MainAPI() {
                                 put("name", lanName)
                                 put("id", dubId)
                                 put("path", dubPath)
+                                put("title", title)
                             })
                         }
                     }
@@ -602,6 +654,8 @@ class SflixProvider : MainAPI() {
                         if (subjectType == 2 || maxEp > 1 || seasonsArr.length() > 1) {
                             for (ep in 1..maxEp) {
                                 val playData = JSONObject().apply {
+                                    put("title", title)
+                                    put("year", year ?: JSONObject.NULL)
                                     put("detailPath", detailPath)
                                     put("subjectId", subjectId)
                                     put("season", if (seasonNum <= 0) 1 else seasonNum)
@@ -635,6 +689,8 @@ class SflixProvider : MainAPI() {
         return if (isSeries) {
             if (episodes.isEmpty()) {
                 val playData = JSONObject().apply {
+                    put("title", title)
+                    put("year", year ?: JSONObject.NULL)
                     put("detailPath", detailPath)
                     put("subjectId", subjectId)
                     put("season", 1)
@@ -662,6 +718,8 @@ class SflixProvider : MainAPI() {
             }
         } else {
             val moviePlayData = JSONObject().apply {
+                put("title", title)
+                put("year", year ?: JSONObject.NULL)
                 put("detailPath", detailPath)
                 put("subjectId", subjectId)
                 put("season", 0)
@@ -680,6 +738,67 @@ class SflixProvider : MainAPI() {
                 this.recommendations = recommendations
                 addActors(actors)
                 addTrailer(trailerUrl)
+            }
+        }
+    }
+
+    private suspend fun resolveMovieBoxServersByTitle(
+        title: String,
+        year: Int?,
+        isSeries: Boolean,
+        existing: MutableList<ServerEntry>,
+    ) {
+        if (title.isBlank()) return
+        val body = """{"page":1,"perPage":10,"keyword":"${escapeJson(title)}"}"""
+        val expectedType = if (isSeries) 2 else 1
+
+        for (host in orderedMovieBoxHosts()) {
+            try {
+                val url = "$host/wefeed-mobile-bff/subject-api/search/v2"
+                val headers = buildMobileAuthHeaders(url, method = "POST", body = body).toMutableMap().apply {
+                    put("Content-Type", "application/json")
+                    put("Referer", MB_REFERER_BASE)
+                }
+                val resp = app.post(url, headers = headers, data = body)
+                if (resp.code != 200) continue
+                val root = runCatching { kotlinxJson.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: continue
+                val items = ((root["data"] as? JsonObject)?.get("items") as? JsonArray) ?: continue
+
+                val scored = items.mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    val candTitle = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val sid = (obj["subjectId"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val dp = (obj["detailPath"] as? JsonPrimitive)?.contentOrNull ?: ""
+                    val candType = (obj["subjectType"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
+                    val candYear = (obj["releaseDate"] as? JsonPrimitive)?.contentOrNull?.take(4)?.toIntOrNull()
+
+                    val sim = titleSimilarity(title, candTitle)
+                    var score = sim
+                    if (candType == expectedType) score += 0.15
+                    if (year != null && candYear != null && kotlin.math.abs(year - candYear) <= 1) score += 0.15
+
+                    if (sim < 0.45) return@mapNotNull null
+                    Triple(score, sid, dp to candTitle)
+                }.sortedByDescending { it.first }
+
+                if (scored.isNotEmpty()) {
+                    lastWorkingHost = host
+                    for ((score, sid, pair) in scored.take(3)) {
+                        val (dp, candTitle) = pair
+                        if (dp.isNotBlank()) detailPathCache[sid] = dp
+                        if (existing.none { it.id == sid }) {
+                            existing += ServerEntry(
+                                label = "MB Match",
+                                id = sid,
+                                path = dp,
+                                matchedTitle = candTitle,
+                                score = score,
+                            )
+                        }
+                    }
+                    break
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -785,8 +904,10 @@ class SflixProvider : MainAPI() {
                         val q = res.filter { it.isDigit() }.toIntOrNull() ?: Qualities.Unknown.value
                         out += StreamCandidate(
                             serverLabel = "MB-Mobile (${URI(host).host})",
+                            matchedTitle = server.matchedTitle,
+                            titleScore = server.score,
                             videoUrl = resolvedUrl,
-                            videoTitle = "$name - ${server.label} [MB $kindTag $res]",
+                            videoTitle = "${server.label} [$kindTag $res]",
                             headers = streamHeaders,
                             quality = q,
                             isDash = isDash,
@@ -836,8 +957,10 @@ class SflixProvider : MainAPI() {
 
                         out += StreamCandidate(
                             serverLabel = "MB-Detector (${URI(host).host})",
+                            matchedTitle = server.matchedTitle,
+                            titleScore = server.score,
                             videoUrl = link,
-                            videoTitle = "$name - ${server.label} [MB-Det ${if (isDash) "DASH" else "MP4"} $res]",
+                            videoTitle = "${server.label} [MB-Det ${if (isDash) "DASH" else "MP4"} $res]",
                             headers = fallbackHeaders,
                             quality = q,
                             isDash = isDash,
@@ -896,8 +1019,10 @@ class SflixProvider : MainAPI() {
 
                     out += StreamCandidate(
                         serverLabel = "MB-TV",
+                        matchedTitle = server.matchedTitle,
+                        titleScore = server.score,
                         videoUrl = resolvedUrl,
-                        videoTitle = "$name - ${server.label} [TV $kind ${q}p]",
+                        videoTitle = "${server.label} [TV $kind ${q}p]",
                         headers = streamHeaders,
                         quality = q,
                         isDash = isDash,
@@ -913,7 +1038,8 @@ class SflixProvider : MainAPI() {
 
     private fun sortCandidates(candidates: List<StreamCandidate>): List<StreamCandidate> =
         candidates.sortedWith(
-            compareByDescending<StreamCandidate> { it.quality }
+            compareByDescending<StreamCandidate> { it.titleScore }
+                .thenByDescending { it.quality }
                 .thenBy { if (it.isDash) 0 else if (it.isM3u8) 1 else 2 }
                 .thenBy { it.serverLabel }
         )
@@ -925,6 +1051,8 @@ class SflixProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit,
     ): Boolean {
         val payload = runCatching { JSONObject(data) }.getOrNull() ?: return false
+        val payloadTitle = payload.optString("title").trim()
+        val payloadYear = payload.optInt("year", -1).takeIf { it > 1900 }
         val defaultPath = payload.optString("detailPath").ifBlank { detailPathCache[payload.optString("subjectId")] ?: "" }
         val defaultId = payload.optString("subjectId")
         val isSeries = payload.optBoolean("isSeries", false)
@@ -934,7 +1062,15 @@ class SflixProvider : MainAPI() {
 
         val servers = mutableListOf<ServerEntry>()
         if (defaultId.isNotEmpty()) {
-            servers.add(ServerEntry("Original", defaultId, defaultPath))
+            servers.add(
+                ServerEntry(
+                    label = "Original",
+                    id = defaultId,
+                    path = defaultPath,
+                    matchedTitle = payloadTitle,
+                    score = 1.0,
+                )
+            )
         }
         if (dubsArr != null && dubsArr.length() > 0) {
             for (i in 0 until dubsArr.length()) {
@@ -942,12 +1078,17 @@ class SflixProvider : MainAPI() {
                 val dId = d.optString("id")
                 val dPath = d.optString("path").ifEmpty { detailPathCache[dId] ?: defaultPath }
                 val dName = d.optString("name").ifEmpty { "Dub ${i + 1}" }
+                val dTitle = d.optString("title").ifEmpty { payloadTitle }
                 if (dId.isNotEmpty() && servers.none { it.id == dId }) {
-                    servers.add(ServerEntry(dName, dId, dPath))
+                    servers.add(ServerEntry(dName, dId, dPath, dTitle, 0.95))
                 } else if (dId == defaultId && servers.isNotEmpty()) {
-                    servers[0] = ServerEntry(dName, dId, dPath)
+                    servers[0] = ServerEntry(dName, dId, dPath, dTitle, 1.0)
                 }
             }
+        }
+
+        if (payloadTitle.isNotBlank()) {
+            resolveMovieBoxServersByTitle(payloadTitle, payloadYear, isSeries, servers)
         }
 
         val candidates = mutableListOf<StreamCandidate>()
@@ -1036,8 +1177,10 @@ class SflixProvider : MainAPI() {
 
                         serverCandidates += StreamCandidate(
                             serverLabel = "Web (${URI(domain).host})",
+                            matchedTitle = server.matchedTitle,
+                            titleScore = server.score,
                             videoUrl = streamUrl,
-                            videoTitle = "$name - ${server.label} [$kind $qualityLabel]",
+                            videoTitle = "${server.label} [$kind $qualityLabel]",
                             headers = streamHeaders,
                             quality = maxRes,
                             isDash = isDash,
@@ -1094,11 +1237,19 @@ class SflixProvider : MainAPI() {
                 else -> ExtractorLinkType.VIDEO
             }
 
+            val titlePrefix = when {
+                payloadTitle.isNotBlank() && candidate.matchedTitle.isNotBlank() &&
+                    !candidate.matchedTitle.equals(payloadTitle, ignoreCase = true) ->
+                    "$payloadTitle (${candidate.matchedTitle})"
+                payloadTitle.isNotBlank() -> payloadTitle
+                else -> name
+            }
+
             anyFound = true
             callback.invoke(
                 newExtractorLink(
                     source = name,
-                    name = "${candidate.videoTitle} • ${candidate.serverLabel}",
+                    name = "$titlePrefix - ${candidate.videoTitle} • ${candidate.serverLabel}",
                     url = candidate.videoUrl,
                     type = linkType,
                 ) {
