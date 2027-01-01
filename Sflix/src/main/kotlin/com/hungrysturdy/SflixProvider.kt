@@ -39,10 +39,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -67,7 +68,6 @@ class SflixProvider : MainAPI() {
         coerceInputValues = true
     }
 
-    // Local self-contained M3U8 helper (fixes Unresolved reference 'M3u8Integration')
     private class M3u8Integration {
         fun isM3u8Url(url: String): Boolean =
             url.contains(".m3u8", ignoreCase = true) || url.contains("/hls/", ignoreCase = true)
@@ -134,6 +134,26 @@ class SflixProvider : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
+        // OTT Platforms (top for quick access)
+        "0|All|OTT|Netflix|Hottest" to "OTT - Netflix",
+        "0|All|OTT|Amazon Prime|Hottest" to "OTT - Amazon Prime Video",
+        "0|All|OTT|JioHotstar|Hottest" to "OTT - JioHotstar",
+        "0|All|OTT|Disney+|Hottest" to "OTT - Disney+",
+        "0|All|OTT|Zee5|Hottest" to "OTT - Zee5",
+        "0|All|OTT|SonyLIV|Hottest" to "OTT - SonyLIV",
+        "0|All|OTT|Apple TV+|Hottest" to "OTT - Apple TV+",
+        "0|All|OTT|Max|Hottest" to "OTT - Max",
+        "0|All|OTT|Hulu|Hottest" to "OTT - Hulu",
+        "0|All|OTT|Paramount+|Hottest" to "OTT - Paramount+",
+        "0|All|OTT|Peacock|Hottest" to "OTT - Peacock",
+        "0|All|OTT|Crunchyroll|Hottest" to "OTT - Crunchyroll",
+        "0|All|OTT|MX Player|Hottest" to "OTT - MX Player",
+        "0|All|OTT|Aha|Hottest" to "OTT - Aha",
+        "0|All|OTT|Hoichoi|Hottest" to "OTT - Hoichoi",
+        "0|All|OTT|SunNXT|Hottest" to "OTT - SunNXT",
+        "0|All|OTT|Binge|Hottest" to "OTT - Binge",
+        "0|All|OTT|DeeptoPlay|Hottest" to "OTT - DeeptoPlay",
+
         // Live & Upcoming
         "0|All|Live|All|Live" to "Live TV & Streams",
         "0|Hindi Dub|Live|India|Live" to "Live Hindi Channels",
@@ -171,26 +191,6 @@ class SflixProvider : MainAPI() {
         "2|All|All|China|Hottest" to "Chinese Drama",
         "2|All|All|Turkey|Hottest" to "Turkish Drama",
         "2|All|All|Thailand|Hottest" to "Thai Drama",
-
-        // OTT Platforms
-        "0|All|OTT|Netflix|Hottest" to "OTT - Netflix",
-        "0|All|OTT|Amazon Prime|Hottest" to "OTT - Amazon Prime Video",
-        "0|All|OTT|JioHotstar|Hottest" to "OTT - JioHotstar",
-        "0|All|OTT|Disney+|Hottest" to "OTT - Disney+",
-        "0|All|OTT|Zee5|Hottest" to "OTT - Zee5",
-        "0|All|OTT|SonyLIV|Hottest" to "OTT - SonyLIV",
-        "0|All|OTT|Apple TV+|Hottest" to "OTT - Apple TV+",
-        "0|All|OTT|Max|Hottest" to "OTT - Max",
-        "0|All|OTT|Hulu|Hottest" to "OTT - Hulu",
-        "0|All|OTT|Paramount+|Hottest" to "OTT - Paramount+",
-        "0|All|OTT|Peacock|Hottest" to "OTT - Peacock",
-        "0|All|OTT|Crunchyroll|Hottest" to "OTT - Crunchyroll",
-        "0|All|OTT|MX Player|Hottest" to "OTT - MX Player",
-        "0|All|OTT|Aha|Hottest" to "OTT - Aha",
-        "0|All|OTT|Hoichoi|Hottest" to "OTT - Hoichoi",
-        "0|All|OTT|SunNXT|Hottest" to "OTT - SunNXT",
-        "0|All|OTT|Binge|Hottest" to "OTT - Binge",
-        "0|All|OTT|DeeptoPlay|Hottest" to "OTT - DeeptoPlay",
 
         // Genres
         "0|All|Action|All|Hottest" to "Genre - Action",
@@ -255,30 +255,32 @@ class SflixProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val parts = request.data.split("|")
-        val channelType = parts.getOrElse(0) { "0" }
-        val audio = parts.getOrElse(1) { "All" }
+        val channelId = parts.getOrElse(0) { "0" }
+        val classify = parts.getOrElse(1) { "All" }
         val genre = parts.getOrElse(2) { "All" }
         val country = parts.getOrElse(3) { "All" }
         val sort = parts.getOrElse(4) { "Hottest" }
 
-        val path = when {
-            sort.equals("Live", true) || genre.equals("Live", true) ->
-                "/wefeed-mobile-bff/live-api/list?page=$page&perPage=24&audio=${encodeUrl(audio)}&country=${encodeUrl(country)}"
+        val bodyData = JsonObject(
+            mapOf(
+                "page" to JsonPrimitive(page),
+                "perPage" to JsonPrimitive(20),
+                "keyword" to JsonPrimitive(""),
+                "sort" to JsonPrimitive(sort),
+                "channelId" to JsonPrimitive(channelId),
+                "classify" to JsonPrimitive(classify),
+                "genre" to JsonPrimitive(genre),
+                "year" to JsonPrimitive("All"),
+                "country" to JsonPrimitive(country)
+            )
+        ).toString()
 
-            sort.equals("Upcoming", true) || genre.equals("Upcoming", true) ->
-                "/wefeed-mobile-bff/subject-api/upcoming?page=$page&perPage=24&channelType=$channelType&audio=${encodeUrl(audio)}"
+        val root = safeGetJsonWithHeaders(
+            urlPath = "/wefeed-mobile-bff/subject-api/list",
+            isPost = true,
+            bodyData = bodyData
+        )?.first?.getObj()
 
-            genre.equals("OTT", true) ->
-                "/wefeed-mobile-bff/subject-api/ott-list?page=$page&perPage=24&platform=${encodeUrl(country)}&audio=${encodeUrl(audio)}"
-
-            else ->
-                "/wefeed-mobile-bff/subject-api/list" +
-                    "?page=$page&perPage=24&channelType=$channelType" +
-                    "&audio=${encodeUrl(audio)}&genre=${encodeUrl(genre)}" +
-                    "&country=${encodeUrl(country)}&sort=${encodeUrl(sort)}"
-        }
-
-        val root = safeGetJsonWithHeaders(path)?.first?.getObj()
         val dataObj = root?.get("data")?.getObj() ?: root
         val forceType = if (sort.equals("Live", true) || genre.equals("Live", true)) TvType.Live else null
         val (items, hasNext) = dataObj?.let { parseSubjectListPage(it, forceType) }
@@ -291,97 +293,192 @@ class SflixProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val path = "/wefeed-mobile-bff/subject-api/search?keyword=${encodeUrl(query)}&page=1&perPage=24"
-        val root = safeGetJsonWithHeaders(path)?.first?.getObj()
+        if (query.isBlank()) return emptyList()
+        val bodyData = """{"page":1,"perPage":20,"keyword":"${escapeJson(query)}"}"""
+        val root = safeGetJsonWithHeaders(
+            urlPath = "/wefeed-mobile-bff/subject-api/search/v2",
+            isPost = true,
+            bodyData = bodyData
+        )?.first?.getObj()
         val dataObj = root?.get("data")?.getObj() ?: root
         return dataObj?.let { parseSubjectListPage(it).first }.orEmpty()
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val sid = extractSubjectId(url) ?: return null
-        val cached = getCachedDetails(sid)?.getObj()
-        val detailRoot = cached ?: safeGetJsonWithHeaders(
-            "/wefeed-mobile-bff/subject-api/get?subjectId=$sid",
-            isDetails = true
-        )?.first?.getObj()?.also { putCachedDetails(sid, it) }
+        val rawTail = url.substringAfterLast("/")
+        val id = rawTail.substringBefore("|")
+        val fallbackDp = if (rawTail.contains("|")) rawTail.substringAfter("|") else ""
+        val param = if (id.all(Char::isDigit)) "subjectId" else "detailPath"
 
-        val dataObj = detailRoot?.get("data")?.getObj() ?: detailRoot ?: return null
-        val subject = dataObj["subject"]?.getObj() ?: dataObj
+        val jsonRes = getCachedDetails(id) ?: safeGetJsonWithHeaders(
+            urlPath = "/wefeed-mobile-bff/subject-api/get?$param=$id",
+            isDetails = true
+        )?.first?.also { putCachedDetails(id, it) }
+
+        val data = jsonRes?.getObj()?.get("data")?.getObj() ?: return null
+        val subject = data["subject"]?.getObj() ?: data
+        val mainSubjectId = subject["subjectId"]?.getStr() ?: data["subjectId"]?.getStr() ?: id
+        val subjectType = subject["subjectType"]?.getInt() ?: data["subjectType"]?.getInt() ?: 1
+        val isLive = url.contains("|live", true) || subject["isLive"]?.getStr() == "true" || subjectType == 3
+        val isSeries = !isLive && subjectType != 1
+
+        var detailPath = subject["detailPath"]?.getStr()
+            ?: subject["detailUrl"]?.getStr()?.substringAfterLast("/")?.substringBefore("?")
+            ?: data["detailPath"]?.getStr()
+            ?: data["detailUrl"]?.getStr()?.substringAfterLast("/")?.substringBefore("?")
+            ?: fallbackDp
+        if (detailPath.isNotBlank()) detailPathCache[mainSubjectId] = detailPath
 
         val title = subject["title"]?.getStr() ?: return null
-        val subjectType = subject["subjectType"]?.getInt() ?: 1
-        val isLive = url.contains("|live", true) || subject["isLive"]?.getStr() == "true" || subjectType == 3
-        val isSeries = !isLive && subjectType == 2
-        val year = subject["releaseDate"]?.getStr()?.take(4)?.toIntOrNull()
-        val cinemeta = if (!isLive) fetchCinemetaMeta(title, isSeries, year) else null
+        val rawYear = subject["releaseDate"]?.getStr()?.take(4)?.toIntOrNull()
+            ?: subject["year"]?.getInt()
+        val cinemeta = if (!isLive) fetchCinemetaMeta(title, isSeries, rawYear) else null
 
-        val poster = subject["cover"]?.getObj()?.get("url")?.getStr()
-            ?: subject["cover"]?.getStr()
+        val allIds = mutableListOf<Pair<String, String>>()
+        val mainLang = subject["lanName"]?.getStr() ?: "Original"
+        allIds += mainSubjectId to (if (detailPath.isNotBlank()) "$mainLang^$detailPath" else mainLang)
+
+        fun addDubsFrom(dubsArr: JsonArray?) {
+            if (dubsArr == null) return
+            for (el in dubsArr) {
+                val obj = el.getObj() ?: continue
+                val sid = obj["subjectId"]?.getStr() ?: continue
+                val lang = obj["lanName"]?.getStr() ?: "Unknown"
+                val dubDp = obj["detailPath"]?.getStr()
+                    ?: obj["detailUrl"]?.getStr()?.substringAfterLast("/")?.substringBefore("?")
+                    ?: ""
+                if (dubDp.isNotBlank()) detailPathCache[sid] = dubDp
+                val idx = allIds.indexOfFirst { it.first == sid }
+                if (idx >= 0) {
+                    if (dubDp.isNotBlank() && !allIds[idx].second.contains("^")) {
+                        allIds[idx] = sid to "${allIds[idx].second}^$dubDp"
+                    }
+                } else {
+                    allIds += sid to (if (dubDp.isNotBlank()) "$lang^$dubDp" else lang)
+                }
+            }
+        }
+
+        addDubsFrom(subject["dubs"]?.getArr() ?: data["dubs"]?.getArr())
+        val idsString = allIds.joinToString("~~") { "${it.first}:${it.second}" }
+
+        val description = subject["description"]?.getStr()?.takeIf { it.isNotBlank() }
+            ?: data["description"]?.getStr()?.takeIf { it.isNotBlank() }
+            ?: subject["brief"]?.getStr()?.takeIf { it.isNotBlank() }
+            ?: cinemeta?.description
+
+        val tags = subject["genre"]?.getStr()
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: cinemeta?.genres.orEmpty()
+
+        val year = rawYear ?: cinemeta?.year
+        val poster = subject["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
+            ?: data["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
             ?: cinemeta?.poster
-        val background = cinemeta?.background ?: poster
-        val plot = subject["description"]?.getStr() ?: cinemeta?.description
-        val tags = buildList {
-            if (isLive) add("Live")
-            addAll(cinemeta?.genres.orEmpty())
-        }
+        val background = cinemeta?.background
+            ?: data["stills"]?.getArr()?.firstOrNull()?.getObj()?.get("url")?.getStr()
+            ?: poster
 
-        val detailPath = subject["detailPath"]?.getStr() ?: dataObj["detailPath"]?.getStr()
-        if (!detailPath.isNullOrBlank()) detailPathCache[sid] = detailPath
-
-        val typeCode = when {
-            isLive -> "3"
-            isSeries -> "2"
-            else -> "1"
+        val loadUrl = if (detailPath.isNotBlank()) {
+            "$mainUrl/movies/$mainSubjectId?$detailPath"
+        } else {
+            "$mainUrl/movies/$mainSubjectId"
         }
-        val payload = "$sid|${detailPath.orEmpty()}|$typeCode"
 
         return when {
-            isLive -> newMovieLoadResponse(title, payload, TvType.Live, payload) {
+            isLive -> newMovieLoadResponse(title, "0|0|$idsString?$detailPath", TvType.Live, loadUrl) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = background
                 this.year = year
-                this.plot = plot
-                this.tags = tags
+                this.plot = description
+                this.tags = listOf("Live") + tags
             }
 
             isSeries -> {
-                val seasons = dataObj["resource"]?.getObj()?.get("seasons")?.getArr()
-                    ?: subject["seasons"]?.getArr()
+                val seasonsMap = linkedMapOf<Int, LinkedHashSet<Int>>()
+                var seasons = data["resource"]?.getObj()?.get("seasons")?.getArr()
+                    ?: data["seasons"]?.getArr()
+
+                if (seasons.isNullOrEmpty() && allIds.size > 1) {
+                    for ((sid, _) in allIds.drop(1)) {
+                        val fbData = safeGetJsonWithHeaders(
+                            "/wefeed-mobile-bff/subject-api/season-info/v2?subjectId=$sid",
+                            forceNoToken = true
+                        )?.first?.getObj()?.get("data")?.getObj()
+                        val fbSeasons = fbData?.get("resource")?.getObj()?.get("seasons")?.getArr()
+                            ?: fbData?.get("seasons")?.getArr()
+                        if (!fbSeasons.isNullOrEmpty()) {
+                            seasons = fbSeasons
+                            break
+                        }
+                    }
+                }
+
+                seasons?.forEach { sEl ->
+                    val sObj = sEl.getObj() ?: return@forEach
+                    val seNum = sObj["se"]?.getInt() ?: 0
+                    if (seNum > 0) {
+                        val allEpRaw = sObj["allEp"]?.getStr().orEmpty()
+                        val maxEp = if (allEpRaw.isNotBlank()) {
+                            allEpRaw.split(",").count { it.isNotBlank() }
+                        } else {
+                            sObj["maxEp"]?.getInt() ?: 0
+                        }
+                        if (maxEp > 0) {
+                            val set = seasonsMap.getOrPut(seNum) { linkedSetOf() }
+                            for (i in 1..maxEp) set.add(i)
+                        }
+                    }
+                }
+
                 val episodes = buildList {
-                    seasons?.forEach { sEl ->
-                        val sObj = sEl.getObj() ?: return@forEach
-                        val se = sObj["se"]?.getInt() ?: 1
-                        val maxEp = sObj["maxEp"]?.getInt() ?: 1
-                        for (ep in 1..maxEp) {
-                            val metaEp = cinemeta?.episodes?.get(se to ep)
+                    for ((seNum, epSet) in seasonsMap.toSortedMap()) {
+                        for (epNum in epSet.sorted()) {
+                            val cEp = cinemeta?.episodes?.get(seNum to epNum)
+                            val epData = "$seNum?$epNum?$idsString?$detailPath"
                             add(
-                                newEpisode("$payload|$se|$ep") {
-                                    this.name = metaEp?.name ?: "Episode $ep"
-                                    this.season = se
-                                    this.episode = ep
-                                    this.posterUrl = metaEp?.thumbnail ?: poster
-                                    this.description = metaEp?.overview
+                                newEpisode(epData) {
+                                    this.name = cEp?.name?.takeIf { it.isNotBlank() }
+                                        ?: "Season $seNum - Episode $epNum"
+                                    this.season = seNum
+                                    this.episode = epNum
+                                    this.posterUrl = cEp?.thumbnail ?: poster
+                                    this.description = cEp?.overview ?: description
                                 }
                             )
                         }
                     }
                 }
-                newTvSeriesLoadResponse(title, payload, TvType.TvSeries, episodes) {
-                    this.posterUrl = poster
-                    this.backgroundPosterUrl = background
-                    this.year = year ?: cinemeta?.year
-                    this.plot = plot
-                    this.tags = tags
+
+                if (episodes.isNotEmpty()) {
+                    newTvSeriesLoadResponse(title, loadUrl, TvType.TvSeries, episodes) {
+                        this.posterUrl = poster
+                        this.backgroundPosterUrl = background
+                        this.year = year
+                        this.plot = description
+                        this.tags = tags
+                    }
+                } else {
+                    newMovieLoadResponse(title, "0|0|$idsString?$detailPath", TvType.Movie, loadUrl) {
+                        this.posterUrl = poster
+                        this.backgroundPosterUrl = background
+                        this.year = year
+                        this.plot = description
+                        this.tags = tags
+                    }
                 }
             }
 
             else -> {
                 val tvType = if (tags.any { it.equals("Anime", true) }) TvType.Anime else TvType.Movie
-                newMovieLoadResponse(title, payload, tvType, payload) {
+                newMovieLoadResponse(title, "0|0|$idsString?$detailPath", tvType, loadUrl) {
                     this.posterUrl = poster
                     this.backgroundPosterUrl = background
-                    this.year = year ?: cinemeta?.year
-                    this.plot = plot
+                    this.year = year
+                    this.plot = description
                     this.tags = tags
                 }
             }
@@ -394,11 +491,15 @@ class SflixProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val parts = data.split("|")
-        val sid = parts.getOrElse(0) { extractSubjectId(data) ?: return false }
-        val detailPath = parts.getOrElse(1) { "" }.ifBlank { resolveDetailPath(sid) }
-        val se = parts.getOrElse(3) { "0" }
-        val ep = parts.getOrElse(4) { "0" }
+        val parts = data.split("?")
+        val se = parts.getOrElse(0) { "0" }
+        val ep = parts.getOrElse(1) { "0" }
+        val idsString = parts.getOrElse(2) { "" }
+        val detailPath = parts.getOrElse(3) { "" }
+
+        val sid = idsString.substringBefore("~~")
+            .substringBefore(":")
+            .ifBlank { extractSubjectId(data) ?: return false }
 
         val preferredAudio = prefs?.getString(PREF_AUDIO_KEY, PREF_AUDIO_DEFAULT) ?: PREF_AUDIO_DEFAULT
         val enableDash = prefs?.getBoolean(PREF_ENABLE_DASH_KEY, PREF_ENABLE_DASH_DEFAULT)
@@ -431,7 +532,6 @@ class SflixProvider : MainAPI() {
         val captionCache = ConcurrentHashMap<String, List<SubtitleTrackData>>()
         val enableDash = prefs?.getBoolean(PREF_ENABLE_DASH_KEY, PREF_ENABLE_DASH_DEFAULT)
             ?: PREF_ENABLE_DASH_DEFAULT
-        val activeDp = detailPath.ifBlank { resolveDetailPath(sid) }
 
         val mobileDeferred = async {
             withMbPlayPermit {
@@ -523,16 +623,6 @@ class SflixProvider : MainAPI() {
             )
     }
 
-    private fun resolveDetailPath(sid: String): String {
-        detailPathCache[sid]?.let { return it }
-        val obj = getCachedDetails(sid)?.getObj()
-        val dp = obj?.get("subject")?.getObj()?.get("detailPath")?.getStr()
-            ?: obj?.get("detailPath")?.getStr()
-            ?: ""
-        if (dp.isNotBlank()) detailPathCache[sid] = dp
-        return dp
-    }
-
     private fun getCachedDetails(id: String): JsonElement? = synchronized(detailsCache) { detailsCache[id] }
     private fun putCachedDetails(id: String, el: JsonElement) {
         synchronized(detailsCache) { detailsCache[id] = el }
@@ -549,6 +639,7 @@ class SflixProvider : MainAPI() {
 
     private fun extractRealStreamUrl(rawUrl: String, signCookie: String?): String {
         if (signCookie.isNullOrBlank()) return rawUrl
+
         if (signCookie.contains("urlprefix=")) {
             runCatching {
                 val b64 = signCookie.substringAfter("urlprefix=")
@@ -559,6 +650,39 @@ class SflixProvider : MainAPI() {
                 val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
                 val decoded = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8).trim()
                 if (decoded.startsWith("http")) return "${decoded.trimEnd('/')}/index.mpd"
+            }
+        }
+
+        if (signCookie.contains("CloudFront-Policy=")) {
+            runCatching {
+                val raw = signCookie.split(";")
+                    .map { it.trim() }
+                    .firstOrNull { it.startsWith("CloudFront-Policy=") }
+                    ?.substringAfter("=")
+                    ?.trim()
+                    ?.trim('"')
+                    ?: return@runCatching
+                val std = raw
+                    .replace('-', '+')
+                    .replace('~', '/')
+                    .replace('_', '=')
+                    .filterNot { it.isWhitespace() }
+                    .trimEnd('=')
+                if (std.isEmpty() || std.length % 4 == 1) return@runCatching
+                val padded = std + "=".repeat((4 - std.length % 4) % 4)
+                val jsonStr = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+                val resource = json.parseToJsonElement(jsonStr)
+                    .getObj()
+                    ?.get("Statement")
+                    ?.getArr()
+                    ?.firstOrNull()
+                    ?.getObj()
+                    ?.get("Resource")
+                    ?.getStr()
+                if (resource != null && resource.startsWith("http")) {
+                    val base = resource.substringBeforeLast("*").trimEnd('/')
+                    return if (base.endsWith(".mpd", true)) base else "$base/index.mpd"
+                }
             }
         }
         return rawUrl
@@ -585,13 +709,13 @@ class SflixProvider : MainAPI() {
 
                 when {
                     forceType == TvType.Live || subjectType == 3 ->
-                        add(newMovieSearchResponse(title, "$id|$dp|3|live", TvType.Live) { posterUrl = poster })
+                        add(newMovieSearchResponse(title, "$id|$dp|live", TvType.Live) { posterUrl = poster })
 
                     subjectType == 2 ->
-                        add(newTvSeriesSearchResponse(title, "$id|$dp|2") { posterUrl = poster })
+                        add(newTvSeriesSearchResponse(title, "$id|$dp") { posterUrl = poster })
 
                     else ->
-                        add(newMovieSearchResponse(title, "$id|$dp|1") { posterUrl = poster })
+                        add(newMovieSearchResponse(title, "$id|$dp") { posterUrl = poster })
                 }
             }
         }
@@ -626,27 +750,50 @@ class SflixProvider : MainAPI() {
 
     private fun encodeUrl(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+    private fun escapeJson(value: String): String = buildString {
+        for (c in value) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(c)
+            }
+        }
+    }
+
     private fun safeGetJsonWithHeaders(
         urlPath: String,
+        isPost: Boolean = false,
+        bodyData: String? = null,
         isDetails: Boolean = false,
         overrideHost: String? = null,
         overrideReferer: String? = null,
         forceNoToken: Boolean = false
     ): Pair<JsonElement?, Headers>? {
         val hosts = if (overrideHost != null) listOf(overrideHost) else getOrderedCandidateHosts()
+        val mediaType = "application/json; charset=utf-8".toMediaType()
         for (host in hosts) {
             runCatching {
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url("${host.trimEnd('/')}$urlPath")
                     .headers(getApiHeaders(isDetails = isDetails, forceNoToken = forceNoToken))
                     .apply { if (overrideReferer != null) header("Referer", overrideReferer) }
-                    .get()
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching null
-                    val body = resp.body?.string() ?: return@runCatching null
+
+                if (isPost) {
+                    reqBuilder.post((bodyData ?: "{}").toRequestBody(mediaType))
+                } else {
+                    reqBuilder.get()
+                }
+
+                httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || raw.isBlank()) return@runCatching null
+                    val trimmed = raw.trimStart()
+                    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return@runCatching null
                     lastWorkingHost = host
-                    return json.parseToJsonElement(body) to resp.headers
+                    return json.parseToJsonElement(trimmed) to resp.headers
                 }
             }
         }
