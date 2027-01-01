@@ -62,14 +62,24 @@ class FilesDlExtractor(
 
     private fun isDirectVideo(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")
+        return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8") ||
+            ".mp4?" in lower || ".mkv?" in lower || ".m3u8?" in lower
+    }
+
+    private fun parseQuality(label: String): Int = when {
+        "2160p" in label || "4k" in label.lowercase() -> Qualities.P2160.value
+        "1080p" in label || "uhq" in label.lowercase() -> Qualities.P1080.value
+        "720p" in label -> Qualities.P720.value
+        "480p" in label -> Qualities.P480.value
+        "360p" in label -> Qualities.P360.value
+        else -> Qualities.Unknown.value
     }
 
     private suspend fun collectCandidatesFromFilesDl(
         filesDlUrl: String,
         referer: String,
         visited: MutableSet<String>,
-        out: MutableList<Pair<String, String>>
+        out: MutableList<Triple<String, String, Boolean>> // label, url, isAttachment
     ) {
         if (!visited.add(filesDlUrl)) return
         val response = runCatching {
@@ -80,12 +90,19 @@ class FilesDlExtractor(
         if (isBlocked(response.code, doc)) return
 
         val base = response.url.ifBlank { filesDlUrl }
+        val fileTitle = doc.selectFirst("h1.file-title")?.text()?.trim().orEmpty()
         var foundButtons = false
 
-        doc.select("div.buttons a.dl-button[href], a[href*='/l.php']").forEach { a ->
+        doc.select("div.buttons a.dl-button[href], a[href*='/l.php'], a[href*='/l.p']").forEach { a ->
+            val labelText = a.text().trim().replace(Regex("\\s+"), " ")
+            if ("login to download" in labelText.lowercase() || "gdflix" in labelText.lowercase()) {
+                return@forEach
+            }
             val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
-            val label = a.text().trim().replace(Regex("\\s+"), " ").ifBlank { name }
-            out.add(label to resolved)
+            val isAttachment = a.attr("target").equals("filesdlAttachment", ignoreCase = true) ||
+                a.hasClass("download-direct")
+            val label = if (labelText.isNotBlank()) labelText else name
+            out.add(Triple("$label ($fileTitle)".trim(), resolved, isAttachment))
             foundButtons = true
         }
 
@@ -93,18 +110,25 @@ class FilesDlExtractor(
             doc.selectFirst("a.download[href], a.same-tab[href]")
                 ?.attr("href")
                 ?.let { resolveAgainst(base, it) }
-                ?.let { out.add(name to it) }
+                ?.let { out.add(Triple(name, it, false)) }
         }
+    }
+
+    private fun withDlToken(url: String): String {
+        val sep = if ('?' in url) '&' else '?'
+        val token = System.currentTimeMillis().toString(36) + (1000..9999).random()
+        return "$url${sep}dl_token=$token"
     }
 
     private suspend fun resolveCandidate(
         label: String,
         candidateUrl: String,
+        isAttachment: Boolean,
         referer: String,
         collected: MutableList<ExtractorLink>
     ) {
         if (isDirectVideo(candidateUrl)) {
-            val isM3u8 = candidateUrl.lowercase().endsWith(".m3u8")
+            val isM3u8 = ".m3u8" in candidateUrl.lowercase()
             collected.add(
                 newExtractorLink(
                     source = name,
@@ -113,22 +137,34 @@ class FilesDlExtractor(
                     type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.referer = referer
-                    this.quality = Qualities.Unknown.value
+                    this.quality = parseQuality(label)
                 }
             )
             return
         }
 
         val lower = candidateUrl.lowercase()
-        if ("/l.php" in lower || "files-dl" in lower || "filesdl" in lower) {
+        if ("/l.php" in lower || "/l.p" in lower || "files-dl" in lower || "filesdl" in lower) {
+            val requestUrl = if (isAttachment && "dl_token=" !in lower) {
+                withDlToken(candidateUrl)
+            } else {
+                candidateUrl
+            }
+
+            val headers = defaultHeaders.toMutableMap().apply {
+                put("Sec-Fetch-Dest", if (isAttachment) "iframe" else "document")
+                put("Sec-Fetch-Mode", if (isAttachment) "navigate" else "cors")
+                put("Sec-Fetch-Site", "same-origin")
+            }
+
             val resp = runCatching {
-                app.get(candidateUrl, headers = defaultHeaders, referer = referer, allowRedirects = false)
+                app.get(requestUrl, headers = headers, referer = referer, allowRedirects = false)
             }.getOrNull()
 
-            val location = resp?.headers?.get("location")?.let { resolveAgainst(candidateUrl, it) }
+            val location = resp?.headers?.get("location")?.let { resolveAgainst(requestUrl, it) }
             if (!location.isNullOrBlank()) {
                 if (isDirectVideo(location)) {
-                    val isM3u8 = location.lowercase().endsWith(".m3u8")
+                    val isM3u8 = ".m3u8" in location.lowercase()
                     collected.add(
                         newExtractorLink(
                             source = name,
@@ -136,13 +172,13 @@ class FilesDlExtractor(
                             url = location,
                             type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                         ) {
-                            this.referer = candidateUrl
-                            this.quality = Qualities.Unknown.value
+                            this.referer = requestUrl
+                            this.quality = parseQuality(label)
                         }
                     )
                     return
                 }
-                loadExtractor(location, candidateUrl, {}) { collected.add(it) }
+                loadExtractor(location, requestUrl, {}) { collected.add(it) }
                 return
             }
         }
@@ -158,11 +194,17 @@ class FilesDlExtractor(
     ) {
         val ref = referer ?: mainUrl
         val visited = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-        val targets = Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        val targets = Collections.synchronizedList(mutableListOf<Triple<String, String, Boolean>>())
 
         val lower = url.lowercase()
-        if ("/cloud/" in lower && ("files-dl" in lower || "filesdl" in lower)) {
-            collectCandidatesFromFilesDl(url, ref, visited, targets)
+        if (("/cloud/" in lower || "/l.php" in lower || "/l.p" in lower) &&
+            ("files-dl" in lower || "filesdl" in lower)
+        ) {
+            if ("/l.php" in lower || "/l.p" in lower) {
+                targets.add(Triple(name, url, false))
+            } else {
+                collectCandidatesFromFilesDl(url, ref, visited, targets)
+            }
         } else if ("/cloud/" in lower) {
             val resp = runCatching {
                 app.get(url, headers = defaultHeaders, referer = ref)
@@ -176,20 +218,21 @@ class FilesDlExtractor(
                 if (!dlHref.isNullOrBlank()) {
                     collectCandidatesFromFilesDl(dlHref, url, visited, targets)
                 } else {
-                    targets.add(name to url)
+                    targets.add(Triple(name, url, false))
                 }
             } else {
-                targets.add(name to url)
+                targets.add(Triple(name, url, false))
             }
         } else {
-            targets.add(name to url)
+            targets.add(Triple(name, url, false))
         }
 
         val collected = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-        targets.distinctBy { it.second }.forEach { (label, target) ->
-            runCatching { resolveCandidate(label, target, ref, collected) }
+        targets.distinctBy { it.second }.forEach { (label, target, isAttachment) ->
+            runCatching { resolveCandidate(label, target, isAttachment, ref, collected) }
         }
 
         collected.distinctBy { it.url }.forEach { callback(it) }
     }
 }
+
