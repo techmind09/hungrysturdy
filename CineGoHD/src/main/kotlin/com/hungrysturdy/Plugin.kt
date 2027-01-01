@@ -9,6 +9,7 @@ class Plugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(CineGoHDProvider())
         registerExtractorAPI(Play4uExtractor())
+        registerExtractorAPI(Play4uTopExtractor())
         registerExtractorAPI(ElysianoraExtractor())
     }
 }
