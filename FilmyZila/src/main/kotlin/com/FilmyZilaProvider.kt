@@ -2,8 +2,10 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import java.net.URI
+import kotlinx.coroutines.runBlocking
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
+import org.jsoup.select.Elements
 
 class FilmyZilaProvider : MainAPI() {
     override var mainUrl = "https://filmizila.pro"
@@ -41,6 +43,15 @@ class FilmyZilaProvider : MainAPI() {
         "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
     )
 
+    private fun resolveAgainst(base: String, raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return runCatching {
+            val baseUri = URI(if (base.startsWith("http")) base else "https://$base")
+            baseUri.resolve(trimmed).toString()
+        }.getOrElse { fixUrl(trimmed) }
+    }
+
     private fun cleanTitle(raw: String): String {
         return raw
             .replace(Regex("""\[[^\]]*]|\{[^}]*}|\([^)]*HQCam[^)]*\)""", RegexOption.IGNORE_CASE), " ")
@@ -70,16 +81,16 @@ class FilmyZilaProvider : MainAPI() {
         }
     }
 
-    private fun parseRows(doc: Document): List<SearchResponse> {
-        return doc.select("div.fz-movie-row").mapNotNull { row ->
+    private fun parseRowElements(rows: Elements): List<SearchResponse> {
+        return rows.mapNotNull { row ->
             val linkEl = row.selectFirst("a.fz-title-link, a.fz-poster-link, a[href]") ?: return@mapNotNull null
-            val href = fixUrlNull(linkEl.attr("href")) ?: return@mapNotNull null
+            val href = resolveAgainst(mainUrl, linkEl.attr("href")) ?: return@mapNotNull null
             val titleRaw = row.selectFirst("div.fz-title")?.text()?.trim()
                 ?: row.selectFirst("img.fz-poster")?.attr("alt")?.trim()
                 ?: linkEl.text().trim()
             if (titleRaw.isBlank()) return@mapNotNull null
 
-            val poster = fixUrlNull(row.selectFirst("img.fz-poster")?.attr("src"))
+            val poster = resolveAgainst(mainUrl, row.selectFirst("img.fz-poster")?.attr("src"))
             val category = row.selectFirst("div.fz-category")?.text()?.trim().orEmpty()
             val type = inferTvType(titleRaw, category)
             val year = extractYear(titleRaw)
@@ -97,6 +108,9 @@ class FilmyZilaProvider : MainAPI() {
             }
         }.distinctBy { it.url }
     }
+
+    private fun parseRows(doc: Document): List<SearchResponse> =
+        parseRowElements(doc.select("div.fz-movie-row"))
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val targetUrl = if (page <= 1) {
@@ -146,7 +160,8 @@ class FilmyZilaProvider : MainAPI() {
         val nameField = fieldValue(doc, "Name") ?: rawHeading
         val title = cleanTitle(nameField)
 
-        val poster = fixUrlNull(
+        val poster = resolveAgainst(
+            mainUrl,
             doc.selectFirst("section.fz-classic-info .fz-classic-poster img")?.attr("src")
                 ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
         )
@@ -158,19 +173,16 @@ class FilmyZilaProvider : MainAPI() {
             ?.filter { it.isNotBlank() }
         val duration = parseDurationMinutes(fieldValue(doc, "Duration"))
         val year = extractYear(fieldValue(doc, "Release Date") ?: nameField)
-        val castText = fieldValue(doc, "Starcast")
-        val actors = castText?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
+        val actors = fieldValue(doc, "Starcast")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
 
         val qualityLinks = doc.select("div.download-area .dlink a[href]")
-            .mapNotNull { fixUrlNull(it.attr("href")) }
+            .mapNotNull { resolveAgainst(url, it.attr("href")) }
             .distinct()
 
-        val recommendations = doc.select("div.fz-movie-row")
-            .let { rows ->
-                val wrapper = Element("div")
-                rows.forEach { wrapper.appendChild(it.clone()) }
-                parseRows(Document("").appendChild(wrapper))
-            }
+        val recommendations = parseRowElements(doc.select("div.fz-movie-row"))
 
         val isSeries = title.contains(Regex("""\bS\d{1,2}\b|Web Series|Episode""", RegexOption.IGNORE_CASE))
 
@@ -181,7 +193,7 @@ class FilmyZilaProvider : MainAPI() {
                 this.tags = tags
                 this.duration = duration
                 this.year = year
-                addActors(actors ?: emptyList())
+                this.actors = actors
                 this.recommendations = recommendations
             }
         } else {
@@ -191,7 +203,7 @@ class FilmyZilaProvider : MainAPI() {
                 this.tags = tags
                 this.duration = duration
                 this.year = year
-                addActors(actors ?: emptyList())
+                this.actors = actors
                 this.recommendations = recommendations
             }
         }
@@ -216,10 +228,9 @@ class FilmyZilaProvider : MainAPI() {
         val doc = response.document
         if (isCloudflareChallenge(doc)) return
 
+        val base = response.url.ifBlank { filesDlUrl }
         doc.select("div.buttons a.dl-button[href]").forEach { a ->
-            val rawHref = a.attr("href").trim()
-            if (rawHref.isBlank()) return@forEach
-            val resolved = fixUrl(rawHref, response.url.ifBlank { filesDlUrl })
+            val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
             val label = a.text().replace(Regex("""\s+"""), " ").trim().ifBlank { "FilesDL" }
             out.add(label to resolved)
         }
@@ -229,12 +240,12 @@ class FilmyZilaProvider : MainAPI() {
         label: String,
         candidateUrl: String,
         referer: String,
-        callback: suspend (ExtractorLink) -> Unit
+        collected: MutableList<ExtractorLink>
     ) {
         val lower = candidateUrl.lowercase()
 
         if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")) {
-            callback(
+            collected.add(
                 newExtractorLink(
                     source = name,
                     name = "$name - $label",
@@ -242,7 +253,7 @@ class FilmyZilaProvider : MainAPI() {
                     type = if (lower.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.referer = referer
-                    this.quality = Quals.Unknown.value
+                    this.quality = Qualities.Unknown.value
                 }
             )
             return
@@ -253,11 +264,11 @@ class FilmyZilaProvider : MainAPI() {
                 app.get(candidateUrl, headers = defaultHeaders, referer = referer, allowRedirects = false)
             }.getOrNull() ?: return
 
-            val location = resp.headers["location"]?.let { fixUrl(it, candidateUrl) }
+            val location = resp.headers["location"]?.let { resolveAgainst(candidateUrl, it) }
             if (!location.isNullOrBlank()) {
                 val locLower = location.lowercase()
                 if (locLower.endsWith(".mp4") || locLower.endsWith(".mkv") || locLower.endsWith(".m3u8")) {
-                    callback(
+                    collected.add(
                         newExtractorLink(
                             source = name,
                             name = "$name - $label",
@@ -265,17 +276,21 @@ class FilmyZilaProvider : MainAPI() {
                             type = if (locLower.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                         ) {
                             this.referer = candidateUrl
-                            this.quality = Quals.Unknown.value
+                            this.quality = Qualities.Unknown.value
                         }
                     )
                     return
                 }
-                loadExtractor(location, candidateUrl, {}, callback)
+                loadExtractor(location, candidateUrl, {}) { link ->
+                    runBlocking { collected.add(link) }
+                }
                 return
             }
         }
 
-        loadExtractor(candidateUrl, referer, {}, callback)
+        loadExtractor(candidateUrl, referer, {}) { link ->
+            runBlocking { collected.add(link) }
+        }
     }
 
     override suspend fun loadLinks(
@@ -305,7 +320,7 @@ class FilmyZilaProvider : MainAPI() {
                     }.getOrNull()
                     val dlHref = pageDoc?.selectFirst("a.download[href], div.download-area a[href]")
                         ?.attr("href")
-                        ?.let { fixUrl(it, link) }
+                        ?.let { resolveAgainst(link, it) }
                     if (!dlHref.isNullOrBlank()) {
                         collectServerUrlsFromFilesDl(dlHref, link, visitedCloud, serverEntries)
                     } else {
@@ -318,12 +333,15 @@ class FilmyZilaProvider : MainAPI() {
             }
         }
 
+        val collected = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
         serverEntries.distinctBy { it.second }.amap { (label, target) ->
             runCatching {
-                resolveHostLink(label, target, mainUrl, callback)
+                resolveHostLink(label, target, mainUrl, collected)
             }
         }
 
-        return true
+        collected.distinctBy { it.url }.forEach { callback(it) }
+        return collected.isNotEmpty()
     }
 }
+
