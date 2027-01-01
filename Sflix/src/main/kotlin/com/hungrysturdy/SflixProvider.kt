@@ -44,6 +44,7 @@ class SflixProvider : MainAPI() {
         val WEB_DOMAINS = listOf(
             "https://h5-api.aoneroom.com",
             "https://sflix.film",
+            "https://moviesstreaming.site",
         )
 
         val MOVIEBOX_API_HOSTS = listOf(
@@ -60,7 +61,9 @@ class SflixProvider : MainAPI() {
 
         private const val TV_BFF_HOST = "https://tv.aoneroom.com"
         private const val H5_API_HOST = "https://h5-api.aoneroom.com"
-        private const val MB_REFERER_BASE = "https://movieboxonline.net/"
+        private const val MB_ORIGIN = "https://moviebox.ph"
+        private const val MB_REFERER_BASE = "https://moviebox.ph/"
+        private const val STREAM_SITE_REFERER = "https://moviesstreaming.site/"
 
         private const val TOKEN_BOOTSTRAP_URL =
             "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
@@ -228,10 +231,18 @@ class SflixProvider : MainAPI() {
         return if (v.isEmpty() || v.equals("null", ignoreCase = true)) null else v
     }
 
-    private fun isBlockedStreamUrl(url: String): Boolean =
-        url.startsWith("magnet:", ignoreCase = true) ||
-            url.contains("b164fbfb43477929", ignoreCase = true) ||
-            url.contains("macdn.aoneroom.com/other/", ignoreCase = true)
+    private fun decodeEntities(raw: String): String =
+        raw.replace("&amp;", "&").trim()
+
+    private fun isInvalidMediaUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.isBlank() ||
+            trimmed.startsWith("blob:", ignoreCase = true) ||
+            trimmed.startsWith("data:", ignoreCase = true) ||
+            trimmed.startsWith("magnet:", ignoreCase = true) ||
+            trimmed.contains("b164fbfb43477929", ignoreCase = true) ||
+            trimmed.contains("macdn.aoneroom.com/other/", ignoreCase = true)
+    }
 
     private fun generateDeviceId(): String {
         val bytes = ByteArray(16)
@@ -402,7 +413,8 @@ class SflixProvider : MainAPI() {
     }
 
     private fun extractRealStreamUrl(rawUrl: String, signCookie: String?): String {
-        if (signCookie.isNullOrBlank()) return rawUrl
+        val cleanRaw = decodeEntities(rawUrl)
+        if (signCookie.isNullOrBlank()) return cleanRaw
 
         if (signCookie.contains("urlprefix=")) {
             runCatching {
@@ -446,7 +458,7 @@ class SflixProvider : MainAPI() {
             }
         }
 
-        return rawUrl
+        return cleanRaw
     }
 
     private fun parseCaptionTracksFromJson(element: JsonElement?): List<SubtitleTrackData> {
@@ -456,7 +468,9 @@ class SflixProvider : MainAPI() {
             val arr = obj[key] as? JsonArray ?: continue
             arr.forEach { el ->
                 val cap = el as? JsonObject ?: return@forEach
-                val url = (cap["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
+                val url = (cap["url"] as? JsonPrimitive)?.contentOrNull
+                    ?.let(::decodeEntities)
+                    ?.takeUnless(::isInvalidMediaUrl) ?: return@forEach
                 val langName = (cap["lanName"] as? JsonPrimitive)?.contentOrNull
                     ?: (cap["language"] as? JsonPrimitive)?.contentOrNull
                     ?: "English"
@@ -468,8 +482,8 @@ class SflixProvider : MainAPI() {
 
     private fun normalizePosterUrl(raw: String?): String? {
         if (raw.isNullOrBlank() || raw.equals("null", ignoreCase = true)) return null
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("data:") || trimmed.contains("lookr.cloud")) return null
+        val trimmed = decodeEntities(raw)
+        if (trimmed.startsWith("data:") || trimmed.startsWith("blob:") || trimmed.contains("lookr.cloud")) return null
         val clean = trimmed.substringBefore("?x-oss-process=")
         return fixUrlNull(clean)
     }
@@ -813,6 +827,7 @@ class SflixProvider : MainAPI() {
                 val headers = buildMobileAuthHeaders(url, method = "POST", body = body).toMutableMap().apply {
                     put("Content-Type", "application/json")
                     put("Referer", MB_REFERER_BASE)
+                    put("Origin", MB_ORIGIN)
                 }
                 val reqBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val reqBuilder = Request.Builder().url(url).post(reqBody)
@@ -876,7 +891,7 @@ class SflixProvider : MainAPI() {
         if (subjectId.isBlank()) return
         val cacheKey = "$subjectId|$streamId"
         captionCache[cacheKey]?.forEach { track ->
-            if (seen.add(track.url)) {
+            if (!isInvalidMediaUrl(track.url) && seen.add(track.url)) {
                 subtitleCallback(newSubtitleFile("${track.lang} ($languageLabel)", track.url))
             }
         }
@@ -890,7 +905,7 @@ class SflixProvider : MainAPI() {
                 val subRoot = mapper.readTree(subResponse.text).get("data")?.get("extCaptions")
                 if (subRoot != null && subRoot.isArray) {
                     for (caption in subRoot) {
-                        val url = caption.get("url")?.asText()?.takeUnless { it.isBlank() } ?: continue
+                        val url = caption.get("url")?.asText()?.let(::decodeEntities)?.takeUnless(::isInvalidMediaUrl) ?: continue
                         val rawLang = caption.get("lanName")?.asText()?.takeUnless { it.isBlank() }
                             ?: caption.get("language")?.asText()?.takeUnless { it.isBlank() }
                             ?: "English"
@@ -914,8 +929,8 @@ class SflixProvider : MainAPI() {
         if (data == null || data.isMissingNode || data.isNull) return false
         return listOf("dash", "hls", "streams").any { key ->
             data.get(key)?.takeIf { it.isArray }?.any {
-                val u = it.get("url")?.asText().orEmpty()
-                u.isNotBlank() && !isBlockedStreamUrl(u)
+                val u = decodeEntities(it.get("url")?.asText().orEmpty())
+                !isInvalidMediaUrl(u)
             } == true
         }
     }
@@ -928,6 +943,7 @@ class SflixProvider : MainAPI() {
                 val url = "$host/wefeed-mobile-bff/subject-api/play-info/v2?subjectId=${server.id}&se=$season&ep=$episode"
                 val headers = buildMobileAuthHeaders(url).toMutableMap().apply {
                     put("Referer", MB_REFERER_BASE)
+                    put("Origin", MB_ORIGIN)
                 }
                 val resp = withMbPlayPermit { app.get(url, headers = headers) }
                 if (resp.code != 200) continue
@@ -939,16 +955,17 @@ class SflixProvider : MainAPI() {
                 streams.forEach { el ->
                     val obj = el as? JsonObject ?: return@forEach
                     val rawUrl = (obj["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val signCookie = (obj["signCookie"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimEnd(';')
+                    val signCookie = (obj["signCookie"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities)?.trimEnd(';')
                     val signHeaderKey = (obj["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
                     val resolvedUrl = extractRealStreamUrl(rawUrl, signCookie)
-                    if (isBlockedStreamUrl(resolvedUrl)) return@forEach
+                    if (isInvalidMediaUrl(resolvedUrl)) return@forEach
 
                     val isDash = resolvedUrl.endsWith(".mpd", true) || resolvedUrl.contains("/dash/")
                     val isM3u8 = resolvedUrl.endsWith(".m3u8", true) || resolvedUrl.contains(".m3u8?")
                     val streamHeaders = mutableMapOf(
                         "User-Agent" to modernUserAgent,
                         "Referer" to MB_REFERER_BASE,
+                        "Origin" to MB_ORIGIN,
                         "Accept" to "*/*",
                     ).apply {
                         if (!signCookie.isNullOrBlank()) {
@@ -999,21 +1016,28 @@ class SflixProvider : MainAPI() {
         for (host in orderedMovieBoxHosts()) {
             try {
                 val url = "$host/wefeed-mobile-bff/subject-api/get?subjectId=${server.id}"
-                val headers = buildMobileAuthHeaders(url, useAltKey = true)
+                val headers = buildMobileAuthHeaders(url, useAltKey = true).toMutableMap().apply {
+                    put("Referer", MB_REFERER_BASE)
+                    put("Origin", MB_ORIGIN)
+                }
                 val resp = app.get(url, headers = headers)
                 if (resp.code != 200) continue
                 val rootEl = runCatching { kotlinxJson.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: continue
                 val dataObj = rootEl["data"] as? JsonObject ?: continue
                 val detectors = dataObj["resourceDetectors"] as? JsonArray ?: continue
-                val fallbackHeaders = mapOf("User-Agent" to modernUserAgent, "Referer" to MB_REFERER_BASE)
+                val fallbackHeaders = mapOf(
+                    "User-Agent" to modernUserAgent,
+                    "Referer" to MB_REFERER_BASE,
+                    "Origin" to MB_ORIGIN,
+                )
 
                 detectors.forEach { dEl ->
                     val det = dEl as? JsonObject ?: return@forEach
                     val detSubs = parseCaptionTracksFromJson(det)
                     (det["resolutionList"] as? JsonArray)?.forEach { vEl ->
                         val obj = vEl as? JsonObject ?: return@forEach
-                        val link = (obj["resourceLink"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
-                        if (isBlockedStreamUrl(link)) return@forEach
+                        val link = (obj["resourceLink"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities) ?: return@forEach
+                        if (isInvalidMediaUrl(link)) return@forEach
                         val isDash = link.contains("/dash/") || link.endsWith(".mpd", true)
                         val isM3u8 = link.contains(".m3u8", true)
                         val res = (obj["resolution"] as? JsonPrimitive)?.contentOrNull ?: "Auto"
@@ -1050,8 +1074,8 @@ class SflixProvider : MainAPI() {
         try {
             val url = "$TV_BFF_HOST/wefeed-tv-bff/subject-api/play?subjectId=${server.id}&se=$season&ep=$episode"
             val headers = buildMobileAuthHeaders(url).toMutableMap().apply {
-                put("Referer", "$TV_BFF_HOST/")
-                put("Origin", TV_BFF_HOST)
+                put("Referer", MB_REFERER_BASE)
+                put("Origin", MB_ORIGIN)
             }
             val resp = withMbPlayPermit { app.get(url, headers = headers) }
             if (resp.code != 200) return out
@@ -1064,10 +1088,10 @@ class SflixProvider : MainAPI() {
                 (dataObj[key] as? JsonArray)?.forEach { itemEl ->
                     val item = itemEl as? JsonObject ?: return@forEach
                     val streamUrl = (item["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val signCookie = (item["signCookie"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimEnd(';')
+                    val signCookie = (item["signCookie"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities)?.trimEnd(';')
                     val signHeaderKey = (item["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
                     val resolvedUrl = extractRealStreamUrl(streamUrl, signCookie)
-                    if (isBlockedStreamUrl(resolvedUrl)) return@forEach
+                    if (isInvalidMediaUrl(resolvedUrl)) return@forEach
                     val isDash = kind == "DASH" || resolvedUrl.endsWith(".mpd", true)
                     val isM3u8 = kind == "HLS" || resolvedUrl.contains(".m3u8", true)
                     val q = ((item["resolutions"] as? JsonPrimitive)?.contentOrNull ?: "480")
@@ -1075,8 +1099,8 @@ class SflixProvider : MainAPI() {
 
                     val streamHeaders = mutableMapOf(
                         "User-Agent" to WEB_USER_AGENT,
-                        "Referer" to "$TV_BFF_HOST/",
-                        "Origin" to TV_BFF_HOST,
+                        "Referer" to MB_REFERER_BASE,
+                        "Origin" to MB_ORIGIN,
                     ).apply {
                         if (!signCookie.isNullOrBlank()) {
                             put(signHeaderKey, signCookie)
@@ -1181,11 +1205,15 @@ class SflixProvider : MainAPI() {
                     val playUrl = "$domain/wefeed-h5api-bff/subject/play?subjectId=${server.id}" +
                         "&se=$season&ep=$episode&detailPath=$activePath" +
                         "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1"
-                    val referer = "$playerUrl/spa/videoPlayPage/movies/$activePath?id=${server.id}&type=/movie/detail&lang=en"
+                    val referer = if (domain.contains("moviesstreaming.site")) {
+                        STREAM_SITE_REFERER
+                    } else {
+                        "$playerUrl/spa/videoPlayPage/movies/$activePath?id=${server.id}&type=/movie/detail&lang=en"
+                    }
                     val webHeaders = mapOf(
                         "User-Agent" to WEB_USER_AGENT,
                         "Referer" to referer,
-                        "Origin" to playerUrl,
+                        "Origin" to if (domain.contains("moviesstreaming.site")) STREAM_SITE_REFERER.trimEnd('/') else playerUrl,
                         "Accept" to "application/json",
                         "Cookie" to userCookies,
                         "x-client-info" to "{\"timezone\":\"Asia/Calcutta\"}",
@@ -1200,8 +1228,8 @@ class SflixProvider : MainAPI() {
 
                     if (!hasPlayableStreams(dataNode)) {
                         val mobileHeaders = buildMobileAuthHeaders(playUrl).toMutableMap().apply {
-                            put("Referer", referer)
-                            put("Origin", playerUrl)
+                            put("Referer", MB_REFERER_BASE)
+                            put("Origin", MB_ORIGIN)
                         }
                         dataNode = runCatching {
                             mapper.readTree(withMbPlayPermit { app.get(playUrl, headers = mobileHeaders) }.text).get("data")
@@ -1211,10 +1239,10 @@ class SflixProvider : MainAPI() {
 
                     fun collectNodeStreams(item: JsonNode, kind: String) {
                         val rawUrl = item.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return
-                        val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
+                        val signCookie = item.get("signCookie")?.asText()?.let(::decodeEntities)?.takeUnless { it.isBlank() }
                         val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
                         val streamUrl = extractRealStreamUrl(rawUrl, signCookie)
-                        if (isBlockedStreamUrl(streamUrl)) return
+                        if (isInvalidMediaUrl(streamUrl)) return
                         val resolutions = item.get("resolutions")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
@@ -1224,8 +1252,8 @@ class SflixProvider : MainAPI() {
                         val qualityLabel = if (isDash && resolutions.contains(",")) "1080p/720p/480p Auto" else "${maxRes}p"
 
                         val streamHeaders = mutableMapOf(
-                            "Origin" to playerUrl,
-                            "Referer" to "$playerUrl/",
+                            "Origin" to MB_ORIGIN,
+                            "Referer" to MB_REFERER_BASE,
                             "User-Agent" to WEB_USER_AGENT,
                             "Accept" to "*/*",
                         ).apply {
@@ -1238,7 +1266,7 @@ class SflixProvider : MainAPI() {
                         val inlineSubs = mutableListOf<SubtitleTrackData>()
                         for (capKey in listOf("captions", "extCaptions", "subtitles")) {
                             dataNode?.get(capKey)?.takeIf { it.isArray }?.forEach { c ->
-                                val u = c.get("url")?.asText()?.takeUnless { it.isBlank() } ?: return@forEach
+                                val u = c.get("url")?.asText()?.let(::decodeEntities)?.takeUnless(::isInvalidMediaUrl) ?: return@forEach
                                 val l = c.get("lanName")?.asText() ?: c.get("language")?.asText() ?: "English"
                                 inlineSubs += SubtitleTrackData(l, u)
                             }
@@ -1292,10 +1320,10 @@ class SflixProvider : MainAPI() {
         var anyFound = false
 
         for (candidate in finalCandidates) {
-            if (!emittedUrls.add(candidate.videoUrl)) continue
+            if (isInvalidMediaUrl(candidate.videoUrl) || !emittedUrls.add(candidate.videoUrl)) continue
 
             for (sub in candidate.subtitleTracks) {
-                if (seenSubs.add(sub.url)) {
+                if (!isInvalidMediaUrl(sub.url) && seenSubs.add(sub.url)) {
                     subtitleCallback(newSubtitleFile("${sub.lang} (${candidate.serverLabel})", sub.url))
                 }
             }
@@ -1322,7 +1350,7 @@ class SflixProvider : MainAPI() {
                     url = candidate.videoUrl,
                     type = linkType,
                 ) {
-                    this.referer = candidate.headers["Referer"] ?: "$playerUrl/"
+                    this.referer = candidate.headers["Referer"] ?: MB_REFERER_BASE
                     this.headers = candidate.headers
                     this.quality = candidate.quality
                 }
