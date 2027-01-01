@@ -20,6 +20,7 @@ class FilmyZilaProvider : MainAPI() {
     )
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val filesDlExtractor = FilesDlExtractor()
 
     @kotlinx.serialization.Serializable
     data class CloudLinkItem(
@@ -247,111 +248,48 @@ class FilmyZilaProvider : MainAPI() {
         }
 
         var found = false
-        val visited = mutableSetOf<String>()
-
-        suspend fun resolveTarget(targetUrl: String, referer: String, baseLabel: String, depth: Int) {
-            if (depth > 3 || !visited.add(targetUrl)) return
-
-            if (targetUrl.contains("pixeldrain.com/u/", true)) {
-                val id = targetUrl.substringAfter("/u/").substringBefore("?").substringBefore("/")
-                val direct = "https://pixeldrain.com/api/file/$id?download"
-                callback.invoke(
-                    newExtractorLink(
-                        source = "Pixeldrain",
-                        name = "$name - Pixeldrain ($baseLabel)",
-                        url = direct,
-                        type = ExtractorLinkType.VIDEO
-                    ) {
-                        this.quality = parseQualityFromLabel(baseLabel)
-                        this.referer = targetUrl
-                    }
-                )
-                found = true
-                return
-            }
-
-            if (targetUrl.contains(".mp4", true) || targetUrl.contains(".mkv", true) || targetUrl.contains(".m3u8", true)) {
-                callback.invoke(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name - $baseLabel",
-                        url = targetUrl,
-                        type = if (targetUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.quality = parseQualityFromLabel(baseLabel)
-                        this.referer = referer
-                    }
-                )
-                found = true
-                return
-            }
-
-            val noRedirect = app.get(targetUrl, referer = referer, allowRedirects = false)
-            val location = noRedirect.headers["Location"]?.let { fixUrl(it) }
-            if (location != null && location != targetUrl) {
-                resolveTarget(location, targetUrl, baseLabel, depth + 1)
-                return
-            }
-
-            val response = app.get(targetUrl, referer = referer)
-            val finalUrl = response.url
-            if (finalUrl != targetUrl && (finalUrl.contains(".mp4", true) || finalUrl.contains(".mkv", true) || finalUrl.contains(".m3u8", true))) {
-                callback.invoke(
-                    newExtractorLink(
-                        source = name,
-                        name = "$name - $baseLabel",
-                        url = finalUrl,
-                        type = if (finalUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.quality = parseQualityFromLabel(baseLabel)
-                        this.referer = targetUrl
-                    }
-                )
-                found = true
-                return
-            }
-
-            val doc = response.document
-
-            // /cloud/... intermediate page par primary a.download button
-            val cloudDownload = doc.selectFirst("div.download-area a.download[href]")?.attr("href")
-            if (!cloudDownload.isNullOrBlank()) {
-                resolveTarget(fixUrl(cloudDownload), targetUrl, baseLabel, depth + 1)
-            }
-
-            // FilesDL landing page (new1.files-dl.in/l.p...) ke host buttons
-            val hostKeywords = listOf(
-                "hubcloud", "gofile", "pixeldrain", "drivenext",
-                "transfer.it", "buzz", "cloud direct", "drive", "gdflix"
-            )
-            doc.select("a[href]").forEach { a ->
-                val href = fixUrlNull(a.attr("href")) ?: return@forEach
-                val text = a.text().trim()
-                val lower = (href + " " + text).lowercase()
-
-                if (lower.contains("t.me") || lower.contains("telegram")) return@forEach
-
-                val isHostButton = hostKeywords.any { lower.contains(it) }
-                if (isHostButton) {
-                    val hostLabel = if (text.isNotBlank()) text else baseLabel
-                    if (href.contains("gofile.io", true) || href.contains("hubcloud", true) || href.contains("gdflix", true)) {
-                        found = loadExtractor(href, targetUrl, subtitleCallback, callback) || found
-                    } else if (href.contains("pixeldrain.com", true)) {
-                        resolveTarget(href, targetUrl, hostLabel, depth + 1)
-                    } else {
-                        found = loadExtractor(href, targetUrl, subtitleCallback, callback) || found
-                    }
-                }
-            }
-
-            doc.select("iframe[src], video source[src]").forEach { el ->
-                val src = fixUrlNull(el.attr("src")) ?: return@forEach
-                found = loadExtractor(src, targetUrl, subtitleCallback, callback) || found
-            }
-        }
 
         items.forEach { item ->
-            resolveTarget(item.url, mainUrl, item.label, 0)
+            val targetUrl = item.url
+            val lower = targetUrl.lowercase()
+
+            when {
+                "/cloud/" in lower || "files-dl" in lower || "filesdl" in lower || "/l.php" in lower -> {
+                    var emitted = false
+                    runCatching {
+                        filesDlExtractor.getUrl(
+                            url = targetUrl,
+                            referer = mainUrl,
+                            subtitleCallback = subtitleCallback
+                        ) { link ->
+                            emitted = true
+                            callback(link)
+                        }
+                    }
+                    if (!emitted) {
+                        found = loadExtractor(targetUrl, mainUrl, subtitleCallback, callback) || found
+                    } else {
+                        found = true
+                    }
+                }
+                lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8") -> {
+                    callback(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name - ${item.label}",
+                            url = targetUrl,
+                            type = if (lower.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.quality = parseQualityFromLabel(item.label)
+                            this.referer = mainUrl
+                        }
+                    )
+                    found = true
+                }
+                else -> {
+                    found = loadExtractor(targetUrl, mainUrl, subtitleCallback, callback) || found
+                }
+            }
         }
 
         return found
@@ -373,3 +311,4 @@ class FilmyZilaProvider : MainAPI() {
         return if (total > 0) total else null
     }
 }
+
