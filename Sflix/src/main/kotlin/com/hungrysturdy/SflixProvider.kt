@@ -14,10 +14,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Document
@@ -336,8 +334,7 @@ class SflixProvider : MainAPI() {
                 val padded = std + "=".repeat((4 - std.length % 4) % 4)
                 val jsonStr = String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
                 val root = kotlinxJson.parseToJsonElement(jsonStr) as? JsonObject
-                val resource = (root?.get("Statement") as? JsonArray)
-                    ?.firstOrNull() as? JsonObject
+                val resource = (root?.get("Statement") as? JsonArray)?.firstOrNull() as? JsonObject
                 val resUrl = (resource?.get("Resource") as? JsonPrimitive)?.contentOrNull
                 if (resUrl != null && resUrl.startsWith("http")) {
                     val base = resUrl.substringBeforeLast("*").trimEnd('/')
@@ -966,6 +963,7 @@ class SflixProvider : MainAPI() {
             }
 
             val serverCandidates = mutableListOf<StreamCandidate>()
+            val pendingCaptionStreams = mutableListOf<String>()
             val activeDomains = (WEB_DOMAINS + H5_API_HOST).distinct()
 
             for (domain in activeDomains) {
@@ -1046,21 +1044,29 @@ class SflixProvider : MainAPI() {
                             isM3u8 = isHls,
                             subtitleTracks = inlineSubs,
                         )
-                        loadCaptions(streamId, server.label, server.id, subtitleCallback, seenSubs)
+                        pendingCaptionStreams += streamId
                     }
 
-                    dataNode.get("dash")?.takeIf { it.isArray }?.forEach { collectNodeStreams(it, "DASH") }
-                    dataNode.get("hls")?.takeIf { it.isArray }?.forEach { collectNodeStreams(it, "HLS") }
-                    dataNode.get("streams")?.takeIf { it.isArray }?.forEach { collectNodeStreams(it, "MP4") }
+                    val dashArr = dataNode.get("dash")?.takeIf { it.isArray }
+                    if (dashArr != null) for (node in dashArr) collectNodeStreams(node, "DASH")
+
+                    val hlsArr = dataNode.get("hls")?.takeIf { it.isArray }
+                    if (hlsArr != null) for (node in hlsArr) collectNodeStreams(node, "HLS")
+
+                    val streamsArr = dataNode.get("streams")?.takeIf { it.isArray }
+                    if (streamsArr != null) for (node in streamsArr) collectNodeStreams(node, "MP4")
                 } catch (_: Exception) {
                 }
             }
 
-            // Add all MovieBox mobile, TV-BFF, and detector servers (do not break early)
             serverCandidates += fetchMovieBoxMobilePlayInfo(server, season, episode)
             serverCandidates += fetchTvBffFallback(server, season, episode)
             if (serverCandidates.isEmpty()) {
                 serverCandidates += fetchMovieBoxDetectorFallback(server)
+            }
+
+            for (streamId in pendingCaptionStreams.distinct()) {
+                loadCaptions(streamId, server.label, server.id, subtitleCallback, seenSubs)
             }
 
             val sortedForServer = sortCandidates(serverCandidates)
