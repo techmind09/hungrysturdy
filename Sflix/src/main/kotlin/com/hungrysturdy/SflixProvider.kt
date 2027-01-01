@@ -134,7 +134,7 @@ class SflixProvider : MainAPI() {
     }
 
     override val mainPage = mainPageOf(
-        // OTT Platforms (top for quick access)
+        // OTT Platforms
         "0|All|OTT|Netflix|Hottest" to "OTT - Netflix",
         "0|All|OTT|Amazon Prime|Hottest" to "OTT - Amazon Prime Video",
         "0|All|OTT|JioHotstar|Hottest" to "OTT - JioHotstar",
@@ -261,28 +261,79 @@ class SflixProvider : MainAPI() {
         val country = parts.getOrElse(3) { "All" }
         val sort = parts.getOrElse(4) { "Hottest" }
 
-        val bodyData = JsonObject(
-            mapOf(
-                "page" to JsonPrimitive(page),
-                "perPage" to JsonPrimitive(20),
-                "keyword" to JsonPrimitive(""),
-                "sort" to JsonPrimitive(sort),
-                "channelId" to JsonPrimitive(channelId),
-                "classify" to JsonPrimitive(classify),
-                "genre" to JsonPrimitive(genre),
-                "year" to JsonPrimitive("All"),
-                "country" to JsonPrimitive(country)
-            )
-        ).toString()
+        val isOtt = genre.equals("OTT", true)
+        val isLive = sort.equals("Live", true) || genre.equals("Live", true)
+        val isUpcoming = sort.equals("Upcoming", true) || genre.equals("Upcoming", true)
+
+        val (urlPath, bodyData) = when {
+            isOtt -> {
+                val keyword = when (country.lowercase()) {
+                    "amazon prime" -> "Prime Video"
+                    "jiohotstar" -> "Hotstar"
+                    "apple tv+" -> "Apple TV"
+                    else -> country
+                }
+                "/wefeed-mobile-bff/subject-api/search/v2" to
+                    """{"page":$page,"perPage":20,"keyword":"${escapeJson(keyword)}"}"""
+            }
+
+            isLive -> {
+                "/wefeed-mobile-bff/subject-api/list" to JsonObject(
+                    mapOf(
+                        "page" to JsonPrimitive(page),
+                        "perPage" to JsonPrimitive(20),
+                        "keyword" to JsonPrimitive(""),
+                        "sort" to JsonPrimitive("Latest"),
+                        "channelId" to JsonPrimitive("0"),
+                        "classify" to JsonPrimitive(classify),
+                        "genre" to JsonPrimitive("All"),
+                        "year" to JsonPrimitive("All"),
+                        "country" to JsonPrimitive(country)
+                    )
+                ).toString()
+            }
+
+            isUpcoming -> {
+                "/wefeed-mobile-bff/subject-api/list" to JsonObject(
+                    mapOf(
+                        "page" to JsonPrimitive(page),
+                        "perPage" to JsonPrimitive(20),
+                        "keyword" to JsonPrimitive(""),
+                        "sort" to JsonPrimitive("Latest"),
+                        "channelId" to JsonPrimitive(channelId),
+                        "classify" to JsonPrimitive(classify),
+                        "genre" to JsonPrimitive("All"),
+                        "year" to JsonPrimitive("2027"),
+                        "country" to JsonPrimitive("All")
+                    )
+                ).toString()
+            }
+
+            else -> {
+                "/wefeed-mobile-bff/subject-api/list" to JsonObject(
+                    mapOf(
+                        "page" to JsonPrimitive(page),
+                        "perPage" to JsonPrimitive(20),
+                        "keyword" to JsonPrimitive(""),
+                        "sort" to JsonPrimitive(sort),
+                        "channelId" to JsonPrimitive(channelId),
+                        "classify" to JsonPrimitive(classify),
+                        "genre" to JsonPrimitive(genre),
+                        "year" to JsonPrimitive("All"),
+                        "country" to JsonPrimitive(country)
+                    )
+                ).toString()
+            }
+        }
 
         val root = safeGetJsonWithHeaders(
-            urlPath = "/wefeed-mobile-bff/subject-api/list",
+            urlPath = urlPath,
             isPost = true,
             bodyData = bodyData
         )?.first?.getObj()
 
         val dataObj = root?.get("data")?.getObj() ?: root
-        val forceType = if (sort.equals("Live", true) || genre.equals("Live", true)) TvType.Live else null
+        val forceType = if (isLive) TvType.Live else null
         val (items, hasNext) = dataObj?.let { parseSubjectListPage(it, forceType) }
             ?: (emptyList<SearchResponse>() to false)
 
@@ -305,9 +356,8 @@ class SflixProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val rawTail = url.substringAfterLast("/")
-        val id = rawTail.substringBefore("|")
-        val fallbackDp = if (rawTail.contains("|")) rawTail.substringAfter("|") else ""
+        val id = extractSubjectId(url) ?: return null
+        val fallbackDp = if (url.contains("|")) url.substringAfter("|").substringBefore("|") else ""
         val param = if (id.all(Char::isDigit)) "subjectId" else "detailPath"
 
         val jsonRes = getCachedDetails(id) ?: safeGetJsonWithHeaders(
@@ -375,12 +425,16 @@ class SflixProvider : MainAPI() {
             ?: cinemeta?.genres.orEmpty()
 
         val year = rawYear ?: cinemeta?.year
-        val poster = subject["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
-            ?: data["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
-            ?: cinemeta?.poster
-        val background = cinemeta?.background
-            ?: data["stills"]?.getArr()?.firstOrNull()?.getObj()?.get("url")?.getStr()
-            ?: poster
+        val poster = normalizePosterUrl(
+            subject["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
+                ?: data["cover"]?.getObj()?.get("url")?.getStr()?.takeIf { it.isNotBlank() }
+                ?: cinemeta?.poster
+        )
+        val background = normalizePosterUrl(
+            cinemeta?.background
+                ?: data["stills"]?.getArr()?.firstOrNull()?.getObj()?.get("url")?.getStr()
+                ?: poster
+        )
 
         val loadUrl = if (detailPath.isNotBlank()) {
             "$mainUrl/movies/$mainSubjectId?$detailPath"
@@ -445,7 +499,7 @@ class SflixProvider : MainAPI() {
                                         ?: "Season $seNum - Episode $epNum"
                                     this.season = seNum
                                     this.episode = epNum
-                                    this.posterUrl = cEp?.thumbnail ?: poster
+                                    this.posterUrl = normalizePosterUrl(cEp?.thumbnail) ?: poster
                                     this.description = cEp?.overview ?: description
                                 }
                             )
@@ -637,6 +691,11 @@ class SflixProvider : MainAPI() {
         }.distinct()
     }
 
+    private fun normalizePosterUrl(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        return rawUrl.substringBefore("?x-oss-process=")
+    }
+
     private fun extractRealStreamUrl(rawUrl: String, signCookie: String?): String {
         if (signCookie.isNullOrBlank()) return rawUrl
 
@@ -703,7 +762,9 @@ class SflixProvider : MainAPI() {
                 if (!isAllowedSubject(subject)) continue
                 val id = subject["subjectId"]?.getStr() ?: subject["id"]?.getStr() ?: continue
                 val title = subject["title"]?.getStr() ?: continue
-                val poster = subject["cover"]?.getObj()?.get("url")?.getStr() ?: subject["cover"]?.getStr()
+                val poster = normalizePosterUrl(
+                    subject["cover"]?.getObj()?.get("url")?.getStr() ?: subject["cover"]?.getStr()
+                )
                 val subjectType = subject["subjectType"]?.getInt() ?: 1
                 val dp = subject["detailPath"]?.getStr().orEmpty()
 
@@ -743,9 +804,13 @@ class SflixProvider : MainAPI() {
         if (lang.isBlank() || lang.equals("All", true)) "" else " · $lang"
 
     private fun extractSubjectId(urlOrData: String): String? {
-        if (urlOrData.contains("|")) return urlOrData.substringBefore("|").ifBlank { null }
-        val match = Regex("(?:id=|subjectId=|/movies/[^?]+\\?id=)(\\d+)").find(urlOrData)
-        return match?.groupValues?.get(1) ?: urlOrData.takeIf { it.all(Char::isDigit) }
+        Regex("""[?&]id=(\d+)""").find(urlOrData)?.groupValues?.get(1)?.let { return it }
+        if (urlOrData.contains("|")) {
+            val first = urlOrData.substringBefore("|").trim()
+            if (first.isNotEmpty()) return first
+        }
+        return Regex("""/movies/[^/?#]+""").find(urlOrData)?.value?.substringAfterLast("/")
+            ?: urlOrData.takeIf { it.all(Char::isDigit) }
     }
 
     private fun encodeUrl(value: String): String = URLEncoder.encode(value, "UTF-8")
