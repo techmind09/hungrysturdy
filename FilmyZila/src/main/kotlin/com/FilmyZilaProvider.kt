@@ -3,7 +3,8 @@ package com.hungrysturdy
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import java.net.URI
-import kotlinx.coroutines.runBlocking
+import java.net.URLEncoder
+import java.util.Collections
 import org.jsoup.nodes.Document
 import org.jsoup.select.Elements
 
@@ -192,15 +193,16 @@ class FilmyZilaProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val candidates = listOf(
             "$mainUrl/index.php?do=search&subaction=search&story=$encoded",
             "$mainUrl/?do=search&subaction=search&story=$encoded"
         )
 
         for (url in candidates) {
-            val res = runCatching { app.get(url, headers = defaultHeaders, referer = mainUrl).document }.getOrNull()
-                ?: continue
+            val res = runCatching {
+                app.get(url, headers = defaultHeaders, referer = mainUrl).document
+            }.getOrNull() ?: continue
             val parsed = parseRows(res)
             if (parsed.isNotEmpty()) return parsed
         }
@@ -213,8 +215,8 @@ class FilmyZilaProvider : MainAPI() {
         }?.selectFirst("span")?.text()?.trim()?.takeIf { it.isNotBlank() }
     }
 
-    private fun looksLikeSeries(title: String): Boolean {
-        val lower = title.lowercase()
+    private fun looksLikeSeries(title: String, category: String = ""): Boolean {
+        val lower = "$title $category".lowercase()
         if ("web series" in lower || "episode" in lower) return true
         val idx = lower.indexOf("s0")
         return idx >= 0 && idx + 2 < lower.length && lower[idx + 2].isDigit()
@@ -235,7 +237,8 @@ class FilmyZilaProvider : MainAPI() {
         )
         val plot = fieldValue(doc, "Description")
             ?: doc.selectFirst("meta[name=description]")?.attr("content")?.trim()
-        val tags = fieldValue(doc, "Genre")
+        val genreText = fieldValue(doc, "Genre")
+        val tags = genreText
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
@@ -248,13 +251,15 @@ class FilmyZilaProvider : MainAPI() {
             ?.map { ActorData(Actor(it)) }
 
         val qualityLinks = doc.select("div.download-area .dlink a[href]")
-            .mapNotNull { resolveAgainst(url, it.attr("href")) }
+            .mapNotNull { resolveAgainst(mainUrl, it.attr("href")) }
             .distinct()
 
         val recommendations = parseRowElements(doc.select("div.fz-movie-row"))
+        val inferredType = inferTvType(title, genreText.orEmpty())
 
-        return if (looksLikeSeries(title)) {
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, emptyList()) {
+        return if (looksLikeSeries(title, genreText.orEmpty()) || inferredType == TvType.Anime) {
+            val tvType = if (inferredType == TvType.Anime) TvType.Anime else TvType.TvSeries
+            newTvSeriesLoadResponse(title, url, tvType, emptyList()) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.tags = tags
@@ -276,90 +281,6 @@ class FilmyZilaProvider : MainAPI() {
         }
     }
 
-    private fun isCloudflareChallenge(doc: Document): Boolean {
-        val text = doc.text().lowercase()
-        return "just a moment" in text || "performing security verification" in text || "cf-turnstile" in doc.html()
-    }
-
-    private suspend fun collectServerUrlsFromFilesDl(
-        filesDlUrl: String,
-        referer: String,
-        visited: MutableSet<String>,
-        out: MutableList<Pair<String, String>>
-    ) {
-        if (!visited.add(filesDlUrl)) return
-        val response = runCatching {
-            app.get(filesDlUrl, headers = defaultHeaders, referer = referer)
-        }.getOrNull() ?: return
-
-        val doc = response.document
-        if (isCloudflareChallenge(doc)) return
-
-        val base = response.url.ifBlank { filesDlUrl }
-        doc.select("div.buttons a.dl-button[href]").forEach { a ->
-            val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
-            val label = collapseSpaces(a.text()).ifBlank { "FilesDL" }
-            out.add(label to resolved)
-        }
-    }
-
-    private suspend fun resolveHostLink(
-        label: String,
-        candidateUrl: String,
-        referer: String,
-        collected: MutableList<ExtractorLink>
-    ) {
-        val lower = candidateUrl.lowercase()
-
-        if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")) {
-            collected.add(
-                newExtractorLink(
-                    source = name,
-                    name = "$name - $label",
-                    url = candidateUrl,
-                    type = if (lower.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = referer
-                    this.quality = Qualities.Unknown.value
-                }
-            )
-            return
-        }
-
-        if ("/l.php" in lower || "files-dl" in lower || "filesdl" in lower) {
-            val resp = runCatching {
-                app.get(candidateUrl, headers = defaultHeaders, referer = referer, allowRedirects = false)
-            }.getOrNull() ?: return
-
-            val location = resp.headers["location"]?.let { resolveAgainst(candidateUrl, it) }
-            if (!location.isNullOrBlank()) {
-                val locLower = location.lowercase()
-                if (locLower.endsWith(".mp4") || locLower.endsWith(".mkv") || locLower.endsWith(".m3u8")) {
-                    collected.add(
-                        newExtractorLink(
-                            source = name,
-                            name = "$name - $label",
-                            url = location,
-                            type = if (locLower.endsWith(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = candidateUrl
-                            this.quality = Qualities.Unknown.value
-                        }
-                    )
-                    return
-                }
-                loadExtractor(location, candidateUrl, {}) { link ->
-                    runBlocking { collected.add(link) }
-                }
-                return
-            }
-        }
-
-        loadExtractor(candidateUrl, referer, {}) { link ->
-            runBlocking { collected.add(link) }
-        }
-    }
-
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -373,42 +294,23 @@ class FilmyZilaProvider : MainAPI() {
 
         if (candidates.isEmpty()) return false
 
-        val visitedCloud = mutableSetOf<String>()
-        val serverEntries = mutableListOf<Pair<String, String>>()
+        val collected = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        val extractor = FilesDlExtractor()
 
-        for (link in candidates) {
-            when {
-                "/cloud/" in link && ("files-dl" in link || "filesdl" in link) -> {
-                    collectServerUrlsFromFilesDl(link, mainUrl, visitedCloud, serverEntries)
-                }
-                "/cloud/" in link -> {
-                    val pageDoc = runCatching {
-                        app.get(link, headers = defaultHeaders, referer = mainUrl).document
-                    }.getOrNull()
-                    val dlHref = pageDoc?.selectFirst("a.download[href], div.download-area a[href]")
-                        ?.attr("href")
-                        ?.let { resolveAgainst(link, it) }
-                    if (!dlHref.isNullOrBlank()) {
-                        collectServerUrlsFromFilesDl(dlHref, link, visitedCloud, serverEntries)
-                    } else {
-                        serverEntries.add("Cloud" to link)
-                    }
-                }
-                else -> {
-                    serverEntries.add("Mirror" to link)
-                }
-            }
-        }
-
-        val collected = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
-        serverEntries.distinctBy { it.second }.amap { (label, target) ->
+        candidates.amap { link ->
             runCatching {
-                resolveHostLink(label, target, mainUrl, collected)
+                val lower = link.lowercase()
+                if ("/cloud/" in lower || "files-dl" in lower || "filesdl" in lower) {
+                    extractor.getUrl(link, mainUrl, subtitleCallback) { collected.add(it) }
+                } else {
+                    loadExtractor(link, mainUrl, subtitleCallback) { collected.add(it) }
+                }
             }
         }
 
-        collected.distinctBy { it.url }.forEach { callback(it) }
-        return collected.isNotEmpty()
+        val unique = collected.distinctBy { it.url }
+        unique.forEach { callback(it) }
+        return unique.isNotEmpty()
     }
 }
 
