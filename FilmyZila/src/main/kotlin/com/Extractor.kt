@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.ExtractorApi
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -12,16 +13,26 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import org.jsoup.nodes.Document
 
-class FilesDlExtractor : ExtractorApi() {
+class FilesDlExtractor(
+    private val cfClearance: String? = null,
+    private val customUserAgent: String? = null
+) : ExtractorApi() {
     override var name = "FilesDL"
     override var mainUrl = "https://files-dl.in"
     override val requiresReferer = true
 
-    private val defaultHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language" to "en-US,en;q=0.9,hi;q=0.8"
-    )
+    private val defaultUserAgent =
+        "Mozilla/5.0 (Linux; Android 15; Infinix X6851) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    private val defaultHeaders: Map<String, String>
+        get() = buildMap {
+            put("User-Agent", customUserAgent?.takeIf { it.isNotBlank() } ?: defaultUserAgent)
+            put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            put("Accept-Language", "en-US,en;q=0.9,hi;q=0.8")
+            cfClearance?.takeIf { it.isNotBlank() }?.let {
+                put("Cookie", "cf_clearance=$it")
+            }
+        }
 
     private fun resolveAgainst(base: String, raw: String?): String? {
         val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -34,9 +45,19 @@ class FilesDlExtractor : ExtractorApi() {
 
     private fun isCloudflareChallenge(doc: Document): Boolean {
         val text = doc.text().lowercase()
+        val html = doc.html().lowercase()
         return "just a moment" in text ||
             "performing security verification" in text ||
-            "cf-turnstile" in doc.html()
+            "cf-turnstile" in html ||
+            "challenges.cloudflare.com" in html
+    }
+
+    private fun isBlocked(statusCode: Int, doc: Document): Boolean {
+        if (statusCode == 403 || statusCode == 503) return true
+        val html = doc.html().lowercase()
+        return isCloudflareChallenge(doc) ||
+            "__cf_chl_tk" in html ||
+            "/cdn-cgi/challenge-platform" in html
     }
 
     private fun isDirectVideo(url: String): Boolean {
@@ -56,7 +77,7 @@ class FilesDlExtractor : ExtractorApi() {
         }.getOrNull() ?: return
 
         val doc = response.document
-        if (isCloudflareChallenge(doc)) return
+        if (isBlocked(response.code, doc)) return
 
         val base = response.url.ifBlank { filesDlUrl }
         var foundButtons = false
@@ -132,7 +153,7 @@ class FilesDlExtractor : ExtractorApi() {
     override suspend fun getUrl(
         url: String,
         referer: String?,
-        subtitleCallback: (com.lagradost.cloudstream3.SubtitleFile) -> Unit,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ) {
         val ref = referer ?: mainUrl
@@ -143,9 +164,11 @@ class FilesDlExtractor : ExtractorApi() {
         if ("/cloud/" in lower && ("files-dl" in lower || "filesdl" in lower)) {
             collectCandidatesFromFilesDl(url, ref, visited, targets)
         } else if ("/cloud/" in lower) {
-            val resp = runCatching { app.get(url, headers = defaultHeaders, referer = ref) }.getOrNull()
+            val resp = runCatching {
+                app.get(url, headers = defaultHeaders, referer = ref)
+            }.getOrNull()
             val doc = resp?.document
-            if (doc != null && !isCloudflareChallenge(doc)) {
+            if (doc != null && !isBlocked(resp.code, doc)) {
                 val base = resp.url.ifBlank { url }
                 val dlHref = doc.selectFirst("a.download[href], a.same-tab[href], div.download-area a[href]")
                     ?.attr("href")
