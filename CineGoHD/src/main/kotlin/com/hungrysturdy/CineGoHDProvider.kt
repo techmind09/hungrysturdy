@@ -525,24 +525,15 @@ class CineGoHDProvider : MainAPI() {
         }
     }
 
-    // region Play4u / HDPlay4u Helpers (from Play4uApi / Play4uProvider)
+    // region Play4u / HDPlay4u Helpers
     private fun refreshPlay4uDomain() {
         try {
-            val helperClass = Class.forName("com.play4u.FirebaseDomainHelper")
-            val instance = helperClass.getField("INSTANCE").get(null)
-            val method = helperClass.methods.firstOrNull {
-                it.name == "getDomain" && it.parameterTypes.size == 2
-            }
-            if (method != null) {
-                // Best-effort non-blocking check if available in runtime
-            }
             val apiClass = Class.forName("com.play4u.Play4uApi")
             val apiInstance = apiClass.getField("INSTANCE").get(null)
             val mainUrlVal = apiClass.getMethod("getMAIN_URL").invoke(apiInstance) as? String
             if (!mainUrlVal.isNullOrBlank()) {
                 play4uBaseUrl = mainUrlVal.trimEnd('/')
             }
-            instance.hashCode()
         } catch (_: Exception) {
             // Keep default play4uBaseUrl
         }
@@ -634,12 +625,8 @@ class CineGoHDProvider : MainAPI() {
         val limit = if (box.has("m") && !box.isNull("m")) box.optInt("m", -1) else -1
         if (limit < 0) return null
 
-        val prefix = s.toByteArray(Charsets.UTF_8)
-        val digest = MessageDigest.getInstance("SHA-256")
         for (n in 0..limit) {
-            val candidate = "$s:$n".toByteArray(Charsets.UTF_8)
-            digest.update(prefix, 0, 0)
-            val hash = sha256Bytes(candidate)
+            val hash = sha256Bytes("$s$n".toByteArray(Charsets.UTF_8))
             if (hash.contentEquals(target)) return n
         }
         return null
@@ -695,7 +682,8 @@ class CineGoHDProvider : MainAPI() {
                 val k = step.asText()
                 val existing = node.get(k)
                 if (existing != null && !existing.isNull) return existing
-                val created: JsonNode = if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
+                val created: JsonNode =
+                    if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
                 node.set<JsonNode>(k, created)
                 created
             }
@@ -704,8 +692,9 @@ class CineGoHDProvider : MainAPI() {
                 while (node.size() <= idx) node.addNull()
                 val existing = node.get(idx)
                 if (existing != null && !existing.isNull) return existing
-                val created: JsonNode = if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
-                node.set<JsonNode>(idx, created)
+                val created: JsonNode =
+                    if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
+                node.set(idx, created)
                 created
             }
             else -> null
@@ -736,7 +725,7 @@ class CineGoHDProvider : MainAPI() {
                 is ArrayNode -> {
                     val idx = last.asInt()
                     while (current.size() <= idx) current.addNull()
-                    current.set<JsonNode>(idx, value)
+                    current.set(idx, value)
                 }
             }
         }
@@ -788,7 +777,8 @@ class CineGoHDProvider : MainAPI() {
             val item = arr.opt(i)
             val h = when (item) {
                 is JSONObject -> {
-                    val direct = if (item.has("height") && !item.isNull("height")) item.optInt("height", -1) else -1
+                    val direct =
+                        if (item.has("height") && !item.isNull("height")) item.optInt("height", -1) else -1
                     if (direct > 0) direct
                     else item.optString("slug", "").removeSuffix("p").toIntOrNull() ?: -1
                 }
@@ -965,7 +955,8 @@ class CineGoHDProvider : MainAPI() {
                         val item = items.optJSONObject(idx) ?: return@mapNotNull null
                         val watch = item.optString("watch", "").trim()
                         if (!watch.startsWith("/")) return@mapNotNull null
-                        val itemTitle = item.optString("title", "").lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                        val itemTitle =
+                            item.optString("title", "").lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
                         val itemYear = item.optString("year", "").take(4).toIntOrNull() ?: 0
                         var score = 0
                         if (itemTitle == normTitle) score += 20
