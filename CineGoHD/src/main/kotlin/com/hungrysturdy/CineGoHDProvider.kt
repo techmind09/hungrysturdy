@@ -1,6 +1,11 @@
 package com.hungrysturdy
 
+import android.util.Base64
 import android.util.Log
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import kotlinx.coroutines.async
@@ -10,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Collections
 
 private const val TAG = "CineGoHD"
@@ -31,8 +37,17 @@ class CineGoHDProvider : MainAPI() {
     private val tmdbPosterBase = "https://image.tmdb.org/t/p/w500"
     private val tmdbBackdropBase = "https://image.tmdb.org/t/p/w1280"
     private val bingeBase = "https://bingeapi.st"
-    private val play4uExtractor = Play4uExtractor()
     private val elysianoraExtractor = ElysianoraExtractor()
+
+    @Volatile
+    private var play4uBaseUrl = "https://play4u.org"
+
+    private val play4uSealPrefix = "pa!~"
+    private val play4uDefaultSealKey = "pa4u-stream-seal-v1"
+    private val play4uLockSalt =
+        "f7329be5140bfa12d1865b74cb5b39a310bf83344e86a977dce89065d549f926"
+    private val play4uSealKeyPattern = Regex("""window\.__PA_SEAL_KEY__\s*=\s*"([^"]*)"""")
+    private val lockMapper = ObjectMapper()
 
     override val mainPage = mainPageOf(
         // --- Home Shelves & Highlights ---
@@ -429,6 +444,8 @@ class CineGoHDProvider : MainAPI() {
                         for (epNum in 1..epCount) {
                             val epData = JSONObject().apply {
                                 put("type", "tv")
+                                put("title", title)
+                                put("year", year ?: 0)
                                 put("tmdbId", tmdbId)
                                 put("imdbId", imdbId ?: "")
                                 put("season", seasonNum)
@@ -459,6 +476,8 @@ class CineGoHDProvider : MainAPI() {
             } else {
                 val movieData = JSONObject().apply {
                     put("type", "movie")
+                    put("title", title)
+                    put("year", year ?: 0)
                     put("tmdbId", tmdbId)
                     put("imdbId", imdbId ?: "")
                     put("pageUrl", url)
@@ -486,6 +505,7 @@ class CineGoHDProvider : MainAPI() {
         val tmdbId = Regex("""/(?:movie|series)/(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val data = JSONObject().apply {
             put("type", if (isTv) "tv" else "movie")
+            put("title", title)
             put("tmdbId", tmdbId)
             put("pageUrl", url)
         }.toString()
@@ -504,6 +524,510 @@ class CineGoHDProvider : MainAPI() {
             }
         }
     }
+
+    // region Play4u / HDPlay4u Helpers (from Play4uApi / Play4uProvider)
+    private fun refreshPlay4uDomain() {
+        try {
+            val helperClass = Class.forName("com.play4u.FirebaseDomainHelper")
+            val instance = helperClass.getField("INSTANCE").get(null)
+            val method = helperClass.methods.firstOrNull {
+                it.name == "getDomain" && it.parameterTypes.size == 2
+            }
+            if (method != null) {
+                // Best-effort non-blocking check if available in runtime
+            }
+            val apiClass = Class.forName("com.play4u.Play4uApi")
+            val apiInstance = apiClass.getField("INSTANCE").get(null)
+            val mainUrlVal = apiClass.getMethod("getMAIN_URL").invoke(apiInstance) as? String
+            if (!mainUrlVal.isNullOrBlank()) {
+                play4uBaseUrl = mainUrlVal.trimEnd('/')
+            }
+            instance.hashCode()
+        } catch (_: Exception) {
+            // Keep default play4uBaseUrl
+        }
+    }
+
+    private fun unsealPlay4u(value: String?, key: String = play4uDefaultSealKey): String {
+        if (value.isNullOrBlank()) return ""
+        if (!value.startsWith(play4uSealPrefix)) return value
+        val b64 = value.substring(play4uSealPrefix.length)
+            .replace('-', '+')
+            .replace('_', '/')
+            .let { s ->
+                when (s.length % 4) {
+                    1 -> return ""
+                    2 -> "$s=="
+                    3 -> "$s="
+                    else -> s
+                }
+            }
+        return try {
+            val raw = Base64.decode(b64, Base64.DEFAULT)
+            val kb = key.toByteArray(Charsets.UTF_8)
+            val sb = StringBuilder(raw.size)
+            for (i in raw.indices) {
+                val c = (raw[i].toInt() and 0xFF) xor (kb[i % kb.size].toInt() and 0xFF)
+                sb.append(c.toChar())
+            }
+            val text = sb.toString()
+            if (text.isEmpty() || text.any { it.code < 0x20 || it.code > 0x7E }) "" else text
+        } catch (e: Exception) {
+            Log.d(TAG, "unsealPlay4u error: ${e.message}")
+            ""
+        }
+    }
+
+    private fun sealKeyOfPlay4u(html: String): String {
+        val match = play4uSealKeyPattern.find(html)?.groupValues?.getOrNull(1)?.trim()
+        return if (match.isNullOrEmpty()) play4uDefaultSealKey else match
+    }
+
+    private fun extractWindowVarJson(html: String, varName: String): String? {
+        val marker = "window.$varName = "
+        val at = html.indexOf(marker)
+        if (at < 0) return null
+        var start = html.indexOf('=', at) + 1
+        while (start < html.length && html[start].isWhitespace()) start++
+        if (start >= html.length || html[start] != '{') return null
+
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until html.length) {
+            val c = html[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            when (c) {
+                '\\' -> escaped = true
+                '"' -> inString = !inString
+                '{', '[' -> if (!inString) depth++
+                '}', ']' -> if (!inString) {
+                    depth--
+                    if (depth == 0) return html.substring(start, i + 1)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun sha256Bytes(bytes: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private fun hexToBytes(hex: String?): ByteArray? {
+        val clean = hex?.trim().orEmpty()
+        if (clean.isEmpty() || clean.length % 2 != 0) return null
+        return try {
+            ByteArray(clean.length / 2) { i ->
+                clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun solveLockBox(box: JSONObject): Int? {
+        val s = box.optString("s", "").takeIf { it.isNotEmpty() } ?: return null
+        val target = hexToBytes(box.optString("c", null)) ?: return null
+        val limit = if (box.has("m") && !box.isNull("m")) box.optInt("m", -1) else -1
+        if (limit < 0) return null
+
+        val prefix = s.toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (n in 0..limit) {
+            val candidate = "$s:$n".toByteArray(Charsets.UTF_8)
+            digest.update(prefix, 0, 0)
+            val hash = sha256Bytes(candidate)
+            if (hash.contentEquals(target)) return n
+        }
+        return null
+    }
+
+    private fun unlockLockBox(box: JSONObject?): List<Pair<List<JsonNode>, JsonNode>> {
+        if (box == null || box.optInt("v", 0) != 2) return emptyList()
+        val solution = solveLockBox(box) ?: return emptyList()
+        val encoded = box.optString("b", "").takeIf { it.isNotEmpty() } ?: return emptyList()
+        val data = try {
+            java.util.Base64.getDecoder().decode(encoded)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val s = box.optString("s", "")
+        val key = sha256Bytes("$s:$solution:$play4uLockSalt".toByteArray(Charsets.UTF_8))
+        val plain = ByteArray(data.size)
+        var block = 0
+        while (block * 32 < data.size) {
+            val indexBytes = ByteArray(4) { i ->
+                (block ushr ((3 - i) * 8)).toByte()
+            }
+            val mask = sha256Bytes(key + indexBytes)
+            for (i in 0 until 32) {
+                val at = block * 32 + i
+                if (at < data.size) {
+                    plain[at] = (data[at].toInt() xor mask[i].toInt()).toByte()
+                }
+            }
+            block++
+        }
+        var end = plain.size
+        while (end > 0 && plain[end - 1].toInt() == 0) end--
+        val jsonText = String(plain, 0, end, Charsets.UTF_8)
+        val tree = try {
+            lockMapper.readTree(jsonText) as? ArrayNode
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+
+        return tree.mapNotNull { entry ->
+            if (entry is ArrayNode && entry.size() == 2 && entry.get(0).isArray) {
+                entry.get(0).toList() to entry.get(1)
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun childNode(node: JsonNode, step: JsonNode, next: JsonNode): JsonNode? {
+        return when (node) {
+            is ObjectNode -> {
+                val k = step.asText()
+                val existing = node.get(k)
+                if (existing != null && !existing.isNull) return existing
+                val created: JsonNode = if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
+                node.set<JsonNode>(k, created)
+                created
+            }
+            is ArrayNode -> {
+                val idx = step.asInt()
+                while (node.size() <= idx) node.addNull()
+                val existing = node.get(idx)
+                if (existing != null && !existing.isNull) return existing
+                val created: JsonNode = if (next.isNumber) lockMapper.createArrayNode() else lockMapper.createObjectNode()
+                node.set<JsonNode>(idx, created)
+                created
+            }
+            else -> null
+        }
+    }
+
+    private fun applyPatchesToJson(
+        json: String,
+        patches: List<Pair<List<JsonNode>, JsonNode>>,
+        root: String
+    ): String {
+        if (patches.isEmpty()) return json
+        val tree = try {
+            lockMapper.readTree(json)
+        } catch (_: Exception) {
+            return json
+        } ?: return json
+
+        for ((path, value) in patches) {
+            if (path.isEmpty() || path.first().asText() != root) continue
+            var current: JsonNode? = tree
+            for (i in 1 until path.size - 1) {
+                current = current?.let { childNode(it, path[i], path[i + 1]) }
+            }
+            val last = path.last()
+            when (current) {
+                is ObjectNode -> current.set<JsonNode>(last.asText(), value)
+                is ArrayNode -> {
+                    val idx = last.asInt()
+                    while (current.size() <= idx) current.addNull()
+                    current.set<JsonNode>(idx, value)
+                }
+            }
+        }
+        return lockMapper.writeValueAsString(tree)
+    }
+
+    private fun usablePlay4uLink(raw: String?): String? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        return when {
+            clean.startsWith("https://") || clean.startsWith("http://") -> clean
+            clean.startsWith("//") -> "https:$clean"
+            clean.startsWith("/") -> "$play4uBaseUrl$clean"
+            else -> null
+        }
+    }
+
+    private fun buildPlay4uMirrors(url: String, hosts: List<String>): List<String> {
+        if (hosts.isEmpty()) return emptyList()
+        val rest = url.removePrefix("https://").removePrefix("http://")
+        val host = rest.substringBefore('/', "")
+        val path = rest.substringAfter('/', "")
+        if (host.isEmpty() || path.isEmpty()) return emptyList()
+        return hosts.mapNotNull { raw ->
+            val alt = raw.removePrefix("https://").removePrefix("http://").trimEnd('/')
+            if (alt.isEmpty() || alt == host) null else "https://$alt/$path"
+        }.distinct()
+    }
+
+    private fun parseAudioNames(arr: JSONArray?): String? {
+        if (arr == null) return null
+        val names = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val n = when (item) {
+                is JSONObject -> item.optString("name", "").trim()
+                is String -> item.trim()
+                else -> ""
+            }
+            if (n.isNotEmpty()) names.add(n)
+        }
+        return names.distinct().joinToString("/").takeIf { it.isNotBlank() }
+    }
+
+    private fun parseMaxQuality(arr: JSONArray?): String? {
+        if (arr == null) return null
+        var maxH = -1
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val h = when (item) {
+                is JSONObject -> {
+                    val direct = if (item.has("height") && !item.isNull("height")) item.optInt("height", -1) else -1
+                    if (direct > 0) direct
+                    else item.optString("slug", "").removeSuffix("p").toIntOrNull() ?: -1
+                }
+                is String -> item.removeSuffix("p").toIntOrNull() ?: -1
+                else -> -1
+            }
+            if (h > maxH) maxH = h
+        }
+        return if (maxH > 0) maxH.toString() else null
+    }
+
+    private fun addCineGoLink(
+        out: MutableList<ExtractorLink>,
+        suffix: String,
+        url: String,
+        quality: String? = null,
+        audio: String? = null,
+        referer: String = "$play4uBaseUrl/",
+        isM3u8: Boolean = true
+    ) {
+        val label = buildString {
+            append(name)
+            if (suffix.isNotBlank()) append(" · ").append(suffix)
+            if (!quality.isNullOrBlank()) append(" ").append(quality).append("p")
+            if (!audio.isNullOrBlank()) append(" · ").append(audio)
+        }
+        val qualInt = quality?.toIntOrNull() ?: Qualities.Unknown.value
+        out.add(
+            newExtractorLink(
+                source = name,
+                name = label,
+                url = url,
+                type = if (isM3u8 || url.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            ) {
+                this.referer = referer
+                this.quality = qualInt
+                this.headers = mapOf(
+                    "User-Agent" to USER_AGENT,
+                    "Referer" to referer,
+                    "Origin" to referer.trimEnd('/')
+                )
+            }
+        )
+    }
+
+    private suspend fun resolvePlay4uPayloadHtml(
+        targetUrl: String,
+        type: String,
+        season: Int,
+        episode: Int,
+        out: MutableList<ExtractorLink>
+    ): Boolean {
+        val res = app.get(
+            targetUrl,
+            headers = mapOf(
+                "User-Agent" to USER_AGENT,
+                "Referer" to "$play4uBaseUrl/"
+            ),
+            timeout = 20
+        )
+        if (!res.isSuccessful) return false
+        val html = res.text
+        val sealKey = sealKeyOfPlay4u(html)
+
+        val rawPlayJson = extractWindowVarJson(html, "__PA_PLAY__")
+        val rawSeriesJson = extractWindowVarJson(html, "__PA_SERIES__")
+        val rawPlayObj = rawPlayJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val lockBox = rawPlayObj?.optJSONObject("k")
+        val patches = unlockLockBox(lockBox)
+
+        val playJson = rawPlayJson?.let { applyPatchesToJson(it, patches, "p") }
+        val playObj = playJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+        var added = false
+        if (playObj != null && playObj.optBoolean("ok", false)) {
+            val rvHosts = mutableListOf<String>()
+            playObj.optJSONArray("rv")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val h = arr.optString(i, "").trim()
+                    if (h.isNotEmpty()) rvHosts.add(h)
+                }
+            }
+
+            val streams = playObj.optJSONArray("streams")
+            if (streams != null && streams.length() > 0) {
+                for (i in 0 until streams.length()) {
+                    val st = streams.optJSONObject(i) ?: continue
+                    val unsealedUrl = unsealPlay4u(st.optString("m3u8_url", null), sealKey)
+                    val host = st.optString("domain_name", "").trim()
+                    val path = st.optString("m3u8_path", "").trim()
+                    val link = usablePlay4uLink(unsealedUrl)
+                        ?: if (host.isNotEmpty() && path.startsWith("/")) "https://$host$path" else null
+
+                    if (link != null) {
+                        val audio = parseAudioNames(st.optJSONArray("languages"))
+                        val qual = parseMaxQuality(st.optJSONArray("qualities"))
+                        addCineGoLink(out, "Stream ${i + 1}", link, qual, audio, "$play4uBaseUrl/")
+                        added = true
+
+                        buildPlay4uMirrors(link, rvHosts).forEachIndexed { mIdx, mirror ->
+                            addCineGoLink(out, "Mirror ${mIdx + 2}", mirror, qual, audio, "$play4uBaseUrl/")
+                        }
+                    }
+                }
+            }
+
+            if (!added) {
+                val fallbackVideo = usablePlay4uLink(playObj.optJSONObject("item")?.optString("video_url", null))
+                if (fallbackVideo != null) {
+                    addCineGoLink(out, "Direct", fallbackVideo, null, null, "$play4uBaseUrl/")
+                    added = true
+                    buildPlay4uMirrors(fallbackVideo, rvHosts).forEachIndexed { mIdx, mirror ->
+                        addCineGoLink(out, "Mirror ${mIdx + 2}", mirror, null, null, "$play4uBaseUrl/")
+                    }
+                }
+            }
+        }
+
+        if (type == "tv" && rawSeriesJson != null) {
+            val seriesJson = applyPatchesToJson(rawSeriesJson, patches, "c")
+            val seriesObj = runCatching { JSONObject(seriesJson) }.getOrNull()
+            val epObj = seriesObj
+                ?.optJSONObject("seasons")
+                ?.optJSONObject(season.toString())
+                ?.optJSONObject("episodes")
+                ?.optJSONObject(episode.toString())
+
+            val epLink = usablePlay4uLink(unsealPlay4u(epObj?.optString("hls", null), sealKey))
+            if (epLink != null) {
+                val audio = parseAudioNames(epObj?.optJSONArray("languages"))
+                val qual = parseMaxQuality(epObj?.optJSONArray("qualities"))
+                addCineGoLink(out, "S${season}E${episode}", epLink, qual, audio, "$play4uBaseUrl/")
+                added = true
+            }
+        }
+
+        return added
+    }
+
+    private suspend fun resolvePlay4uServers(
+        type: String,
+        title: String,
+        year: Int,
+        tmdbId: Int,
+        imdbId: String,
+        season: Int,
+        episode: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        collectedLinks: MutableList<ExtractorLink>
+    ) {
+        refreshPlay4uDomain()
+        val localLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        val candidateWatchUrls = linkedSetOf<String>()
+
+        if (title.isNotBlank()) {
+            try {
+                val encoded = URLEncoder.encode(title, "UTF-8")
+                val mediaFilter = if (type == "tv") "series" else "movie"
+                val searchUrl = "$play4uBaseUrl/api/search.php?q=$encoded&page=1&per_page=12&type=$mediaFilter"
+                val res = app.get(
+                    searchUrl,
+                    headers = mapOf(
+                        "User-Agent" to USER_AGENT,
+                        "Referer" to "$play4uBaseUrl/"
+                    ),
+                    timeout = 15
+                )
+                if (res.isSuccessful) {
+                    val json = JSONObject(res.text)
+                    val items = json.optJSONArray("items") ?: JSONArray()
+                    val normTitle = title.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+                    val ranked = (0 until items.length()).mapNotNull { idx ->
+                        val item = items.optJSONObject(idx) ?: return@mapNotNull null
+                        val watch = item.optString("watch", "").trim()
+                        if (!watch.startsWith("/")) return@mapNotNull null
+                        val itemTitle = item.optString("title", "").lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                        val itemYear = item.optString("year", "").take(4).toIntOrNull() ?: 0
+                        var score = 0
+                        if (itemTitle == normTitle) score += 20
+                        else if (normTitle.isNotEmpty() && (itemTitle.contains(normTitle) || normTitle.contains(itemTitle))) score += 10
+                        if (year > 0 && itemYear == year) score += 10
+                        "$play4uBaseUrl$watch" to score
+                    }.sortedByDescending { it.second }
+
+                    ranked.take(3).forEach { candidateWatchUrls.add(it.first) }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Play4u search error: ${e.message}")
+            }
+        }
+
+        if (imdbId.isNotBlank()) {
+            candidateWatchUrls.add("$play4uBaseUrl/watch/$imdbId")
+        }
+        if (tmdbId > 0) {
+            candidateWatchUrls.add(
+                if (type == "tv") "$play4uBaseUrl/watch/tv/$tmdbId/$season/$episode"
+                else "$play4uBaseUrl/watch/movie/$tmdbId"
+            )
+        }
+
+        var resolvedAny = false
+        for (watchUrl in candidateWatchUrls.take(5)) {
+            try {
+                if (resolvePlay4uPayloadHtml(watchUrl, type, season, episode, localLinks)) {
+                    resolvedAny = true
+                    break
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Play4u page error [$watchUrl]: ${e.message}")
+            }
+        }
+
+        if (!resolvedAny) {
+            for (watchUrl in candidateWatchUrls.take(3)) {
+                val before = localLinks.size
+                loadExtractor(watchUrl, "$play4uBaseUrl/", subtitleCallback) { link ->
+                    localLinks.add(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name · ${link.name}",
+                            url = link.url,
+                            type = link.type
+                        ) {
+                            this.referer = link.referer
+                            this.quality = link.quality
+                            this.headers = link.headers
+                            this.extractorData = link.extractorData
+                        }
+                    )
+                }
+                if (localLinks.size > before) break
+            }
+        }
+
+        collectedLinks.addAll(localLinks)
+    }
+    // endregion
 
     private fun extractUrlsFromJson(raw: String, serverKey: String? = null): List<String> {
         val trimmed = raw.trim()
@@ -604,25 +1128,28 @@ class CineGoHDProvider : MainAPI() {
                 if (mediaUrl.contains("elysianora.top", ignoreCase = true)) {
                     val before = collectedLinks.size
                     elysianoraExtractor.getUrl(mediaUrl, "$bingeBase/", subtitleCallback) { link ->
-                        collectedLinks.add(link)
+                        collectedLinks.add(
+                            newExtractorLink(
+                                source = name,
+                                name = "$name · ${link.name}",
+                                url = link.url,
+                                type = link.type
+                            ) {
+                                this.referer = link.referer
+                                this.quality = link.quality
+                                this.headers = link.headers
+                                this.extractorData = link.extractorData
+                            }
+                        )
                     }
                     if (collectedLinks.size > before) added = true
                 } else {
-                    collectedLinks.add(
-                        newExtractorLink(
-                            source = "$name (Pro)",
-                            name = if (isHls) "Pro HLS" else "Pro Direct",
-                            url = mediaUrl,
-                            type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = "$bingeBase/"
-                            this.quality = Qualities.Unknown.value
-                            this.headers = mapOf(
-                                "User-Agent" to USER_AGENT,
-                                "Referer" to "$bingeBase/",
-                                "Origin" to bingeBase
-                            )
-                        }
+                    addCineGoLink(
+                        out = collectedLinks,
+                        suffix = if (isHls) "Pro HLS" else "Pro Direct",
+                        url = mediaUrl,
+                        referer = "$bingeBase/",
+                        isM3u8 = isHls
                     )
                     added = true
                 }
@@ -631,7 +1158,19 @@ class CineGoHDProvider : MainAPI() {
             if (!added && body.contains("iframe", ignoreCase = true)) {
                 val before = collectedLinks.size
                 loadExtractor(embedUrl, "$mainUrl/", subtitleCallback) { link ->
-                    collectedLinks.add(link)
+                    collectedLinks.add(
+                        newExtractorLink(
+                            source = name,
+                            name = "$name · ${link.name}",
+                            url = link.url,
+                            type = link.type
+                        ) {
+                            this.referer = link.referer
+                            this.quality = link.quality
+                            this.headers = link.headers
+                            this.extractorData = link.extractorData
+                        }
+                    )
                 }
                 added = collectedLinks.size > before
             }
@@ -650,13 +1189,16 @@ class CineGoHDProvider : MainAPI() {
     ): Boolean {
         val json = JSONObject(data)
         val type = json.optString("type", "movie")
+        val title = json.optString("title", "")
+        val year = json.optInt("year", 0)
         val tmdbId = json.optInt("tmdbId", 0)
+        val imdbId = json.optString("imdbId", "")
         val season = json.optInt("season", 1)
         val episode = json.optInt("episode", 1)
         val pageUrl = json.optString("pageUrl", mainUrl)
 
-        if (tmdbId == 0) {
-            Log.e(TAG, "loadLinks: tmdbId is 0 for data=$data")
+        if (tmdbId == 0 && title.isBlank()) {
+            Log.e(TAG, "loadLinks: missing tmdbId & title for data=$data")
             return false
         }
 
@@ -667,11 +1209,10 @@ class CineGoHDProvider : MainAPI() {
         val collectedLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
 
         // 1. Direct Download Manager API (cghddm)
-        if (type == "movie") {
+        if (type == "movie" && tmdbId > 0) {
             try {
                 val dlUrl = "$mainUrl/wp-json/cghddm/v1/movie/$tmdbId"
                 val dlRes = app.get(dlUrl, headers = commonHeaders, timeout = 15).text
-                Log.d(TAG, "cghddm [$tmdbId]: ${dlRes.take(400)}")
                 val downloadUrls = extractUrlsFromJson(dlRes)
                 for (downloadUrl in downloadUrls) {
                     val isDirectMedia = downloadUrl.contains(".m3u8", true) ||
@@ -680,25 +1221,44 @@ class CineGoHDProvider : MainAPI() {
 
                     if (isDirectMedia) {
                         val isHls = downloadUrl.contains(".m3u8", true)
-                        collectedLinks.add(
-                            newExtractorLink(
-                                source = "$name Direct",
-                                name = if (isHls) "$name Direct HLS" else "$name Direct",
-                                url = downloadUrl,
-                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                            ) {
-                                this.referer = pageUrl
-                                this.quality = Qualities.Unknown.value
-                                this.headers = commonHeaders
-                            }
+                        addCineGoLink(
+                            out = collectedLinks,
+                            suffix = if (isHls) "Direct HLS" else "Direct",
+                            url = downloadUrl,
+                            referer = pageUrl,
+                            isM3u8 = isHls
                         )
                     } else if (downloadUrl.contains("elysianora.top", true)) {
                         elysianoraExtractor.getUrl(downloadUrl, pageUrl, subtitleCallback) { link ->
-                            collectedLinks.add(link)
+                            collectedLinks.add(
+                                newExtractorLink(
+                                    source = name,
+                                    name = "$name · ${link.name}",
+                                    url = link.url,
+                                    type = link.type
+                                ) {
+                                    this.referer = link.referer
+                                    this.quality = link.quality
+                                    this.headers = link.headers
+                                    this.extractorData = link.extractorData
+                                }
+                            )
                         }
                     } else {
                         loadExtractor(downloadUrl, pageUrl, subtitleCallback) { link ->
-                            collectedLinks.add(link)
+                            collectedLinks.add(
+                                newExtractorLink(
+                                    source = name,
+                                    name = "$name · ${link.name}",
+                                    url = link.url,
+                                    type = link.type
+                                ) {
+                                    this.referer = link.referer
+                                    this.quality = link.quality
+                                    this.headers = link.headers
+                                    this.extractorData = link.extractorData
+                                }
+                            )
                         }
                     }
                 }
@@ -707,11 +1267,12 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        // 2. Pro (binge) & Lite (play4u) Availability API + Direct BingeAPI Embed fallback
-        val servers = listOf("binge" to "CineGo Pro", "play4u" to "CineGo Lite")
+        // 2. Pro (binge), Lite (play4u), Direct BingeAPI, & Play4u/HDPlay4u Servers
+        val servers = listOf("binge" to "Pro", "play4u" to "Play4u")
         coroutineScope {
             val availJobs = servers.map { (serverKey, serverLabel) ->
                 async {
+                    if (tmdbId == 0) return@async false
                     try {
                         val availUrl = if (type == "tv") {
                             "$mainUrl/wp-json/cinego/v1/availability?type=tv&id=$tmdbId&season=$season&episode=$episode&server=$serverKey"
@@ -720,7 +1281,6 @@ class CineGoHDProvider : MainAPI() {
                         }
 
                         val res = app.get(availUrl, headers = commonHeaders, timeout = 15).text
-                        Log.d(TAG, "availability [$serverKey] [$tmdbId]: ${res.take(400)}")
                         val embedUrls = extractUrlsFromJson(res, serverKey)
                         if (embedUrls.isEmpty()) return@async false
 
@@ -732,48 +1292,33 @@ class CineGoHDProvider : MainAPI() {
 
                             if (isDirectMedia) {
                                 val isHls = embedUrl.contains(".m3u8", true)
-                                collectedLinks.add(
-                                    newExtractorLink(
-                                        source = "$name ($serverLabel)",
-                                        name = if (isHls) "$serverLabel HLS" else "$serverLabel Direct",
-                                        url = embedUrl,
-                                        type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                                    ) {
-                                        this.referer = pageUrl
-                                        this.quality = Qualities.Unknown.value
-                                        this.headers = commonHeaders
-                                    }
+                                addCineGoLink(
+                                    out = collectedLinks,
+                                    suffix = serverLabel,
+                                    url = embedUrl,
+                                    referer = pageUrl,
+                                    isM3u8 = isHls
                                 )
-                            } else if (serverKey == "play4u") {
-                                val play4uLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-                                play4uExtractor.getUrl(embedUrl, pageUrl, subtitleCallback) { link ->
-                                    play4uLinks.add(link)
-                                }
-                                if (play4uLinks.isEmpty()) {
-                                    loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
-                                        play4uLinks.add(link)
-                                    }
-                                }
-                                collectedLinks.addAll(play4uLinks)
                             } else {
                                 val serverLinks = Collections.synchronizedList(mutableListOf<ExtractorLink>())
                                 loadExtractor(embedUrl, pageUrl, subtitleCallback) { link ->
                                     serverLinks.add(link)
                                 }
-                                val wrappedLinks = serverLinks.map { link ->
-                                    newExtractorLink(
-                                        source = "$name ($serverLabel)",
-                                        name = "$serverLabel - ${link.name}",
-                                        url = link.url,
-                                        type = link.type
-                                    ) {
-                                        this.referer = link.referer
-                                        this.quality = link.quality
-                                        this.headers = link.headers
-                                        this.extractorData = link.extractorData
+                                collectedLinks.addAll(
+                                    serverLinks.map { link ->
+                                        newExtractorLink(
+                                            source = name,
+                                            name = "$name · $serverLabel · ${link.name}",
+                                            url = link.url,
+                                            type = link.type
+                                        ) {
+                                            this.referer = link.referer
+                                            this.quality = link.quality
+                                            this.headers = link.headers
+                                            this.extractorData = link.extractorData
+                                        }
                                     }
-                                }
-                                collectedLinks.addAll(wrappedLinks)
+                                )
                             }
                         }
                         collectedLinks.size > beforeCount
@@ -783,10 +1328,30 @@ class CineGoHDProvider : MainAPI() {
                     }
                 }
             }
+
             val bingeJob = async {
-                resolveBingeApi(type, tmdbId, season, episode, subtitleCallback, collectedLinks)
+                if (tmdbId > 0) {
+                    resolveBingeApi(type, tmdbId, season, episode, subtitleCallback, collectedLinks)
+                } else {
+                    false
+                }
             }
-            (availJobs + bingeJob).awaitAll()
+
+            val play4uJob = async {
+                resolvePlay4uServers(
+                    type = type,
+                    title = title,
+                    year = year,
+                    tmdbId = tmdbId,
+                    imdbId = imdbId,
+                    season = season,
+                    episode = episode,
+                    subtitleCallback = subtitleCallback,
+                    collectedLinks = collectedLinks
+                )
+            }
+
+            (availJobs + bingeJob + play4uJob).awaitAll()
         }
 
         val uniqueLinks = collectedLinks.distinctBy { it.url }
