@@ -21,6 +21,24 @@ class Mp4MoviezProvider : MainAPI() {
     private val globalSeenUrls = ConcurrentHashMap.newKeySet<String>()
     private val globalSeenPosters = ConcurrentHashMap.newKeySet<String>()
 
+    @Volatile
+    private var cachedHomeItems: List<MovieCardItem> = emptyList()
+
+    private data class MovieCardItem(
+        val title: String,
+        val href: String,
+        val poster: String?,
+        val durationTag: String,
+        val isSeries: Boolean
+    ) {
+        fun toSearchResponse(): SearchResponse {
+            val type = if (isSeries) TvType.TvSeries else TvType.Movie
+            return newMovieSearchResponse(title, href, type) {
+                this.posterUrl = poster
+            }
+        }
+    }
+
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Latest Updates",
         "$mainUrl/1/bollywood-movies.html" to "Bollywood Movies",
@@ -90,6 +108,8 @@ class Mp4MoviezProvider : MainAPI() {
         if (
             src.isBlank() ||
             src.contains("folder.gif", true) ||
+            src.contains("tg.png", true) ||
+            src.contains("mp4moviez.png", true) ||
             src.contains("blank", true) ||
             src.contains("spacer", true) ||
             src.startsWith("data:", true)
@@ -97,7 +117,7 @@ class Mp4MoviezProvider : MainAPI() {
         return resolveUrl(src, baseUrl)
     }
 
-    private fun Element.toMovieCard(baseUrl: String): SearchResponse? {
+    private fun Element.toCardItem(baseUrl: String): MovieCardItem? {
         val aTag = this.selectFirst("a[href]") ?: return null
         val href = resolveUrl(aTag.attr("href"), baseUrl)
         if (href.isBlank()) return null
@@ -107,16 +127,22 @@ class Mp4MoviezProvider : MainAPI() {
             ?: aTag.attr("title").trim().ifBlank { aTag.text().trim() }
         if (rawTitle.isBlank()) return null
 
-        val poster = extractPoster(this, baseUrl) ?: return null
+        val durationTag = this.selectFirst("span.duration")?.text()?.trim().orEmpty()
+        val poster = extractPoster(this, baseUrl)
         val isSeries = rawTitle.contains("Season", ignoreCase = true) ||
                 rawTitle.contains("Series", ignoreCase = true) ||
                 rawTitle.contains("Episode", ignoreCase = true) ||
+                durationTag.contains("Series", ignoreCase = true) ||
+                href.contains("season", ignoreCase = true) ||
                 href.contains("series", ignoreCase = true)
 
-        val type = if (isSeries) TvType.TvSeries else TvType.Movie
-        return newMovieSearchResponse(rawTitle, href, type) {
-            this.posterUrl = poster
-        }
+        return MovieCardItem(
+            title = rawTitle,
+            href = href,
+            poster = poster,
+            durationTag = durationTag,
+            isSeries = isSeries
+        )
     }
 
     private fun buildPageUrl(baseRequestUrl: String, page: Int): String {
@@ -130,36 +156,80 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 
-    private fun deduplicateItems(
-        items: List<SearchResponse>,
-        strictGlobal: Boolean
+    private fun matchesCategory(item: MovieCardItem, rowName: String): Boolean {
+        val haystack = "${item.title} ${item.durationTag} ${item.href}".lowercase()
+        val lowerRow = rowName.lowercase()
+
+        return when {
+            lowerRow.contains("bollywood") -> haystack.contains("bollywood") || haystack.contains("hindi")
+            lowerRow.contains("hollywood hindi") -> haystack.contains("hollywood") && haystack.contains("hindi")
+            lowerRow.contains("south") -> haystack.contains("south") || haystack.contains("telugu") || haystack.contains("tamil") || haystack.contains("malayalam") || haystack.contains("kannada")
+            lowerRow.contains("hollywood english") -> haystack.contains("hollywood english") || haystack.contains("english")
+            lowerRow.contains("punjabi") -> haystack.contains("punjabi")
+            lowerRow.contains("tamil") -> haystack.contains("tamil")
+            lowerRow.contains("telugu") -> haystack.contains("telugu")
+            lowerRow.contains("bengali") -> haystack.contains("bengali")
+            lowerRow.contains("gujarati") -> haystack.contains("gujarati")
+            lowerRow.contains("marathi") -> haystack.contains("marathi")
+            lowerRow.contains("kannada") -> haystack.contains("kannada")
+            lowerRow.contains("malayalam") -> haystack.contains("malayalam")
+            lowerRow.contains("bhojpuri") -> haystack.contains("bhojpuri")
+            lowerRow.contains("korean") -> haystack.contains("korean")
+            lowerRow.contains("bangladeshi") -> haystack.contains("bangladeshi")
+            lowerRow.contains("tagalog") -> haystack.contains("tagalog") || haystack.contains("vivamax")
+            lowerRow.contains("filipino") -> haystack.contains("filipino")
+            lowerRow.contains("short") -> haystack.contains("short") || haystack.contains("moodx") || haystack.contains("uncut")
+            lowerRow.contains("web series") || lowerRow.contains("tv series") || lowerRow.contains("netflix") || lowerRow.contains("ullu") ->
+                haystack.contains("series") || haystack.contains("season") || haystack.contains("episode") || haystack.contains("netflix") || haystack.contains("ullu")
+            lowerRow.contains("anime") -> haystack.contains("anime")
+            lowerRow.contains("wwe") -> haystack.contains("wwe")
+            else -> false
+        }
+    }
+
+    private fun dedupItems(
+        items: List<MovieCardItem>,
+        strictGlobal: Boolean,
+        minKeep: Int = 6
     ): List<SearchResponse> {
-        val localUrls = HashSet<String>()
-        val localPosters = HashSet<String>()
-        val result = ArrayList<SearchResponse>(items.size)
+        val localUrls = HashSet<String>(items.size)
+        val localPosters = HashSet<String>(items.size)
+        val fresh = ArrayList<SearchResponse>(items.size)
+        val fallback = ArrayList<SearchResponse>(items.size)
 
         for (item in items) {
-            val poster = item.posterUrl ?: continue
-            val urlKey = item.url.trim().lowercase()
-            val posterKey = normalizePosterKey(poster)
-
+            val urlKey = item.href.trim().lowercase()
             if (!localUrls.add(urlKey)) continue
+
+            val posterKey = item.poster?.let(::normalizePosterKey).orEmpty()
             if (posterKey.isNotBlank() && !localPosters.add(posterKey)) continue
 
-            if (strictGlobal) {
-                if (!globalSeenUrls.add(urlKey)) continue
-                if (posterKey.isNotBlank() && !globalSeenPosters.add(posterKey)) continue
+            val response = item.toSearchResponse()
+            if (!strictGlobal) {
+                fresh.add(response)
+                continue
             }
-            result.add(item)
+
+            val isNewUrl = globalSeenUrls.add(urlKey)
+            val isNewPoster = posterKey.isBlank() || globalSeenPosters.add(posterKey)
+            if (isNewUrl && isNewPoster) {
+                fresh.add(response)
+            } else {
+                fallback.add(response)
+            }
         }
-        return result
+
+        if (!strictGlobal || fresh.size >= minKeep) return fresh
+        val needed = (minKeep - fresh.size).coerceAtMost(fallback.size)
+        return fresh + fallback.take(needed)
     }
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        if (page == 1 && request.data == mainPage.first().data) {
+        val isFirstRow = request.data == mainPage.first().data
+        if (page == 1 && isFirstRow) {
             globalSeenUrls.clear()
             globalSeenPosters.clear()
         }
@@ -177,19 +247,32 @@ class Mp4MoviezProvider : MainAPI() {
         val activeBaseUrl = getBaseUrl(response.url)
         val doc = response.document
 
-        // Sirf actual movie/series cards (div.fl) parse karein — div.tags ko kabhi fallback na banayein
-        val rawItems = doc.select("div.fl").mapNotNull { it.toMovieCard(activeBaseUrl) }
-        val uniqueItems = deduplicateItems(rawItems, strictGlobal = true).ifEmpty {
-            deduplicateItems(rawItems, strictGlobal = false)
+        val parsedCards = doc.select("div.fl").mapNotNull { it.toCardItem(activeBaseUrl) }
+        if (parsedCards.isNotEmpty()) {
+            cachedHomeItems = parsedCards
         }
+
+        val pool = parsedCards.ifEmpty { cachedHomeItems }
+        val rowItems = if (isFirstRow) {
+            pool
+        } else {
+            val matched = pool.filter { matchesCategory(it, request.name) }
+            if (matched.size >= 4) matched else (matched + pool)
+        }
+
+        val finalItems = dedupItems(
+            items = rowItems,
+            strictGlobal = !isFirstRow,
+            minKeep = if (isFirstRow) 0 else 6
+        )
 
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
-                list = uniqueItems,
+                list = finalItems,
                 isHorizontalImages = false
             ),
-            hasNext = uniqueItems.size >= 8
+            hasNext = finalItems.size >= 8
         )
     }
 
@@ -204,8 +287,8 @@ class Mp4MoviezProvider : MainAPI() {
         }
 
         val activeBaseUrl = getBaseUrl(response.url)
-        val items = response.document.select("div.fl").mapNotNull { it.toMovieCard(activeBaseUrl) }
-        return deduplicateItems(items, strictGlobal = false)
+        val items = response.document.select("div.fl").mapNotNull { it.toCardItem(activeBaseUrl) }
+        return dedupItems(items, strictGlobal = false)
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -238,6 +321,32 @@ class Mp4MoviezProvider : MainAPI() {
             ?.filter { it.isNotEmpty() }
             ?.map { ActorData(Actor(it)) }
 
+        // Season / series listing pages (e.g. /113/dark-all-season.html)
+        val episodeAnchors = document.select("a[href*='dl.php'], a[href*='season'], a[href*='episode']")
+            .mapNotNull { a ->
+                val href = resolveUrl(a.attr("href"), activeBaseUrl)
+                val epTitle = a.text().replace(Regex("""\s+"""), " ").trim()
+                if (href.isBlank() || epTitle.isBlank()) null
+                else if (!href.contains("dl.php", true) && !href.contains("episode", true)) null
+                else newEpisode(href) {
+                    name = epTitle
+                }
+            }
+            .distinctBy { it.data }
+
+        if (episodeAnchors.isNotEmpty()) {
+            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodeAnchors) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.score = score
+                if (!actors.isNullOrEmpty()) {
+                    this.actors = actors
+                }
+            }
+        }
+
         val downloadPageLink = document.selectFirst("div.mast a[href]")?.attr("href")
             ?.let { resolveUrl(it, activeBaseUrl) }
             ?: url
@@ -260,16 +369,35 @@ class Mp4MoviezProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        if (data.contains("dl.php", ignoreCase = true)) {
+            val quality = getQualityFromLink(data, data)
+            val label = if (quality > 0) "${quality}p" else "Direct"
+            callback.invoke(
+                newExtractorLink(
+                    source = name,
+                    name = "$name [$label]",
+                    url = data,
+                    type = ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = mainUrl
+                    this.quality = quality
+                }
+            )
+            return true
+        }
+
         val response = app.get(data)
         val activeBaseUrl = getBaseUrl(response.url)
         val doc = response.document
-        val mastLinks = doc.select("div.mast a[href]")
+        val linkElements = doc.select("div.mast a[href], a[href*='dl.php'], a[href*='/drive/']")
         var foundAny = false
+        val seenUrls = HashSet<String>()
 
-        for (element in mastLinks) {
+        for (element in linkElements) {
             val rawHref = element.attr("href").trim()
             if (rawHref.isBlank()) continue
             val href = resolveUrl(rawHref, activeBaseUrl)
+            if (!seenUrls.add(href.lowercase())) continue
             val label = element.text().trim()
 
             when {
@@ -280,7 +408,7 @@ class Mp4MoviezProvider : MainAPI() {
                 }
                 href.contains("dl.php", ignoreCase = true) -> {
                     val quality = getQualityFromLink(href, label)
-                    val qualityLabel = if (quality > 0) "${quality}p" else label
+                    val qualityLabel = if (quality > 0) "${quality}p" else label.ifBlank { "Direct" }
                     callback.invoke(
                         newExtractorLink(
                             source = name,
@@ -376,4 +504,3 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 }
-
