@@ -2,7 +2,9 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.util.concurrent.ConcurrentHashMap
 
 class Mp4MoviezProvider : MainAPI() {
     override var mainUrl = "https://mp4moviez.moe"
@@ -17,88 +19,37 @@ class Mp4MoviezProvider : MainAPI() {
         TvType.Anime
     )
 
-    override val mainPage = mainPageOf(
-        // Core & Trending
-        "$mainUrl/" to "Trending",
-        "$mainUrl/latest-updates.html" to "Latest Updates",
-        "$mainUrl/popular.html" to "Popular",
-        "$mainUrl/coming-soon.html" to "Coming Soon",
+    private val globalSeenUrls = ConcurrentHashMap.newKeySet<String>()
+    private val globalSeenPosters = ConcurrentHashMap.newKeySet<String>()
 
-        // Movie Industries & Dubbed
+    @Volatile
+    private var cachedDiscoveredPages: List<Pair<String, String>>? = null
+
+    private val baseCategories = listOf(
+        "$mainUrl/" to "Trending",
         "$mainUrl/1/bollywood-movies.html" to "Bollywood Movies",
         "$mainUrl/3/hollywood-hindi-movies.html" to "Hollywood Hindi Dubbed",
         "$mainUrl/4/south-indian-hindi-dubbed-movies.html" to "South Hindi Dubbed",
         "$mainUrl/5/hollywood-movies.html" to "Hollywood Movies",
         "$mainUrl/6/punjabi-movies.html" to "Punjabi Movies",
         "$mainUrl/7/bhojpuri-movies.html" to "Bhojpuri Movies",
-        "$mainUrl/8/gujarati-movies.html" to "Gujarati Movies",
         "$mainUrl/9/bengali-movies.html" to "Bengali Movies",
         "$mainUrl/10/tamil-movies.html" to "Tamil Movies",
         "$mainUrl/11/marathi-movies.html" to "Marathi Movies",
         "$mainUrl/12/telugu-movies.html" to "Telugu Movies",
         "$mainUrl/13/malayalam-movies.html" to "Malayalam Movies",
         "$mainUrl/14/kannada-movies.html" to "Kannada Movies",
-
-        // Web Series, TV & Anime
         "$mainUrl/218/hindi-web-series.html" to "Hindi Web Series",
         "$mainUrl/76/hollywood-hindi-dubbed-tv-series.html" to "Hollywood Hindi Series",
         "$mainUrl/336/anime-series-and-movies.html" to "Anime",
-        "$mainUrl/337/korean-drama-hindi-dubbed.html" to "K-Drama Hindi Dubbed",
-        "$mainUrl/338/turkish-series-hindi-dubbed.html" to "Turkish Series",
-        "$mainUrl/339/reality-tv-shows.html" to "Reality & TV Shows",
         "$mainUrl/340/bigg-boss-hindi.html" to "Bigg Boss Hindi",
         "$mainUrl/341/bigg-boss-kannada.html" to "Bigg Boss Kannada",
         "$mainUrl/342/bigg-boss-tamil.html" to "Bigg Boss Tamil",
         "$mainUrl/343/bigg-boss-telugu.html" to "Bigg Boss Telugu",
-        "$mainUrl/344/bigg-boss-malayalam.html" to "Bigg Boss Malayalam",
-
-        // OTT Platforms
-        "$mainUrl/ott/netflix.html" to "OTT - Netflix",
-        "$mainUrl/ott/amazon-prime-video.html" to "OTT - Amazon Prime Video",
-        "$mainUrl/ott/jiohotstar.html" to "OTT - JioHotstar",
-        "$mainUrl/ott/disney-plus.html" to "OTT - Disney+",
-        "$mainUrl/ott/zee5.html" to "OTT - Zee5",
-        "$mainUrl/ott/sonyliv.html" to "OTT - SonyLIV",
-        "$mainUrl/ott/jiocinema.html" to "OTT - JioCinema",
-        "$mainUrl/ott/mx-player.html" to "OTT - MX Player",
-        "$mainUrl/ott/ullu.html" to "OTT - Ullu",
-        "$mainUrl/ott/altbalaji.html" to "OTT - ALTBalaji",
-        "$mainUrl/ott/hoichoi.html" to "OTT - Hoichoi",
-        "$mainUrl/ott/aha.html" to "OTT - Aha",
-        "$mainUrl/ott/sun-nxt.html" to "OTT - Sun NXT",
-        "$mainUrl/ott/apple-tv-plus.html" to "OTT - Apple TV+",
-        "$mainUrl/ott/hulu.html" to "OTT - Hulu",
-        "$mainUrl/ott/max.html" to "OTT - Max",
-        "$mainUrl/ott/paramount-plus.html" to "OTT - Paramount+",
-        "$mainUrl/ott/peacock.html" to "OTT - Peacock",
-
-        // Genres
-        "$mainUrl/genre/action.html" to "Genre - Action",
-        "$mainUrl/genre/adventure.html" to "Genre - Adventure",
-        "$mainUrl/genre/comedy.html" to "Genre - Comedy",
-        "$mainUrl/genre/crime.html" to "Genre - Crime",
-        "$mainUrl/genre/drama.html" to "Genre - Drama",
-        "$mainUrl/genre/family.html" to "Genre - Family",
-        "$mainUrl/genre/fantasy.html" to "Genre - Fantasy",
-        "$mainUrl/genre/horror.html" to "Genre - Horror",
-        "$mainUrl/genre/mystery.html" to "Genre - Mystery",
-        "$mainUrl/genre/romance.html" to "Genre - Romance",
-        "$mainUrl/genre/sci-fi.html" to "Genre - Sci-Fi",
-        "$mainUrl/genre/thriller.html" to "Genre - Thriller",
-        "$mainUrl/genre/war-politics.html" to "Genre - War & Politics",
-        "$mainUrl/genre/kids.html" to "Genre - Kids",
-        "$mainUrl/genre/documentary.html" to "Genre - Documentary",
-
-        // Countries & Quality
-        "$mainUrl/country/india.html" to "Country - India",
-        "$mainUrl/country/united-states.html" to "Country - United States",
-        "$mainUrl/country/south-korea.html" to "Country - South Korea",
-        "$mainUrl/country/japan.html" to "Country - Japan",
-        "$mainUrl/country/united-kingdom.html" to "Country - United Kingdom",
-        "$mainUrl/quality/4k-uhd.html" to "Quality - 4K UHD",
-        "$mainUrl/quality/1080p.html" to "Quality - 1080p",
-        "$mainUrl/quality/720p.html" to "Quality - 720p"
+        "$mainUrl/344/bigg-boss-malayalam.html" to "Bigg Boss Malayalam"
     )
+
+    override val mainPage = mainPageOf(*baseCategories.toTypedArray())
 
     private fun getBaseUrl(url: String): String {
         return try {
@@ -109,9 +60,13 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 
+    private fun normalizePosterKey(poster: String): String {
+        return poster.substringBefore("?").substringAfterLast("/").lowercase().trim()
+    }
+
     private fun Element.toSearchResult(): SearchResponse? {
         val aTag = this.selectFirst("a") ?: return null
-        val href = fixUrl(aTag.attr("href"))
+        val href = fixUrl(aTag.attr("href")).trim()
         val rawTitle = this.selectFirst("span.moviename")?.text()?.trim()
             ?: this.selectFirst("div.moviename")?.text()?.trim()
             ?: this.selectFirst("h2, h3, .title")?.text()?.trim()
@@ -126,8 +81,9 @@ class Mp4MoviezProvider : MainAPI() {
                     }
                 }
             }
-            src.takeIf { it.isNotBlank() }?.let { fixUrl(it) }
-        }
+            src.trim().takeIf { it.isNotBlank() && !it.contains("blank", true) && !it.contains("spacer", true) }
+                ?.let { fixUrl(it) }
+        } ?: return null
 
         val isSeries = rawTitle.contains("Season", ignoreCase = true) ||
                 rawTitle.contains("Series", ignoreCase = true) ||
@@ -142,6 +98,56 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 
+    private fun discoverCategoriesAndGenres(homeDoc: Document): List<Pair<String, String>> {
+        val discovered = LinkedHashMap<String, String>()
+        discovered["$mainUrl/"] = "Trending"
+
+        for (pair in baseCategories) {
+            discovered[pair.first] = pair.second
+        }
+
+        val navLinks = homeDoc.select("nav a[href], header a[href], div.menu a[href], div.cat a[href], div.genres a[href], ul.menu a[href], a[href*='/genre/'], a[href*='/ott/'], a[href*='/category/']")
+        for (a in navLinks) {
+            val href = fixUrl(a.attr("href")).trim()
+            val text = a.text().replace(Regex("""\s+"""), " ").trim()
+            if (href.isBlank() || text.isBlank() || text.length > 40) continue
+            if (href.contains("login", true) || href.contains("dmca", true) || href.contains("contact", true) || href.contains("search", true)) continue
+
+            val isCategoryLike = href.endsWith(".html") && (
+                href.contains("/genre/", true) ||
+                    href.contains("/ott/", true) ||
+                    href.contains("/category/", true) ||
+                    text.contains("movie", true) ||
+                    text.contains("series", true) ||
+                    text.contains("anime", true) ||
+                    text.contains("ott", true) ||
+                    text.contains("action", true) ||
+                    text.contains("comedy", true) ||
+                    text.contains("horror", true) ||
+                    text.contains("thriller", true) ||
+                    text.contains("drama", true) ||
+                    text.contains("romance", true) ||
+                    text.contains("sci-fi", true) ||
+                    text.contains("netflix", true) ||
+                    text.contains("prime", true) ||
+                    text.contains("hotstar", true) ||
+                    text.contains("zee5", true) ||
+                    text.contains("sonyliv", true)
+                )
+
+            if (isCategoryLike && !discovered.containsKey(href)) {
+                val label = when {
+                    href.contains("/ott/", true) && !text.startsWith("OTT", true) -> "OTT - $text"
+                    href.contains("/genre/", true) && !text.startsWith("Genre", true) -> "Genre - $text"
+                    else -> text
+                }
+                discovered[href] = label
+            }
+        }
+
+        return discovered.entries.map { it.key to it.value }
+    }
+
     private fun buildPageUrl(baseRequestUrl: String, page: Int): String {
         if (page == 1) return baseRequestUrl
         val normalized = baseRequestUrl.trimEnd('/')
@@ -153,42 +159,94 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 
-    private suspend fun fetchCategoryItems(url: String, fallbackTitle: String): List<SearchResponse> {
+    private fun deduplicateItems(items: List<SearchResponse>, strictGlobal: Boolean): List<SearchResponse> {
+        val localUrls = HashSet<String>()
+        val localPosters = HashSet<String>()
+        val result = ArrayList<SearchResponse>(items.size)
+
+        for (item in items) {
+            val poster = item.posterUrl ?: continue
+            val posterKey = normalizePosterKey(poster)
+            val urlKey = item.url.trim().lowercase()
+
+            if (!localUrls.add(urlKey)) continue
+            if (posterKey.isNotBlank() && !localPosters.add(posterKey)) continue
+
+            if (strictGlobal) {
+                if (!globalSeenUrls.add(urlKey)) continue
+                if (posterKey.isNotBlank() && !globalSeenPosters.add(posterKey)) continue
+            }
+
+            result.add(item)
+        }
+        return result
+    }
+
+    private suspend fun fetchCategoryItems(url: String, page: Int): List<SearchResponse> {
         val doc = try {
             app.get(url).document
         } catch (e: Exception) {
             return emptyList()
         }
 
-        val selectors = listOf("div.fl", "div.movie-item", "article.item", "div.thumb", "ul.movies li")
-        for (selector in selectors) {
-            val parsed = doc.select(selector).mapNotNull { it.toSearchResult() }
-            if (parsed.isNotEmpty()) return parsed
+        if (page == 1 && cachedDiscoveredPages == null) {
+            cachedDiscoveredPages = discoverCategoriesAndGenres(doc)
         }
 
-        val slug = url.substringAfterLast("/").removeSuffix(".html")
-            .replace("-", " ")
-            .removePrefix("bigg boss ")
-        if (slug.isNotBlank() && !url.endsWith("/")) {
-            return search(slug).take(24)
+        val selectors = listOf("div.fl", "div.movie-item", "article.item", "div.thumb", "ul.movies li")
+        var rawItems: List<SearchResponse> = emptyList()
+        for (selector in selectors) {
+            val parsed = doc.select(selector).mapNotNull { it.toSearchResult() }
+            if (parsed.isNotEmpty()) {
+                rawItems = parsed
+                break
+            }
         }
-        return emptyList()
+
+        if (rawItems.isEmpty()) return emptyList()
+
+        // First try strict global deduplication so posters don't repeat across rows
+        val uniqueGlobal = deduplicateItems(rawItems, strictGlobal = true)
+        if (uniqueGlobal.isNotEmpty()) return uniqueGlobal
+
+        // Fallback to row-level deduplication only if every poster was already seen globally
+        return deduplicateItems(rawItems, strictGlobal = false)
     }
 
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val url = buildPageUrl(request.data, page)
-        val items = fetchCategoryItems(url, request.name)
+        if (page == 1 && request.data == "$mainUrl/") {
+            globalSeenUrls.clear()
+            globalSeenPosters.clear()
+        }
+
+        val targetUrl = buildPageUrl(request.data, page)
+        val items = fetchCategoryItems(targetUrl, page)
+
+        // If a discovered/optional row has no available items on page 1, try resolving from cached live pages
+        val resolvedItems = if (items.isNotEmpty()) {
+            items
+        } else if (page == 1 && request.data != "$mainUrl/") {
+            val fallbackMatch = cachedDiscoveredPages
+                ?.firstOrNull { it.second.equals(request.name, ignoreCase = true) && it.first != request.data }
+            if (fallbackMatch != null) {
+                fetchCategoryItems(fallbackMatch.first, page)
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
 
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
-                list = items,
+                list = resolvedItems,
                 isHorizontalImages = false
             ),
-            hasNext = items.isNotEmpty()
+            hasNext = resolvedItems.size >= 8
         )
     }
 
@@ -202,7 +260,8 @@ class Mp4MoviezProvider : MainAPI() {
             return emptyList()
         }
 
-        return document.select("div.fl").mapNotNull { it.toSearchResult() }
+        val items = document.select("div.fl").mapNotNull { it.toSearchResult() }
+        return deduplicateItems(items, strictGlobal = false)
     }
 
     override suspend fun load(url: String): LoadResponse? {
