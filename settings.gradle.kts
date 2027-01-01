@@ -28,3 +28,6 @@ include(":Sflix")
 include(":KMMovies")
 include(":SkyMovies") 
 include(":Mp4Moviez") 
+include(":FilmyZila") 
+include(":PRMovies") 
+
