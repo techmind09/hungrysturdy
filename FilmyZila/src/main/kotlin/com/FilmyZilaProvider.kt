@@ -177,6 +177,7 @@ class FilmyZilaProvider : MainAPI() {
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
+            ?.map { ActorData(Actor(it)) }
 
         val qualityLinks = doc.select("div.download-area .dlink a[href]")
             .mapNotNull { resolveAgainst(url, it.attr("href")) }
