@@ -831,14 +831,29 @@ class CineGoHDProvider : MainAPI() {
 
     private suspend fun wrapAndAddExtractorLinks(
         rawLinks: List<ExtractorLink>,
-        prefix: String,
+        labelSuffix: String,
         out: MutableList<ExtractorLink>
     ) {
-        for (link in rawLinks) {
+        for ((index, link) in rawLinks.withIndex()) {
+            val cleanLinkName = link.name
+                .replace("Play4u", name, ignoreCase = true)
+                .replace("Elysianora", name, ignoreCase = true)
+                .replace(Regex("""\bCineGo\s*Pro\b""", RegexOption.IGNORE_CASE), name)
+                .replace(Regex("""\bCineGo\s*Lite\b""", RegexOption.IGNORE_CASE), name)
+                .trim()
+
+            val finalName = if (cleanLinkName.startsWith(name, ignoreCase = true)) {
+                cleanLinkName
+            } else if (labelSuffix.isNotBlank()) {
+                "$name · $labelSuffix ${index + 1}"
+            } else {
+                "$name · $cleanLinkName"
+            }
+
             out.add(
                 newExtractorLink(
                     source = name,
-                    name = "$name · $prefix · ${link.name}",
+                    name = finalName,
                     url = link.url,
                     type = link.type
                 ) {
@@ -1028,7 +1043,7 @@ class CineGoHDProvider : MainAPI() {
                     rawFallback.add(link)
                 }
                 if (rawFallback.isNotEmpty()) {
-                    wrapAndAddExtractorLinks(rawFallback, "Play4u", localLinks)
+                    wrapAndAddExtractorLinks(rawFallback, "Server", localLinks)
                     break
                 }
             }
@@ -1140,13 +1155,13 @@ class CineGoHDProvider : MainAPI() {
                         rawEl.add(link)
                     }
                     if (rawEl.isNotEmpty()) {
-                        wrapAndAddExtractorLinks(rawEl, "Pro", collectedLinks)
+                        wrapAndAddExtractorLinks(rawEl, "Server", collectedLinks)
                         added = true
                     }
                 } else {
                     addCineGoLink(
                         out = collectedLinks,
-                        suffix = if (isHls) "Pro HLS" else "Pro Direct",
+                        suffix = if (isHls) "HLS" else "Direct",
                         url = mediaUrl,
                         referer = "$bingeBase/",
                         isM3u8 = isHls
@@ -1161,7 +1176,7 @@ class CineGoHDProvider : MainAPI() {
                     rawIframe.add(link)
                 }
                 if (rawIframe.isNotEmpty()) {
-                    wrapAndAddExtractorLinks(rawIframe, "Pro", collectedLinks)
+                    wrapAndAddExtractorLinks(rawIframe, "Server", collectedLinks)
                     added = true
                 }
             }
@@ -1214,7 +1229,7 @@ class CineGoHDProvider : MainAPI() {
                         val isHls = downloadUrl.contains(".m3u8", true)
                         addCineGoLink(
                             out = collectedLinks,
-                            suffix = if (isHls) "Direct HLS" else "Direct",
+                            suffix = if (isHls) "HLS" else "Direct",
                             url = downloadUrl,
                             referer = pageUrl,
                             isM3u8 = isHls
@@ -1238,8 +1253,8 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        // 2. Pro (binge), Lite (play4u), Direct BingeAPI, & Play4u/HDPlay4u Servers
-        val servers = listOf("binge" to "Pro", "play4u" to "Play4u")
+        // 2. BingeAPI & Play4u/HDPlay4u Servers — Sabhi ka title CineGoHD
+        val servers = listOf("binge" to "Server 1", "play4u" to "Server 2")
         coroutineScope {
             val availJobs = servers.map { (serverKey, serverLabel) ->
                 async {
