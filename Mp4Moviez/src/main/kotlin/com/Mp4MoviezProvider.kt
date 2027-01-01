@@ -22,32 +22,40 @@ class Mp4MoviezProvider : MainAPI() {
     private val globalSeenPosters = ConcurrentHashMap.newKeySet<String>()
 
     override val mainPage = mainPageOf(
+        "$mainUrl/" to "Latest Updates",
         "$mainUrl/1/bollywood-movies.html" to "Bollywood Movies",
         "$mainUrl/3/hollywood-hindi-movies.html" to "Hollywood Hindi Movies",
         "$mainUrl/4/south-indian-hindi-dubbed-movies.html" to "South Indian Hindi Dubbed Movies",
         "$mainUrl/5/hollywood-english-movies.html" to "Hollywood English Movies",
         "$mainUrl/6/punjabi-movies.html" to "Punjabi Movies",
-        "$mainUrl/10/tamil-movies.html" to "Tamil Movies",
-        "$mainUrl/12/telugu-movies.html" to "Telugu Movies",
+        "$mainUrl/7/tamil-movies.html" to "Tamil Movies",
+        "$mainUrl/8/telugu-movies.html" to "Telugu Movies",
         "$mainUrl/9/bengali-movies.html" to "Bengali Movies",
-        "$mainUrl/8/gujarati-movies.html" to "Gujarati Movies",
+        "$mainUrl/10/gujarati-movies.html" to "Gujarati Movies",
         "$mainUrl/11/marathi-movies.html" to "Marathi Movies",
-        "$mainUrl/wwe-shows.html" to "WWE Shows",
-        "$mainUrl/tv-series-and-shows-hindi.html" to "TV Series and Shows Hindi",
+        "$mainUrl/12/wwe-shows.html" to "WWE Shows",
+        "$mainUrl/13/tv-series-and-shows-hindi.html" to "TV Series and Shows Hindi",
         "$mainUrl/14/kannada-movies.html" to "Kannada Movies",
-        "$mainUrl/13/malayalam-movies.html" to "Malayalam Movies",
-        "$mainUrl/hindi-short-films.html" to "Hindi Short Films",
-        "$mainUrl/hollywood-tv-shows-and-series.html" to "Hollywood TV Shows And Series",
+        "$mainUrl/15/malayalam-movies.html" to "Malayalam Movies",
+        "$mainUrl/63/hindi-short-films.html" to "Hindi Short Films",
+        "$mainUrl/72/hollywood-tv-shows-and-series.html" to "Hollywood TV Shows And Series",
         "$mainUrl/76/hollywood-hindi-dubbed-tv-series.html" to "Hollywood Hindi Dubbed TV Series",
-        "$mainUrl/hollywood-series-box-hindi.html" to "Hollywood Series Box Hindi",
-        "$mainUrl/7/bhojpuri-movies.html" to "Bhojpuri Movies",
-        "$mainUrl/korean-movies.html" to "Korean Movies",
-        "$mainUrl/unofficial-dubbed-movies.html" to "Unofficial Dubbed Movies",
+        "$mainUrl/93/hollywood-series-box-hindi.html" to "Hollywood Series Box Hindi",
+        "$mainUrl/102/bhojpuri-movies.html" to "Bhojpuri Movies",
+        "$mainUrl/108/korean-movies.html" to "Korean Movies",
+        "$mainUrl/165/others-movies.html" to "Others Movies",
+        "$mainUrl/211/unofficial-dubbed-movies.html" to "Unofficial Dubbed Movies",
         "$mainUrl/218/hindi-web-series.html" to "Hindi Web Series",
-        "$mainUrl/hollywood-franchises-hindi-dubbed.html" to "Hollywood Franchises Hindi Dubbed",
-        "$mainUrl/bangladeshi-movies.html" to "Bangladeshi Movies",
+        "$mainUrl/222/hollywood-franchises-and-film-series-hindi-dubbed-movies.html" to "Hollywood Franchises Hindi Dubbed",
+        "$mainUrl/243/hot-hindi-web-series.html" to "Hot Hindi Web Series",
+        "$mainUrl/276/bangladeshi-movies.html" to "Bangladeshi Movies",
         "$mainUrl/336/anime-series-and-movies.html" to "Anime Series And Movies",
-        "$mainUrl/ullu-web-series.html" to "ULLU Web series"
+        "$mainUrl/88/hot-web-series.html" to "Latest Hindi Hot Web Series",
+        "$mainUrl/189/netflix-series-hindi-dubbed.html" to "New Hindi Dubbed Series",
+        "$mainUrl/167/tagalog-movies.html" to "Tagalog Hot Movies",
+        "$mainUrl/267/filipino-movies.html" to "Filipino Hot Movies",
+        "$mainUrl/296/latest-hindi-short-films-(2024).html" to "New Hindi Short Films",
+        "$mainUrl/245/ullu-web-series.html" to "ULLU Web series"
     )
 
     private fun getBaseUrl(url: String): String {
@@ -59,11 +67,18 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 
+    private fun resolveUrl(rawHref: String, baseUrl: String): String {
+        val trimmed = rawHref.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return if (trimmed.startsWith("/")) "$baseUrl$trimmed" else "$baseUrl/$trimmed"
+    }
+
     private fun normalizePosterKey(poster: String): String {
         return poster.substringBefore("?").substringAfterLast("/").lowercase().trim()
     }
 
-    private fun extractPoster(container: Element): String? {
+    private fun extractPoster(container: Element, baseUrl: String): String? {
         val img = container.selectFirst("img") ?: return null
         val src = img.attr("data-src").ifBlank {
             img.attr("data-original").ifBlank {
@@ -72,24 +87,27 @@ class Mp4MoviezProvider : MainAPI() {
                 }
             }
         }.trim()
-        if (src.isBlank() || src.contains("blank", true) || src.contains("spacer", true) || src.startsWith("data:", true)) {
-            return null
-        }
-        return fixUrl(src)
+        if (
+            src.isBlank() ||
+            src.contains("folder.gif", true) ||
+            src.contains("blank", true) ||
+            src.contains("spacer", true) ||
+            src.startsWith("data:", true)
+        ) return null
+        return resolveUrl(src, baseUrl)
     }
 
-    private fun Element.toMovieCard(): SearchResponse? {
+    private fun Element.toMovieCard(baseUrl: String): SearchResponse? {
         val aTag = this.selectFirst("a[href]") ?: return null
-        val href = fixUrl(aTag.attr("href")).trim()
+        val href = resolveUrl(aTag.attr("href"), baseUrl)
         if (href.isBlank()) return null
 
         val rawTitle = this.selectFirst("span.moviename")?.text()?.trim()
             ?: this.selectFirst("div.moviename")?.text()?.trim()
-            ?: this.selectFirst("h2, h3, .title")?.text()?.trim()
             ?: aTag.attr("title").trim().ifBlank { aTag.text().trim() }
         if (rawTitle.isBlank()) return null
 
-        val poster = extractPoster(this)
+        val poster = extractPoster(this, baseUrl) ?: return null
         val isSeries = rawTitle.contains("Season", ignoreCase = true) ||
                 rawTitle.contains("Series", ignoreCase = true) ||
                 rawTitle.contains("Episode", ignoreCase = true) ||
@@ -97,40 +115,6 @@ class Mp4MoviezProvider : MainAPI() {
 
         val type = if (isSeries) TvType.TvSeries else TvType.Movie
         return newMovieSearchResponse(rawTitle, href, type) {
-            this.posterUrl = poster
-        }
-    }
-
-    private fun Element.toFolderCard(pageUrl: String): SearchResponse? {
-        val href = fixUrl(this.attr("href")).trim()
-        if (href.isBlank() || href == pageUrl || href == mainUrl || href == "$mainUrl/") return null
-
-        val lower = href.lowercase()
-        if (
-            lower.contains("dmca") ||
-            lower.contains("contact") ||
-            lower.contains("request") ||
-            lower.contains("search") ||
-            lower.contains("login") ||
-            lower.endsWith("#")
-        ) return null
-
-        val title = this.text().replace(Regex("""\s+"""), " ")
-            .removeSuffix("Hot")
-            .removeSuffix("First On NET")
-            .trim()
-        if (title.isBlank() || title.length < 2) return null
-
-        val poster = this.parent()?.let { extractPoster(it) }
-        val isSeries = title.contains("Series", ignoreCase = true) ||
-                title.contains("Shows", ignoreCase = true) ||
-                title.contains("Season", ignoreCase = true)
-
-        return newMovieSearchResponse(
-            title,
-            href,
-            if (isSeries) TvType.TvSeries else TvType.Movie
-        ) {
             this.posterUrl = poster
         }
     }
@@ -148,24 +132,24 @@ class Mp4MoviezProvider : MainAPI() {
 
     private fun deduplicateItems(
         items: List<SearchResponse>,
-        strictGlobalPoster: Boolean
+        strictGlobal: Boolean
     ): List<SearchResponse> {
         val localUrls = HashSet<String>()
         val localPosters = HashSet<String>()
         val result = ArrayList<SearchResponse>(items.size)
 
         for (item in items) {
+            val poster = item.posterUrl ?: continue
             val urlKey = item.url.trim().lowercase()
+            val posterKey = normalizePosterKey(poster)
+
             if (!localUrls.add(urlKey)) continue
+            if (posterKey.isNotBlank() && !localPosters.add(posterKey)) continue
 
-            val poster = item.posterUrl
-            if (!poster.isNullOrBlank()) {
-                val posterKey = normalizePosterKey(poster)
-                if (posterKey.isNotBlank() && !localPosters.add(posterKey)) continue
-                if (strictGlobalPoster && !globalSeenPosters.add(posterKey)) continue
+            if (strictGlobal) {
+                if (!globalSeenUrls.add(urlKey)) continue
+                if (posterKey.isNotBlank() && !globalSeenPosters.add(posterKey)) continue
             }
-
-            if (strictGlobalPoster && !globalSeenUrls.add(urlKey)) continue
             result.add(item)
         }
         return result
@@ -181,8 +165,8 @@ class Mp4MoviezProvider : MainAPI() {
         }
 
         val url = buildPageUrl(request.data, page)
-        val doc = try {
-            app.get(url).document
+        val response = try {
+            app.get(url)
         } catch (e: Exception) {
             return newHomePageResponse(
                 list = HomePageList(request.name, emptyList(), isHorizontalImages = false),
@@ -190,24 +174,13 @@ class Mp4MoviezProvider : MainAPI() {
             )
         }
 
-        val cardSelectors = listOf("div.fl", "div.movie-item", "article.item", "div.thumb", "ul.movies li")
-        var rawItems: List<SearchResponse> = emptyList()
-        for (selector in cardSelectors) {
-            val parsed = doc.select(selector).mapNotNull { it.toMovieCard() }
-            if (parsed.isNotEmpty()) {
-                rawItems = parsed
-                break
-            }
-        }
+        val activeBaseUrl = getBaseUrl(response.url)
+        val doc = response.document
 
-        // Folder-style category pages (e.g. Bollywood Movies -> 2026..2007, Hollywood Hindi -> years/franchises)
-        if (rawItems.isEmpty() && page == 1) {
-            val folderLinks = doc.select("div.cat a[href], div.list a[href], ul a[href], a[href*='.html']")
-            rawItems = folderLinks.mapNotNull { it.toFolderCard(url) }
-        }
-
-        val uniqueItems = deduplicateItems(rawItems, strictGlobalPoster = true).ifEmpty {
-            deduplicateItems(rawItems, strictGlobalPoster = false)
+        // Sirf actual movie/series cards (div.fl) parse karein — div.tags ko kabhi fallback na banayein
+        val rawItems = doc.select("div.fl").mapNotNull { it.toMovieCard(activeBaseUrl) }
+        val uniqueItems = deduplicateItems(rawItems, strictGlobal = true).ifEmpty {
+            deduplicateItems(rawItems, strictGlobal = false)
         }
 
         return newHomePageResponse(
@@ -224,25 +197,28 @@ class Mp4MoviezProvider : MainAPI() {
         val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
             .replace("+", "%20")
         val searchUrl = "$mainUrl/search/$encodedQuery.html"
-        val document = try {
-            app.get(searchUrl).document
+        val response = try {
+            app.get(searchUrl)
         } catch (e: Exception) {
             return emptyList()
         }
 
-        val items = document.select("div.fl").mapNotNull { it.toMovieCard() }
-        return deduplicateItems(items, strictGlobalPoster = false)
+        val activeBaseUrl = getBaseUrl(response.url)
+        val items = response.document.select("div.fl").mapNotNull { it.toMovieCard(activeBaseUrl) }
+        return deduplicateItems(items, strictGlobal = false)
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url).document
+        val response = app.get(url)
+        val activeBaseUrl = getBaseUrl(response.url)
+        val document = response.document
 
         val title = document.selectFirst("div.jatt1 div.moviename")?.text()?.trim()
             ?: document.selectFirst("div.update")?.text()?.trim()
             ?: document.title().substringBefore("Free Download").trim()
 
-        val poster = extractPoster(document.selectFirst("div.space2") ?: document)
-            ?: document.selectFirst("img.posterss")?.attr("src")?.let { fixUrl(it) }
+        val poster = extractPoster(document.selectFirst("div.space2") ?: document, activeBaseUrl)
+            ?: document.selectFirst("img.posterss")?.attr("src")?.let { resolveUrl(it, activeBaseUrl) }
 
         val plot = document.selectFirst("div.jatt div.description")?.text()?.trim()
         val genreText = document.selectFirst("div.jatt1 div.genre")?.text()?.trim()
@@ -262,7 +238,8 @@ class Mp4MoviezProvider : MainAPI() {
             ?.filter { it.isNotEmpty() }
             ?.map { ActorData(Actor(it)) }
 
-        val downloadPageLink = document.selectFirst("div.mast a[href]")?.attr("href")?.let { fixUrl(it) }
+        val downloadPageLink = document.selectFirst("div.mast a[href]")?.attr("href")
+            ?.let { resolveUrl(it, activeBaseUrl) }
             ?: url
 
         return newMovieLoadResponse(title, url, TvType.Movie, downloadPageLink) {
@@ -283,14 +260,16 @@ class Mp4MoviezProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = app.get(data).document
+        val response = app.get(data)
+        val activeBaseUrl = getBaseUrl(response.url)
+        val doc = response.document
         val mastLinks = doc.select("div.mast a[href]")
         var foundAny = false
 
         for (element in mastLinks) {
             val rawHref = element.attr("href").trim()
             if (rawHref.isBlank()) continue
-            val href = fixUrl(rawHref)
+            val href = resolveUrl(rawHref, activeBaseUrl)
             val label = element.text().trim()
 
             when {
