@@ -21,7 +21,7 @@ import java.util.Collections
 private const val TAG = "CineGoHD"
 
 class CineGoHDProvider : MainAPI() {
-    override var mainUrl = "https://cinegohd.top"
+    override var mainUrl = "http://cinegohd.top"
     override var name = "CineGoHD"
     override val hasMainPage = true
     override var lang = "en"
@@ -50,7 +50,7 @@ class CineGoHDProvider : MainAPI() {
     private val lockMapper = ObjectMapper()
 
     override val mainPage = mainPageOf(
-        // --- Home Shelves & Highlights ---
+        // --- Home Shelves & Highlights (matched to cine.html) ---
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=trending&c=IN&days=30&provider=0" to "Trending Worldwide",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=ott&c=IN&days=30&provider=0" to "Latest OTT Releases (30 Days)",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=ott&c=IN&days=7&provider=0" to "New on OTT (This Week)",
@@ -73,7 +73,7 @@ class CineGoHDProvider : MainAPI() {
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=world&c=IN&days=30&provider=0" to "International Cinema",
         "$mainUrl/wp-json/cinego/v1/feed?feed=/tv/popular" to "Popular TV Shows",
 
-        // --- OTT Platforms ---
+        // --- OTT Platforms (matched to #ottRail in cine.html) ---
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D8%26sort_by%3Dpopularity.desc" to "OTT: Netflix",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D119%26sort_by%3Dpopularity.desc" to "OTT: Amazon Prime Video",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D337%26sort_by%3Dpopularity.desc" to "OTT: Disney Plus",
@@ -86,6 +86,7 @@ class CineGoHDProvider : MainAPI() {
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D232%26sort_by%3Dpopularity.desc" to "OTT: Zee5",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D237%26sort_by%3Dpopularity.desc" to "OTT: Sony LIV",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D315%26sort_by%3Dpopularity.desc" to "OTT: Hoichoi",
+        "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DBD%26with_watch_providers%3D220%26sort_by%3Dpopularity.desc" to "OTT: Chorki",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D386%26sort_by%3Dpopularity.desc" to "OTT: Peacock Premium",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D11%26sort_by%3Dpopularity.desc" to "OTT: MUBI",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D344%26sort_by%3Dpopularity.desc" to "OTT: Rakuten Viki",
@@ -97,6 +98,20 @@ class CineGoHDProvider : MainAPI() {
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D581%26sort_by%3Dpopularity.desc" to "OTT: iQIYI",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D532%26sort_by%3Dpopularity.desc" to "OTT: aha"
     )
+
+    private fun normalizeSiteUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return mainUrl
+        return when {
+            trimmed.startsWith("https://cinegohd.top") ->
+                trimmed.replaceFirst("https://cinegohd.top", mainUrl)
+            trimmed.startsWith("http://cinegohd.top") ->
+                trimmed.replaceFirst("http://cinegohd.top", mainUrl)
+            trimmed.startsWith("//") -> "http:$trimmed"
+            trimmed.startsWith("/") -> "$mainUrl$trimmed"
+            else -> fixUrl(trimmed)
+        }
+    }
 
     private fun resolveImageUrl(path: String?, base: String = tmdbPosterBase): String? {
         val clean = path?.trim().orEmpty()
@@ -121,26 +136,27 @@ class CineGoHDProvider : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val baseReq = normalizeSiteUrl(request.data)
         val url = when {
-            request.data.contains("/wp-json/cinego-home/v1/filmography") -> request.data
-            request.data.contains("/wp-json/cinego/v1/ott") -> "${request.data}%26page%3D$page"
-            request.data.contains("filters=") && request.data.contains("page%3D") ->
-                request.data.replace(Regex("page%3D\\d+"), "page%3D$page")
-            request.data.contains("?") -> "${request.data}&page=$page"
-            else -> "${request.data}?page=$page"
+            baseReq.contains("/wp-json/cinego-home/v1/filmography") -> baseReq
+            baseReq.contains("/wp-json/cinego/v1/ott") -> "${baseReq}%26page%3D$page"
+            baseReq.contains("filters=") && baseReq.contains("page%3D") ->
+                baseReq.replace(Regex("page%3D\\d+"), "page%3D$page")
+            baseReq.contains("?") -> "${baseReq}&page=$page"
+            else -> "${baseReq}?page=$page"
         }
 
         val items = mutableListOf<SearchResponse>()
         var totalPages = Int.MAX_VALUE
 
         try {
-            val responseText = app.get(url, referer = mainUrl).text.trim()
+            val responseText = app.get(url, referer = "$mainUrl/").text.trim()
             when {
                 responseText.startsWith("[") -> {
                     val array = JSONArray(responseText)
                     for (i in 0 until array.length()) {
                         val obj = array.optJSONObject(i) ?: continue
-                        parseShelfItem(obj, request.name, request.data)?.let { items.add(it) }
+                        parseShelfItem(obj, request.name, baseReq)?.let { items.add(it) }
                     }
                 }
                 responseText.startsWith("{") -> {
@@ -151,7 +167,7 @@ class CineGoHDProvider : MainAPI() {
                             val films = obj.optJSONArray("films") ?: JSONArray()
                             for (i in 0 until films.length()) {
                                 val filmObj = films.optJSONObject(i) ?: continue
-                                parseFilmographyItem(filmObj, request.name, request.data, personName)
+                                parseFilmographyItem(filmObj, request.name, baseReq, personName)
                                     ?.let { items.add(it) }
                             }
                             totalPages = 1
@@ -159,10 +175,10 @@ class CineGoHDProvider : MainAPI() {
                         else -> {
                             totalPages = obj.optInt("total_pages", Int.MAX_VALUE).coerceAtLeast(1)
                             val results = obj.optJSONArray("results") ?: JSONArray()
-                            val defaultType = if (request.data.contains("/tv")) "tv" else "movie"
+                            val defaultType = if (baseReq.contains("/tv")) "tv" else "movie"
                             for (i in 0 until results.length()) {
                                 val itemObj = results.optJSONObject(i) ?: continue
-                                parseTmdbItem(itemObj, defaultType, request.name, request.data)
+                                parseTmdbItem(itemObj, defaultType, request.name, baseReq)
                                     ?.let { items.add(it) }
                             }
                         }
@@ -172,7 +188,7 @@ class CineGoHDProvider : MainAPI() {
         } catch (e: Exception) {
             Log.e(TAG, "getMainPage error for ${request.name}: ${e.message}")
             if (page == 1) {
-                val doc = app.get(mainUrl).document
+                val doc = app.get("$mainUrl/").document
                 doc.select("article.card, a.card").forEach { el ->
                     parseHtmlCard(el)?.let { items.add(it) }
                 }
@@ -299,7 +315,7 @@ class CineGoHDProvider : MainAPI() {
             }
         }
         if (href.isEmpty()) return null
-        val fullUrl = fixUrl(href)
+        val fullUrl = normalizeSiteUrl(href)
 
         val title = el.selectFirst("h3")?.text()?.trim()
             ?: el.attr("title").trim()
@@ -325,7 +341,7 @@ class CineGoHDProvider : MainAPI() {
         val resultsList = mutableListOf<SearchResponse>()
 
         try {
-            val json = JSONObject(app.get(searchApi, referer = mainUrl).text)
+            val json = JSONObject(app.get(searchApi, referer = "$mainUrl/").text)
             val results = json.optJSONArray("results") ?: JSONArray()
             for (i in 0 until results.length()) {
                 val item = results.optJSONObject(i) ?: continue
@@ -349,7 +365,7 @@ class CineGoHDProvider : MainAPI() {
         try {
             val feedPath = if (isTv) "%2Ftv%2F$tmdbId%2Fsimilar" else "%2Fmovie%2F$tmdbId%2Fsimilar"
             val simUrl = "$mainUrl/wp-json/cinego/v1/feed?feed=$feedPath&filters=language%3Den-US%26page%3D1"
-            val simJson = JSONObject(app.get(simUrl, referer = mainUrl).text)
+            val simJson = JSONObject(app.get(simUrl, referer = "$mainUrl/").text)
             val results = simJson.optJSONArray("results") ?: JSONArray()
             for (i in 0 until results.length()) {
                 val item = results.optJSONObject(i) ?: continue
@@ -362,7 +378,7 @@ class CineGoHDProvider : MainAPI() {
             for (part in listOf("director", "support")) {
                 try {
                     val filmUrl = "$mainUrl/wp-json/cinego-home/v1/filmography?movie=$tmdbId&part=$part"
-                    val filmJson = JSONObject(app.get(filmUrl, referer = mainUrl).text)
+                    val filmJson = JSONObject(app.get(filmUrl, referer = "$mainUrl/").text)
                     val personName = filmJson.optString("name").trim()
                     val films = filmJson.optJSONArray("films") ?: JSONArray()
                     for (i in 0 until films.length()) {
@@ -378,12 +394,13 @@ class CineGoHDProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val doc = app.get(url, referer = mainUrl).document
+        val targetUrl = normalizeSiteUrl(url)
+        val doc = app.get(targetUrl, referer = "$mainUrl/").document
         val seedText = doc.selectFirst("script#cgSeed")?.data()?.trim()
 
         if (!seedText.isNullOrEmpty()) {
             val seedJson = JSONObject(seedText)
-            val kind = seedJson.optString("kind", if (url.contains("/series/")) "tv" else "movie")
+            val kind = seedJson.optString("kind", if (targetUrl.contains("/series/")) "tv" else "movie")
             val item = seedJson.optJSONObject("item") ?: return null
 
             val tmdbId = item.optInt("id", 0)
@@ -412,7 +429,7 @@ class CineGoHDProvider : MainAPI() {
 
             val htmlRecs = doc.select("section.cgMoreFilms article.filmTile").mapNotNull { tile ->
                 val a = tile.selectFirst("a") ?: return@mapNotNull null
-                val recHref = fixUrl(a.attr("href"))
+                val recHref = normalizeSiteUrl(a.attr("href"))
                 val recTitle = tile.selectFirst(".filmTitle")?.text()?.trim() ?: return@mapNotNull null
                 val recPoster = resolveImageUrl(tile.selectFirst("img")?.attr("src"), tmdbPosterBase)
                 if (recHref.contains("/series/")) {
@@ -464,7 +481,7 @@ class CineGoHDProvider : MainAPI() {
                     }
                 }
 
-                newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+                newTvSeriesLoadResponse(title, targetUrl, TvType.TvSeries, episodes) {
                     this.posterUrl = posterUrl
                     this.backgroundPosterUrl = backdropUrl
                     this.year = year
@@ -480,10 +497,10 @@ class CineGoHDProvider : MainAPI() {
                     put("year", year ?: 0)
                     put("tmdbId", tmdbId)
                     put("imdbId", imdbId ?: "")
-                    put("pageUrl", url)
+                    put("pageUrl", targetUrl)
                 }.toString()
 
-                newMovieLoadResponse(title, url, TvType.Movie, movieData) {
+                newMovieLoadResponse(title, targetUrl, TvType.Movie, movieData) {
                     this.posterUrl = posterUrl
                     this.backgroundPosterUrl = backdropUrl
                     this.year = year
@@ -496,28 +513,41 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        val title = doc.selectFirst("h1")?.text()?.trim() ?: return null
-        val plot = doc.selectFirst(".cg-copy p")?.text()?.trim()
-        val poster = resolveImageUrl(doc.selectFirst("img.cg-cover")?.attr("src"), tmdbPosterBase)
-        val backdrop = resolveImageUrl(doc.selectFirst("img.cg-backdrop")?.attr("src"), tmdbBackdropBase)
+        val title = doc.selectFirst("h1, #mTitle")?.text()?.trim()
+            ?: doc.title().substringBefore("|").trim().takeIf { it.isNotEmpty() }
+            ?: return null
+        val plot = doc.selectFirst(".cg-copy p, #mSyn")?.text()?.trim()
+        val poster = resolveImageUrl(doc.selectFirst("img.cg-cover, #mPoster")?.attr("src"), tmdbPosterBase)
+        val backdrop = resolveImageUrl(doc.selectFirst("img.cg-backdrop, #mBackdrop")?.attr("src"), tmdbBackdropBase)
 
-        val isTv = url.contains("/series/")
-        val tmdbId = Regex("""/(?:movie|series)/(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val isTv = targetUrl.contains("/series/")
+        val tmdbId = Regex("""/(?:movie|series)/(\d+)""").find(targetUrl)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val seMatch = Regex("""/season/(\d+)/episode/(\d+)""").find(targetUrl)
+        val seasonNum = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        val episodeNum = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 1
+
         val data = JSONObject().apply {
             put("type", if (isTv) "tv" else "movie")
             put("title", title)
             put("tmdbId", tmdbId)
-            put("pageUrl", url)
+            put("season", seasonNum)
+            put("episode", episodeNum)
+            put("pageUrl", targetUrl)
         }.toString()
 
         return if (isTv) {
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, emptyList()) {
+            val ep = newEpisode(data) {
+                this.name = "Episode $episodeNum"
+                this.season = seasonNum
+                this.episode = episodeNum
+            }
+            newTvSeriesLoadResponse(title, targetUrl, TvType.TvSeries, listOf(ep)) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.plot = plot
             }
         } else {
-            newMovieLoadResponse(title, url, TvType.Movie, data) {
+            newMovieLoadResponse(title, targetUrl, TvType.Movie, data) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = backdrop
                 this.plot = plot
@@ -1201,7 +1231,7 @@ class CineGoHDProvider : MainAPI() {
         val imdbId = json.optString("imdbId", "")
         val season = json.optInt("season", 1)
         val episode = json.optInt("episode", 1)
-        val pageUrl = json.optString("pageUrl", mainUrl)
+        val pageUrl = normalizeSiteUrl(json.optString("pageUrl", mainUrl))
 
         if (tmdbId == 0 && title.isBlank()) {
             Log.e(TAG, "loadLinks: missing tmdbId & title for data=$data")
@@ -1253,7 +1283,7 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        // 2. BingeAPI & Play4u/HDPlay4u Servers — Sabhi ka title CineGoHD
+        // 2. CineGoHD Availability Servers (#serverRow: binge & play4u) + BingeAPI + Play4u Search
         val servers = listOf("binge" to "Server 1", "play4u" to "Server 2")
         coroutineScope {
             val availJobs = servers.map { (serverKey, serverLabel) ->
