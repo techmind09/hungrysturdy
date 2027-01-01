@@ -304,7 +304,6 @@ class PrmoviesProvider : MainAPI() {
                 resolvePagePlayer(doc, pageUrl, subtitleCallback, safeCallback)
             }
 
-            // Fallback: direct media URLs inside scripts if DOM embeds are empty
             if (!fromDom && !emitted) {
                 emitDirectMediaFromText(html, pageUrl, "Prmovies", safeCallback)
             }
@@ -349,7 +348,6 @@ class PrmoviesProvider : MainAPI() {
 
         val seenKeys = LinkedHashSet<String>()
 
-        // 1. Player iframes & lazy attributes
         val iframeSelectors =
             "#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe"
         for (iframe in doc.select(iframeSelectors)) {
@@ -374,7 +372,6 @@ class PrmoviesProvider : MainAPI() {
             }
         }
 
-        // 2. Download links (#list-downloads)
         for (a in doc.select("#list-downloads a[href]")) {
             val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val key = normalizeMediaKey(href)
@@ -443,7 +440,7 @@ class PrmoviesProvider : MainAPI() {
         }
     }
 
-    private fun emitDirectMediaFromText(
+    private suspend fun emitDirectMediaFromText(
         text: String,
         referer: String,
         label: String,
