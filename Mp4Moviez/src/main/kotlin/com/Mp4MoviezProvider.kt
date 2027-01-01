@@ -2,6 +2,7 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import java.util.concurrent.atomic.AtomicBoolean
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -35,9 +36,29 @@ class Mp4MoviezProvider : MainAPI() {
         "Referer" to "$mainUrl/"
     )
 
+    private val knownHosts = listOf(
+        "gofile.io",
+        "voe.sx",
+        "brittanytotalunder.com",
+        "megaup.net",
+        "links4mad.online",
+        "hubcloud",
+        "gdflix",
+        "pixeldrain",
+        "streamtape",
+        "dood",
+        "mixdrop",
+        "filelions",
+        "streamwish"
+    )
+
+    private fun isTargetHost(url: String): Boolean =
+        knownHosts.any { url.contains(it, ignoreCase = true) }
+
     private fun cleanUrl(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val trimmed = raw.trim()
+        if (trimmed.startsWith("javascript:", true) || trimmed == "#") return null
         return when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
             trimmed.startsWith("//") -> "https:$trimmed"
@@ -52,6 +73,30 @@ class Mp4MoviezProvider : MainAPI() {
             hay.contains("series") || hay.contains("drama") || hay.contains("season") || hay.contains("ep-") -> TvType.TvSeries
             else -> TvType.Movie
         }
+    }
+
+    private fun extractCandidateUrls(doc: Document): List<String> {
+        val urls = LinkedHashSet<String>()
+
+        doc.select("a[href], iframe[src], source[src], [data-href], [data-url]").forEach { el ->
+            val raw = when {
+                el.hasAttr("href") -> el.attr("href")
+                el.hasAttr("src") -> el.attr("src")
+                el.hasAttr("data-href") -> el.attr("data-href")
+                else -> el.attr("data-url")
+            }
+            cleanUrl(raw)?.let { urls.add(it) }
+        }
+
+        // Fallback: catch JS open/location URLs inside buttons/scripts
+        val html = doc.html()
+        Regex("""https?://[^\s"'<>()]+""")
+            .findAll(html)
+            .map { it.value.trimEnd('\\', ',', ';') }
+            .filter { isTargetHost(it) }
+            .forEach { urls.add(it) }
+
+        return urls.toList()
     }
 
     private fun extractCards(doc: Document, categoryName: String): List<SearchResponse> {
@@ -117,7 +162,6 @@ class Mp4MoviezProvider : MainAPI() {
             }
         }
 
-        // Fallback to homepage sections if a category URL returns 404/empty
         if (items.isEmpty() && page == 1) {
             val homeDoc = app.get(mainUrl, headers = headers).document
             items = extractCards(homeDoc, request.name).take(12)
@@ -176,22 +220,12 @@ class Mp4MoviezProvider : MainAPI() {
             ?: doc.selectFirst("div.description, p.plot, .synopsis, .storyline")?.text()
             ?.trim()
 
-        val hostLinks = doc.select("a[href]")
-            .mapNotNull { cleanUrl(it.attr("href")) }
-            .filter { link ->
-                link.contains("gofile.io", ignoreCase = true) ||
-                    link.contains("voe.sx", ignoreCase = true) ||
-                    link.contains("brittanytotalunder.com", ignoreCase = true) ||
-                    link.contains("megaup.net", ignoreCase = true) ||
-                    link.contains("links4mad.online", ignoreCase = true) ||
-                    link.contains("hubcloud", ignoreCase = true) ||
-                    link.contains("gdflix", ignoreCase = true)
-            }
+        val hostLinks = extractCandidateUrls(doc)
+            .filter { isTargetHost(it) || it.contains("download", ignoreCase = true) }
             .distinct()
 
-        // Always pass at least the page URL so loadLinks can scrape/resolve if direct hosts aren't on the page
         val payload = if (hostLinks.isNotEmpty()) {
-            hostLinks.joinToString("||")
+            (listOf(cleanTarget) + hostLinks).distinct().joinToString("||")
         } else {
             cleanTarget
         }
@@ -212,56 +246,65 @@ class Mp4MoviezProvider : MainAPI() {
         val rawLinks = data.split("||").map { it.trim() }.filter { it.isNotBlank() }
         if (rawLinks.isEmpty()) return false
 
-        val expandedLinks = ArrayList<String>()
-        for (link in rawLinks) {
-            if (link.startsWith(mainUrl, ignoreCase = true)) {
-                val doc = app.get(link, headers = headers).document
-                doc.select("a[href], iframe[src]")
-                    .mapNotNull { el ->
-                        val attr = if (el.hasAttr("href")) el.attr("href") else el.attr("src")
-                        cleanUrl(attr)
+        val expanded = LinkedHashSet<String>()
+        val intermediatePages = rawLinks.filter { link ->
+            link.startsWith(mainUrl, ignoreCase = true) ||
+                link.contains("links4mad.online", ignoreCase = true)
+        }
+
+        // 1st hop + 2nd hop (for shorteners/redirect pages)
+        val queue = ArrayDeque<Pair<String, Int>>()
+        intermediatePages.forEach { queue.add(it to 0) }
+        val visitedPages = HashSet<String>()
+
+        while (queue.isNotEmpty()) {
+            val (pageUrl, depth) = queue.removeFirst()
+            if (depth > 2 || !visitedPages.add(pageUrl)) continue
+
+            val res = runCatching { app.get(pageUrl, headers = headers) }.getOrNull() ?: continue
+            if (!res.isSuccessful) continue
+
+            for (candidate in extractCandidateUrls(res.document)) {
+                if (isTargetHost(candidate)) {
+                    expanded.add(candidate)
+                    if (candidate.contains("links4mad.online", ignoreCase = true) && depth < 2) {
+                        queue.add(candidate to depth + 1)
                     }
-                    .filter { candidate ->
-                        candidate.contains("gofile.io", ignoreCase = true) ||
-                            candidate.contains("voe.sx", ignoreCase = true) ||
-                            candidate.contains("brittanytotalunder.com", ignoreCase = true) ||
-                            candidate.contains("megaup.net", ignoreCase = true) ||
-                            candidate.contains("links4mad.online", ignoreCase = true)
-                    }
-                    .forEach { expandedLinks.add(it) }
-            } else {
-                expandedLinks.add(link)
+                }
             }
         }
 
-        val targets = (if (expandedLinks.isNotEmpty()) expandedLinks else rawLinks).distinct()
-        var foundAny = false
+        rawLinks.filterNot { it.startsWith(mainUrl, ignoreCase = true) }.forEach { expanded.add(it) }
+        val targets = expanded.toList()
+        if (targets.isEmpty()) return false
+
+        val foundAny = AtomicBoolean(false)
 
         targets.amap { rawLink ->
             try {
                 when {
                     rawLink.contains("gofile.io", ignoreCase = true) -> {
                         GofileExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny = true
+                            foundAny.set(true)
                             callback(it)
                         }
                     }
                     rawLink.contains("voe.sx", ignoreCase = true) ||
                         rawLink.contains("brittanytotalunder.com", ignoreCase = true) -> {
                         VoeExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny = true
+                            foundAny.set(true)
                             callback(it)
                         }
                     }
                     rawLink.contains("megaup.net", ignoreCase = true) -> {
                         MegaUpExtractor().getUrl(rawLink, mainUrl, subtitleCallback) {
-                            foundAny = true
+                            foundAny.set(true)
                             callback(it)
                         }
                     }
                     else -> {
                         loadExtractor(rawLink, mainUrl, subtitleCallback) {
-                            foundAny = true
+                            foundAny.set(true)
                             callback(it)
                         }
                     }
@@ -271,7 +314,7 @@ class Mp4MoviezProvider : MainAPI() {
             }
         }
 
-        return foundAny
+        return foundAny.get()
     }
 }
 
