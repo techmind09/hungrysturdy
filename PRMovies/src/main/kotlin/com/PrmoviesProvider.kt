@@ -1,15 +1,15 @@
 package com.hungrysturdy
 
-import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.*
 import android.net.Uri
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import com.lagradost.nicehttp.NiceResponse
+import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
-import java.util.concurrent.ConcurrentHashMap
+import com.lagradost.cloudstream3.utils.*
+import com.lagradost.nicehttp.NiceResponse
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import java.util.concurrent.ConcurrentHashMap
 
 class PrmoviesProvider : MainAPI() {
     override var mainUrl = "https://prmovies.moe"
@@ -20,37 +20,53 @@ class PrmoviesProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val mirrorDomains = listOf(
-        "https://prmovies.style",
         "https://prmovies.moe",
+        "https://prmovies.mba",
+        "https://prmovies.style",
         "https://prmovies.com.cv",
         "https://prmovies.kids",
         "https://prmovies.coupons",
         "https://prmovies.com"
     )
 
-    private val userAgent = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
+    private val userAgent =
+        "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
 
     private val browserHeaders = mapOf(
         "User-Agent" to userAgent,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language" to "en-US,en;q=0.9",
-        "Cookie" to "domain-alert=1"
+        "Accept-Language" to "en-US,en;q=0.9"
     )
 
     private val cfMutexMap = ConcurrentHashMap<String, Mutex>()
     private val cfKillerMap = ConcurrentHashMap<String, CloudflareKiller>()
 
     private fun mutexFor(url: String): Mutex =
-        cfMutexMap.getOrPut(try { Uri.parse(url).host ?: mainUrl } catch (e: Exception) { mainUrl }) { Mutex() }
+        cfMutexMap.getOrPut(try { Uri.parse(url).host ?: mainUrl } catch (_: Exception) { mainUrl }) { Mutex() }
 
     private fun killerFor(url: String): CloudflareKiller =
-        cfKillerMap.getOrPut(try { Uri.parse(url).host ?: mainUrl } catch (e: Exception) { mainUrl }) { CloudflareKiller() }
+        cfKillerMap.getOrPut(try { Uri.parse(url).host ?: mainUrl } catch (_: Exception) { mainUrl }) { CloudflareKiller() }
 
     private fun isCloudflarePage(response: NiceResponse): Boolean {
         if (response.code in listOf(403, 503)) return true
         val body = response.text
         return body.contains("Just a moment...", ignoreCase = true) ||
             body.contains("cdn-cgi/challenge-platform", ignoreCase = true)
+    }
+
+    private fun normalizeUrl(raw: String?, baseUrl: String): String? {
+        val trimmed = raw?.trim()?.replace("\\/", "/")?.takeIf { it.isNotBlank() } ?: return null
+        return when {
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> fixUrlNull(trimmed) ?: run {
+                try {
+                    Uri.parse(baseUrl).buildUpon().encodedPath(trimmed.removePrefix("/")).build().toString()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
     }
 
     override val mainPage
@@ -87,17 +103,27 @@ class PrmoviesProvider : MainAPI() {
             } else {
                 mutexFor(targetUrl).withLock {
                     val cfKiller = killerFor(targetUrl)
-                    val retryResponse = app.get(targetUrl, headers = browserHeaders, interceptor = cfKiller, referer = referer)
+                    val retryResponse = app.get(
+                        targetUrl,
+                        headers = browserHeaders,
+                        interceptor = cfKiller,
+                        referer = referer
+                    )
                     if (isCloudflarePage(retryResponse)) {
                         cfKiller.savedCookies.clear()
-                        app.get(targetUrl, headers = browserHeaders, interceptor = cfKiller, referer = referer)
+                        app.get(
+                            targetUrl,
+                            headers = browserHeaders,
+                            interceptor = cfKiller,
+                            referer = referer
+                        )
                     } else {
                         retryResponse
                     }
                 }
             }
             if (resolved.code in 200..299 && !isCloudflarePage(resolved)) resolved else null
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -111,9 +137,7 @@ class PrmoviesProvider : MainAPI() {
             val candidateUrl = domain + url.substring(matchedDomain.length)
             val response = fetchSingleUrl(candidateUrl, referer)
             if (response != null) {
-                if (mainUrl != domain) {
-                    mainUrl = domain
-                }
+                if (mainUrl != domain) mainUrl = domain
                 return response
             }
         }
@@ -125,19 +149,24 @@ class PrmoviesProvider : MainAPI() {
         val items = mutableListOf<SearchResponse>()
         for (card in doc.select(".ml-item")) {
             val a = card.selectFirst("a.ml-mask") ?: continue
-            val url = fixUrlNull(a.attr("href")) ?: continue
-            val title = (a.attr("oldtitle")
-                ?: a.attr("title")
-                ?: card.selectFirst(".mli-info h2")?.text()
-                ?: card.selectFirst("img.mli-thumb")?.attr("alt"))
-                ?.trim() ?: ""
+            val url = normalizeUrl(a.attr("href"), mainUrl) ?: continue
+            val title = (
+                a.attr("oldtitle").ifBlank { null }
+                    ?: a.attr("title").ifBlank { null }
+                    ?: card.selectFirst(".mli-info h2")?.text()
+                    ?: card.selectFirst("img.mli-thumb")?.attr("alt")
+                )?.trim().orEmpty()
             if (title.isBlank()) continue
+
             val thumb = card.selectFirst("img.mli-thumb")
-            val poster = thumb?.attr("data-original")?.takeIf { it.isNotBlank() }
-                ?: thumb?.attr("src")?.takeIf { it.isNotBlank() }
-                ?: ""
+            val poster = normalizeUrl(
+                thumb?.attr("data-original")?.ifBlank { null } ?: thumb?.attr("src"),
+                mainUrl
+            ).orEmpty()
+
             val isSeries = url.contains("/series/", true) ||
                 Regex("""(?i)\bseason\s*\d|\bepisode\s*\d|\bs\d{1,2}\b""").containsMatchIn(title)
+
             val response = if (isSeries) {
                 newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                     this.posterUrl = poster
@@ -155,20 +184,19 @@ class PrmoviesProvider : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val pageUrl = if (page <= 1) {
             request.data
+        } else if (request.data.endsWith("/")) {
+            "${request.data}page/$page/"
         } else {
-            if (request.data.endsWith("/")) {
-                "${request.data}page/$page/"
-            } else {
-                "${request.data}/page/$page/"
-            }
+            "${request.data}/page/$page/"
         }
-        val html = getPage(pageUrl)?.text ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
+        val html = getPage(pageUrl)?.text ?: return newHomePageResponse(emptyList(), hasNext = false)
         val items = extractItems(html)
         return newHomePageResponse(listOf(HomePageList(request.name, items)), hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val html = getPage("$mainUrl/?s=${query.trim().replace(" ", "+")}")?.text ?: return emptyList()
+        val encoded = Uri.encode(query.trim())
+        val html = getPage("$mainUrl/?s=$encoded")?.text ?: return emptyList()
         return extractItems(html)
     }
 
@@ -180,20 +208,19 @@ class PrmoviesProvider : MainAPI() {
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: "Unknown"
 
-        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-            ?: doc.selectFirst("div.mvic-thumb")?.attr("style")?.let { style ->
-                Regex("""url\(['"]?([^'")]+)['"]?\)""").find(style)?.groupValues?.get(1)
-            }
-            ?: ""
+        val poster = normalizeUrl(
+            doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
+                ?: doc.selectFirst("div.mvic-thumb")?.attr("style")?.let { style ->
+                    Regex("""url\(['"]?([^'")]+)['"]?\)""").find(style)?.groupValues?.get(1)
+                },
+            url
+        ).orEmpty()
 
-        val plot = doc.selectFirst("p.f-desc")?.text()?.trim() ?: ""
-
+        val plot = doc.selectFirst("p.f-desc")?.text()?.trim().orEmpty()
         val year = doc.select("a[href*=/release-year/]").firstOrNull()?.text()?.trim()
             ?.let { Regex("""(\d{4})""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
             ?: Regex("""\b(19|20)\d{2}\b""").find(title)?.groupValues?.get(0)?.toIntOrNull()
-
         val tags = doc.select(".mvici-left a[href*=/genre/]").mapNotNull { it.text().trim().ifBlank { null } }
-
         val duration = doc.selectFirst(".mvici-right span[itemprop=duration]")?.text()?.trim()
             ?.let { Regex("""(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
@@ -203,7 +230,7 @@ class PrmoviesProvider : MainAPI() {
                 val seasonTitle = tvseason.selectFirst(".les-title strong")?.text() ?: "Season 1"
                 val season = Regex("""(?i)\bseason\s*(\d+)""").find(seasonTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
                 for (a in tvseason.select(".les-content a[href]")) {
-                    val href = fixUrlNull(a.attr("href")) ?: continue
+                    val href = normalizeUrl(a.attr("href"), url) ?: continue
                     val label = a.text().trim()
                     val epNum = Regex("""(?i)\bepisode\s*[-:]?\s*(\d+)""").find(label)?.groupValues?.get(1)?.toIntOrNull()
                     episodes.add(
@@ -259,26 +286,40 @@ class PrmoviesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        var found = false
-        try {
-            val pageUrl = data.substringBefore("#").substringBefore("?")
-            val html = getPage(pageUrl)?.text ?: return false
+        var emitted = false
+        val safeCallback: (ExtractorLink) -> Unit = { link ->
+            emitted = true
+            callback(link)
+        }
+
+        return try {
+            val pageUrl = data.substringBefore("#")
+            val response = getPage(pageUrl) ?: return false
+            val html = response.text
             val doc = Jsoup.parse(html)
 
-            found = if (pageUrl.contains("/episode/", true)) {
-                resolveEpisodePage(doc, pageUrl, callback)
+            val fromDom = if (pageUrl.contains("/episode/", true)) {
+                resolveEpisodePage(doc, pageUrl, subtitleCallback, safeCallback)
             } else {
-                resolvePagePlayer(doc, pageUrl, callback)
+                resolvePagePlayer(doc, pageUrl, subtitleCallback, safeCallback)
             }
+
+            // Fallback: direct media URLs inside scripts if DOM embeds are empty
+            if (!fromDom && !emitted) {
+                emitDirectMediaFromText(html, pageUrl, "Prmovies", safeCallback)
+            }
+
+            emitted
         } catch (e: Exception) {
             e.printStackTrace()
+            emitted
         }
-        return found
     }
 
     private suspend fun resolvePagePlayer(
         doc: Element,
         pageUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
@@ -296,7 +337,7 @@ class PrmoviesProvider : MainAPI() {
 
         val downloadMeta = mutableMapOf<String, String>()
         for (a in doc.select("#list-downloads a[href]")) {
-            val href = fixUrlNull(a.attr("href")) ?: continue
+            val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val cols = a.select(".lnk-dl").map { it.text().trim() }
             val lang = cols.getOrNull(1)?.takeIf { it.isNotBlank() }
             val qual = cols.getOrNull(2)?.takeIf { it.isNotBlank() }
@@ -308,37 +349,40 @@ class PrmoviesProvider : MainAPI() {
 
         val seenKeys = LinkedHashSet<String>()
 
-        // 1. Player iframes
-        for (iframe in doc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
-            val src = fixUrlNull(iframe.attr("src")) ?: continue
+        // 1. Player iframes & lazy attributes
+        val iframeSelectors =
+            "#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe"
+        for (iframe in doc.select(iframeSelectors)) {
+            val rawSrc = iframe.attr("src").ifBlank { null }
+                ?: iframe.attr("data-src").ifBlank { null }
+                ?: iframe.attr("data-lazy-src").ifBlank { null }
+            val src = normalizeUrl(rawSrc, pageUrl) ?: continue
+            if (src.contains("googleads", true) || src.contains("doubleclick", true)) continue
+
             val key = normalizeMediaKey(src)
             if (!seenKeys.add(key)) continue
 
-            if (src.contains("vidsrc", true)) {
-                if (resolveVidsrc(src, pageUrl, callback)) found = true
-            } else if (src.contains("speedostream", true)) {
-                val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
-                val label = listOfNotNull(tabLabels[tabId], downloadMeta[key])
-                    .distinct()
-                    .joinToString(" | ")
-                    .ifBlank { "Prmovies" }
-                val quality = parseQuality(label)
-                if (resolveSpeedostream(src, label, quality, callback)) found = true
+            val tabId = iframe.parents().firstOrNull { it.id().startsWith("tab") }?.id()
+            val label = listOfNotNull(tabLabels[tabId], downloadMeta[key])
+                .distinct()
+                .joinToString(" | ")
+                .ifBlank { "Prmovies" }
+            val quality = parseQuality(label)
+
+            if (resolveEmbedUrl(src, pageUrl, label, quality, subtitleCallback, callback)) {
+                found = true
             }
         }
 
         // 2. Download links (#list-downloads)
         for (a in doc.select("#list-downloads a[href]")) {
-            val href = fixUrlNull(a.attr("href")) ?: continue
+            val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val key = normalizeMediaKey(href)
             if (!seenKeys.add(key)) continue
 
             val label = downloadMeta[key]?.let { "$it • Download" } ?: "Prmovies • Download"
             val quality = parseQuality(label)
-            if (href.contains("speedostream", true)) {
-                if (resolveSpeedostream(href, label, quality, callback)) found = true
-            } else {
-                loadExtractor(href, pageUrl, {}, callback)
+            if (resolveEmbedUrl(href, pageUrl, label, quality, subtitleCallback, callback)) {
                 found = true
             }
         }
@@ -349,23 +393,98 @@ class PrmoviesProvider : MainAPI() {
     private suspend fun resolveEpisodePage(
         doc: Element,
         pageUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         var found = false
         val seenKeys = LinkedHashSet<String>()
 
-        for (iframe in doc.select("#player2 iframe[src], #content-embed iframe[src], div.movieplay iframe[src]")) {
-            val src = fixUrlNull(iframe.attr("src")) ?: continue
+        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, iframe")) {
+            val rawSrc = iframe.attr("src").ifBlank { null }
+                ?: iframe.attr("data-src").ifBlank { null }
+                ?: iframe.attr("data-lazy-src").ifBlank { null }
+            val src = normalizeUrl(rawSrc, pageUrl) ?: continue
+            if (src.contains("googleads", true) || src.contains("doubleclick", true)) continue
+
             val key = normalizeMediaKey(src)
             if (!seenKeys.add(key)) continue
 
-            if (src.contains("vidsrc", true)) {
-                if (resolveVidsrc(src, pageUrl, callback)) found = true
-            } else if (src.contains("speedostream", true)) {
-                if (resolveSpeedostream(src, "Prmovies", Qualities.Unknown.value, callback)) found = true
+            if (resolveEmbedUrl(src, pageUrl, "Prmovies", Qualities.Unknown.value, subtitleCallback, callback)) {
+                found = true
             }
         }
         return found
+    }
+
+    private suspend fun resolveEmbedUrl(
+        embedUrl: String,
+        referer: String,
+        label: String,
+        quality: Int,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return when {
+            embedUrl.contains("vidsrc", true) -> resolveVidsrc(embedUrl, referer, callback)
+            embedUrl.contains("speedostream", true) -> resolveSpeedostream(embedUrl, label, quality, callback)
+            else -> {
+                var extracted = false
+                loadExtractor(embedUrl, referer, subtitleCallback) { link ->
+                    extracted = true
+                    callback(link)
+                }
+                if (extracted) {
+                    true
+                } else {
+                    val body = getPage(embedUrl, referer = referer)?.text ?: return false
+                    emitDirectMediaFromText(body, embedUrl, label, callback, quality)
+                }
+            }
+        }
+    }
+
+    private fun emitDirectMediaFromText(
+        text: String,
+        referer: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit,
+        quality: Int = Qualities.Unknown.value
+    ): Boolean {
+        val cleaned = text.replace("\\/", "/")
+        val mediaUrls = linkedSetOf<String>()
+
+        Regex("""file\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
+
+        Regex("""https?://[^\s"'\\<>]+\.(?:m3u8|mp4)[^\s"'\\<>]*""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[0]) }
+
+        if (mediaUrls.isEmpty()) return false
+
+        val origin = try {
+            val uri = Uri.parse(referer)
+            "${uri.scheme ?: "https"}://${uri.host}/"
+        } catch (_: Exception) {
+            referer
+        }
+
+        mediaUrls.forEach { rawUrl ->
+            val url = normalizeUrl(rawUrl, referer) ?: return@forEach
+            val type = if (url.contains(".mp4", true)) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = label.take(50).ifBlank { name },
+                    url = url,
+                    type = type
+                ) {
+                    this.quality = quality
+                    this.referer = origin
+                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to origin)
+                }
+            )
+        }
+        return true
     }
 
     private fun normalizeMediaKey(url: String): String {
@@ -390,7 +509,7 @@ class PrmoviesProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val clean = fixUrlNull(embedUrl) ?: return false
+            val clean = normalizeUrl(embedUrl, mainUrl) ?: return false
             val uri = Uri.parse(clean)
             val host = uri.host ?: "speedostream1.com"
             val baseOrigin = "${uri.scheme ?: "https"}://$host/"
@@ -408,25 +527,8 @@ class PrmoviesProvider : MainAPI() {
             val text = r.text
             if (text.contains("Embeds disabled", true)) return false
 
-            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
-                ?: Regex("""sources\s*:\s*\[\s*\{?\s*file\s*:\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
-                ?: Regex("""https?:[^"'\\\s]+\.m3u8[^"'\\\s]*""").find(text)?.groupValues?.get(0)
-            if (m3u8.isNullOrBlank()) return false
-
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = label.take(50).ifBlank { name },
-                    url = m3u8,
-                    type = ExtractorLinkType.M3U8
-                ) {
-                    this.quality = quality
-                    this.referer = baseOrigin
-                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to baseOrigin)
-                }
-            )
-            true
-        } catch (e: Exception) {
+            emitDirectMediaFromText(text, baseOrigin, label, callback, quality)
+        } catch (_: Exception) {
             false
         }
     }
@@ -437,43 +539,20 @@ class PrmoviesProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val clean = fixUrlNull(embedUrl) ?: return false
+            val clean = normalizeUrl(embedUrl, referer) ?: return false
             val r1 = getPage(clean, referer = referer) ?: return false
             val d1 = Jsoup.parse(r1.text)
 
-            var target: String? = null
-            d1.select("iframe[src]").forEach {
-                val s = it.attr("src")
-                if (s.isNotBlank()) {
-                    target = if (s.startsWith("http")) s else fixUrlNull(s)
-                    return@forEach
+            val playerUrl = d1.select("iframe[src], iframe[data-src]")
+                .mapNotNull { el ->
+                    normalizeUrl(el.attr("src").ifBlank { el.attr("data-src") }, clean)
                 }
-            }
-            val playerUrl = target ?: return false
-            if (!playerUrl.startsWith("http")) return false
+                .firstOrNull { it.startsWith("http", true) }
+                ?: return false
 
             val r2 = getPage(playerUrl, referer = clean) ?: return false
-            val text = r2.text
-
-            val m3u8 = Regex("""file\s*:\s*["']([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
-                ?: Regex("""file["']?\s*["']?["']?([^"']+\.m3u8[^"']*)["']""").find(text)?.groupValues?.get(1)
-                ?: Regex("""https:[^"' ]+\.m3u8[^"' ]*""").find(text)?.groupValues?.get(0)
-            if (m3u8.isNullOrBlank()) return false
-
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = "Prmovies",
-                    url = m3u8,
-                    type = ExtractorLinkType.M3U8
-                ) {
-                    this.quality = Qualities.Unknown.value
-                    this.referer = playerUrl
-                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to playerUrl)
-                }
-            )
-            true
-        } catch (e: Exception) {
+            emitDirectMediaFromText(r2.text, playerUrl, "Prmovies", callback)
+        } catch (_: Exception) {
             false
         }
     }
