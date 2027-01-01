@@ -31,6 +31,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -101,7 +102,12 @@ class SflixProvider : MainAPI() {
     private val random = SecureRandom()
     private val deviceId: String = generateDeviceId()
     private val mapper = jacksonObjectMapper()
-    private val okHttpClient by lazy { OkHttpClient.Builder().build() }
+    private val okHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
     private val kotlinxJson = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -168,7 +174,6 @@ class SflixProvider : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        // 1. Trending & Featured (Line by Line)
         "$mainUrl/" to "Trending - Featured",
         "$mainUrl/ranking-list?id=5514044369772445984&page_from=more_SUBJECTS_MOVIE" to "Trending - Trending Now",
         "$mainUrl/ranking-list?id=1232643093049001320&page_from=more_SUBJECTS_MOVIE" to "Trending - Popular Series",
@@ -177,8 +182,6 @@ class SflixProvider : MainAPI() {
         "$mainUrl/upcoming" to "Trending - Coming Soon",
         "$mainUrl/ranking-list?id=1067246098818943288&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Series",
         "$mainUrl/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Movies",
-
-        // 2. OTT Platforms
         "$mainUrl/ranking-list?platform=Netflix&page_from=OTT" to "OTT - Netflix",
         "$mainUrl/ranking-list?platform=PrimeVideo&page_from=OTT" to "OTT - Amazon Prime Video",
         "$mainUrl/ranking-list?platform=DisneyPlus&page_from=OTT" to "OTT - Disney+",
@@ -192,8 +195,6 @@ class SflixProvider : MainAPI() {
         "$mainUrl/ranking-list?platform=SonyLIV&page_from=OTT" to "OTT - SonyLIV",
         "$mainUrl/ranking-list?id=3741804521853438336&page_from=more_SUBJECTS_MOVIE" to "OTT - BET+",
         "$mainUrl/ranking-list?platform=Viu&page_from=OTT" to "OTT - Viu",
-
-        // 3. Categories & Genres
         "$mainUrl/ranking-list?id=6978603205429526968&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Thriller",
         "$mainUrl/ranking-list?id=4516404531735022304&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Adventure",
         "$mainUrl/ranking-list?id=8785384881686725944&page_from=more_SUBJECTS_MOVIE" to "Category - Comedy",
@@ -207,8 +208,6 @@ class SflixProvider : MainAPI() {
         "$mainUrl/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Category - Hot Short TV",
         "$mainUrl/ranking-list?id=4771418302981753176&page_from=more_SUBJECTS_MOVIE" to "Category - Holiday Specials",
         "$mainUrl/ranking-list?id=8892055635953697752&page_from=more_SUBJECTS_MOVIE" to "Category - BL Story",
-
-        // 4. Countries & Regional
         "$mainUrl/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Country - Hollywood (USA)",
         "$mainUrl/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Country - Western TV",
         "$mainUrl/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Country - Bollywood (India)",
@@ -222,6 +221,17 @@ class SflixProvider : MainAPI() {
         "$mainUrl/ranking-list?country=UK&page_from=COUNTRY" to "Country - United Kingdom",
         "$mainUrl/ranking-list?country=Japan&page_from=COUNTRY" to "Country - Japan",
     )
+
+    private fun optCleanString(arr: JSONArray, index: Int): String? {
+        if (index < 0 || index >= arr.length() || arr.isNull(index)) return null
+        val v = arr.optString(index, "").trim()
+        return if (v.isEmpty() || v.equals("null", ignoreCase = true)) null else v
+    }
+
+    private fun isBlockedStreamUrl(url: String): Boolean =
+        url.startsWith("magnet:", ignoreCase = true) ||
+            url.contains("b164fbfb43477929", ignoreCase = true) ||
+            url.contains("macdn.aoneroom.com/other/", ignoreCase = true)
 
     private fun generateDeviceId(): String {
         val bytes = ByteArray(16)
@@ -312,13 +322,15 @@ class SflixProvider : MainAPI() {
         timestamp: Long = System.currentTimeMillis(),
         useAltKey: Boolean = false,
     ): String {
-        val canonical = buildCanonicalString(method, accept, contentType, url, body, timestamp)
-        val secretB64 = if (useAltKey) SECRET_ALT_B64 else SECRET_DEFAULT_B64
-        val secretBytes = Base64.getDecoder().decode(String(Base64.getDecoder().decode(secretB64)))
-        val mac = Mac.getInstance("HmacMD5")
-        mac.init(SecretKeySpec(secretBytes, "HmacMD5"))
-        val signature = Base64.getEncoder().encodeToString(mac.doFinal(canonical.toByteArray()))
-        return "$timestamp|2|$signature"
+        return runCatching {
+            val canonical = buildCanonicalString(method, accept, contentType, url, body, timestamp)
+            val secretB64 = if (useAltKey) SECRET_ALT_B64 else SECRET_DEFAULT_B64
+            val secretBytes = Base64.getDecoder().decode(String(Base64.getDecoder().decode(secretB64)))
+            val mac = Mac.getInstance("HmacMD5")
+            mac.init(SecretKeySpec(secretBytes, "HmacMD5"))
+            val signature = Base64.getEncoder().encodeToString(mac.doFinal(canonical.toByteArray()))
+            "$timestamp|2|$signature"
+        }.getOrElse { "$timestamp|2|" }
     }
 
     private suspend fun fetchAnonymousToken(forceRefresh: Boolean = false): String {
@@ -455,7 +467,7 @@ class SflixProvider : MainAPI() {
     }
 
     private fun normalizePosterUrl(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
+        if (raw.isNullOrBlank() || raw.equals("null", ignoreCase = true)) return null
         val trimmed = raw.trim()
         if (trimmed.startsWith("data:") || trimmed.contains("lookr.cloud")) return null
         val clean = trimmed.substringBefore("?x-oss-process=")
@@ -501,15 +513,11 @@ class SflixProvider : MainAPI() {
                 if (obj.has("detailPath") && obj.has("cover")) {
                     val pathIdx = obj.optInt("detailPath", -1)
                     val coverIdx = obj.optInt("cover", -1)
-                    if (pathIdx >= 0 && coverIdx >= 0) {
-                        val path = arr.optString(pathIdx)
-                        val coverObj = arr.optJSONObject(coverIdx)
-                        val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                        if (path.isNotEmpty() && urlIdx >= 0) {
-                            val coverUrl = normalizePosterUrl(arr.optString(urlIdx))
-                            if (!coverUrl.isNullOrEmpty()) map[path] = coverUrl
-                        }
-                    }
+                    val path = optCleanString(arr, pathIdx) ?: continue
+                    val coverObj = if (coverIdx >= 0) arr.optJSONObject(coverIdx) else null
+                    val urlIdx = coverObj?.optInt("url", -1) ?: -1
+                    val coverUrl = normalizePosterUrl(optCleanString(arr, urlIdx))
+                    if (!coverUrl.isNullOrEmpty()) map[path] = coverUrl
                 }
             }
         }
@@ -572,20 +580,16 @@ class SflixProvider : MainAPI() {
                 if (!obj.has("title") || !obj.has("detailPath")) continue
                 val titleIdx = obj.optInt("title", -1)
                 val pathIdx = obj.optInt("detailPath", -1)
-                if (titleIdx < 0 || pathIdx < 0) continue
 
-                val title = nuxtArr.optString(titleIdx).trim()
-                val detailPath = nuxtArr.optString(pathIdx).trim()
-                if (title.isEmpty() || detailPath.isEmpty() || title.contains("{movietitle}")) continue
+                val title = optCleanString(nuxtArr, titleIdx) ?: continue
+                val detailPath = optCleanString(nuxtArr, pathIdx) ?: continue
+                if (title.contains("{movietitle}")) continue
 
-                val subjectId = obj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: ""
-                var posterUrl: String? = null
+                val subjectId = optCleanString(nuxtArr, obj.optInt("subjectId", -1)) ?: ""
                 val coverIdx = obj.optInt("cover", -1)
-                if (coverIdx >= 0) {
-                    val coverObj = nuxtArr.optJSONObject(coverIdx)
-                    val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                    if (urlIdx >= 0) posterUrl = normalizePosterUrl(nuxtArr.optString(urlIdx))
-                }
+                val coverObj = if (coverIdx >= 0) nuxtArr.optJSONObject(coverIdx) else null
+                val urlIdx = coverObj?.optInt("url", -1) ?: -1
+                val posterUrl = normalizePosterUrl(optCleanString(nuxtArr, urlIdx))
 
                 val itemUrl = if (subjectId.isNotEmpty()) "$mainUrl/detail/$detailPath?id=$subjectId" else "$mainUrl/detail/$detailPath"
                 if (seenUrls.add(itemUrl)) {
@@ -648,54 +652,39 @@ class SflixProvider : MainAPI() {
                 val subjectObj = rootObj?.optInt("subject", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
 
                 if (subjectObj != null) {
-                    subjectObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let {
-                        val idVal = nuxtArr.optString(it)
-                        if (idVal.isNotEmpty()) subjectId = idVal
-                    }
+                    optCleanString(nuxtArr, subjectObj.optInt("subjectId", -1))?.let { subjectId = it }
                     subjectObj.optInt("subjectType", -1).takeIf { it >= 0 }?.let {
                         subjectType = nuxtArr.optInt(it, subjectType)
                     }
-                    subjectObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let {
-                        val dp = nuxtArr.optString(it)
-                        if (dp.isNotEmpty()) detailPath = dp
+                    optCleanString(nuxtArr, subjectObj.optInt("detailPath", -1))?.let { detailPath = it }
+                    optCleanString(nuxtArr, subjectObj.optInt("title", -1))?.let { t ->
+                        if (!t.contains("{movietitle}")) title = t
                     }
-                    subjectObj.optInt("title", -1).takeIf { it >= 0 }?.let {
-                        val t = nuxtArr.optString(it)
-                        if (t.isNotEmpty() && !t.contains("{movietitle}")) title = t
+                    optCleanString(nuxtArr, subjectObj.optInt("description", -1))?.let { description = it }
+                    optCleanString(nuxtArr, subjectObj.optInt("imdbRatingValue", -1))?.let { ratingStr = it }
+                    optCleanString(nuxtArr, subjectObj.optInt("genre", -1))?.let { g ->
+                        genres = g.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     }
-                    subjectObj.optInt("description", -1).takeIf { it >= 0 }?.let {
-                        val d = nuxtArr.optString(it)
-                        if (d.isNotEmpty()) description = d
-                    }
-                    subjectObj.optInt("imdbRatingValue", -1).takeIf { it >= 0 }?.let {
-                        val r = nuxtArr.optString(it)
-                        if (r.isNotEmpty()) ratingStr = r
-                    }
-                    subjectObj.optInt("genre", -1).takeIf { it >= 0 }?.let { idx ->
-                        val g = nuxtArr.optString(idx)
-                        if (g.isNotEmpty()) genres = g.split(",").map { it.trim() }
-                    }
-                    subjectObj.optInt("releaseDate", -1).takeIf { it >= 0 }?.let { idx ->
-                        val rd = nuxtArr.optString(idx)
+                    optCleanString(nuxtArr, subjectObj.optInt("releaseDate", -1))?.let { rd ->
                         if (rd.length >= 4) year = rd.take(4).toIntOrNull() ?: year
                     }
                     subjectObj.optInt("cover", -1).takeIf { it >= 0 }?.let { coverIdx ->
                         val coverObj = nuxtArr.optJSONObject(coverIdx)
                         val urlIdx = coverObj?.optInt("url", -1) ?: -1
-                        if (urlIdx >= 0) poster = normalizePosterUrl(nuxtArr.optString(urlIdx)) ?: poster
+                        poster = normalizePosterUrl(optCleanString(nuxtArr, urlIdx)) ?: poster
                     }
 
                     val trailerObj = subjectObj.optInt("trailer", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
                     val videoAddrObj = trailerObj?.optInt("videoAddress", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optJSONObject(it) }
-                    trailerUrl = videoAddrObj?.optInt("url", -1)?.takeIf { it >= 0 }?.let { nuxtArr.optString(it) }?.takeIf { it.startsWith("http") }
+                    trailerUrl = optCleanString(nuxtArr, videoAddrObj?.optInt("url", -1) ?: -1)?.takeIf { it.startsWith("http") }
 
                     val dubsArr = subjectObj.optInt("dubs", -1).takeIf { it >= 0 }?.let { nuxtArr.optJSONArray(it) }
                     if (dubsArr != null) {
                         for (d in 0 until dubsArr.length()) {
                             val dubObj = nuxtArr.optJSONObject(dubsArr.optInt(d, -1)) ?: continue
-                            val dubId = dubObj.optInt("subjectId", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: continue
-                            val lanName = dubObj.optInt("lanName", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: "Server ${d + 1}"
-                            val dubPath = dubObj.optInt("detailPath", -1).takeIf { it >= 0 }?.let { nuxtArr.optString(it) } ?: detailPath
+                            val dubId = optCleanString(nuxtArr, dubObj.optInt("subjectId", -1)) ?: continue
+                            val lanName = optCleanString(nuxtArr, dubObj.optInt("lanName", -1)) ?: "Server ${d + 1}"
+                            val dubPath = optCleanString(nuxtArr, dubObj.optInt("detailPath", -1)) ?: detailPath
                             if (dubPath.isNotBlank()) detailPathCache[dubId] = dubPath
                             dubServers.put(JSONObject().apply {
                                 put("name", lanName)
@@ -714,7 +703,8 @@ class SflixProvider : MainAPI() {
                     for (s in 0 until seasonsArr.length()) {
                         val seObj = nuxtArr.optJSONObject(seasonsArr.optInt(s, -1)) ?: continue
                         val seasonNum = seObj.optInt("se", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, s + 1) } ?: (s + 1)
-                        val maxEp = seObj.optInt("maxEp", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, 1) } ?: 1
+                        val rawMaxEp = seObj.optInt("maxEp", -1).takeIf { it >= 0 }?.let { nuxtArr.optInt(it, 1) } ?: 1
+                        val maxEp = rawMaxEp.coerceIn(1, 500)
 
                         if (subjectType == 2 || maxEp > 1 || seasonsArr.length() > 1) {
                             for (ep in 1..maxEp) {
@@ -840,7 +830,7 @@ class SflixProvider : MainAPI() {
                 val scored = items.mapNotNull { el ->
                     val obj = el as? JsonObject ?: return@mapNotNull null
                     val candTitle = (obj["title"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-                    val sid = (obj["subjectId"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val sid = (obj["subjectId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     val dp = (obj["detailPath"] as? JsonPrimitive)?.contentOrNull ?: ""
                     val candType = (obj["subjectType"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
                     val candYear = (obj["releaseDate"] as? JsonPrimitive)?.contentOrNull?.take(4)?.toIntOrNull()
@@ -883,6 +873,7 @@ class SflixProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         seen: MutableSet<String> = HashSet(),
     ) {
+        if (subjectId.isBlank()) return
         val cacheKey = "$subjectId|$streamId"
         captionCache[cacheKey]?.forEach { track ->
             if (seen.add(track.url)) {
@@ -922,11 +913,15 @@ class SflixProvider : MainAPI() {
     private fun hasPlayableStreams(data: JsonNode?): Boolean {
         if (data == null || data.isMissingNode || data.isNull) return false
         return listOf("dash", "hls", "streams").any { key ->
-            data.get(key)?.takeIf { it.isArray }?.any { it.get("url")?.asText()?.isNotBlank() == true } == true
+            data.get(key)?.takeIf { it.isArray }?.any {
+                val u = it.get("url")?.asText().orEmpty()
+                u.isNotBlank() && !isBlockedStreamUrl(u)
+            } == true
         }
     }
 
     private suspend fun fetchMovieBoxMobilePlayInfo(server: ServerEntry, season: Int, episode: Int): List<StreamCandidate> {
+        if (server.id.isBlank()) return emptyList()
         val out = mutableListOf<StreamCandidate>()
         for (host in orderedMovieBoxHosts()) {
             try {
@@ -947,9 +942,7 @@ class SflixProvider : MainAPI() {
                     val signCookie = (obj["signCookie"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimEnd(';')
                     val signHeaderKey = (obj["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
                     val resolvedUrl = extractRealStreamUrl(rawUrl, signCookie)
-                    if (resolvedUrl.startsWith("magnet:") || resolvedUrl.contains("b164fbfb43477929") || resolvedUrl.contains("macdn.aoneroom.com/other/")) {
-                        return@forEach
-                    }
+                    if (isBlockedStreamUrl(resolvedUrl)) return@forEach
 
                     val isDash = resolvedUrl.endsWith(".mpd", true) || resolvedUrl.contains("/dash/")
                     val isM3u8 = resolvedUrl.endsWith(".m3u8", true) || resolvedUrl.contains(".m3u8?")
@@ -1001,6 +994,7 @@ class SflixProvider : MainAPI() {
     }
 
     private suspend fun fetchMovieBoxDetectorFallback(server: ServerEntry): List<StreamCandidate> {
+        if (server.id.isBlank()) return emptyList()
         val out = mutableListOf<StreamCandidate>()
         for (host in orderedMovieBoxHosts()) {
             try {
@@ -1019,9 +1013,7 @@ class SflixProvider : MainAPI() {
                     (det["resolutionList"] as? JsonArray)?.forEach { vEl ->
                         val obj = vEl as? JsonObject ?: return@forEach
                         val link = (obj["resourceLink"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
-                        if (link.startsWith("magnet:") || link.contains("b164fbfb43477929") || link.contains("macdn.aoneroom.com/other/")) {
-                            return@forEach
-                        }
+                        if (isBlockedStreamUrl(link)) return@forEach
                         val isDash = link.contains("/dash/") || link.endsWith(".mpd", true)
                         val isM3u8 = link.contains(".m3u8", true)
                         val res = (obj["resolution"] as? JsonPrimitive)?.contentOrNull ?: "Auto"
@@ -1053,6 +1045,7 @@ class SflixProvider : MainAPI() {
     }
 
     private suspend fun fetchTvBffFallback(server: ServerEntry, season: Int, episode: Int): List<StreamCandidate> {
+        if (server.id.isBlank()) return emptyList()
         val out = mutableListOf<StreamCandidate>()
         try {
             val url = "$TV_BFF_HOST/wefeed-tv-bff/subject-api/play?subjectId=${server.id}&se=$season&ep=$episode"
@@ -1074,6 +1067,7 @@ class SflixProvider : MainAPI() {
                     val signCookie = (item["signCookie"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimEnd(';')
                     val signHeaderKey = (item["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
                     val resolvedUrl = extractRealStreamUrl(streamUrl, signCookie)
+                    if (isBlockedStreamUrl(resolvedUrl)) return@forEach
                     val isDash = kind == "DASH" || resolvedUrl.endsWith(".mpd", true)
                     val isM3u8 = kind == "HLS" || resolvedUrl.contains(".m3u8", true)
                     val q = ((item["resolutions"] as? JsonPrimitive)?.contentOrNull ?: "480")
@@ -1169,6 +1163,7 @@ class SflixProvider : MainAPI() {
         val emittedUrls = mutableSetOf<String>()
 
         for (server in servers) {
+            if (server.id.isBlank()) continue
             val cacheKey = "${server.id}|$season|$episode"
             val cached = videoListCache[cacheKey]
             if (cached != null && System.currentTimeMillis() - cached.first < 120_000L) {
@@ -1219,6 +1214,7 @@ class SflixProvider : MainAPI() {
                         val signCookie = item.get("signCookie")?.asText()?.takeUnless { it.isBlank() }
                         val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
                         val streamUrl = extractRealStreamUrl(rawUrl, signCookie)
+                        if (isBlockedStreamUrl(streamUrl)) return
                         val resolutions = item.get("resolutions")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
