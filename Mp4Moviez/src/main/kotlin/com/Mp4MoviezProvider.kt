@@ -24,7 +24,7 @@ class Mp4MoviezProvider : MainAPI() {
     @Volatile
     private var cachedHomeItems: List<MovieCardItem> = emptyList()
 
-    private data class MovieCardItem(
+    private inner class MovieCardItem(
         val title: String,
         val href: String,
         val poster: String?,
@@ -321,7 +321,6 @@ class Mp4MoviezProvider : MainAPI() {
             ?.filter { it.isNotEmpty() }
             ?.map { ActorData(Actor(it)) }
 
-        // Season / series listing pages (e.g. /113/dark-all-season.html)
         val episodeAnchors = document.select("a[href*='dl.php'], a[href*='season'], a[href*='episode']")
             .mapNotNull { a ->
                 val href = resolveUrl(a.attr("href"), activeBaseUrl)
@@ -504,3 +503,4 @@ class Mp4MoviezProvider : MainAPI() {
         }
     }
 }
+
