@@ -428,12 +428,12 @@ class PrmoviesProvider : MainAPI() {
             embedUrl.contains("vidsrc", true) -> resolveVidsrc(embedUrl, referer, callback)
             embedUrl.contains("speedostream", true) -> resolveSpeedostream(embedUrl, label, quality, callback)
             else -> {
-                var extracted = false
+                val pendingLinks = mutableListOf<ExtractorLink>()
                 loadExtractor(embedUrl, referer, subtitleCallback) { link ->
-                    extracted = true
-                    runCatching { callback(link) }
+                    pendingLinks.add(link)
                 }
-                if (extracted) {
+                if (pendingLinks.isNotEmpty()) {
+                    pendingLinks.forEach { callback(it) }
                     true
                 } else {
                     val body = getPage(embedUrl, referer = referer)?.text ?: return false
