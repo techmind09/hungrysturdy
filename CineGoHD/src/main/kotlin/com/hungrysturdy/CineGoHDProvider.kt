@@ -25,15 +25,10 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import javax.crypto.Cipher
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class P4uSearchPage(
@@ -198,9 +193,15 @@ private object CineGoDomainHelper {
         if (domains.isEmpty() || now - lastLoad > 5 * 60_000L) {
             for (u in URLS) {
                 try {
-                    val parsed = parseJson>(app.get(u, timeout = 5L).text)
-                    val cleaned = parsed.filterValues { it.isNotBlank() }
-                        .mapValues { it.value.trim().trim('"', '\'').trimEnd('/') }
+                    val rawText = app.get(u, timeout = 5L).text
+                    val parsed: Map<String, String> = parseJson(rawText)
+                    val cleaned = mutableMapOf<String, String>()
+                    for ((k, v) in parsed) {
+                        val trimmed = v.trim().trim('"', '\'').trimEnd('/')
+                        if (k.isNotBlank() && trimmed.isNotBlank()) {
+                            cleaned[k] = trimmed
+                        }
+                    }
                     if (cleaned.isNotEmpty()) {
                         domains = cleaned
                         lastLoad = now
@@ -747,7 +748,8 @@ class CineGoHDProvider : MainAPI() {
                                     synchronized(lock) { callback(link) }
                                     emitted.incrementAndGet()
                                     resolved.subtitle?.let { sub ->
-                                        synchronized(lock) { subtitleCallback(newSubtitleFile("English", sub)) }
+                                        val subFile = newSubtitleFile("English", sub)
+                                        synchronized(lock) { subtitleCallback(subFile) }
                                     }
                                 }
                             } catch (e: Exception) {
