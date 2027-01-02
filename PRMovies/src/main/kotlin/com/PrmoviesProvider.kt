@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class PrmoviesProvider : MainAPI() {
     // Prefer working mirror first — .moe and most others are Cloudflare-blocked
-    override var mainUrl = "https://prmovies.mba"
+    override var mainUrl = "https://prmovies.moe"
     override var name = "Prmovies"
     override val hasMainPage = true
     override var lang = "en"
@@ -331,18 +331,38 @@ class PrmoviesProvider : MainAPI() {
 
         return try {
             val pageUrl = data.substringBefore("#")
-            val response = getPage(pageUrl) ?: return false
-            val html = response.text
-            val doc = Jsoup.parse(html)
+            val response = getPage(pageUrl)
+            val html = response?.text
 
-            val fromDom = if (pageUrl.contains("/episode/", true)) {
-                resolveEpisodePage(doc, pageUrl, subtitleCallback, safeCallback)
-            } else {
-                resolvePagePlayer(doc, pageUrl, subtitleCallback, safeCallback)
-            }
+            if (html != null) {
+                val doc = Jsoup.parse(html)
 
-            if (!fromDom && !emitted) {
-                emitDirectMediaFromText(html, pageUrl, "Prmovies", safeCallback)
+                val fromDom = if (pageUrl.contains("/episode/", true)) {
+                    resolveEpisodePage(doc, pageUrl, subtitleCallback, safeCallback)
+                } else {
+                    resolvePagePlayer(doc, pageUrl, subtitleCallback, safeCallback)
+                }
+
+                if (!fromDom && !emitted) {
+                    emitDirectMediaFromText(html, pageUrl, "Prmovies", safeCallback)
+                }
+
+                // Ultimate fallback: any speedostream / embed URL in raw HTML
+                if (!emitted) {
+                    val embedRegex = Regex(
+                        """https?://(?:www\.)?speedostream[0-9]*\.[a-z]+/(?:embed-)?[a-zA-Z0-9]+\.html""",
+                        RegexOption.IGNORE_CASE
+                    )
+                    val seen = HashSet<String>()
+                    for (m in embedRegex.findAll(html)) {
+                        val u = m.value
+                        val key = normalizeMediaKey(u)
+                        if (!seen.add(key)) continue
+                        if (resolveEmbedUrl(u, pageUrl, "Prmovies", Qualities.Unknown.value, subtitleCallback, safeCallback)) {
+                            emitted = true
+                        }
+                    }
+                }
             }
 
             emitted
@@ -477,21 +497,25 @@ class PrmoviesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: suspend (ExtractorLink) -> Unit
     ): Boolean {
+        // Always try built-in extractors first (covers many hosts)
+        try {
+            val pending = mutableListOf<ExtractorLink>()
+            loadExtractor(embedUrl, referer, subtitleCallback) { link ->
+                pending.add(link)
+            }
+            if (pending.isNotEmpty()) {
+                pending.forEach { callback(it) }
+                return true
+            }
+        } catch (_: Exception) {
+        }
+
         return when {
             embedUrl.contains("vidsrc", true) -> resolveVidsrc(embedUrl, referer, callback)
             embedUrl.contains("speedostream", true) -> resolveSpeedostream(embedUrl, label, quality, callback)
             else -> {
-                val pendingLinks = mutableListOf<ExtractorLink>()
-                loadExtractor(embedUrl, referer, subtitleCallback) { link ->
-                    pendingLinks.add(link)
-                }
-                if (pendingLinks.isNotEmpty()) {
-                    pendingLinks.forEach { callback(it) }
-                    true
-                } else {
-                    val body = getPage(embedUrl, referer = referer)?.text ?: return false
-                    emitDirectMediaFromText(body, embedUrl, label, callback, quality)
-                }
+                val body = fetchSingleUrl(embedUrl, referer)?.text ?: return false
+                emitDirectMediaFromText(body, embedUrl, label, callback, quality)
             }
         }
     }
@@ -521,24 +545,29 @@ class PrmoviesProvider : MainAPI() {
         quality: Int = Qualities.Unknown.value
     ): Boolean {
         val expanded = unpackIfNeeded(text)
-        val cleaned = expanded.replace("\\/", "/")
+        val cleaned = expanded
+            .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u002f", "/")
         val mediaUrls = linkedSetOf<String>()
 
-        // JWPlayer / common player: file:"....m3u8" or file: '....mp4'
+        // JWPlayer: file:"....m3u8?..."
         Regex("""file\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
-            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1].trim()) }
 
-        // sources: [{file:"..."}] already covered; also sources array style
         Regex("""["']file["']\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
-            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1].trim()) }
 
-        // Generic absolute m3u8 / mp4
-        Regex("""https?://[^\s"'\\<>]+\.(?:m3u8|mp4)[^\s"'\\<>]*""", RegexOption.IGNORE_CASE)
-            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[0]) }
+        // sources:[{file:"url"}] / jwplayer setup
+        Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1].trim()) }
 
-        // source src=
+        // Generic absolute m3u8 / mp4 (allow query string)
+        Regex("""https?://[^\s"'\\<>]+?\.(?:m3u8|mp4)[^\s"'\\<>]*""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[0].trim()) }
+
         Regex("""<\s*source[^>]+src\s*=\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
-            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1].trim()) }
 
         if (mediaUrls.isEmpty()) return false
 
@@ -549,10 +578,12 @@ class PrmoviesProvider : MainAPI() {
             referer
         }
 
+        var any = false
         for (rawUrl in mediaUrls) {
             val url = normalizeUrl(rawUrl, referer) ?: continue
-            // Skip obvious ad / tracking
             if (url.contains("googleads", true) || url.contains("doubleclick", true)) continue
+            // skip tiny tracking-looking paths
+            if (url.length < 20) continue
 
             val type = if (url.contains(".mp4", true) && !url.contains(".m3u8", true)) {
                 ExtractorLinkType.VIDEO
@@ -562,17 +593,22 @@ class PrmoviesProvider : MainAPI() {
             callback(
                 newExtractorLink(
                     source = name,
-                    name = label.take(50).ifBlank { name },
+                    name = label.take(60).ifBlank { name },
                     url = url,
                     type = type
                 ) {
                     this.quality = quality
                     this.referer = origin
-                    this.headers = mapOf("User-Agent" to userAgent, "Referer" to origin)
+                    this.headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to origin,
+                        "Origin" to origin.trimEnd('/')
+                    )
                 }
             )
+            any = true
         }
-        return true
+        return any
     }
 
     private fun normalizeMediaKey(url: String): String {
@@ -600,45 +636,52 @@ class PrmoviesProvider : MainAPI() {
             val clean = normalizeUrl(embedUrl, mainUrl) ?: return false
             val uri = Uri.parse(clean)
             val host = uri.host ?: "speedostream1.com"
-            val baseOrigin = "${uri.scheme ?: "https"}://$host/"
+            val scheme = uri.scheme ?: "https"
+            val baseOrigin = "$scheme://$host/"
 
             val mediaId = Regex("""embed-([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE).find(clean)?.groupValues?.get(1)
                 ?: Regex("""/([a-zA-Z0-9]+)\.html""", RegexOption.IGNORE_CASE).find(clean)?.groupValues?.get(1)
 
-            // Always prefer /embed-ID.html for the player page that contains JWPlayer sources
-            val targetEmbedUrl = when {
-                clean.contains("embed-", true) -> clean
-                mediaId != null -> "${uri.scheme ?: "https"}://$host/embed-$mediaId.html"
-                else -> clean
+            // Try embed URL first (JWPlayer sources live here), then plain URL
+            val candidates = mutableListOf<String>()
+            if (clean.contains("embed-", true)) {
+                candidates.add(clean)
+                if (mediaId != null) candidates.add("$scheme://$host/$mediaId.html")
+            } else {
+                if (mediaId != null) candidates.add("$scheme://$host/embed-$mediaId.html")
+                candidates.add(clean)
             }
 
-            val r = getPage(targetEmbedUrl, referer = baseOrigin)
-            if (r != null && r.isSuccessful) {
-                val text = r.text
-                if (!text.contains("Embeds disabled", true)) {
+            // Also try common host variants
+            if (mediaId != null) {
+                listOf("speedostream1.com", "speedostream.com", "www.speedostream.com").forEach { h ->
+                    candidates.add("https://$h/embed-$mediaId.html")
+                }
+            }
+
+            for (target in candidates.distinct()) {
+                try {
+                    // Direct fetch — do NOT route through getPage (prmovies CF logic)
+                    val r = app.get(
+                        target,
+                        headers = browserHeaders + mapOf(
+                            "Referer" to (if (target.contains("prmovies", true)) mainUrl else baseOrigin),
+                            "Accept" to "*/*"
+                        ),
+                        referer = baseOrigin
+                    )
+                    if (r.code !in 200..299) continue
+                    val text = r.text
+                    if (text.contains("Embeds disabled", true)) continue
                     if (emitDirectMediaFromText(text, baseOrigin, label, callback, quality)) {
                         return true
                     }
-                }
-            }
-
-            // Fallback: try original URL + loadExtractor
-            val pending = mutableListOf<ExtractorLink>()
-            loadExtractor(clean, baseOrigin, { }) { link -> pending.add(link) }
-            if (pending.isNotEmpty()) {
-                pending.forEach { callback(it) }
-                return true
-            }
-
-            // Last try: non-embed page body
-            if (targetEmbedUrl != clean) {
-                val r2 = getPage(clean, referer = baseOrigin)?.text
-                if (r2 != null) {
-                    return emitDirectMediaFromText(r2, baseOrigin, label, callback, quality)
+                } catch (_: Exception) {
                 }
             }
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            e.printStackTrace()
             false
         }
     }
