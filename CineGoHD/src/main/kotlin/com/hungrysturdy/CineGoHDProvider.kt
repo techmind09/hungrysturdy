@@ -18,6 +18,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -25,10 +26,26 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+private data class CineGoLinkData(
+    val source: String = "p4u",
+    val url: String = "",
+    val title: String? = null,
+    val year: Int? = null,
+    val imdbId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val p4uStream: String? = null,
+    val p4uQuality: String? = null,
+    val p4uAudio: String? = null
+)
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class P4uSearchPage(
@@ -41,20 +58,11 @@ private data class P4uSearchPage(
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class P4uSearchItem(
     val title: String? = null,
+    val imdb_id: String? = null,
     val year: String? = null,
     val poster_url: String? = null,
     val media_type: String? = null,
     val watch: String? = null
-)
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-private data class P4uEpisodeRef(
-    val u: String? = null,
-    val q: String? = null,
-    val a: String? = null,
-    val p: String? = null,
-    val s: Int? = null,
-    val e: Int? = null
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -69,6 +77,7 @@ private data class P4uPerson(val name: String? = null, val character: String? = 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class P4uPlayItem(
     val title: String? = null,
+    val imdb_id: String? = null,
     val overview: String? = null,
     val release_date: String? = null,
     val runtime_minutes: Int? = null,
@@ -198,9 +207,7 @@ private object CineGoDomainHelper {
                     val cleaned = mutableMapOf<String, String>()
                     for ((k, v) in parsed) {
                         val trimmed = v.trim().trim('"', '\'').trimEnd('/')
-                        if (k.isNotBlank() && trimmed.isNotBlank()) {
-                            cleaned[k] = trimmed
-                        }
+                        if (k.isNotBlank() && trimmed.isNotBlank()) cleaned[k] = trimmed
                     }
                     if (cleaned.isNotEmpty()) {
                         domains = cleaned
@@ -278,11 +285,7 @@ private object CineGoPlay4u {
     suspend fun page(path: String): String? {
         val target = if (path.startsWith("http")) path else "$mainUrl$path"
         return try {
-            val res = app.get(
-                target,
-                headers = mapOf("User-Agent" to UA, "Referer" to "$mainUrl/"),
-                timeout = 25L
-            )
+            val res = app.get(target, headers = mapOf("User-Agent" to UA, "Referer" to "$mainUrl/"), timeout = 25L)
             if (res.isSuccessful) res.text else null
         } catch (_: Exception) {
             null
@@ -303,6 +306,147 @@ private object CineGoPlay4u {
         } catch (_: Exception) {
             null
         }
+    }
+}
+
+private object CineGoBinge {
+    private const val BASE = "https://bingeapi.st"
+    private const val HOME = "https://bingeapi.com/"
+    private const val SALT = "8d0332232640f6e6a422f2603be4be29"
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val ticketRegex = Regex("""ticket:\s*"([^"]+)"""")
+    private val configKeyRegex = Regex("""\bk=\[([0-9,\s]+)\]""")
+    private val configDataRegex = Regex("""\bd=\[([0-9,\s]+)\]""")
+
+    private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+
+    private fun b64UrlDecode(value: String): ByteArray {
+        val normalized = value.trim().replace('-', '+').replace('_', '/')
+        val padded = normalized + "=".repeat((4 - normalized.length % 4) % 4)
+        return Base64.decode(padded, Base64.DEFAULT)
+    }
+
+    private fun decodeConfig(html: String): String? {
+        val k = configKeyRegex.find(html)?.groupValues?.get(1)?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: return null
+        val d = configDataRegex.find(html)?.groupValues?.get(1)?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: return null
+        if (k.isEmpty() || d.isEmpty()) return null
+        val raw = ByteArray(d.size) { (d[it] xor k[it % k.size]).toByte() }
+        return String(raw, Charsets.UTF_8)
+    }
+
+    private fun decrypt(enc: String, ticket: String): String? {
+        return try {
+            val key = sha256((SALT + ticket).toByteArray(Charsets.UTF_8))
+            val data = b64UrlDecode(enc)
+            if (data.size <= 16) return null
+            val iv = data.copyOfRange(0, 16)
+            val body = data.copyOfRange(16, data.size)
+            val out = ByteArray(body.size)
+            var offset = 0
+            var counter = 0
+            while (offset < body.size) {
+                val block = sha256(
+                    key + iv + byteArrayOf(
+                        (counter ushr 24).toByte(), (counter ushr 16).toByte(),
+                        (counter ushr 8).toByte(), counter.toByte()
+                    )
+                )
+                val n = minOf(32, body.size - offset)
+                for (i in 0 until n) out[offset + i] = (body[offset + i].toInt() xor block[i].toInt()).toByte()
+                offset += n
+                counter++
+            }
+            String(out, Charsets.UTF_8).takeIf { it.trimStart().startsWith("{") }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun apiJson(path: String, ticket: String): JSONObject? {
+        return try {
+            val text = app.get(
+                "$BASE$path",
+                headers = mapOf(
+                    "User-Agent" to UA,
+                    "Accept" to "application/json",
+                    "X-BB-Player" to "1",
+                    "X-BB-Ticket" to ticket
+                ),
+                timeout = 15L
+            ).text
+            if (text.trimStart().startsWith("{")) JSONObject(text) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun invoke(
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val embed = if (season != null) "$BASE/embed/tv/$imdbId/$season/${episode ?: 1}" else "$BASE/embed/movie/$imdbId"
+        val html = try {
+            app.get(embed, headers = mapOf("User-Agent" to UA, "Referer" to HOME), timeout = 15L).text
+        } catch (_: Exception) {
+            return false
+        }
+        val config = if (ticketRegex.containsMatchIn(html)) html else decodeConfig(html) ?: return false
+        val ticket = ticketRegex.find(config)?.groupValues?.get(1) ?: return false
+        val srcEnc = apiJson("/api/player/sources", ticket)?.optString("enc").orEmpty()
+        val sources = decrypt(srcEnc, ticket)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return false
+        if (!sources.optBoolean("ok", false)) return false
+        val servers = sources.optJSONArray("servers") ?: return false
+        val entries = mutableListOf<Pair<String, String>>()
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            val src = s.optString("source_url").ifBlank { s.optString("sourceUrl") }.takeIf { it.isNotBlank() } ?: continue
+            entries.add(s.optString("label").ifBlank { "Binge" } to src)
+        }
+        if (entries.isEmpty()) return false
+        val emitted = AtomicInteger(0)
+        val streamHeaders = mapOf("User-Agent" to UA, "Referer" to "$BASE/", "Origin" to BASE)
+        coroutineScope {
+            val gate = Semaphore(4)
+            entries.distinctBy { it.second }.map { (label, src) ->
+                async {
+                    gate.withPermit {
+                        val path = "/api/player/resolve?src=" + URLEncoder.encode(src, "UTF-8")
+                        val enc = withTimeoutOrNull(12_000L) { apiJson(path, ticket)?.optString("enc") } ?: return@withPermit
+                        val json = decrypt(enc, ticket)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withPermit
+                        if (!json.optBoolean("ok", false)) return@withPermit
+                        val url = json.optString("url").takeIf { it.startsWith("http") } ?: return@withPermit
+                        val isHls = url.contains(".m3u8", true) || json.optString("type").equals("hls", true)
+                        val q = Regex("""(\d{3,4})p""").find(json.optString("quality"))?.groupValues?.get(1)?.toIntOrNull()
+                            ?: Qualities.Unknown.value
+                        callback(
+                            newExtractorLink(
+                                source = "CineGoHD",
+                                name = "CineGoHD [Binge · $label]",
+                                url = url,
+                                type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            ) {
+                                quality = q
+                                headers = streamHeaders
+                                referer = "$BASE/"
+                            }
+                        )
+                        emitted.incrementAndGet()
+                        json.optJSONArray("subtitles")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                val s = arr.optJSONObject(i) ?: continue
+                                val su = s.optString("url").takeIf { it.startsWith("http") } ?: continue
+                                subtitleCallback(newSubtitleFile(s.optString("label").ifBlank { "English" }, su))
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        return emitted.get() > 0
     }
 }
 
@@ -437,6 +581,21 @@ private object CineGoHdhub {
         return HdhubDetail(title, poster, year, plot, score, tags, epEntries, packEntries, series, seasonOf(rawTitle) ?: if (series) 1 else null)
     }
 
+    suspend fun findBestPostUrl(query: String, base: String): String? {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val url = "https://search.pingora.fyi/collections/post/documents/search?q=$enc&query_by=post_title,imdb_id&limit=5"
+        val text = try {
+            app.get(url, headers = headers("$base/"), timeout = 12_000L).text
+        } catch (_: Exception) {
+            return null
+        }
+        val hits = runCatching { JSONObject(text).optJSONArray("hits") }.getOrNull() ?: return null
+        val doc = hits.optJSONObject(0)?.optJSONObject("document") ?: return null
+        val permalink = doc.optString("permalink").takeIf { it.isNotBlank() } ?: return null
+        val path = runCatching { URI(permalink).path }.getOrNull()
+        return if (!path.isNullOrBlank()) "$base$path" else permalink
+    }
+
     suspend fun resolveEntry(entry: HdhubEntry, base: String): List<HdhubResolved> {
         val h = hostOf(entry.url)
         return when {
@@ -445,7 +604,7 @@ private object CineGoHdhub {
                 if (code.isBlank()) emptyList() else try {
                     val body = JSONObject().put("filecode", code).put("device", "android").toString()
                         .toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-                    val res = app.post("https://vidaraa.cc/api/stream", headers = headers(entry.url), requestBody = body, timeout = 20_000L)
+                    val res = app.post("https://vidaraa.cc/api/stream", headers = headers(entry.url), requestBody = body, timeout = 15_000L)
                     val stream = JSONObject(res.text).optString("streaming_url")
                     if (stream.startsWith("http")) listOf(HdhubResolved("Vidaraa", stream, mapOf("Referer" to "https://vidaraa.cc/"), true)) else emptyList()
                 } catch (_: Exception) {
@@ -455,12 +614,19 @@ private object CineGoHdhub {
             "hubstream" in h -> {
                 val hash = entry.url.substringAfter("#", "").substringBefore("&")
                 if (hash.isBlank()) emptyList() else try {
-                    val res = app.get("https://hubstream.art/api/public/resolve?file1=" + URLEncoder.encode(hash, "UTF-8"), timeout = 20_000L)
+                    val res = app.get("https://hubstream.art/api/public/resolve?file1=" + URLEncoder.encode(hash, "UTF-8"), timeout = 15_000L)
                     val target = JSONObject(res.text).optString("url")
                     if (target.startsWith("http")) listOf(HdhubResolved("HubStream", target, mapOf("Referer" to base), target.contains(".m3u8"))) else emptyList()
                 } catch (_: Exception) {
                     emptyList()
                 }
+            }
+            "hubcdn" in h -> {
+                val html = page(entry.url, base) ?: return emptyList()
+                val reurl = Regex("""var\s+reurl\s*=\s*"([^"]+)"""").find(html)?.groupValues?.get(1) ?: return emptyList()
+                val link = Regex("""link=(https?://[^&"']+)""").find(reurl)?.groupValues?.get(1)
+                    ?.let { URLDecoder.decode(it, "UTF-8") } ?: reurl
+                if (link.startsWith("http")) listOf(HdhubResolved("Instant", link, mapOf("Referer" to base), false)) else emptyList()
             }
             else -> listOf(
                 HdhubResolved(
@@ -485,19 +651,36 @@ class CineGoHDProvider : MainAPI() {
     override val loadLinksTimeoutMs: Long? = 3 * 60_000L
 
     override val mainPage = mainPageOf(
+        // Core & OTT
         "p4u:all" to "Latest",
+        "hdhub:trending" to "Trending",
+        "hdhub:/category/netflix/" to "Netflix",
+        "hdhub:/category/amazon-prime-video/" to "Prime Video",
         "p4u:type=movie" to "Movies",
-        "p4u:type=series" to "Series",
+        "p4u:type=series" to "Web Series",
+        // Industries & Languages
         "p4u:industry=bollywood" to "Bollywood",
         "p4u:industry=hollywood" to "Hollywood",
-        "p4u:industry=kollywood" to "Kollywood",
-        "p4u:industry=tollywood" to "Tollywood",
-        "p4u:genre=action" to "Action",
-        "p4u:genre=thriller" to "Thriller",
-        "hdhub:trending" to "Trending (HDHub4u)",
         "hdhub:/category/hindi-dubbed/" to "Hindi Dubbed",
         "hdhub:/category/south-hindi-movies/" to "South Hindi",
-        "hdhub:/category/web-series/" to "Web Series"
+        "hdhub:/category/dual-audio/" to "Dual Audio",
+        "p4u:industry=kollywood" to "Kollywood",
+        "p4u:industry=tollywood" to "Tollywood",
+        "p4u:industry=mollywood" to "Mollywood",
+        "hdhub:/category/punjabi/" to "Punjabi",
+        "hdhub:/category/marathi/" to "Marathi",
+        "hdhub:/category/gujarati/" to "Gujarati",
+        // Genres
+        "p4u:genre=action" to "Action",
+        "p4u:genre=adventure" to "Adventure",
+        "p4u:genre=animation" to "Animation",
+        "p4u:genre=comedy" to "Comedy",
+        "p4u:genre=crime" to "Crime",
+        "p4u:genre=drama" to "Drama",
+        "p4u:genre=horror" to "Horror",
+        "p4u:genre=romance" to "Romance",
+        "p4u:genre=science-fiction" to "Sci-Fi",
+        "p4u:genre=thriller" to "Thriller"
     )
 
     private val playCache = ConcurrentHashMap<String, P4uPlayPayload?>()
@@ -517,6 +700,18 @@ class CineGoHDProvider : MainAPI() {
         val parsed = json?.let { runCatching { parseJson<P4uSeriesPayload>(it) }.getOrNull() }
         seriesCache[url] = parsed
         return parsed
+    }
+
+    private fun mirrors(url: String, hosts: List<String>): List<String> {
+        if (hosts.isEmpty()) return emptyList()
+        val rest = url.removePrefix("https://").removePrefix("http://")
+        val host = rest.substringBefore('/')
+        val path = rest.substringAfter('/', "")
+        if (host.isEmpty() || path.isEmpty()) return emptyList()
+        return hosts.mapNotNull { raw ->
+            val alt = raw.removePrefix("https://").removePrefix("http://").trimEnd('/')
+            if (alt.isEmpty() || alt == host) null else "https://$alt/$path"
+        }.distinct()
     }
 
     private fun toP4uCard(item: P4uSearchItem): SearchResponse? {
@@ -539,8 +734,10 @@ class CineGoHDProvider : MainAPI() {
             val sub = request.data.removePrefix("hdhub:")
             val base = CineGoHdhub.domain()
             if (sub == "trending") {
-                val res = runCatching { app.get("https://dns.pingora.fyi/v2/ping", timeout = 20_000L).text }.getOrNull() ?: return newHomePageResponse(request.name, emptyList(), false)
-                val arr = runCatching { JSONObject(res).optJSONArray("tr") }.getOrNull() ?: return newHomePageResponse(request.name, emptyList(), false)
+                val res = runCatching { app.get("https://dns.pingora.fyi/v2/ping", timeout = 20_000L).text }.getOrNull()
+                    ?: return newHomePageResponse(request.name, emptyList(), false)
+                val arr = runCatching { JSONObject(res).optJSONArray("tr") }.getOrNull()
+                    ?: return newHomePageResponse(request.name, emptyList(), false)
                 val list = mutableListOf<SearchResponse>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
@@ -551,13 +748,17 @@ class CineGoHDProvider : MainAPI() {
                     if (title.isBlank() || !url.startsWith("http")) continue
                     val poster = obj.optString("image").takeIf { it.startsWith("http") }
                     val isSeries = obj.optBoolean("is_show", false) || CineGoHdhub.looksLikeSeries(obj.optString("name"))
-                    list.add(if (isSeries) newTvSeriesSearchResponse(title, "hdhub:$url", TvType.TvSeries) { posterUrl = poster } else newMovieSearchResponse(title, "hdhub:$url", TvType.Movie) { posterUrl = poster })
+                    list.add(
+                        if (isSeries) newTvSeriesSearchResponse(title, "hdhub:$url", TvType.TvSeries) { posterUrl = poster }
+                        else newMovieSearchResponse(title, "hdhub:$url", TvType.Movie) { posterUrl = poster }
+                    )
                 }
                 return newHomePageResponse(request.name, list, false)
             }
             val clean = sub.trimEnd('/')
             val url = if (page <= 1) "$base$clean/" else "$base$clean/page/$page/"
-            val doc = CineGoHdhub.page(url, "$base/")?.let { Jsoup.parse(it, url) } ?: return newHomePageResponse(request.name, emptyList(), false)
+            val doc = CineGoHdhub.page(url, "$base/")?.let { Jsoup.parse(it, url) }
+                ?: return newHomePageResponse(request.name, emptyList(), false)
             val items = CineGoHdhub.parseCards(doc, base).map { card ->
                 if (card.series) newTvSeriesSearchResponse(card.name, "hdhub:${card.url}", TvType.TvSeries) { posterUrl = card.poster }
                 else newMovieSearchResponse(card.name, "hdhub:${card.url}", TvType.Movie) { posterUrl = card.poster }
@@ -623,14 +824,29 @@ class CineGoHDProvider : MainAPI() {
             if (detail.series) {
                 val episodes = mutableListOf<Episode>()
                 for ((ep, _) in detail.entries.groupBy { it.episode ?: 0 }) {
-                    episodes.add(newEpisode("hdhub:$realUrl#hdhubep=$ep") {
+                    val dataJson = CineGoLinkData(
+                        source = "hdhub",
+                        url = "$realUrl#hdhubep=$ep",
+                        title = detail.title,
+                        year = detail.year,
+                        season = detail.season ?: 1,
+                        episode = ep
+                    ).toJson()
+                    episodes.add(newEpisode(dataJson) {
                         name = if (ep == 0) "Special" else "Episode $ep"
                         season = detail.season ?: 1
                         episode = ep
                     })
                 }
                 if (detail.packEntries.isNotEmpty()) {
-                    episodes.add(newEpisode("hdhub:$realUrl#hdhubep=pack") {
+                    val dataJson = CineGoLinkData(
+                        source = "hdhub",
+                        url = "$realUrl#hdhubep=pack",
+                        title = detail.title,
+                        year = detail.year,
+                        season = detail.season ?: 1
+                    ).toJson()
+                    episodes.add(newEpisode(dataJson) {
                         name = "Season Pack"
                         season = detail.season ?: 1
                         episode = if (detail.entries.isEmpty()) 1 else 0
@@ -642,7 +858,8 @@ class CineGoHDProvider : MainAPI() {
                     detail.score?.let { score = Score.from10(it.toString()) }
                 }
             }
-            return newMovieLoadResponse(detail.title, url, TvType.Movie, url) {
+            val dataJson = CineGoLinkData(source = "hdhub", url = realUrl, title = detail.title, year = detail.year).toJson()
+            return newMovieLoadResponse(detail.title, url, TvType.Movie, dataJson) {
                 posterUrl = detail.poster; plot = detail.plot; year = detail.year; tags = detail.tags
                 detail.score?.let { score = Score.from10(it.toString()) }
             }
@@ -657,7 +874,14 @@ class CineGoHDProvider : MainAPI() {
         if (realUrl.contains("/watch/")) {
             val play = parsePlay(realUrl, html) ?: return null
             val item = play.item ?: return null
-            val response = newMovieLoadResponse(item.title ?: "Unknown", url, TvType.Movie, url) {
+            val dataJson = CineGoLinkData(
+                source = "p4u",
+                url = realUrl,
+                title = item.title,
+                year = item.year(),
+                imdbId = item.imdb_id
+            ).toJson()
+            val response = newMovieLoadResponse(item.title ?: "Unknown", url, TvType.Movie, dataJson) {
                 posterUrl = item.poster_url?.takeIf { it.startsWith("http") }
                 backgroundPosterUrl = item.cover_url?.takeIf { it.startsWith("http") }
                 plot = item.overview?.takeIf { it.isNotBlank() }
@@ -686,8 +910,18 @@ class CineGoHDProvider : MainAPI() {
                 if (streamUrl == null && pagePath == null) continue
                 val topQ = ep.qualities.orEmpty().mapNotNull { it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull() }.maxOrNull()
                 val audio = ep.languages.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }.joinToString("/").takeIf { it.isNotBlank() }
-                val ref = P4uEpisodeRef(streamUrl, topQ?.toString(), audio, pagePath, sNo, eNo).toJson()
-                episodes.add(newEpisode("p4u:$ref") {
+                val dataJson = CineGoLinkData(
+                    source = "p4u",
+                    url = pagePath ?: realUrl,
+                    title = series.title,
+                    imdbId = series.imdb_id,
+                    season = sNo,
+                    episode = eNo,
+                    p4uStream = streamUrl,
+                    p4uQuality = topQ?.toString(),
+                    p4uAudio = audio
+                ).toJson()
+                episodes.add(newEpisode(dataJson) {
                     season = sNo; episode = eNo
                     name = ep.title?.takeIf { it.isNotBlank() } ?: "Episode $eNo"
                     posterUrl = ep.still?.takeIf { it.startsWith("http") }
@@ -710,83 +944,136 @@ class CineGoHDProvider : MainAPI() {
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        if (data.startsWith("hdhub:")) {
-            val raw = data.removePrefix("hdhub:")
-            val marker = "#hdhubep="
-            val postUrl = if (marker in raw) raw.substringBefore(marker) else raw
-            val markerVal = if (marker in raw) raw.substringAfter(marker) else null
-            val base = CineGoHdhub.domain()
-            val html = CineGoHdhub.page(postUrl, "$base/") ?: return false
-            val detail = CineGoHdhub.parseDetail(Jsoup.parse(html, postUrl), postUrl) ?: return false
-            val entries = when (markerVal) {
-                null, "pack" -> detail.packEntries
-                else -> detail.entries.filter { it.episode == markerVal.toIntOrNull() }.ifEmpty { detail.packEntries }
+    ): Boolean = coroutineScope {
+        val req = runCatching { parseJson<CineGoLinkData>(data) }.getOrNull()
+            ?: CineGoLinkData(source = if (data.startsWith("hdhub:")) "hdhub" else "p4u", url = data.removePrefix("hdhub:").removePrefix("p4u:"))
+
+        val emitted = AtomicInteger(0)
+        val jobs = listOf(
+            // 1. Primary Play4u (or cross-match Play4u by title)
+            async {
+                val ok = if (req.source == "p4u") {
+                    loadPlay4u(req, callback)
+                } else {
+                    val q = req.title?.takeIf { it.isNotBlank() } ?: return@async false
+                    CineGoPlay4u.refreshDomain()
+                    val match = CineGoPlay4u.search(q, 1)?.items?.firstOrNull()?.watch ?: return@async false
+                    loadPlay4u(req.copy(url = match, p4uStream = null), callback)
+                }
+                if (ok) emitted.incrementAndGet()
+            },
+            // 2. HDHub4u (direct or cross-match by imdbId / title)
+            async {
+                val ok = if (req.source == "hdhub") {
+                    loadHdhub(req.url, subtitleCallback, callback)
+                } else {
+                    val base = CineGoHdhub.domain()
+                    val query = req.imdbId?.takeIf { it.isNotBlank() } ?: req.title?.takeIf { it.isNotBlank() } ?: return@async false
+                    val postUrl = CineGoHdhub.findBestPostUrl(query, base) ?: return@async false
+                    val target = if (req.episode != null) "$postUrl#hdhubep=${req.episode}" else postUrl
+                    loadHdhub(target, subtitleCallback, callback)
+                }
+                if (ok) emitted.incrementAndGet()
+            },
+            // 3. BingeAPI (auto-match by imdbId)
+            async {
+                val imdb = req.imdbId?.takeIf { it.startsWith("tt") } ?: return@async
+                if (CineGoBinge.invoke(imdb, req.season, req.episode, subtitleCallback, callback)) {
+                    emitted.incrementAndGet()
+                }
             }
-            if (entries.isEmpty()) return false
-            val seen = Collections.synchronizedSet(mutableSetOf<String>())
-            val emitted = AtomicInteger(0)
-            val lock = Any()
-            coroutineScope {
-                val gate = Semaphore(8)
-                entries.map { entry ->
-                    async {
-                        gate.withPermit {
-                            try {
-                                for (resolved in CineGoHdhub.resolveEntry(entry, base)) {
-                                    if (!seen.add(resolved.url)) continue
-                                    val link = newExtractorLink(
-                                        source = name,
-                                        name = "${entry.quality} ${resolved.name}".trim(),
-                                        url = resolved.url,
-                                        type = if (resolved.isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                                    ) {
-                                        quality = entry.qualityInt
-                                        headers = resolved.headers + ("User-Agent" to CineGoHdhub.UA)
-                                        referer = resolved.headers["Referer"] ?: "$base/"
-                                    }
-                                    synchronized(lock) { callback(link) }
-                                    emitted.incrementAndGet()
-                                    resolved.subtitle?.let { sub ->
-                                        val subFile = newSubtitleFile("English", sub)
-                                        synchronized(lock) { subtitleCallback(subFile) }
-                                    }
+        )
+        jobs.awaitAll()
+        emitted.get() > 0
+    }
+
+    private suspend fun loadHdhub(
+        raw: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val marker = "#hdhubep="
+        val postUrl = if (marker in raw) raw.substringBefore(marker) else raw
+        val markerVal = if (marker in raw) raw.substringAfter(marker) else null
+        val base = CineGoHdhub.domain()
+        val html = CineGoHdhub.page(postUrl, "$base/") ?: return false
+        val detail = CineGoHdhub.parseDetail(Jsoup.parse(html, postUrl), postUrl) ?: return false
+        val entries = when (markerVal) {
+            null, "pack" -> detail.packEntries
+            else -> detail.entries.filter { it.episode == markerVal.toIntOrNull() }.ifEmpty { detail.packEntries }
+        }
+        if (entries.isEmpty()) return false
+        val seen = Collections.synchronizedSet(mutableSetOf<String>())
+        val emitted = AtomicInteger(0)
+        val lock = Any()
+        coroutineScope {
+            val gate = Semaphore(6)
+            entries.map { entry ->
+                async {
+                    gate.withPermit {
+                        try {
+                            for (resolved in CineGoHdhub.resolveEntry(entry, base)) {
+                                if (!seen.add(resolved.url)) continue
+                                val link = newExtractorLink(
+                                    source = name,
+                                    name = "CineGoHD [${entry.quality} ${resolved.name}]".trim(),
+                                    url = resolved.url,
+                                    type = if (resolved.isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                                ) {
+                                    quality = entry.qualityInt
+                                    headers = resolved.headers + ("User-Agent" to CineGoHdhub.UA)
+                                    referer = resolved.headers["Referer"] ?: "$base/"
                                 }
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                Log.d(name, "hdhub: ${e.message}")
+                                synchronized(lock) { callback(link) }
+                                emitted.incrementAndGet()
+                                resolved.subtitle?.let { sub ->
+                                    val subFile = newSubtitleFile("English", sub)
+                                    synchronized(lock) { subtitleCallback(subFile) }
+                                }
                             }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            Log.d(name, "hdhub: ${e.message}")
                         }
                     }
-                }.awaitAll()
-            }
-            return emitted.get() > 0
+                }
+            }.awaitAll()
         }
+        return emitted.get() > 0
+    }
 
-        val raw = data.removePrefix("p4u:")
-        val ref = runCatching { parseJson<P4uEpisodeRef>(raw) }.getOrNull()
-        if (ref?.u != null) {
-            emitP4u("CineGoHD", ref.u, ref.q, ref.a, callback)
+    private suspend fun loadPlay4u(
+        req: CineGoLinkData,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        if (!req.p4uStream.isNullOrBlank()) {
+            emitP4u("CineGoHD", req.p4uStream, req.p4uQuality, req.p4uAudio, callback)
             return true
         }
-        val targetUrl = ref?.p ?: raw
-        val html = CineGoPlay4u.page(targetUrl) ?: return false
+        val html = CineGoPlay4u.page(req.url) ?: return false
         val sealKey = CineGoPlay4u.sealKeyOf(html)
-        val play = parsePlay(targetUrl, html)
+        val play = parsePlay(req.url, html) ?: return false
         var emitted = false
-        for (st in play?.streams.orEmpty()) {
+        for (st in play.streams) {
             val link = CineGoPlay4u.unseal(st.m3u8_url, sealKey).takeIf { it.startsWith("http") }
                 ?: st.domain_name?.takeIf { it.isNotBlank() }?.let { d ->
                     st.m3u8_path?.takeIf { it.startsWith("/") }?.let { p -> "https://$d$p" }
                 } ?: continue
+            val label = st.label?.ifBlank { "CineGoHD" } ?: "CineGoHD"
             val audio = st.languages.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }.joinToString("/").takeIf { it.isNotBlank() }
             val q = st.qualities.orEmpty().mapNotNull { it.height ?: it.slug?.removeSuffix("p")?.toIntOrNull() }.maxOrNull()?.toString()
-            emitP4u(st.label?.ifBlank { "CineGoHD" } ?: "CineGoHD", link, q, audio, callback)
+            emitP4u(label, link, q, audio, callback)
+            mirrors(link, play.rv).forEachIndexed { idx, mirror ->
+                emitP4u("$label Mirror ${idx + 2}", mirror, q, audio, callback)
+            }
             emitted = true
         }
         if (!emitted) {
-            val fallback = play?.item?.video_url?.takeIf { it.startsWith("http") } ?: return false
+            val fallback = play.item?.video_url?.takeIf { it.startsWith("http") } ?: return false
             emitP4u("CineGoHD", fallback, null, null, callback)
+            mirrors(fallback, play.rv).forEachIndexed { idx, mirror ->
+                emitP4u("CineGoHD Mirror ${idx + 2}", mirror, null, null, callback)
+            }
             emitted = true
         }
         return emitted
