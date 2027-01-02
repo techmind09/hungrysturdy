@@ -43,8 +43,8 @@ class SflixProvider : MainAPI() {
 
         val WEB_DOMAINS = listOf(
             "https://h5-api.aoneroom.com",
-            "https://sflix.film",
             "https://moviesstreaming.site",
+            "https://sflix.film",
         )
 
         val MOVIEBOX_API_HOSTS = listOf(
@@ -177,14 +177,32 @@ class SflixProvider : MainAPI() {
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/" to "Trending - Featured",
-        "$mainUrl/ranking-list?id=5514044369772445984&page_from=more_SUBJECTS_MOVIE" to "Trending - Trending Now",
+        "$mainUrl/" to "Home - Featured",
+        // Trending / Popular (from live sflix.film homepage)
         "$mainUrl/ranking-list?id=1232643093049001320&page_from=more_SUBJECTS_MOVIE" to "Trending - Popular Series",
         "$mainUrl/ranking-list?id=997144265920760504&page_from=more_SUBJECTS_MOVIE" to "Trending - Popular Movies",
-        "$mainUrl/ranking-list?id=5692654647815587592&page_from=more_SUBJECTS_MOVIE" to "Trending - Cinema",
+        "$mainUrl/ranking-list?id=2529702013798074864&page_from=more_SUBJECTS_MOVIE" to "Trending - New Releases 2026",
+        "$mainUrl/ranking-list?id=8109661952110199232&page_from=more_SUBJECTS_MOVIE" to "Trending - Hot Returnings 2026",
         "$mainUrl/upcoming" to "Trending - Coming Soon",
-        "$mainUrl/ranking-list?id=1067246098818943288&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Series",
-        "$mainUrl/ranking-list?id=6843072545655603600&page_from=more_SUBJECTS_MOVIE" to "Trending - Top Movies",
+        // Categories
+        "$mainUrl/ranking-list?id=6978603205429526968&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Thriller",
+        "$mainUrl/ranking-list?id=7269188813871016696&page_from=more_SUBJECTS_MOVIE" to "Category - Action Movies",
+        "$mainUrl/ranking-list?id=8785384881686725944&page_from=more_SUBJECTS_MOVIE" to "Category - Comedy",
+        "$mainUrl/ranking-list?id=7219449993227633120&page_from=more_SUBJECTS_MOVIE" to "Category - Epic Fantasy",
+        "$mainUrl/ranking-list?id=6934224112055632896&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Fantasy",
+        "$mainUrl/ranking-list?id=1746633591129342248&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Romance",
+        "$mainUrl/ranking-list?id=7317586330186645624&page_from=more_SUBJECTS_MOVIE" to "Category - Superhero Series",
+        "$mainUrl/ranking-list?id=3130672938110833528&page_from=more_SUBJECTS_MOVIE" to "Category - Adult Animation",
+        "$mainUrl/ranking-list?id=5475136475249497544&page_from=more_SUBJECTS_MOVIE" to "Category - Gangster & Crime",
+        "$mainUrl/ranking-list?id=8614980535946986176&page_from=more_SUBJECTS_MOVIE" to "Category - Horror Movies",
+        "$mainUrl/ranking-list?id=4771418302981753176&page_from=more_SUBJECTS_MOVIE" to "Category - Christmas Movies 2026",
+        "$mainUrl/ranking-list?id=8892055635953697752&page_from=more_SUBJECTS_MOVIE" to "Category - BL Story",
+        "$mainUrl/ranking-list?id=62133389738001440&page_from=more_SUBJECTS_MOVIE" to "Category - Anime (English Dub)",
+        // Country / Regional
+        "$mainUrl/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "Country - South Korea (K-Drama)",
+        "$mainUrl/ranking-list?id=173752404280836544&page_from=more_SUBJECTS_MOVIE" to "Country - China (C-Drama)",
+        "$mainUrl/ranking-list?genre=Nollywood&page_from=COUNTRY" to "Country - Nigeria (Nollywood)",
+        // OTT platforms (still used by site filters)
         "$mainUrl/ranking-list?platform=Netflix&page_from=OTT" to "OTT - Netflix",
         "$mainUrl/ranking-list?platform=PrimeVideo&page_from=OTT" to "OTT - Amazon Prime Video",
         "$mainUrl/ranking-list?platform=DisneyPlus&page_from=OTT" to "OTT - Disney+",
@@ -198,32 +216,8 @@ class SflixProvider : MainAPI() {
         "$mainUrl/ranking-list?platform=SonyLIV&page_from=OTT" to "OTT - SonyLIV",
         "$mainUrl/ranking-list?id=3741804521853438336&page_from=more_SUBJECTS_MOVIE" to "OTT - BET+",
         "$mainUrl/ranking-list?platform=Viu&page_from=OTT" to "OTT - Viu",
-        "$mainUrl/ranking-list?id=6978603205429526968&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Thriller",
-        "$mainUrl/ranking-list?id=4516404531735022304&page_from=more_SUBJECTS_MOVIE" to "Category - Action & Adventure",
-        "$mainUrl/ranking-list?id=8785384881686725944&page_from=more_SUBJECTS_MOVIE" to "Category - Comedy",
-        "$mainUrl/ranking-list?id=7219449993227633120&page_from=more_SUBJECTS_MOVIE" to "Category - Epic Fantasy",
-        "$mainUrl/ranking-list?id=6934224112055632896&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Fantasy",
-        "$mainUrl/ranking-list?id=1746633591129342248&page_from=more_SUBJECTS_MOVIE" to "Category - Teen Romance",
-        "$mainUrl/ranking-list?id=7317586330186645624&page_from=more_SUBJECTS_MOVIE" to "Category - Superhero Series",
-        "$mainUrl/ranking-list?id=3130672938110833528&page_from=more_SUBJECTS_MOVIE" to "Category - Adult Animation",
-        "$mainUrl/ranking-list?id=8434602210994128512&page_from=more_SUBJECTS_MOVIE" to "Category - Top Anime",
-        "$mainUrl/ranking-list?id=5475136475249497544&page_from=more_SUBJECTS_MOVIE" to "Category - Gangster & Crime",
-        "$mainUrl/ranking-list?id=537172945375056936&page_from=more_SUBJECTS_MOVIE" to "Category - Hot Short TV",
-        "$mainUrl/ranking-list?id=4771418302981753176&page_from=more_SUBJECTS_MOVIE" to "Category - Holiday Specials",
-        "$mainUrl/ranking-list?id=8892055635953697752&page_from=more_SUBJECTS_MOVIE" to "Category - BL Story",
-        "$mainUrl/ranking-list?id=8019599703232971616&page_from=more_SUBJECTS_MOVIE" to "Country - Hollywood (USA)",
-        "$mainUrl/ranking-list?id=1440506765396822800&page_from=more_SUBJECTS_MOVIE" to "Country - Western TV",
-        "$mainUrl/ranking-list?id=414907768299210008&page_from=more_SUBJECTS_MOVIE" to "Country - Bollywood (India)",
-        "$mainUrl/ranking-list?id=3859721901924910512&page_from=more_SUBJECTS_MOVIE" to "Country - South Indian",
-        "$mainUrl/ranking-list?id=4903182713986896328&page_from=more_SUBJECTS_MOVIE" to "Country - Indian Drama",
-        "$mainUrl/ranking-list?id=2602566563471442096&page_from=more_SUBJECTS_MOVIE" to "Country - Punjabi",
-        "$mainUrl/ranking-list?id=4380734070238626200&page_from=more_SUBJECTS_MOVIE" to "Country - South Korea (K-Drama)",
-        "$mainUrl/ranking-list?id=8624142774394406504&page_from=more_SUBJECTS_MOVIE" to "Country - China (C-Drama)",
-        "$mainUrl/ranking-list?id=5177200225164885656&page_from=more_SUBJECTS_MOVIE" to "Country - Turkey",
-        "$mainUrl/ranking-list?genre=Nollywood&page_from=COUNTRY" to "Country - Nigeria (Nollywood)",
-        "$mainUrl/ranking-list?country=UK&page_from=COUNTRY" to "Country - United Kingdom",
-        "$mainUrl/ranking-list?country=Japan&page_from=COUNTRY" to "Country - Japan",
     )
+
 
     private fun optCleanString(arr: JSONArray, index: Int): String? {
         if (index < 0 || index >= arr.length() || arr.isNull(index)) return null
@@ -240,12 +234,25 @@ class SflixProvider : MainAPI() {
         if (trimmed.startsWith("blob:", ignoreCase = true)) return true
         if (trimmed.startsWith("data:", ignoreCase = true)) return true
         if (trimmed.startsWith("magnet:", ignoreCase = true)) return true
-        // Anti-piracy dummy "Please update your app" clip (known hash / path)
+        // Anti-piracy dummy clips ("Please update your app", ~23s)
         if (trimmed.contains("b164fbfb43477929", ignoreCase = true)) return true
+        if (trimmed.contains("80da52722ee7de7a4303290af6783424", ignoreCase = true)) return true
         if (trimmed.contains("macdn.aoneroom.com/other/", ignoreCase = true)) return true
         if (trimmed.contains("/other/dummy", ignoreCase = true)) return true
         if (trimmed.contains("please_update", ignoreCase = true)) return true
         if (trimmed.contains("update_your_app", ignoreCase = true)) return true
+        return false
+    }
+
+    /** True when play API returned the known anti-piracy placeholder instead of real media. */
+    private fun isDummyStreamNode(item: JsonNode?): Boolean {
+        if (item == null || item.isMissingNode || item.isNull) return true
+        val url = decodeEntities(item.get("url")?.asText().orEmpty())
+        if (isInvalidMediaUrl(url)) return true
+        val duration = item.get("duration")?.asInt(-1) ?: -1
+        // Official trap is a ~21–23 second clip with empty signCookie
+        val sign = item.get("signCookie")?.asText().orEmpty()
+        if (duration in 1..30 && sign.isBlank() && url.contains("macdn.aoneroom.com", true)) return true
         return false
     }
 
@@ -939,10 +946,7 @@ class SflixProvider : MainAPI() {
     private fun hasPlayableStreams(data: JsonNode?): Boolean {
         if (data == null || data.isMissingNode || data.isNull) return false
         return listOf("dash", "hls", "streams").any { key ->
-            data.get(key)?.takeIf { it.isArray }?.any {
-                val u = decodeEntities(it.get("url")?.asText().orEmpty())
-                !isInvalidMediaUrl(u)
-            } == true
+            data.get(key)?.takeIf { it.isArray }?.any { !isDummyStreamNode(it) } == true
         }
     }
 
@@ -970,6 +974,7 @@ class SflixProvider : MainAPI() {
                     val signHeaderKey = (obj["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
                     val resolvedUrl = extractRealStreamUrl(rawUrl, signCookie)
                     if (isInvalidMediaUrl(resolvedUrl)) return@forEach
+                    if (signCookie.isNullOrBlank() && resolvedUrl.contains("macdn.aoneroom.com/other/", true)) return@forEach
 
                     val isDash = resolvedUrl.endsWith(".mpd", true) || resolvedUrl.contains("/dash/")
                     val isM3u8 = resolvedUrl.endsWith(".m3u8", true) || resolvedUrl.contains(".m3u8?")
@@ -1373,6 +1378,8 @@ class SflixProvider : MainAPI() {
                         val signHeaderKey = item.get("signHeaderKey")?.asText()?.takeUnless { it.isBlank() } ?: "X-MB-Token"
                         val streamUrl = extractRealStreamUrl(rawUrl, signCookie)
                         if (isInvalidMediaUrl(streamUrl)) return
+                        // Skip anti-piracy placeholder (empty sign + short duration on macdn/other)
+                        if (signCookie.isNullOrBlank() && streamUrl.contains("macdn.aoneroom.com/other/", true)) return
                         val resolutions = item.get("resolutions")?.asText() ?: ""
                         val streamId = item.get("id")?.asText() ?: server.id
 
