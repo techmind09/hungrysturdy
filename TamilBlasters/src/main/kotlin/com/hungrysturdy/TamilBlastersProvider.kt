@@ -1,7 +1,9 @@
 package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.utils.*
+import java.net.URLEncoder
 import org.jsoup.nodes.Element
 
 class TamilBlastersProvider : MainAPI() {
@@ -95,7 +97,8 @@ class TamilBlastersProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val url = "$mainUrl/?s=${query.encodeUri()}"
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "$mainUrl/?s=$encoded"
         val doc = app.get(url).document
         return doc.select("article.tb-card").mapNotNull { it.toSearchResult() }
     }
@@ -156,6 +159,7 @@ class TamilBlastersProvider : MainAPI() {
             .distinctBy { it.url }
 
         val isSeries = url.contains("/show/") || doc.selectFirst(".tb-ep-list") != null
+        val actors = listOfNotNull(director).map { Actor(it) }
 
         return if (isSeries) {
             val episodes = doc.select(".tb-ep-btn").mapIndexed { index, btn ->
@@ -169,22 +173,22 @@ class TamilBlastersProvider : MainAPI() {
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 posterUrl = poster
                 this.year = year
-                plot = plot
+                this.plot = plot
                 this.tags = tags
                 score = rating?.let { Score.from10(it) }
                 this.recommendations = recommendations
-                addActors(listOfNotNull(director).map { Actor(it) })
+                addActors(actors)
             }
         } else {
             newMovieLoadResponse(title, url, TvType.Movie, combinedData) {
                 posterUrl = poster
                 this.year = year
-                plot = plot
+                this.plot = plot
                 this.tags = tags
                 this.duration = duration
                 score = rating?.let { Score.from10(it) }
                 this.recommendations = recommendations
-                addActors(listOfNotNull(director).map { Actor(it) })
+                addActors(actors)
             }
         }
     }
@@ -268,3 +272,4 @@ class TamilBlastersProvider : MainAPI() {
         }
     }
 }
+
