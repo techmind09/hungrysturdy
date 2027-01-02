@@ -157,7 +157,7 @@ class Mp4MoviezProvider : MainAPI() {
             title.contains("season", ignoreCase = true)
 
         return if (isSeries) {
-            newTvSeriesLoadResponse(title, downloadHubUrl, TvType.TvSeries, emptyList()) {
+            newTvSeriesLoadResponse(title, downloadHubUrl, TvType.TvSeries, emptyList<Episode>()) {
                 posterUrl = poster
                 this.plot = plot
                 this.tags = tags
@@ -165,7 +165,7 @@ class Mp4MoviezProvider : MainAPI() {
                 this.actors = actors
             }
         } else {
-            newMovieLoadResponse(title, downloadHubUrl, TvType.Movie, emptyList()) {
+            newMovieLoadResponse(title, downloadHubUrl, TvType.Movie, emptyList<String>()) {
                 posterUrl = poster
                 this.plot = plot
                 this.tags = tags
@@ -213,7 +213,7 @@ class Mp4MoviezProvider : MainAPI() {
                 resolved.contains("dl.php") -> {
                     val quality = parseQualityFromText("$label $resolved")
                     callback(
-                        newExtractorLink<ExtractorLink>(
+                        newExtractorLink(
                             source = "$name DL",
                             name = label.ifBlank { "Mp4Moviez Download" },
                             url = resolved,
@@ -273,7 +273,7 @@ class Mp4MoviezProvider : MainAPI() {
                 .ifBlank { "Direct Server" }
 
             callback(
-                newExtractorLink<ExtractorLink>(
+                newExtractorLink(
                     source = "Mp4MoviezHD",
                     name = "$serverLabel (${Qualities.getStringByInt(quality)})",
                     url = fullUrl,
