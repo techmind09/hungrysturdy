@@ -2,13 +2,14 @@ package com.hungrysturdy
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 
 class FilmyZilaProvider : MainAPI() {
-    override var mainUrl = "https://filmzilla.net"
+    override var mainUrl = "https://filmlyzila.in"
     override var name = "FilmyZilla"
     override val hasMainPage = true
     override var lang = "hi"
@@ -19,58 +20,125 @@ class FilmyZilaProvider : MainAPI() {
         TvType.Anime
     )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val filesDlExtractor = FilesDlExtractor()
 
-    @kotlinx.serialization.Serializable
-    data class CloudLinkItem(
+    private data class CloudLinkItem(
         val url: String,
         val label: String
     )
 
     override val mainPage = mainPageOf(
-        "$mainUrl/page/" to "Latest Updates",
-        "$mainUrl/bollywood-hindi-movies/page/" to "Bollywood Hindi Movies",
-        "$mainUrl/hollywood-hindi-movies/page/" to "Hollywood Hindi Movies",
-        "$mainUrl/south-hindi-dubbed-movie/page/" to "South Hindi Dubbed",
-        "$mainUrl/web-series/page/" to "Web Series",
-        "$mainUrl/punjabi-movies/page/" to "Punjabi Movies",
-        "$mainUrl/animation-movies/page/" to "Animation Movies",
-        "$mainUrl/japanese-anime/page/" to "Japanese Anime",
-        "$mainUrl/marvel-hollywood-movies/page/" to "Marvel Hollywood Movies",
-        "$mainUrl/imdb-top-movies/page/" to "IMDB Top Movies"
+        "$mainUrl/" to "Trending & Latest",
+        "$mainUrl/treding-movies/" to "Trending Movies",
+        "$mainUrl/animation-movies/" to "Animation Movies",
+        "$mainUrl/bollywood-hindi-movies/" to "Bollywood Hindi Movies",
+        "$mainUrl/hollywood-hindi-movies/" to "Hollywood Hindi Movies",
+        "$mainUrl/hq-dubbed-movies-uncut/" to "HQ Dubbed Movies UnCut",
+        "$mainUrl/hq-hindi-dub-movie-with-ads/" to "HQ Hindi Dub Movie With ads",
+        "$mainUrl/imdb-top-movies/" to "IMDB Top Movies",
+        "$mainUrl/japanese-anime/" to "Japanese Anime",
+        "$mainUrl/marvel-hollywood-movies/" to "Marvel Hollywood Movies",
+        "$mainUrl/punjabi-movies/" to "Punjabi Movies",
+        "$mainUrl/south-hindi-dubbed-movie/" to "South Hindi Dubbed Movie",
+        "$mainUrl/movies/" to "Movies",
+        "$mainUrl/web-series/" to "Web Series"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val url = if (page == 1) {
-            request.data.replace("/page/", "/")
-        } else {
-            "${request.data}$page/"
+        val base = request.data.trimEnd('/')
+        val url = if (page <= 1) "$base/" else "$base/page/$page/"
+
+        val response = app.get(url, referer = mainUrl)
+        val document = response.document
+        val pageBase = response.url.ifBlank { url }
+
+        val hasNext = document.select("div.fz-pagination a").any {
+            it.text().contains("Next", ignoreCase = true) || it.attr("href").contains("/page/${page + 1}")
         }
 
-        val document = app.get(url).document
-        val home = document.select("div.fz-movie-row").mapNotNull {
-            it.toSearchResult()
+        // Home page par agar "Trending" aur "Latest Updates" alag sections me hain to unhe alag lists me dikhayein
+        if (base == mainUrl && page <= 1) {
+            val sectionedLists = extractHomeSections(document, pageBase)
+            if (sectionedLists.isNotEmpty()) {
+                return newHomePageResponse(sectionedLists, hasNext = hasNext)
+            }
         }
 
-        val hasNext = document.select("div.fz-pagination a:contains(Next)").isNotEmpty()
-        return newHomePageResponse(request.name, home, hasNext)
+        val rows = document.select("div.fz-movie-row")
+        val items = rows.mapNotNull { it.toSearchResult(pageBase) }
+
+        return newHomePageResponse(
+            HomePageList(
+                name = request.name,
+                list = items,
+                isHorizontalImages = false
+            ),
+            hasNext = hasNext
+        )
     }
 
-    private fun Element.toSearchResult(): SearchResponse? {
-        val titleElement = this.selectFirst("a.fz-title-link") ?: return null
-        val title = titleElement.selectFirst("div.fz-title")?.text()?.trim() ?: return null
-        val href = fixUrl(titleElement.attr("href"))
+    private fun extractHomeSections(document: Document, pageBase: String): List<HomePageList> {
+        val bodyChildren = document.body()?.children() ?: return emptyList()
+        val sections = mutableListOf<HomePageList>()
 
-        val posterUrl = this.selectFirst("img.fz-poster")?.let { img ->
-            val src = img.attr("src")
-            if (src.isNotBlank()) fixUrl(src) else null
+        var currentTitle: String? = null
+        val currentItems = mutableListOf<SearchResponse>()
+
+        fun flush() {
+            val title = currentTitle?.trim().orEmpty()
+            if (title.isNotBlank() && currentItems.isNotEmpty()) {
+                sections.add(
+                    HomePageList(
+                        name = title,
+                        list = currentItems.toList(),
+                        isHorizontalImages = false
+                    )
+                )
+            }
+            currentItems.clear()
         }
 
+        for (el in bodyChildren) {
+            if (el.hasClass("head")) {
+                val heading = el.text().trim()
+                if (heading.contains("Trending", ignoreCase = true) ||
+                    heading.contains("Latest Updates", ignoreCase = true)
+                ) {
+                    flush()
+                    currentTitle = heading
+                } else if (currentTitle != null) {
+                    flush()
+                    currentTitle = null
+                }
+            } else if (currentTitle != null && el.hasClass("fz-movie-row")) {
+                el.toSearchResult(pageBase)?.let { currentItems.add(it) }
+            }
+        }
+        flush()
+
+        return sections
+    }
+
+    private fun Element.toSearchResult(pageBase: String = mainUrl): SearchResponse? {
+        val titleElement = this.selectFirst("a.fz-title-link") ?: return null
+        val title = titleElement.selectFirst("div.fz-title")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+
+        val rawHref = titleElement.attr("href").trim()
+        if (rawHref.isBlank()) return null
+        val href = resolveUrl(pageBase, rawHref)
+
+        val img = this.selectFirst("img.fz-poster, img")
+        val rawPoster = img?.attr("src")?.trim()?.takeIf { it.isNotBlank() }
+            ?: img?.attr("data-src")?.trim()?.takeIf { it.isNotBlank() }
+            ?: img?.attr("data-thumb")?.trim()?.takeIf { it.isNotBlank() }
+        val posterUrl = rawPoster?.let { resolveUrl(pageBase, it) }
+
+        val categoryText = this.selectFirst("div.fz-category")?.text().orEmpty()
         val isSeries = title.contains("S0", ignoreCase = true) ||
             title.contains("Season", ignoreCase = true) ||
             title.contains("Episode", ignoreCase = true) ||
-            this.selectFirst("div.fz-category")?.text()?.contains("Web Series", ignoreCase = true) == true
+            categoryText.contains("Web Series", ignoreCase = true)
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
@@ -83,16 +151,22 @@ class FilmyZilaProvider : MainAPI() {
         }
     }
 
+    private fun resolveUrl(base: String, raw: String): String {
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        val cleanBase = base.trimEnd('/')
+        return if (raw.startsWith("/")) "$cleanBase$raw" else "$cleanBase/$raw"
+    }
+
     override suspend fun search(query: String): List<SearchResponse> {
         val searchUrl = "$mainUrl/index.php?do=search&subaction=search&story=$query"
-        val document = app.get(searchUrl).document
-        return document.select("div.fz-movie-row").mapNotNull {
-            it.toSearchResult()
-        }
+        val document = app.get(searchUrl, referer = mainUrl).document
+        return document.select("div.fz-movie-row").mapNotNull { it.toSearchResult(mainUrl) }
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url).document
+        val response = app.get(url, referer = mainUrl)
+        val document = response.document
+        val pageBase = response.url.ifBlank { url }
 
         val infoMap = mutableMapOf<String, String>()
         document.select("section.fz-classic-info div.fz-classic-line").forEach { line ->
@@ -108,8 +182,8 @@ class FilmyZilaProvider : MainAPI() {
             ?: return null
 
         val poster = document.selectFirst("section.fz-classic-info div.fz-classic-poster img")?.let { img ->
-            val src = img.attr("src").ifBlank { img.attr("data-thumb") }
-            fixUrlNull(src)
+            val src = img.attr("src").ifBlank { img.attr("data-thumb") }.trim()
+            if (src.isNotBlank()) resolveUrl(pageBase, src) else null
         }
 
         val genres = infoMap["genre"]
@@ -128,9 +202,9 @@ class FilmyZilaProvider : MainAPI() {
             ?.filter { it.actor.name.isNotBlank() }
 
         val recommendations = document.select("div.head:contains(Related Movies) ~ div.fz-movie-row")
-            .mapNotNull { it.toSearchResult() }
+            .mapNotNull { it.toSearchResult(pageBase) }
 
-        val episodeGroups = extractEpisodeGroups(document)
+        val episodeGroups = extractEpisodeGroups(document, pageBase)
         val isSeries = episodeGroups.isNotEmpty() ||
             title.contains("S0", ignoreCase = true) ||
             title.contains("Season", ignoreCase = true) ||
@@ -140,15 +214,15 @@ class FilmyZilaProvider : MainAPI() {
         return if (isSeries) {
             val episodes = if (episodeGroups.isNotEmpty()) {
                 episodeGroups.mapIndexed { idx, (epNumber, items) ->
-                    newEpisode(json.encodeToString(items)) {
+                    newEpisode(encodeItems(items)) {
                         this.name = "Episode $epNumber"
                         this.episode = epNumber.toIntOrNull() ?: (idx + 1)
                     }
                 }
             } else {
-                val fallbackItems = extractDownloadItems(document)
+                val fallbackItems = extractDownloadItems(document, pageBase)
                 listOf(
-                    newEpisode(json.encodeToString(fallbackItems)) {
+                    newEpisode(encodeItems(fallbackItems)) {
                         this.name = title
                         this.episode = 1
                     }
@@ -165,8 +239,8 @@ class FilmyZilaProvider : MainAPI() {
                 this.recommendations = recommendations
             }
         } else {
-            val movieItems = extractDownloadItems(document)
-            val dataPayload = if (movieItems.isNotEmpty()) json.encodeToString(movieItems) else url
+            val movieItems = extractDownloadItems(document, pageBase)
+            val dataPayload = if (movieItems.isNotEmpty()) encodeItems(movieItems) else url
 
             newMovieLoadResponse(title, url, TvType.Movie, dataPayload) {
                 this.posterUrl = poster
@@ -180,18 +254,43 @@ class FilmyZilaProvider : MainAPI() {
         }
     }
 
-    private fun extractDownloadItems(document: org.jsoup.nodes.Document): List<CloudLinkItem> {
+    private fun encodeItems(items: List<CloudLinkItem>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("url", item.url)
+                    put("label", item.label)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeItems(raw: String): List<CloudLinkItem> = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val u = obj.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val l = obj.optString("label")
+                add(CloudLinkItem(u, l))
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun extractDownloadItems(document: Document, pageBase: String): List<CloudLinkItem> {
         val primary = document.select("div.download-area a.download[href]")
         val source = if (primary.isNotEmpty()) primary else document.select("div.download-area div.dlink a[href]")
         return source.map { anchor ->
             CloudLinkItem(
-                url = fixUrl(anchor.attr("href")),
+                url = resolveUrl(pageBase, anchor.attr("href").trim()),
                 label = anchor.text().trim()
             )
         }.distinctBy { it.url }
     }
 
-    private fun extractEpisodeGroups(document: org.jsoup.nodes.Document): List<Pair<String, List<CloudLinkItem>>> {
+    private fun extractEpisodeGroups(document: Document, pageBase: String): List<Pair<String, List<CloudLinkItem>>> {
         val container = document.selectFirst("div.download-area center > div, div.download-area")
             ?: return emptyList()
 
@@ -219,7 +318,7 @@ class FilmyZilaProvider : MainAPI() {
                         val epKey = currentEpisode ?: "01"
                         groups.getOrPut(epKey) { mutableListOf() }.add(
                             CloudLinkItem(
-                                url = fixUrl(anchor.attr("href")),
+                                url = resolveUrl(pageBase, anchor.attr("href").trim()),
                                 label = anchor.text().trim()
                             )
                         )
@@ -241,10 +340,10 @@ class FilmyZilaProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val items: List<CloudLinkItem> = if (data.trimStart().startsWith("[")) {
-            runCatching { json.decodeFromString<List<CloudLinkItem>>(data) }.getOrDefault(emptyList())
+            decodeItems(data)
         } else {
-            val doc = app.get(data).document
-            extractDownloadItems(doc)
+            val resp = app.get(data, referer = mainUrl)
+            extractDownloadItems(resp.document, resp.url.ifBlank { data })
         }
 
         var found = false
