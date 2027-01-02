@@ -33,15 +33,15 @@ class FilmyZilaProvider(
         "$mainUrl/south-hindi-dubbed-movie/" to "South Hindi Dubbed Movie",
         "$mainUrl/bollywood-hindi-movies/" to "Bollywood Hindi Movies",
         "$mainUrl/hollywood-hindi-movies/" to "Hollywood Hindi Movies",
+        "$mainUrl/punjabi-movies/" to "Punjabi Movies",
+        "$mainUrl/web-series/" to "Web Series",
         "$mainUrl/animation-movies/" to "Animation Movies",
         "$mainUrl/hq-dubbed-movies-uncut/" to "HQ Dubbed Movies UnCut",
         "$mainUrl/hq-hindi-dub-movie-with-ads/" to "HQ Hindi Dub Movie With ads",
         "$mainUrl/imdb-top-movies/" to "IMDB Top Movies",
         "$mainUrl/japanese-anime/" to "Japanese Anime",
         "$mainUrl/marvel-hollywood-movies/" to "Marvel Hollywood Movies",
-        "$mainUrl/punjabi-movies/" to "Punjabi Movies",
-        "$mainUrl/movies/" to "Movies",
-        "$mainUrl/web-series/" to "Web Series"
+        "$mainUrl/movies/" to "Movies"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -63,10 +63,9 @@ class FilmyZilaProvider(
             }
         }
 
-        val rows = document.select("div.fz-movie-row")
-        val seenUrls = HashSet<String>()
-        val items = rows.mapNotNull { it.toSearchResult(pageBase) }
-            .filter { seenUrls.add(it.url) }
+        val items = document.select("div.fz-movie-row")
+            .mapNotNull { it.toSearchResult(pageBase) }
+            .distinctBy { it.url }
 
         return newHomePageResponse(
             HomePageList(
@@ -137,9 +136,11 @@ class FilmyZilaProvider(
         val href = resolveUrl(pageBase, rawHref)
 
         val img = this.selectFirst("img.fz-poster, img")
-        val rawPoster = img?.attr("src")?.trim()?.takeIf { it.isNotBlank() }
-            ?: img?.attr("data-src")?.trim()?.takeIf { it.isNotBlank() }
-            ?: img?.attr("data-thumb")?.trim()?.takeIf { it.isNotBlank() }
+        val rawPoster = listOfNotNull(
+            img?.attr("src")?.trim(),
+            img?.attr("data-src")?.trim(),
+            img?.attr("data-thumb")?.trim()
+        ).firstOrNull { it.isNotBlank() }
         val posterUrl = rawPoster?.let { resolveUrl(pageBase, it) }
 
         val categoryText = this.selectFirst("div.fz-category")?.text().orEmpty()
@@ -173,7 +174,9 @@ class FilmyZilaProvider(
     override suspend fun search(query: String): List<SearchResponse> {
         val searchUrl = "$mainUrl/index.php?do=search&subaction=search&story=$query"
         val document = app.get(searchUrl, referer = mainUrl).document
-        return document.select("div.fz-movie-row").mapNotNull { it.toSearchResult(mainUrl) }
+        return document.select("div.fz-movie-row")
+            .mapNotNull { it.toSearchResult(mainUrl) }
+            .distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -195,8 +198,11 @@ class FilmyZilaProvider(
             ?: return null
 
         val poster = document.selectFirst("section.fz-classic-info div.fz-classic-poster img")?.let { img ->
-            val src = img.attr("src").ifBlank { img.attr("data-thumb") }.trim()
-            if (src.isNotBlank()) resolveUrl(pageBase, src) else null
+            val src = listOfNotNull(
+                img.attr("src").trim(),
+                img.attr("data-thumb").trim()
+            ).firstOrNull { it.isNotBlank() }
+            src?.let { resolveUrl(pageBase, it) }
         }
 
         val genres = infoMap["genre"]
@@ -216,6 +222,7 @@ class FilmyZilaProvider(
 
         val recommendations = document.select("div.head:contains(Related Movies) ~ div.fz-movie-row")
             .mapNotNull { it.toSearchResult(pageBase) }
+            .distinctBy { it.url }
 
         val episodeGroups = extractEpisodeGroups(document, pageBase)
         val isSeries = episodeGroups.isNotEmpty() || isSeriesTitle(title)
