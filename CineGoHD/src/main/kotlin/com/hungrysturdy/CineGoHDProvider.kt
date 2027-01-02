@@ -26,7 +26,7 @@ import java.util.Collections
 private const val TAG = "CineGoHD"
 
 class CineGoHDProvider : MainAPI() {
-    override var mainUrl = "http://cinegohd.top"
+    override var mainUrl = "https://cinegohd.top"
     override var name = "CineGoHD"
     override val hasMainPage = true
     override var lang = "en"
@@ -68,7 +68,7 @@ class CineGoHDProvider : MainAPI() {
     private var cachedDomainsAt: Long = 0L
 
     override val mainPage = mainPageOf(
-        "$mainUrl/wp-json/cinego-home/v1/shelf?s=trending&c=IN&days=30&provider=0" to "Trending Worldwide",
+        "$mainUrl/trending/" to "Trending Worldwide",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=ott&c=IN&days=30&provider=0" to "Latest OTT Releases (30 Days)",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=ott&c=IN&days=7&provider=0" to "New on OTT (This Week)",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=cinema&c=IN&days=30&provider=0" to "Recently in Theaters",
@@ -79,14 +79,14 @@ class CineGoHDProvider : MainAPI() {
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=rated&c=IN&days=30&provider=0" to "Top Rated of All Time",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=soon&c=IN&days=30&provider=0" to "Coming Soon",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=gems&c=IN&days=30&provider=0" to "Hidden Gems",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_original_language=en&sort_by=popularity.desc" to "Hollywood Movies",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_original_language=hi&sort_by=popularity.desc" to "Bollywood (Hindi)",
+        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&filters=with_origin_country%3DUS%26with_original_language%3Den%26sort_by%3Dpopularity.desc" to "Hollywood Movies",
+        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&filters=with_origin_country%3DIN%26with_original_language%3Dhi%26sort_by%3Dpopularity.desc" to "Bollywood (Hindi)",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=south&c=IN&days=30&provider=0" to "South Indian Movies",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&with_original_language=bn&sort_by=popularity.desc" to "Dhallywood (Bangla)",
+        "$mainUrl/wp-json/cinego/v1/feed?feed=/discover/movie&filters=with_origin_country%3DBD%26with_original_language%3Dbn%26sort_by%3Dpopularity.desc" to "Dhallywood (Bangla)",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=korea&c=IN&days=30&provider=0" to "Korean Drama",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=anime&c=IN&days=30&provider=0" to "Anime",
         "$mainUrl/wp-json/cinego-home/v1/shelf?s=world&c=IN&days=30&provider=0" to "International Cinema",
-        "$mainUrl/wp-json/cinego/v1/feed?feed=/tv/popular" to "Popular TV Shows",
+        "$mainUrl/wp-json/cinego/v1/feed?feed=/tv/popular&filters=language%3Den-US" to "Popular TV Shows",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D8%26sort_by%3Dpopularity.desc" to "OTT: Netflix",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DIN%26with_watch_providers%3D119%26sort_by%3Dpopularity.desc" to "OTT: Amazon Prime Video",
         "$mainUrl/wp-json/cinego/v1/ott?feed=/discover/movie&filters=watch_region%3DUS%26with_watch_providers%3D337%26sort_by%3Dpopularity.desc" to "OTT: Disney Plus",
@@ -161,7 +161,7 @@ class CineGoHDProvider : MainAPI() {
                 trimmed.replaceFirst("https://cinegohd.top", mainUrl)
             trimmed.startsWith("http://cinegohd.top") ->
                 trimmed.replaceFirst("http://cinegohd.top", mainUrl)
-            trimmed.startsWith("//") -> "http:$trimmed"
+            trimmed.startsWith("//") -> "https:$trimmed"
             trimmed.startsWith("/") -> "$mainUrl$trimmed"
             else -> fixUrl(trimmed)
         }
@@ -176,12 +176,13 @@ class CineGoHDProvider : MainAPI() {
     private fun resolveImageUrl(path: String?, base: String = tmdbPosterBase): String? {
         val clean = path?.trim().orEmpty()
         if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
-        return when {
+        val url = when {
             clean.startsWith("http://") || clean.startsWith("https://") -> clean
             clean.startsWith("//") -> "https:$clean"
             clean.startsWith("/") -> "$base$clean"
             else -> fixUrl(clean)
         }
+        return url.replace("/t/p/w342/", "/t/p/w500/")
     }
 
     private fun inferTvType(requestName: String, requestUrl: String, isTv: Boolean): TvType {
@@ -197,72 +198,104 @@ class CineGoHDProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val baseReq = normalizeSiteUrl(request.data)
+        val isShelf = baseReq.contains("/wp-json/cinego-home/v1/shelf")
+        val isFilmography = baseReq.contains("/wp-json/cinego-home/v1/filmography")
+
+        // Shelf & filmography endpoints do not paginate; stop on page > 1 to prevent duplicate posters
+        if ((isShelf || isFilmography) && page > 1) {
+            return newHomePageResponse(
+                list = HomePageList(
+                    name = request.name,
+                    list = emptyList(),
+                    isHorizontalImages = false
+                ),
+                hasNext = false
+            )
+        }
+
+        val isApi = baseReq.contains("/wp-json/")
         val url = when {
-            baseReq.contains("/wp-json/cinego-home/v1/filmography") -> baseReq
-            baseReq.contains("/wp-json/cinego/v1/ott") -> "${baseReq}%26page%3D$page"
-            baseReq.contains("filters=") && baseReq.contains("page%3D") ->
-                baseReq.replace(Regex("page%3D\\d+"), "page%3D$page")
-            baseReq.contains("?") -> "${baseReq}&page=$page"
-            else -> "${baseReq}?page=$page"
+            isShelf || isFilmography -> baseReq
+            baseReq.contains("filters=") -> {
+                if (baseReq.contains("page%3D")) {
+                    baseReq.replace(Regex("page%3D\\d+"), "page%3D$page")
+                } else {
+                    "${baseReq}%26page%3D$page"
+                }
+            }
+            isApi -> {
+                if (baseReq.contains("?")) "${baseReq}&filters=page%3D$page"
+                else "${baseReq}?filters=page%3D$page"
+            }
+            else -> {
+                val cleanBase = baseReq.trimEnd('/')
+                if (page <= 1) "$cleanBase/" else "$cleanBase/page/$page/"
+            }
         }
 
         val items = mutableListOf<SearchResponse>()
-        var totalPages = Int.MAX_VALUE
+        var hasNextPage = false
 
         try {
-            val responseText = app.get(url, referer = "$mainUrl/").text.trim()
-            when {
-                responseText.startsWith("[") -> {
-                    val array = JSONArray(responseText)
-                    for (i in 0 until array.length()) {
-                        val obj = array.optJSONObject(i) ?: continue
-                        parseShelfItem(obj, request.name, baseReq)?.let { items.add(it) }
+            if (isApi) {
+                val responseText = app.get(url, referer = "$mainUrl/").text.trim()
+                when {
+                    responseText.startsWith("[") -> {
+                        val array = JSONArray(responseText)
+                        for (i in 0 until array.length()) {
+                            val obj = array.optJSONObject(i) ?: continue
+                            parseShelfItem(obj, request.name, baseReq)?.let { items.add(it) }
+                        }
+                        // Non-paginated array response
+                        hasNextPage = false
+                    }
+                    responseText.startsWith("{") -> {
+                        val obj = JSONObject(responseText)
+                        when {
+                            obj.has("films") -> {
+                                val personName = cleanTitle(obj.optString("name")).orEmpty()
+                                val films = obj.optJSONArray("films") ?: JSONArray()
+                                for (i in 0 until films.length()) {
+                                    val filmObj = films.optJSONObject(i) ?: continue
+                                    parseFilmographyItem(filmObj, request.name, baseReq, personName)
+                                        ?.let { items.add(it) }
+                                }
+                                hasNextPage = false
+                            }
+                            else -> {
+                                val totalPages = obj.optInt("total_pages", 1).coerceAtLeast(1)
+                                val results = obj.optJSONArray("results") ?: JSONArray()
+                                val defaultType = if (baseReq.contains("/tv")) "tv" else "movie"
+                                for (i in 0 until results.length()) {
+                                    val itemObj = results.optJSONObject(i) ?: continue
+                                    parseTmdbItem(itemObj, defaultType, request.name, baseReq)
+                                        ?.let { items.add(it) }
+                                }
+                                hasNextPage = items.isNotEmpty() && page < totalPages
+                            }
+                        }
                     }
                 }
-                responseText.startsWith("{") -> {
-                    val obj = JSONObject(responseText)
-                    when {
-                        obj.has("films") -> {
-                            val personName = cleanTitle(obj.optString("name")).orEmpty()
-                            val films = obj.optJSONArray("films") ?: JSONArray()
-                            for (i in 0 until films.length()) {
-                                val filmObj = films.optJSONObject(i) ?: continue
-                                parseFilmographyItem(filmObj, request.name, baseReq, personName)
-                                    ?.let { items.add(it) }
-                            }
-                            totalPages = 1
-                        }
-                        else -> {
-                            totalPages = obj.optInt("total_pages", Int.MAX_VALUE).coerceAtLeast(1)
-                            val results = obj.optJSONArray("results") ?: JSONArray()
-                            val defaultType = if (baseReq.contains("/tv")) "tv" else "movie"
-                            for (i in 0 until results.length()) {
-                                val itemObj = results.optJSONObject(i) ?: continue
-                                parseTmdbItem(itemObj, defaultType, request.name, baseReq)
-                                    ?.let { items.add(it) }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getMainPage error for ${request.name}: ${e.message}")
-            if (page == 1) {
-                val doc = app.get("$mainUrl/").document
-                doc.select("article.card, a.card, article.filmTile").forEach { el ->
+            } else {
+                val doc = app.get(url, referer = "$mainUrl/").document
+                doc.select("main .grid a.card, main .grid article.card").forEach { el ->
                     parseHtmlCard(el, request.name, baseReq)?.let { items.add(it) }
                 }
+                hasNextPage = items.isNotEmpty() &&
+                    doc.selectFirst("nav.cg-pager a.cg-forward, a[rel=next]") != null
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "getMainPage error for ${request.name} (page=$page): ${e.message}")
         }
 
-        val deduped = items.distinctBy { it.url }
+        val deduped = items.distinctBy { it.url.trimEnd('/').lowercase() }
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
                 list = deduped,
                 isHorizontalImages = false
             ),
-            hasNext = deduped.isNotEmpty() && page < totalPages
+            hasNext = hasNextPage && deduped.isNotEmpty()
         )
     }
 
@@ -395,23 +428,29 @@ class CineGoHDProvider : MainAPI() {
             ?: img?.attr("data-lazy-src")?.takeIf { it.isNotBlank() }
             ?: img?.attr("src")
         val poster = resolveImageUrl(rawImg, tmdbPosterBase)
+        val yearText = el.selectFirst(".c-in")?.ownText()?.trim()
+            ?: el.selectFirst(".c-meta span")?.text()?.trim()
+        val year = Regex("""\b(19|20)\d{2}\b""").find(yearText.orEmpty())?.value?.toIntOrNull()
         val isTv = fullUrl.contains("/series/")
         val tvType = inferTvType(requestName, requestUrl, isTv)
 
         return if (isTv) {
             newTvSeriesSearchResponse(title, fullUrl, tvType) {
                 this.posterUrl = poster
+                this.year = year
             }
         } else {
             newMovieSearchResponse(title, fullUrl, tvType) {
                 this.posterUrl = poster
+                this.year = year
             }
         }
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val searchApi = "$mainUrl/wp-json/cinego/v1/feed?feed=/search/multi&query=$encodedQuery&page=1"
+        val encodedFilters = URLEncoder.encode("query=$query&page=1", "UTF-8")
+        val searchApi = "$mainUrl/wp-json/cinego/v1/feed?feed=/search/multi&filters=$encodedFilters"
         val resultsList = mutableListOf<SearchResponse>()
 
         try {
@@ -423,13 +462,19 @@ class CineGoHDProvider : MainAPI() {
                 parseTmdbItem(item)?.let { resultsList.add(it) }
             }
         } catch (_: Exception) {
-            val doc = app.get("$mainUrl/search/?q=$encodedQuery").document
-            doc.select("article.card, a.card, article.filmTile").forEach { el ->
-                parseHtmlCard(el)?.let { resultsList.add(it) }
+        }
+
+        if (resultsList.isEmpty()) {
+            try {
+                val doc = app.get("$mainUrl/search/?q=$encodedQuery", referer = "$mainUrl/").document
+                doc.select("main .grid a.card, main .grid article.card, article.filmTile").forEach { el ->
+                    parseHtmlCard(el)?.let { resultsList.add(it) }
+                }
+            } catch (_: Exception) {
             }
         }
 
-        return resultsList.distinctBy { it.url }
+        return resultsList.distinctBy { it.url.trimEnd('/').lowercase() }
     }
 
     private suspend fun fetchExtraRecommendations(tmdbId: Int, isTv: Boolean): List<SearchResponse> {
@@ -464,7 +509,7 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        return out.distinctBy { it.url }
+        return out.distinctBy { it.url.trimEnd('/').lowercase() }
     }
 
     override suspend fun load(url: String): LoadResponse? {
@@ -508,7 +553,7 @@ class CineGoHDProvider : MainAPI() {
             }
 
             val recommendations = if (htmlRecs.isNotEmpty()) {
-                htmlRecs.distinctBy { it.url }
+                htmlRecs.distinctBy { it.url.trimEnd('/').lowercase() }
             } else {
                 fetchExtraRecommendations(tmdbId, kind == "tv")
             }
