@@ -148,10 +148,10 @@ class SflixProvider : MainAPI() {
     )
 
     private val modernUserAgent =
-        "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+        "com.community.oneroom/50020142 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
 
     private val modernClientInfo =
-        "{\"package_name\":\"com.community.mbox.in\",\"version_name\":\"4.0.03.0920.03\",\"version_code\":50020130," +
+        "{\"package_name\":\"com.community.oneroom\",\"version_name\":\"4.0.04.1113.03\",\"version_code\":50020142," +
             "\"os\":\"android\",\"os_version\":\"14\",\"device_id\":\"$deviceId\",\"install_store\":\"official\"," +
             "\"gaid\":\"1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d\",\"brand\":\"Google\",\"model\":\"Pixel 8\"," +
             "\"system_language\":\"en\",\"net\":\"NETWORK_WIFI\",\"region\":\"IN\",\"timezone\":\"Asia/Calcutta\",\"sp_code\":\"\"}"
@@ -236,12 +236,17 @@ class SflixProvider : MainAPI() {
 
     private fun isInvalidMediaUrl(url: String): Boolean {
         val trimmed = url.trim()
-        return trimmed.isBlank() ||
-            trimmed.startsWith("blob:", ignoreCase = true) ||
-            trimmed.startsWith("data:", ignoreCase = true) ||
-            trimmed.startsWith("magnet:", ignoreCase = true) ||
-            trimmed.contains("b164fbfb43477929", ignoreCase = true) ||
-            trimmed.contains("macdn.aoneroom.com/other/", ignoreCase = true)
+        if (trimmed.isBlank()) return true
+        if (trimmed.startsWith("blob:", ignoreCase = true)) return true
+        if (trimmed.startsWith("data:", ignoreCase = true)) return true
+        if (trimmed.startsWith("magnet:", ignoreCase = true)) return true
+        // Anti-piracy dummy "Please update your app" clip (known hash / path)
+        if (trimmed.contains("b164fbfb43477929", ignoreCase = true)) return true
+        if (trimmed.contains("macdn.aoneroom.com/other/", ignoreCase = true)) return true
+        if (trimmed.contains("/other/dummy", ignoreCase = true)) return true
+        if (trimmed.contains("please_update", ignoreCase = true)) return true
+        if (trimmed.contains("update_your_app", ignoreCase = true)) return true
+        return false
     }
 
     private fun generateDeviceId(): String {
@@ -426,7 +431,13 @@ class SflixProvider : MainAPI() {
                 val padded = b64 + "=".repeat((4 - b64.length % 4) % 4)
                 val decoded = String(Base64.getDecoder().decode(padded), Charsets.UTF_8).trim()
                 if (decoded.startsWith("http")) {
-                    return "${decoded.trimEnd('/')}/index.mpd"
+                    val base = decoded.trimEnd('/')
+                    // Prefer DASH; HLS fallback if path already indicates m3u8/hls
+                    return if (base.contains("hls", ignoreCase = true) || base.contains("m3u8", ignoreCase = true)) {
+                        if (base.endsWith(".m3u8", true)) base else "$base/index.m3u8"
+                    } else {
+                        if (base.endsWith(".mpd", true)) base else "$base/index.mpd"
+                    }
                 }
             }
         }
@@ -1072,7 +1083,7 @@ class SflixProvider : MainAPI() {
         if (server.id.isBlank()) return emptyList()
         val out = mutableListOf<StreamCandidate>()
         try {
-            val url = "$TV_BFF_HOST/wefeed-tv-bff/subject-api/play?subjectId=${server.id}&se=$season&ep=$episode"
+            val url = "$TV_BFF_HOST/wefeed-tv-bff/subject/play-info/v2?subjectId=${server.id}&se=$season&ep=$episode&vipLevel=1&host=tv.aoneroom.com"
             val headers = buildMobileAuthHeaders(url).toMutableMap().apply {
                 put("Referer", MB_REFERER_BASE)
                 put("Origin", MB_ORIGIN)
@@ -1083,46 +1094,165 @@ class SflixProvider : MainAPI() {
             val dataObj = rootEl["data"] as? JsonObject ?: return out
             val subs = parseCaptionTracksFromJson(dataObj)
 
-            for (key in listOf("dash", "hls", "streams")) {
-                val kind = key.uppercase(Locale.ROOT)
+            fun emitItem(item: JsonObject, kindHint: String) {
+                val streamUrl = (item["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return
+                val signCookie = (item["signCookie"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities)?.trimEnd(';')
+                val signHeaderKey = (item["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
+                val resolvedUrl = extractRealStreamUrl(streamUrl, signCookie)
+                if (isInvalidMediaUrl(resolvedUrl)) return
+                val fmt = (item["format"] as? JsonPrimitive)?.contentOrNull
+                    ?: (item["linkType"] as? JsonPrimitive)?.contentOrNull
+                    ?: kindHint
+                val isDash = fmt.contains("dash", true) || resolvedUrl.endsWith(".mpd", true)
+                val isM3u8 = fmt.contains("hls", true) || fmt.contains("m3u8", true) || resolvedUrl.contains(".m3u8", true)
+                val q = (
+                    (item["resolutions"] as? JsonPrimitive)?.contentOrNull
+                        ?: (item["resolution"] as? JsonPrimitive)?.contentOrNull
+                        ?: "480"
+                    ).split(",").mapNotNull { it.trim().filter { ch -> ch.isDigit() }.toIntOrNull() }.maxOrNull() ?: 480
+                val kind = when {
+                    isDash -> "DASH"
+                    isM3u8 -> "HLS"
+                    else -> "MP4"
+                }
+                val streamHeaders = mutableMapOf(
+                    "User-Agent" to WEB_USER_AGENT,
+                    "Referer" to MB_REFERER_BASE,
+                    "Origin" to MB_ORIGIN,
+                ).apply {
+                    if (!signCookie.isNullOrBlank()) {
+                        put(signHeaderKey, signCookie)
+                        put("Cookie", signCookie)
+                    }
+                }
+                out += StreamCandidate(
+                    serverLabel = "MB-TV",
+                    matchedTitle = server.matchedTitle,
+                    titleScore = server.score,
+                    videoUrl = resolvedUrl,
+                    videoTitle = "${server.label} [TV $kind ${q}p]",
+                    headers = streamHeaders,
+                    quality = q,
+                    isDash = isDash,
+                    isM3u8 = isM3u8,
+                    subtitleTracks = subs,
+                )
+            }
+
+            for (key in listOf("dash", "hls", "streams", "resources")) {
                 (dataObj[key] as? JsonArray)?.forEach { itemEl ->
                     val item = itemEl as? JsonObject ?: return@forEach
-                    val streamUrl = (item["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val signCookie = (item["signCookie"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities)?.trimEnd(';')
-                    val signHeaderKey = (item["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
-                    val resolvedUrl = extractRealStreamUrl(streamUrl, signCookie)
-                    if (isInvalidMediaUrl(resolvedUrl)) return@forEach
-                    val isDash = kind == "DASH" || resolvedUrl.endsWith(".mpd", true)
-                    val isM3u8 = kind == "HLS" || resolvedUrl.contains(".m3u8", true)
-                    val q = ((item["resolutions"] as? JsonPrimitive)?.contentOrNull ?: "480")
-                        .split(",").mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 480
-
-                    val streamHeaders = mutableMapOf(
-                        "User-Agent" to WEB_USER_AGENT,
-                        "Referer" to MB_REFERER_BASE,
-                        "Origin" to MB_ORIGIN,
-                    ).apply {
-                        if (!signCookie.isNullOrBlank()) {
-                            put(signHeaderKey, signCookie)
-                            put("Cookie", signCookie)
-                        }
-                    }
-
-                    out += StreamCandidate(
-                        serverLabel = "MB-TV",
-                        matchedTitle = server.matchedTitle,
-                        titleScore = server.score,
-                        videoUrl = resolvedUrl,
-                        videoTitle = "${server.label} [TV $kind ${q}p]",
-                        headers = streamHeaders,
-                        quality = q,
-                        isDash = isDash,
-                        isM3u8 = isM3u8,
-                        subtitleTracks = subs,
-                    )
+                    emitItem(item, key)
                 }
             }
         } catch (_: Exception) {
+        }
+        return out
+    }
+
+
+    /**
+     * Recover real stream when play-info returns anti-piracy dummy URL.
+     * Calls resource-position/v2 with the failed URL.
+     */
+    private suspend fun recoverViaResourcePosition(
+        server: ServerEntry,
+        failUrl: String,
+        resourceId: String? = null,
+    ): List<StreamCandidate> {
+        if (server.id.isBlank() || failUrl.isBlank()) return emptyList()
+        val out = mutableListOf<StreamCandidate>()
+        val rid = resourceId?.takeIf { it.isNotBlank() } ?: "0"
+        for (host in orderedMovieBoxHosts()) {
+            try {
+                val url = "$host/wefeed-mobile-bff/subject-api/resource-position/v2" +
+                    "?subjectId=${server.id}&resourceId=$rid&failUrl=${URLEncoder.encode(failUrl, "UTF-8")}" +
+                    "&failCode=404&resourceNum=0&isVip=true"
+                val headers = buildMobileAuthHeaders(url).toMutableMap().apply {
+                    put("Referer", MB_REFERER_BASE)
+                    put("Origin", MB_ORIGIN)
+                }
+                val resp = withMbPlayPermit { app.get(url, headers = headers) }
+                if (resp.code != 200) continue
+                val rootEl = runCatching { kotlinxJson.parseToJsonElement(resp.text) as? JsonObject }.getOrNull() ?: continue
+                val dataObj = rootEl["data"] as? JsonObject ?: continue
+                val subs = parseCaptionTracksFromJson(dataObj)
+
+                fun collect(arr: JsonArray?, kind: String) {
+                    arr?.forEach { el ->
+                        val obj = el as? JsonObject ?: return@forEach
+                        val raw = (obj["url"] as? JsonPrimitive)?.contentOrNull
+                            ?: (obj["resourceLink"] as? JsonPrimitive)?.contentOrNull
+                            ?: return@forEach
+                        val signCookie = (obj["signCookie"] as? JsonPrimitive)?.contentOrNull?.let(::decodeEntities)?.trimEnd(';')
+                        val signHeaderKey = (obj["signHeaderKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "X-MB-Token"
+                        val resolved = extractRealStreamUrl(decodeEntities(raw), signCookie)
+                        if (isInvalidMediaUrl(resolved)) return@forEach
+                        val isDash = kind == "DASH" || resolved.endsWith(".mpd", true)
+                        val isM3u8 = kind == "HLS" || resolved.contains(".m3u8", true)
+                        val q = ((obj["resolutions"] as? JsonPrimitive)?.contentOrNull
+                            ?: (obj["resolution"] as? JsonPrimitive)?.contentOrNull
+                            ?: "720").filter { it.isDigit() }.toIntOrNull() ?: 720
+                        val streamHeaders = mutableMapOf(
+                            "User-Agent" to modernUserAgent,
+                            "Referer" to MB_REFERER_BASE,
+                            "Origin" to MB_ORIGIN,
+                            "Accept" to "*/*",
+                        ).apply {
+                            if (!signCookie.isNullOrBlank()) {
+                                put(signHeaderKey, signCookie)
+                                put("Cookie", signCookie)
+                            }
+                        }
+                        out += StreamCandidate(
+                            serverLabel = "MB-Recover (${URI(host).host})",
+                            matchedTitle = server.matchedTitle,
+                            titleScore = server.score,
+                            videoUrl = resolved,
+                            videoTitle = "${server.label} [Recover ${if (isDash) "DASH" else if (isM3u8) "HLS" else "MP4"} ${q}p]",
+                            headers = streamHeaders,
+                            quality = q,
+                            isDash = isDash,
+                            isM3u8 = isM3u8,
+                            subtitleTracks = subs + parseCaptionTracksFromJson(obj),
+                        )
+                    }
+                }
+
+                collect(dataObj["streams"] as? JsonArray, "MP4")
+                collect(dataObj["dash"] as? JsonArray, "DASH")
+                collect(dataObj["hls"] as? JsonArray, "HLS")
+                // Some responses put a single url at top level
+                (dataObj["url"] as? JsonPrimitive)?.contentOrNull?.let { topUrl ->
+                    val resolved = extractRealStreamUrl(decodeEntities(topUrl), null)
+                    if (!isInvalidMediaUrl(resolved)) {
+                        val isDash = resolved.endsWith(".mpd", true)
+                        val isM3u8 = resolved.contains(".m3u8", true)
+                        out += StreamCandidate(
+                            serverLabel = "MB-Recover (${URI(host).host})",
+                            matchedTitle = server.matchedTitle,
+                            titleScore = server.score,
+                            videoUrl = resolved,
+                            videoTitle = "${server.label} [Recover ${if (isDash) "DASH" else if (isM3u8) "HLS" else "MP4"}]",
+                            headers = mapOf(
+                                "User-Agent" to modernUserAgent,
+                                "Referer" to MB_REFERER_BASE,
+                                "Origin" to MB_ORIGIN,
+                            ),
+                            quality = 720,
+                            isDash = isDash,
+                            isM3u8 = isM3u8,
+                            subtitleTracks = subs,
+                        )
+                    }
+                }
+
+                if (out.isNotEmpty()) {
+                    lastWorkingHost = host
+                    return out
+                }
+            } catch (_: Exception) {
+            }
         }
         return out
     }
@@ -1304,6 +1434,12 @@ class SflixProvider : MainAPI() {
             if (serverCandidates.isEmpty()) {
                 serverCandidates += fetchMovieBoxDetectorFallback(server)
             }
+            // Last-resort: resource-position/v2 when everything looked like dummy / empty
+            if (serverCandidates.isEmpty() || serverCandidates.all { isInvalidMediaUrl(it.videoUrl) }) {
+                val failProbe = serverCandidates.firstOrNull()?.videoUrl
+                    ?: "https://macdn.aoneroom.com/other/b164fbfb43477929.mp4"
+                serverCandidates += recoverViaResourcePosition(server, failProbe)
+            }
 
             for (streamId in pendingCaptionStreams.distinct()) {
                 loadCaptions(streamId, server.label, server.id, subtitleCallback, seenSubs)
@@ -1360,4 +1496,5 @@ class SflixProvider : MainAPI() {
         return anyFound
     }
 }
+
 
