@@ -20,6 +20,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 
@@ -44,8 +45,7 @@ class Mp4MoviezProvider : MainAPI() {
         "/365/latest-hot-web-series-(2026).html" to "Latest Hot Web Series (2026)",
         "/185/latest-hindi-complete-web-series.html" to "Latest Hindi Complete Web Series",
 
-        // Bollywood Movies (All Year-wise Sub-folders)
-        "/1/bollywood-movies.html" to "Bollywood Movies (All Folders)",
+        // Bollywood Movies (Year-wise)
         "/339/latest-bollywood-hindi-movies-(2025).html" to "Latest Bollywood Movies (2025)",
         "/323/new-hindi-bollywood-movies-(2024).html" to "New Hindi Bollywood Movies (2024)",
         "/236/latest-bollywood-movies-(2023).html" to "Latest Bollywood Movies (2023)",
@@ -62,7 +62,7 @@ class Mp4MoviezProvider : MainAPI() {
         "/33/bollywood-movies-2012.html" to "Bollywood Movies (2012)",
         "/22/bollywwood-old-movies.html" to "Bollywood Old Movies",
 
-        // Download Mobile Movies (All Main Categories)
+        // Main Categories (auto-opens first sub-folder to show actual movies/series)
         "/3/hollywood-hindi-movies.html" to "Hollywood Hindi Movies",
         "/4/south-indian-hindi-dubbed-movies.html" to "South Indian Hindi Dubbed Movies",
         "/5/hollywood-english-movies.html" to "Hollywood English Movies",
@@ -90,7 +90,7 @@ class Mp4MoviezProvider : MainAPI() {
         "/276/bangladeshi-movies.html" to "Bangladeshi Movies",
         "/336/anime-series-and-movies.html" to "Anime Series And Movies",
 
-        // TV Series and Shows Hindi (Sub-folders)
+        // TV Series Sub-folders
         "/205/latest-hindi-web-series-(2022).html" to "Latest Hindi Web Series (2022)",
         "/54/bollywood-hindi-tv-series-movies.html" to "Bollywood Hindi TV Series Movies",
         "/55/hindi-tv-shows.html" to "Hindi TV Shows",
@@ -98,7 +98,7 @@ class Mp4MoviezProvider : MainAPI() {
         "/90/hindi-complete-webseries.html" to "Hindi Complete WebSeries",
         "/135/awards-shows.html" to "Awards Shows",
 
-        // Others Movies (All Categories)
+        // Others Movies
         "/88/hot-web-series.html" to "Latest Hindi Hot Web Series",
         "/189/netflix-series-hindi-dubbed.html" to "New Hindi Dubbed Series",
         "/167/tagalog-movies.html" to "Tagalog Hot Movies",
@@ -111,36 +111,35 @@ class Mp4MoviezProvider : MainAPI() {
         page: Int,
         request: MainPageRequest
     ): HomePageResponse {
-        val doc = if (request.data.isBlank()) {
-            app.get(mainUrl, allowRedirects = true, timeout = 30).document
-        } else {
-            val url = if (page <= 1) "$mainUrl${request.data}" else "$mainUrl${request.data}&p=$page"
-            app.get(url, allowRedirects = true, timeout = 30).document
-        }
+        val baseUrl = if (request.data.isBlank()) mainUrl else "$mainUrl${request.data}"
+        var doc = fetchPage(baseUrl, page)
+        var home = doc.select(".fl").mapNotNull { toResult(it) }
 
-        // 1. Direct movie/series cards (.fl)
-        val home = doc.select(".fl").mapNotNull { toResult(it) }.toMutableList()
+        // Agar page par direct movies (.fl) na hon aur sirf sub-folders hon,
+        // toh pehle valid sub-folder ko auto-open karke uski actual movies list lao
+        var depth = 0
+        while (home.isEmpty() && depth < 2) {
+            val firstFolderUrl = doc.select("div.movies a, div.movie a")
+                .mapNotNull { a ->
+                    val href = a.attr("href").trim()
+                    val text = a.text().trim()
+                    if (href.isBlank() || text.isBlank()) null else fixUrlNull(href)
+                }
+                .firstOrNull { !it.startsWith("http") || it.contains("mp4moviez") }
+                ?: break
 
-        // 2. Fallback: Folder listing pages (div.movies, div.movie)
-        if (home.isEmpty()) {
-            doc.select("div.movies, div.movie").forEach { item ->
-                val a = item.selectFirst("a") ?: return@forEach
-                val href = a.attr("href").trim()
-                val title = a.text().trim()
-                if (href.isBlank() || title.isBlank()) return@forEach
-
-                val url = fixUrlNull(href) ?: return@forEach
-                val imageUrl = fixUrlNull(item.selectFirst("img")?.attr("src"))
-                home.add(
-                    newMovieSearchResponse(title, url, TvType.Movie) {
-                        this.posterUrl = imageUrl
-                    }
-                )
-            }
+            doc = fetchPage(firstFolderUrl, page)
+            home = doc.select(".fl").mapNotNull { toResult(it) }
+            depth++
         }
 
         val hasNext = doc.select("a.next, a.pagess").isNotEmpty()
         return newHomePageResponse(HomePageList(request.name, home), hasNext = hasNext)
+    }
+
+    private suspend fun fetchPage(baseUrl: String, page: Int): Document {
+        val url = if (page <= 1 || baseUrl == mainUrl) baseUrl else "$baseUrl&p=$page"
+        return app.get(url, allowRedirects = true, timeout = 30).document
     }
 
     private fun toResult(post: Element): SearchResponse? {
