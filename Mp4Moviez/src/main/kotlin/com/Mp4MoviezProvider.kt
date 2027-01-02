@@ -213,7 +213,7 @@ class Mp4MoviezProvider : MainAPI() {
                 resolved.contains("dl.php") -> {
                     val quality = parseQualityFromText("$label $resolved")
                     callback(
-                        newExtractorLink(
+                        newExtractorLink<ExtractorLink>(
                             source = "$name DL",
                             name = label.ifBlank { "Mp4Moviez Download" },
                             url = resolved,
@@ -273,7 +273,7 @@ class Mp4MoviezProvider : MainAPI() {
                 .ifBlank { "Direct Server" }
 
             callback(
-                newExtractorLink(
+                newExtractorLink<ExtractorLink>(
                     source = "Mp4MoviezHD",
                     name = "$serverLabel (${Qualities.getStringByInt(quality)})",
                     url = fullUrl,
