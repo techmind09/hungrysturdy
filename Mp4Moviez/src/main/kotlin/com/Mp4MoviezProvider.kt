@@ -1,5 +1,6 @@
 package com.hungrysturdy
 
+import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
@@ -32,21 +33,78 @@ class Mp4MoviezProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.NSFW)
 
     override val mainPage = mainPageOf(
+        // Top Updates & Featured Tags
         "" to "Latest Updates",
+        "/352/latest-hollywood-hindi-dubbed-tv-series-(2026).html" to "New Hollywood Series (Hindi Dubbed) (2026)",
+        "/360/latest-south-indian-hindi-dubbed-movies-(2026).html" to "Latest South Hindi Dubbed Movies (2026)",
+        "/359/latest-hollywood-hindi-dubbed-movies-(2026).html" to "New Hollywood Hindi Dubbed Movies (2026)",
+        "/333/latest-hollywood-hindi-dubbed-movies-(2025).html" to "Latest Hollywood Hindi Dubbed (2025)",
         "/353/latest-bollywood-movies-(2026).html" to "Latest Bollywood Movies (2026)",
-        "/360/latest-south-indian-hindi-dubbed-movies-(2026).html" to "Latest South Hindi Dubbed (2026)",
-        "/359/latest-hollywood-hindi-dubbed-movies-(2026).html" to "Hollywood Hindi Dubbed (2026)",
+        "/357/latest-bengali-movies-(2026).html" to "New Bengali Movies (2026)",
+        "/365/latest-hot-web-series-(2026).html" to "Latest Hot Web Series (2026)",
         "/185/latest-hindi-complete-web-series.html" to "Latest Hindi Complete Web Series",
+
+        // Bollywood Movies (All Year-wise Sub-folders)
+        "/1/bollywood-movies.html" to "Bollywood Movies (All Folders)",
+        "/339/latest-bollywood-hindi-movies-(2025).html" to "Latest Bollywood Movies (2025)",
+        "/323/new-hindi-bollywood-movies-(2024).html" to "New Hindi Bollywood Movies (2024)",
+        "/236/latest-bollywood-movies-(2023).html" to "Latest Bollywood Movies (2023)",
+        "/208/latest-bollywood-movies-(2022).html" to "Latest Bollywood Movies (2022)",
+        "/136/latest-bollywood-movies-(2021).html" to "Latest Bollywood Movies (2021)",
+        "/80/new-bollywood-hindi-movies-2020.html" to "New Bollywood Movies (2020)",
+        "/62/latest-bollywood-movies-2019.html" to "Latest Bollywood Movies (2019)",
+        "/2/new-bollywood-movies-2018.html" to "New Bollywood Movies (2018)",
+        "/20/bollywwood-movies-2017.html" to "Bollywood Movies (2017)",
+        "/21/bollywwood-movies-2016.html" to "Bollywood Movies (2016)",
+        "/30/bollywood-movies-2015.html" to "Bollywood Movies (2015)",
+        "/31/bollywood-movies-2014.html" to "Bollywood Movies (2014)",
+        "/32/bollywood-movies-2013.html" to "Bollywood Movies (2013)",
+        "/33/bollywood-movies-2012.html" to "Bollywood Movies (2012)",
+        "/22/bollywwood-old-movies.html" to "Bollywood Old Movies",
+
+        // Download Mobile Movies (All Main Categories)
+        "/3/hollywood-hindi-movies.html" to "Hollywood Hindi Movies",
+        "/4/south-indian-hindi-dubbed-movies.html" to "South Indian Hindi Dubbed Movies",
+        "/5/hollywood-english-movies.html" to "Hollywood English Movies",
+        "/6/punjabi-movies.html" to "Punjabi Movies",
+        "/7/tamil-movies.html" to "Tamil Movies",
+        "/8/telugu-movies.html" to "Telugu Movies",
+        "/9/bengali-movies.html" to "Bengali Movies",
+        "/10/gujarati-movies.html" to "Gujarati Movies",
+        "/11/marathi-movies.html" to "Marathi Movies",
+        "/12/wwe-shows.html" to "WWE Shows",
+        "/13/tv-series-and-shows-hindi.html" to "TV Series and Shows Hindi",
+        "/14/kannada-movies.html" to "Kannada Movies",
+        "/15/malayalam-movies.html" to "Malayalam Movies",
+        "/63/hindi-short-films.html" to "Hindi Short Films",
+        "/72/hollywood-tv-shows-and-series.html" to "Hollywood TV Shows And Series",
+        "/76/hollywood-hindi-dubbed-tv-series.html" to "Hollywood Hindi Dubbed TV Series",
+        "/93/hollywood-series-box-hindi.html" to "Hollywood Series Box Hindi",
+        "/102/bhojpuri-movies.html" to "Bhojpuri Movies",
+        "/108/korean-movies.html" to "Korean Movies",
+        "/165/others-movies.html" to "Others Movies",
+        "/211/unofficial-dubbed-movies.html" to "Unofficial Dubbed Movies",
+        "/218/hindi-web-series.html" to "Hindi Web Series",
+        "/222/hollywood-franchises-and-film-series-hindi-dubbed-movies.html" to "Hollywood Franchises & Film Series (Hindi)",
+        "/243/hot-hindi-web-series.html" to "Hot Hindi Web Series",
+        "/276/bangladeshi-movies.html" to "Bangladeshi Movies",
+        "/336/anime-series-and-movies.html" to "Anime Series And Movies",
+
+        // TV Series and Shows Hindi (Sub-folders)
+        "/205/latest-hindi-web-series-(2022).html" to "Latest Hindi Web Series (2022)",
+        "/54/bollywood-hindi-tv-series-movies.html" to "Bollywood Hindi TV Series Movies",
+        "/55/hindi-tv-shows.html" to "Hindi TV Shows",
+        "/85/hindi-hot-short-films.html" to "Hindi Hot Short Films",
+        "/90/hindi-complete-webseries.html" to "Hindi Complete WebSeries",
+        "/135/awards-shows.html" to "Awards Shows",
+
+        // Others Movies (All Categories)
         "/88/hot-web-series.html" to "Latest Hindi Hot Web Series",
-        "/22/bollywwood-old-movies.html" to "Old Bollywood Movies",
-        "/49/hollywood-all-movies.html" to "Hollywood Movies",
-        "/42/punjabi-movies-collection.html" to "Punjabi Movies",
-        "/74/latest-kannada-movies.html" to "Kannada Movies",
         "/189/netflix-series-hindi-dubbed.html" to "New Hindi Dubbed Series",
-        "/167/tagalog-movies.html" to "Tagalog Hot Movies Hot",
-        "/267/filipino-movies.html" to "Filipino Hot Movies Hot",
-        "/296/latest-hindi-short-films-(2024).html" to "New Hindi Short Films Hot",
-        "/245/ullu-web-series.html" to "ULLU Web series",
+        "/167/tagalog-movies.html" to "Tagalog Hot Movies",
+        "/267/filipino-movies.html" to "Filipino Hot Movies",
+        "/296/latest-hindi-short-films-(2024).html" to "New Hindi Short Films",
+        "/245/ullu-web-series.html" to "ULLU Web Series",
     )
 
     override suspend fun getMainPage(
@@ -60,18 +118,45 @@ class Mp4MoviezProvider : MainAPI() {
             app.get(url, allowRedirects = true, timeout = 30).document
         }
 
-        val home = doc.select(".fl").mapNotNull { toResult(it) }
+        // 1. Direct movie/series cards (.fl)
+        val home = doc.select(".fl").mapNotNull { toResult(it) }.toMutableList()
+
+        // 2. Fallback: Folder listing pages (div.movies, div.movie)
+        if (home.isEmpty()) {
+            doc.select("div.movies, div.movie").forEach { item ->
+                val a = item.selectFirst("a") ?: return@forEach
+                val href = a.attr("href").trim()
+                val title = a.text().trim()
+                if (href.isBlank() || title.isBlank()) return@forEach
+
+                val url = fixUrlNull(href) ?: return@forEach
+                val imageUrl = fixUrlNull(item.selectFirst("img")?.attr("src"))
+                home.add(
+                    newMovieSearchResponse(title, url, TvType.Movie) {
+                        this.posterUrl = imageUrl
+                    }
+                )
+            }
+        }
+
         val hasNext = doc.select("a.next, a.pagess").isNotEmpty()
-        return newHomePageResponse(request.name, home, hasNext = hasNext)
+        return newHomePageResponse(HomePageList(request.name, home), hasNext = hasNext)
     }
 
     private fun toResult(post: Element): SearchResponse? {
-        val href = post.selectFirst("a")?.attr("href")?.trim() ?: return null
+        val anchor = post.selectFirst("a") ?: return null
+        val href = anchor.attr("href").trim()
         val url = fixUrlNull(href) ?: return null
+
         val title = post.selectFirst("span.moviename")?.text()?.removeSuffix("Added")?.trim()
             ?.takeIf { it.isNotBlank() }
-            ?: post.selectFirst("img")?.attr("alt")?.trim()
+            ?: anchor.select("div > div").lastOrNull()?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+            ?: post.selectFirst("img")?.attr("alt")
+                ?.replace(" download full movie", "", ignoreCase = true)
+                ?.trim()
             ?: return null
+
         val imageUrl = fixUrlNull(post.selectFirst("img")?.attr("src"))
 
         return newMovieSearchResponse(title, url, TvType.Movie) {
