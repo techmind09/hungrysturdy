@@ -11,21 +11,15 @@ import org.jsoup.nodes.TextNode
 class FilmyZilaProvider(
     private val filesDlExtractor: FilesDlExtractor = FilesDlExtractor()
 ) : MainAPI() {
+
     override var mainUrl = "https://afilmyzila.in"
     override var name = "FilmyZilla"
     override val hasMainPage = true
     override var lang = "hi"
     override val hasDownloadSupport = true
-    override val supportedTypes = setOf(
-        TvType.Movie,
-        TvType.TvSeries,
-        TvType.Anime
-    )
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime)
 
-    private data class CloudLinkItem(
-        val url: String,
-        val label: String
-    )
+    private data class CloudLinkItem(val url: String, val label: String)
 
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Trending & Latest",
@@ -53,13 +47,15 @@ class FilmyZilaProvider(
         val pageBase = response.url.ifBlank { url }
 
         val hasNext = document.select("div.fz-pagination a").any {
-            it.text().contains("Next", ignoreCase = true) || it.attr("href").contains("/page/${page + 1}")
+            it.text().contains("Next", ignoreCase = true) ||
+                    it.attr("href").contains("/page/${page + 1}")
         }
 
+        // Home page has special sectioned layout
         if (base == mainUrl && page <= 1) {
-            val sectionedLists = extractHomeSections(document, pageBase)
-            if (sectionedLists.isNotEmpty()) {
-                return newHomePageResponse(sectionedLists, hasNext = hasNext)
+            val sectioned = extractHomeSections(document, pageBase)
+            if (sectioned.isNotEmpty()) {
+                return newHomePageResponse(sectioned, hasNext = hasNext)
             }
         }
 
@@ -68,11 +64,7 @@ class FilmyZilaProvider(
             .distinctBy { it.url }
 
         return newHomePageResponse(
-            HomePageList(
-                name = request.name,
-                list = items,
-                isHorizontalImages = false
-            ),
+            HomePageList(name = request.name, list = items, isHorizontalImages = false),
             hasNext = hasNext
         )
     }
@@ -84,30 +76,25 @@ class FilmyZilaProvider(
 
         var currentTitle: String? = null
         val currentItems = mutableListOf<SearchResponse>()
-        val seenUrlsInSection = HashSet<String>()
+        val seenUrls = HashSet<String>()
 
         fun flush() {
             val title = currentTitle?.trim().orEmpty()
             if (title.isNotBlank() && currentItems.isNotEmpty() && seenSectionNames.add(title.lowercase())) {
-                sections.add(
-                    HomePageList(
-                        name = title,
-                        list = currentItems.toList(),
-                        isHorizontalImages = false
-                    )
-                )
+                sections.add(HomePageList(name = title, list = currentItems.toList(), isHorizontalImages = false))
             }
             currentItems.clear()
-            seenUrlsInSection.clear()
+            seenUrls.clear()
         }
 
         for (el in bodyChildren) {
             if (el.hasClass("head")) {
                 val heading = el.text().trim()
-                val isWantedHeading = heading.contains("Trending", ignoreCase = true) ||
-                    heading.contains("Latest Updates", ignoreCase = true) ||
-                    heading.contains("Categories", ignoreCase = true)
-                if (isWantedHeading) {
+                val wanted = heading.contains("Trending", true) ||
+                        heading.contains("Latest Updates", true) ||
+                        heading.contains("Categories", true) ||
+                        heading.contains("Filmy Zilla Latest", true)
+                if (wanted) {
                     flush()
                     currentTitle = heading
                 } else if (currentTitle != null) {
@@ -116,22 +103,19 @@ class FilmyZilaProvider(
                 }
             } else if (currentTitle != null && el.hasClass("fz-movie-row")) {
                 val res = el.toSearchResult(pageBase) ?: continue
-                if (seenUrlsInSection.add(res.url)) {
-                    currentItems.add(res)
-                }
+                if (seenUrls.add(res.url)) currentItems.add(res)
             }
         }
         flush()
-
         return sections
     }
 
     private fun Element.toSearchResult(pageBase: String = mainUrl): SearchResponse? {
-        val titleElement = this.selectFirst("a.fz-title-link") ?: return null
-        val title = titleElement.selectFirst("div.fz-title")?.text()?.trim()
-            ?.takeIf { it.isNotBlank() } ?: return null
+        val titleEl = this.selectFirst("a.fz-title-link") ?: return null
+        val title = titleEl.selectFirst("div.fz-title")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: return null
 
-        val rawHref = titleElement.attr("href").trim()
+        val rawHref = titleEl.attr("href").trim()
         if (rawHref.isBlank()) return null
         val href = resolveUrl(pageBase, rawHref)
 
@@ -158,11 +142,11 @@ class FilmyZilaProvider(
     }
 
     private fun isSeriesTitle(title: String, categoryText: String = ""): Boolean {
-        val hasSeasonCode = Regex("""\bS\d{1,2}\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
-        return hasSeasonCode ||
-            title.contains("Season", ignoreCase = true) ||
-            title.contains("Web Series", ignoreCase = true) ||
-            categoryText.contains("Web Series", ignoreCase = true)
+        val hasSeason = Regex("""\bS\d{1,2}\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
+        return hasSeason ||
+                title.contains("Season", true) ||
+                title.contains("Web Series", true) ||
+                categoryText.contains("Web Series", true)
     }
 
     private fun resolveUrl(base: String, raw: String): String {
@@ -172,7 +156,7 @@ class FilmyZilaProvider(
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val searchUrl = "$mainUrl/index.php?do=search&subaction=search&story=$query"
+        val searchUrl = "\( mainUrl/index.php?do=search&subaction=search&story= \){query.trim()}"
         val document = app.get(searchUrl, referer = mainUrl).document
         return document.select("div.fz-movie-row")
             .mapNotNull { it.toSearchResult(mainUrl) }
@@ -194,22 +178,16 @@ class FilmyZilaProvider(
         }
 
         val title = infoMap["name"]
-            ?: document.selectFirst("section.fz-classic-info ~ div.head h1, div.head h1")?.text()?.trim()
+            ?: document.selectFirst("section.fz-classic-info \~ div.head h1, div.head h1")?.text()?.trim()
             ?: return null
 
         val poster = document.selectFirst("section.fz-classic-info div.fz-classic-poster img")?.let { img ->
-            val src = listOfNotNull(
-                img.attr("src").trim(),
-                img.attr("data-thumb").trim()
-            ).firstOrNull { it.isNotBlank() }
-            src?.let { resolveUrl(pageBase, it) }
+            listOfNotNull(img.attr("src").trim(), img.attr("data-thumb").trim())
+                .firstOrNull { it.isNotBlank() }
+                ?.let { resolveUrl(pageBase, it) }
         }
 
-        val genres = infoMap["genre"]
-            ?.split(",")
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-
+        val genres = infoMap["genre"]?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
         val duration = infoMap["duration"]?.let { parseDuration(it) }
         val year = infoMap["release date"]?.let { Regex("""\d{4}""").find(it)?.value?.toIntOrNull() }
             ?: Regex("""\((\d{4})\)""").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -220,7 +198,7 @@ class FilmyZilaProvider(
             ?.map { ActorData(Actor(it.trim())) }
             ?.filter { it.actor.name.isNotBlank() }
 
-        val recommendations = document.select("div.head:contains(Related Movies) ~ div.fz-movie-row")
+        val recommendations = document.select("div.head:contains(Related Movies) \~ div.fz-movie-row")
             .mapNotNull { it.toSearchResult(pageBase) }
             .distinctBy { it.url }
 
@@ -236,13 +214,11 @@ class FilmyZilaProvider(
                     }
                 }
             } else {
-                val fallbackItems = extractDownloadItems(document, pageBase)
-                listOf(
-                    newEpisode(encodeItems(fallbackItems)) {
-                        this.name = title
-                        this.episode = 1
-                    }
-                )
+                val fallback = extractDownloadItems(document, pageBase)
+                listOf(newEpisode(encodeItems(fallback)) {
+                    this.name = title
+                    this.episode = 1
+                })
             }
 
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
@@ -273,12 +249,10 @@ class FilmyZilaProvider(
     private fun encodeItems(items: List<CloudLinkItem>): String {
         val arr = JSONArray()
         items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("url", item.url)
-                    put("label", item.label)
-                }
-            )
+            arr.put(JSONObject().apply {
+                put("url", item.url)
+                put("label", item.label)
+            })
         }
         return arr.toString()
     }
@@ -296,29 +270,29 @@ class FilmyZilaProvider(
     }.getOrDefault(emptyList())
 
     private fun extractDownloadItems(document: Document, pageBase: String): List<CloudLinkItem> {
-        val primary = document.select("div.download-area a.download[href]")
-        val source = if (primary.isNotEmpty()) primary else document.select("div.download-area div.dlink a[href]")
-        return source.map { anchor ->
+        // Current site uses: div.download-area > center > div > div.dlink.dl > a[href]
+        val primary = document.select("div.download-area a[href]")
+        return primary.mapNotNull { a ->
+            val href = a.attr("href").trim()
+            if (href.isBlank()) return@mapNotNull null
             CloudLinkItem(
-                url = resolveUrl(pageBase, anchor.attr("href").trim()),
-                label = anchor.text().trim()
+                url = resolveUrl(pageBase, href),
+                label = a.text().trim().ifBlank { a.selectFirst("div.dll")?.text()?.trim().orEmpty() }
             )
         }.distinctBy { it.url }
     }
 
     private fun extractEpisodeGroups(document: Document, pageBase: String): List<Pair<String, List<CloudLinkItem>>> {
-        val container = document.selectFirst("div.download-area center > div, div.download-area")
-            ?: return emptyList()
-
+        val container = document.selectFirst("div.download-area") ?: return emptyList()
         val groups = linkedMapOf<String, MutableList<CloudLinkItem>>()
         var currentEpisode: String? = null
         val epRegex = Regex("""Episode\s*-?\s*(\d+)""", RegexOption.IGNORE_CASE)
 
-        fun visitNode(node: org.jsoup.nodes.Node) {
+        fun visit(node: org.jsoup.nodes.Node) {
             when (node) {
                 is TextNode -> {
                     val txt = node.text().trim()
-                    if (txt.contains("S01 END", ignoreCase = true) || txt.contains("END--", ignoreCase = true)) {
+                    if (txt.contains("S01 END", true) || txt.contains("END--", true)) {
                         currentEpisode = null
                         return
                     }
@@ -329,7 +303,7 @@ class FilmyZilaProvider(
                     }
                 }
                 is Element -> {
-                    if (node.tagName() == "div" && node.hasClass("dlink")) {
+                    if (node.hasClass("dlink") || node.hasClass("dl")) {
                         val anchor = node.selectFirst("a[href]") ?: return
                         val epKey = currentEpisode ?: return
                         groups.getOrPut(epKey) { mutableListOf() }.add(
@@ -340,13 +314,13 @@ class FilmyZilaProvider(
                         )
                         return
                     }
-                    node.childNodes().forEach { visitNode(it) }
+                    node.childNodes().forEach { visit(it) }
                 }
             }
         }
 
-        container.childNodes().forEach { visitNode(it) }
-        return groups.filterValues { it.isNotEmpty() }.entries.map { it.key to it.value }
+        container.childNodes().forEach { visit(it) }
+        return groups.filterValues { it.isNotEmpty() }.map { it.key to it.value }
     }
 
     override suspend fun loadLinks(
@@ -369,7 +343,8 @@ class FilmyZilaProvider(
             val lower = targetUrl.lowercase()
 
             when {
-                "/cloud/" in lower || "files-dl" in lower || "filesdl" in lower || "/l.php" in lower || "/l.p" in lower -> {
+                "/cloud/" in lower || "files-dl" in lower || "filesdl" in lower ||
+                        "/l.php" in lower || "/l.p" in lower -> {
                     var emitted = false
                     runCatching {
                         filesDlExtractor.getUrl(
@@ -406,7 +381,6 @@ class FilmyZilaProvider(
                 }
             }
         }
-
         return found
     }
 
@@ -426,4 +400,3 @@ class FilmyZilaProvider(
         return if (total > 0) total else null
     }
 }
-
