@@ -60,7 +60,13 @@ class FilesDlExtractor(
             "/cdn-cgi/challenge-platform" in html
     }
 
+    private fun isDecoyOrBlob(url: String): Boolean {
+        val lower = url.lowercase()
+        return ".bin" in lower || "r2.cloudflarestorage.com" in lower
+    }
+
     private fun isDirectVideo(url: String): Boolean {
+        if (isDecoyOrBlob(url)) return false
         val lower = url.lowercase()
         return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8") ||
             ".mp4?" in lower || ".mkv?" in lower || ".m3u8?" in lower
@@ -75,11 +81,24 @@ class FilesDlExtractor(
         else -> Qualities.Unknown.value
     }
 
+    private fun hostPriority(label: String): Int {
+        val lower = label.lowercase()
+        return when {
+            "hubcloud" in lower -> 0
+            "pixeldrain" in lower -> 1
+            "gofile" in lower -> 2
+            "drive" in lower -> 3
+            "drivenext" in lower -> 4
+            "cloud direct" in lower -> 5
+            else -> 6
+        }
+    }
+
     private suspend fun collectCandidatesFromFilesDl(
         filesDlUrl: String,
         referer: String,
         visited: MutableSet<String>,
-        out: MutableList<Triple<String, String, Boolean>> // label, url, isAttachment
+        out: MutableList<Triple<String, String, Boolean>>
     ) {
         if (!visited.add(filesDlUrl)) return
         val response = runCatching {
@@ -95,10 +114,13 @@ class FilesDlExtractor(
 
         doc.select("div.buttons a.dl-button[href], a[href*='/l.php'], a[href*='/l.p']").forEach { a ->
             val labelText = a.text().trim().replace(Regex("\\s+"), " ")
-            if ("login to download" in labelText.lowercase() || "gdflix" in labelText.lowercase()) {
+            val lowerLabel = labelText.lowercase()
+            if ("login to download" in lowerLabel || "gdflix" in lowerLabel || "telegram" in lowerLabel) {
                 return@forEach
             }
             val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
+            if (isDecoyOrBlob(resolved)) return@forEach
+
             val isAttachment = a.attr("target").equals("filesdlAttachment", ignoreCase = true) ||
                 a.hasClass("download-direct")
             val label = if (labelText.isNotBlank()) labelText else name
@@ -110,6 +132,7 @@ class FilesDlExtractor(
             doc.selectFirst("a.download[href], a.same-tab[href]")
                 ?.attr("href")
                 ?.let { resolveAgainst(base, it) }
+                ?.takeIf { !isDecoyOrBlob(it) }
                 ?.let { out.add(Triple(name, it, false)) }
         }
     }
@@ -127,6 +150,8 @@ class FilesDlExtractor(
         referer: String,
         collected: MutableList<ExtractorLink>
     ) {
+        if (isDecoyOrBlob(candidateUrl)) return
+
         if (isDirectVideo(candidateUrl)) {
             val isM3u8 = ".m3u8" in candidateUrl.lowercase()
             collected.add(
@@ -163,6 +188,7 @@ class FilesDlExtractor(
 
             val location = resp?.headers?.get("location")?.let { resolveAgainst(requestUrl, it) }
             if (!location.isNullOrBlank()) {
+                if (isDecoyOrBlob(location)) return
                 if (isDirectVideo(location)) {
                     val isM3u8 = ".m3u8" in location.lowercase()
                     collected.add(
@@ -178,12 +204,16 @@ class FilesDlExtractor(
                     )
                     return
                 }
-                loadExtractor(location, requestUrl, {}) { collected.add(it) }
+                loadExtractor(location, requestUrl, {}) { link ->
+                    if (!isDecoyOrBlob(link.url)) collected.add(link)
+                }
                 return
             }
         }
 
-        loadExtractor(candidateUrl, referer, {}) { collected.add(it) }
+        loadExtractor(candidateUrl, referer, {}) { link ->
+            if (!isDecoyOrBlob(link.url)) collected.add(link)
+        }
     }
 
     override suspend fun getUrl(
@@ -215,7 +245,7 @@ class FilesDlExtractor(
                 val dlHref = doc.selectFirst("a.download[href], a.same-tab[href], div.download-area a[href]")
                     ?.attr("href")
                     ?.let { resolveAgainst(base, it) }
-                if (!dlHref.isNullOrBlank()) {
+                if (!dlHref.isNullOrBlank() && !isDecoyOrBlob(dlHref)) {
                     collectCandidatesFromFilesDl(dlHref, url, visited, targets)
                 } else {
                     targets.add(Triple(name, url, false))
@@ -227,12 +257,17 @@ class FilesDlExtractor(
             targets.add(Triple(name, url, false))
         }
 
+        val orderedTargets = targets.distinctBy { it.second }
+            .sortedBy { hostPriority(it.first) }
+
         val collected = Collections.synchronizedList(mutableListOf<ExtractorLink>())
-        targets.distinctBy { it.second }.forEach { (label, target, isAttachment) ->
+        orderedTargets.forEach { (label, target, isAttachment) ->
             runCatching { resolveCandidate(label, target, isAttachment, ref, collected) }
         }
 
-        collected.distinctBy { it.url }.forEach { callback(it) }
+        collected.distinctBy { it.url }
+            .filterNot { isDecoyOrBlob(it.url) }
+            .forEach { callback(it) }
     }
 }
 
