@@ -424,7 +424,7 @@ open class Play4uExtractor : ExtractorApi() {
 
             if (foundUrls.isEmpty()) {
                 res.document.select("iframe[src]")
-                    .map { fixUrl(it.attr("src")) }
+                    .mapNotNull { el -> usableLink(el.attr("src"), origin) }
                     .filter { it.startsWith("http") && it != url }
                     .distinct()
                     .forEach { iframeUrl ->
