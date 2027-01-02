@@ -8,8 +8,10 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 
-class FilmyZilaProvider : MainAPI() {
-    override var mainUrl = "https://filmlyzila.in"
+class FilmyZilaProvider(
+    private val filesDlExtractor: FilesDlExtractor = FilesDlExtractor()
+) : MainAPI() {
+    override var mainUrl = "https://afilmyzila.in"
     override var name = "FilmyZilla"
     override val hasMainPage = true
     override var lang = "hi"
@@ -20,8 +22,6 @@ class FilmyZilaProvider : MainAPI() {
         TvType.Anime
     )
 
-    private val filesDlExtractor = FilesDlExtractor()
-
     private data class CloudLinkItem(
         val url: String,
         val label: String
@@ -30,16 +30,16 @@ class FilmyZilaProvider : MainAPI() {
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Trending & Latest",
         "$mainUrl/treding-movies/" to "Trending Movies",
-        "$mainUrl/animation-movies/" to "Animation Movies",
+        "$mainUrl/south-hindi-dubbed-movie/" to "South Hindi Dubbed Movie",
         "$mainUrl/bollywood-hindi-movies/" to "Bollywood Hindi Movies",
         "$mainUrl/hollywood-hindi-movies/" to "Hollywood Hindi Movies",
+        "$mainUrl/animation-movies/" to "Animation Movies",
         "$mainUrl/hq-dubbed-movies-uncut/" to "HQ Dubbed Movies UnCut",
         "$mainUrl/hq-hindi-dub-movie-with-ads/" to "HQ Hindi Dub Movie With ads",
         "$mainUrl/imdb-top-movies/" to "IMDB Top Movies",
         "$mainUrl/japanese-anime/" to "Japanese Anime",
         "$mainUrl/marvel-hollywood-movies/" to "Marvel Hollywood Movies",
         "$mainUrl/punjabi-movies/" to "Punjabi Movies",
-        "$mainUrl/south-hindi-dubbed-movie/" to "South Hindi Dubbed Movie",
         "$mainUrl/movies/" to "Movies",
         "$mainUrl/web-series/" to "Web Series"
     )
@@ -56,7 +56,6 @@ class FilmyZilaProvider : MainAPI() {
             it.text().contains("Next", ignoreCase = true) || it.attr("href").contains("/page/${page + 1}")
         }
 
-        // Home page par agar "Trending" aur "Latest Updates" alag sections me hain to unhe alag lists me dikhayein
         if (base == mainUrl && page <= 1) {
             val sectionedLists = extractHomeSections(document, pageBase)
             if (sectionedLists.isNotEmpty()) {
@@ -65,7 +64,9 @@ class FilmyZilaProvider : MainAPI() {
         }
 
         val rows = document.select("div.fz-movie-row")
+        val seenUrls = HashSet<String>()
         val items = rows.mapNotNull { it.toSearchResult(pageBase) }
+            .filter { seenUrls.add(it.url) }
 
         return newHomePageResponse(
             HomePageList(
@@ -80,13 +81,15 @@ class FilmyZilaProvider : MainAPI() {
     private fun extractHomeSections(document: Document, pageBase: String): List<HomePageList> {
         val bodyChildren = document.body()?.children() ?: return emptyList()
         val sections = mutableListOf<HomePageList>()
+        val seenSectionNames = HashSet<String>()
 
         var currentTitle: String? = null
         val currentItems = mutableListOf<SearchResponse>()
+        val seenUrlsInSection = HashSet<String>()
 
         fun flush() {
             val title = currentTitle?.trim().orEmpty()
-            if (title.isNotBlank() && currentItems.isNotEmpty()) {
+            if (title.isNotBlank() && currentItems.isNotEmpty() && seenSectionNames.add(title.lowercase())) {
                 sections.add(
                     HomePageList(
                         name = title,
@@ -96,14 +99,16 @@ class FilmyZilaProvider : MainAPI() {
                 )
             }
             currentItems.clear()
+            seenUrlsInSection.clear()
         }
 
         for (el in bodyChildren) {
             if (el.hasClass("head")) {
                 val heading = el.text().trim()
-                if (heading.contains("Trending", ignoreCase = true) ||
-                    heading.contains("Latest Updates", ignoreCase = true)
-                ) {
+                val isWantedHeading = heading.contains("Trending", ignoreCase = true) ||
+                    heading.contains("Latest Updates", ignoreCase = true) ||
+                    heading.contains("Categories", ignoreCase = true)
+                if (isWantedHeading) {
                     flush()
                     currentTitle = heading
                 } else if (currentTitle != null) {
@@ -111,7 +116,10 @@ class FilmyZilaProvider : MainAPI() {
                     currentTitle = null
                 }
             } else if (currentTitle != null && el.hasClass("fz-movie-row")) {
-                el.toSearchResult(pageBase)?.let { currentItems.add(it) }
+                val res = el.toSearchResult(pageBase) ?: continue
+                if (seenUrlsInSection.add(res.url)) {
+                    currentItems.add(res)
+                }
             }
         }
         flush()
@@ -135,10 +143,7 @@ class FilmyZilaProvider : MainAPI() {
         val posterUrl = rawPoster?.let { resolveUrl(pageBase, it) }
 
         val categoryText = this.selectFirst("div.fz-category")?.text().orEmpty()
-        val isSeries = title.contains("S0", ignoreCase = true) ||
-            title.contains("Season", ignoreCase = true) ||
-            title.contains("Episode", ignoreCase = true) ||
-            categoryText.contains("Web Series", ignoreCase = true)
+        val isSeries = isSeriesTitle(title, categoryText)
 
         return if (isSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
@@ -149,6 +154,14 @@ class FilmyZilaProvider : MainAPI() {
                 this.posterUrl = posterUrl
             }
         }
+    }
+
+    private fun isSeriesTitle(title: String, categoryText: String = ""): Boolean {
+        val hasSeasonCode = Regex("""\bS\d{1,2}\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
+        return hasSeasonCode ||
+            title.contains("Season", ignoreCase = true) ||
+            title.contains("Web Series", ignoreCase = true) ||
+            categoryText.contains("Web Series", ignoreCase = true)
     }
 
     private fun resolveUrl(base: String, raw: String): String {
@@ -205,11 +218,7 @@ class FilmyZilaProvider : MainAPI() {
             .mapNotNull { it.toSearchResult(pageBase) }
 
         val episodeGroups = extractEpisodeGroups(document, pageBase)
-        val isSeries = episodeGroups.isNotEmpty() ||
-            title.contains("S0", ignoreCase = true) ||
-            title.contains("Season", ignoreCase = true) ||
-            title.contains("Episode", ignoreCase = true) ||
-            title.contains("Web Series", ignoreCase = true)
+        val isSeries = episodeGroups.isNotEmpty() || isSeriesTitle(title)
 
         return if (isSeries) {
             val episodes = if (episodeGroups.isNotEmpty()) {
@@ -315,7 +324,7 @@ class FilmyZilaProvider : MainAPI() {
                 is Element -> {
                     if (node.tagName() == "div" && node.hasClass("dlink")) {
                         val anchor = node.selectFirst("a[href]") ?: return
-                        val epKey = currentEpisode ?: "01"
+                        val epKey = currentEpisode ?: return
                         groups.getOrPut(epKey) { mutableListOf() }.add(
                             CloudLinkItem(
                                 url = resolveUrl(pageBase, anchor.attr("href").trim()),
