@@ -1,16 +1,16 @@
-package com.hungrysturdy
+package com.redowan
 
 import android.content.Context
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class Plugin : Plugin() {
+class Mp4MoviezPlugin : Plugin() {
     override fun load(context: Context) {
-        // Register Main Provider
         registerMainAPI(Mp4MoviezProvider())
-
-        // Register Extractors
+        registerExtractorAPI(StreamTapeSite())
+        registerExtractorAPI(StreamTapeTo())
+        registerExtractorAPI(DoodLi())
         registerExtractorAPI(GofileExtractor())
         registerExtractorAPI(VoeExtractor())
         registerExtractorAPI(MegaUpExtractor())
