@@ -12,7 +12,8 @@ import org.jsoup.nodes.Element
 import java.util.concurrent.ConcurrentHashMap
 
 class PrmoviesProvider : MainAPI() {
-    override var mainUrl = "https://prmovies.moe"
+    // Prefer working mirror first — .moe and most others are Cloudflare-blocked
+    override var mainUrl = "https://prmovies.mba"
     override var name = "Prmovies"
     override val hasMainPage = true
     override var lang = "en"
@@ -20,8 +21,8 @@ class PrmoviesProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     private val mirrorDomains = listOf(
-        "https://prmovies.moe",
         "https://prmovies.mba",
+        "https://prmovies.moe",
         "https://prmovies.style",
         "https://prmovies.com.cv",
         "https://prmovies.kids",
@@ -51,7 +52,8 @@ class PrmoviesProvider : MainAPI() {
         if (response.code in listOf(403, 503)) return true
         val body = response.text
         return body.contains("Just a moment...", ignoreCase = true) ||
-            body.contains("cdn-cgi/challenge-platform", ignoreCase = true)
+            body.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
+            body.contains("cf-mitigated", ignoreCase = true)
     }
 
     private fun normalizeUrl(raw: String?, baseUrl: String): String? {
@@ -129,12 +131,31 @@ class PrmoviesProvider : MainAPI() {
     }
 
     private suspend fun getPage(url: String, referer: String? = null): NiceResponse? {
-        val matchedDomain = mirrorDomains.firstOrNull { url.startsWith(it, ignoreCase = true) }
-            ?: return fetchSingleUrl(url, referer)
+        // External hosts (speedostream etc.) — direct fetch only
+        val isPrmovies = mirrorDomains.any { url.startsWith(it, ignoreCase = true) } ||
+            url.contains("prmovies.", ignoreCase = true)
+        if (!isPrmovies) {
+            return fetchSingleUrl(url, referer)
+        }
 
-        val candidates = (listOf(mainUrl.trimEnd('/')) + mirrorDomains).distinct()
+        val matchedDomain = mirrorDomains.firstOrNull { url.startsWith(it, ignoreCase = true) }
+        val path = if (matchedDomain != null) {
+            url.substring(matchedDomain.length)
+        } else {
+            try {
+                Uri.parse(url).encodedPath?.let { p ->
+                    val q = Uri.parse(url).encodedQuery
+                    if (q.isNullOrBlank()) p else "$p?$q"
+                } ?: return fetchSingleUrl(url, referer)
+            } catch (_: Exception) {
+                return fetchSingleUrl(url, referer)
+            }
+        }
+
+        // Prefer current mainUrl, then other working mirrors
+        val candidates = (listOf(mainUrl.trimEnd('/')) + mirrorDomains.map { it.trimEnd('/') }).distinct()
         for (domain in candidates) {
-            val candidateUrl = domain + url.substring(matchedDomain.length)
+            val candidateUrl = domain + path
             val response = fetchSingleUrl(candidateUrl, referer)
             if (response != null) {
                 if (mainUrl != domain) mainUrl = domain
@@ -323,8 +344,9 @@ class PrmoviesProvider : MainAPI() {
     ): Boolean {
         var found = false
 
+        // Build tab labels: tab1 -> "Server 1 • HD 1080p"
         val tabLabels = mutableMapOf<String, String>()
-        for (li in doc.select(".player_nav .idTabs li")) {
+        for (li in doc.select(".player_nav .idTabs li, .player_nav ul li")) {
             val anchor = li.selectFirst("a[href^=#]") ?: continue
             val tabId = anchor.attr("href").removePrefix("#").trim()
             if (tabId.isBlank()) continue
@@ -336,16 +358,18 @@ class PrmoviesProvider : MainAPI() {
             if (label.isNotBlank()) tabLabels[tabId] = label
         }
 
+        // Download / mirror links under #list-dl
         val downloadElements = doc.select(
-            "#list-downloads a[href], #list-dl a[href], [id='lnk list-downloads'] a[href]"
+            "#list-dl a[href], #list-downloads a[href], .embed-selector a[href], a.lnk-lnk[href]"
         )
         val downloadMeta = mutableMapOf<String, String>()
         for (a in downloadElements) {
             val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val lang = a.selectFirst(".lang_tit")?.text()?.trim()?.takeIf { it.isNotBlank() }
             val qual = a.select(".lnk-dl").map { it.text().trim() }
-                .firstOrNull { it.contains("p", true) || it.contains("4k", true) }
-            val meta = listOfNotNull(lang, qual).joinToString(" • ")
+                .firstOrNull { it.contains("p", true) || it.contains("4k", true) || it.contains("HD", true) }
+            val server = a.selectFirst(".serv_tit")?.text()?.trim()
+            val meta = listOfNotNull(server, lang, qual).joinToString(" • ")
             if (meta.isNotBlank()) {
                 downloadMeta[normalizeMediaKey(href)] = meta
             }
@@ -353,12 +377,13 @@ class PrmoviesProvider : MainAPI() {
 
         val seenKeys = LinkedHashSet<String>()
 
-        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe")) {
+        // Player iframes (Speedostream etc.)
+        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, .player-box iframe, iframe[src], iframe[data-src]")) {
             val rawSrc = iframe.attr("src").ifBlank { null }
                 ?: iframe.attr("data-src").ifBlank { null }
                 ?: iframe.attr("data-lazy-src").ifBlank { null }
             val src = normalizeUrl(rawSrc, pageUrl) ?: continue
-            if (src.contains("googleads", true) || src.contains("doubleclick", true)) continue
+            if (src.contains("googleads", true) || src.contains("doubleclick", true) || src.contains("youtube", true)) continue
 
             val key = normalizeMediaKey(src)
             if (!seenKeys.add(key)) continue
@@ -375,12 +400,14 @@ class PrmoviesProvider : MainAPI() {
             }
         }
 
+        // Direct download / non-embed links
         for (a in downloadElements) {
             val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
             val key = normalizeMediaKey(href)
             if (!seenKeys.add(key)) continue
 
-            val label = downloadMeta[key]?.let { "$it • Download" } ?: "Prmovies • Download"
+            val meta = downloadMeta[key]
+            val label = meta?.let { "$it • Download" } ?: "Prmovies • Download"
             val quality = parseQuality(label)
             if (resolveEmbedUrl(href, pageUrl, label, quality, subtitleCallback, callback)) {
                 found = true
@@ -399,17 +426,27 @@ class PrmoviesProvider : MainAPI() {
         var found = false
         val seenKeys = LinkedHashSet<String>()
 
-        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, iframe")) {
+        for (iframe in doc.select("#player2 iframe, #content-embed iframe, div.movieplay iframe, iframe[src], iframe[data-src]")) {
             val rawSrc = iframe.attr("src").ifBlank { null }
                 ?: iframe.attr("data-src").ifBlank { null }
                 ?: iframe.attr("data-lazy-src").ifBlank { null }
             val src = normalizeUrl(rawSrc, pageUrl) ?: continue
-            if (src.contains("googleads", true) || src.contains("doubleclick", true)) continue
+            if (src.contains("googleads", true) || src.contains("doubleclick", true) || src.contains("youtube", true)) continue
 
             val key = normalizeMediaKey(src)
             if (!seenKeys.add(key)) continue
 
             if (resolveEmbedUrl(src, pageUrl, "Prmovies", Qualities.Unknown.value, subtitleCallback, callback)) {
+                found = true
+            }
+        }
+
+        // Also try download-style links on episode pages
+        for (a in doc.select("#list-dl a[href], .embed-selector a[href], a.lnk-lnk[href]")) {
+            val href = normalizeUrl(a.attr("href"), pageUrl) ?: continue
+            val key = normalizeMediaKey(href)
+            if (!seenKeys.add(key)) continue
+            if (resolveEmbedUrl(href, pageUrl, "Prmovies", Qualities.Unknown.value, subtitleCallback, callback)) {
                 found = true
             }
         }
@@ -471,11 +508,21 @@ class PrmoviesProvider : MainAPI() {
         val cleaned = expanded.replace("\\/", "/")
         val mediaUrls = linkedSetOf<String>()
 
+        // JWPlayer / common player: file:"....m3u8" or file: '....mp4'
         Regex("""file\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
 
+        // sources: [{file:"..."}] already covered; also sources array style
+        Regex("""["']file["']\s*:\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
+
+        // Generic absolute m3u8 / mp4
         Regex("""https?://[^\s"'\\<>]+\.(?:m3u8|mp4)[^\s"'\\<>]*""", RegexOption.IGNORE_CASE)
             .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[0]) }
+
+        // source src=
+        Regex("""<\s*source[^>]+src\s*=\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { mediaUrls.add(it.groupValues[1]) }
 
         if (mediaUrls.isEmpty()) return false
 
@@ -488,7 +535,14 @@ class PrmoviesProvider : MainAPI() {
 
         for (rawUrl in mediaUrls) {
             val url = normalizeUrl(rawUrl, referer) ?: continue
-            val type = if (url.contains(".mp4", true)) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
+            // Skip obvious ad / tracking
+            if (url.contains("googleads", true) || url.contains("doubleclick", true)) continue
+
+            val type = if (url.contains(".mp4", true) && !url.contains(".m3u8", true)) {
+                ExtractorLinkType.VIDEO
+            } else {
+                ExtractorLinkType.M3U8
+            }
             callback(
                 newExtractorLink(
                     source = name,
@@ -506,13 +560,13 @@ class PrmoviesProvider : MainAPI() {
     }
 
     private fun normalizeMediaKey(url: String): String {
-        val id = Regex("""embed-([a-zA-Z0-9]+)""").find(url)?.groupValues?.get(1)
-            ?: Regex("""/([a-zA-Z0-9]+)\.html(?:$|\?)""").find(url)?.groupValues?.get(1)
+        val id = Regex("""embed-([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)
+            ?: Regex("""/([a-zA-Z0-9]+)\.html(?:$|\?)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)
         return id?.lowercase() ?: url.substringBefore("?").lowercase()
     }
 
     private fun parseQuality(label: String): Int = when {
-        label.contains("2160", true) || label.contains("4k", true) -> Qualities.P2160.value
+        label.contains("2160", true) || label.contains("4k", true) || label.contains("UHD", true) -> Qualities.P2160.value
         label.contains("1080", true) -> Qualities.P1080.value
         label.contains("720", true) -> Qualities.P720.value
         label.contains("480", true) -> Qualities.P480.value
@@ -532,20 +586,42 @@ class PrmoviesProvider : MainAPI() {
             val host = uri.host ?: "speedostream1.com"
             val baseOrigin = "${uri.scheme ?: "https"}://$host/"
 
-            val mediaId = Regex("""embed-([a-zA-Z0-9]+)""").find(clean)?.groupValues?.get(1)
-                ?: Regex("""/([a-zA-Z0-9]+)\.html""").find(clean)?.groupValues?.get(1)
-            val targetEmbedUrl = if (!clean.contains("embed-", true) && mediaId != null) {
-                "${uri.scheme ?: "https"}://$host/embed-$mediaId.html"
-            } else {
-                clean
+            val mediaId = Regex("""embed-([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE).find(clean)?.groupValues?.get(1)
+                ?: Regex("""/([a-zA-Z0-9]+)\.html""", RegexOption.IGNORE_CASE).find(clean)?.groupValues?.get(1)
+
+            // Always prefer /embed-ID.html for the player page that contains JWPlayer sources
+            val targetEmbedUrl = when {
+                clean.contains("embed-", true) -> clean
+                mediaId != null -> "${uri.scheme ?: "https"}://$host/embed-$mediaId.html"
+                else -> clean
             }
 
-            val r = getPage(targetEmbedUrl, referer = baseOrigin) ?: return false
-            if (!r.isSuccessful) return false
-            val text = r.text
-            if (text.contains("Embeds disabled", true)) return false
+            val r = getPage(targetEmbedUrl, referer = baseOrigin)
+            if (r != null && r.isSuccessful) {
+                val text = r.text
+                if (!text.contains("Embeds disabled", true)) {
+                    if (emitDirectMediaFromText(text, baseOrigin, label, callback, quality)) {
+                        return true
+                    }
+                }
+            }
 
-            emitDirectMediaFromText(text, baseOrigin, label, callback, quality)
+            // Fallback: try original URL + loadExtractor
+            val pending = mutableListOf<ExtractorLink>()
+            loadExtractor(clean, baseOrigin, { }) { link -> pending.add(link) }
+            if (pending.isNotEmpty()) {
+                pending.forEach { callback(it) }
+                return true
+            }
+
+            // Last try: non-embed page body
+            if (targetEmbedUrl != clean) {
+                val r2 = getPage(clean, referer = baseOrigin)?.text
+                if (r2 != null) {
+                    return emitDirectMediaFromText(r2, baseOrigin, label, callback, quality)
+                }
+            }
+            false
         } catch (_: Exception) {
             false
         }
