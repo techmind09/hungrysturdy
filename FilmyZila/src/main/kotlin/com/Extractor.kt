@@ -17,6 +17,7 @@ class FilesDlExtractor(
     private val cfClearance: String? = null,
     private val customUserAgent: String? = null
 ) : ExtractorApi() {
+
     override var name = "FilesDL"
     override var mainUrl = "https://files-dl.in"
     override val requiresReferer = true
@@ -29,6 +30,9 @@ class FilesDlExtractor(
             put("User-Agent", customUserAgent?.takeIf { it.isNotBlank() } ?: defaultUserAgent)
             put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             put("Accept-Language", "en-US,en;q=0.9,hi;q=0.8")
+            put("Sec-Fetch-Dest", "document")
+            put("Sec-Fetch-Mode", "navigate")
+            put("Sec-Fetch-Site", "cross-site")
             cfClearance?.takeIf { it.isNotBlank() }?.let {
                 put("Cookie", "cf_clearance=$it")
             }
@@ -47,17 +51,17 @@ class FilesDlExtractor(
         val text = doc.text().lowercase()
         val html = doc.html().lowercase()
         return "just a moment" in text ||
-            "performing security verification" in text ||
-            "cf-turnstile" in html ||
-            "challenges.cloudflare.com" in html
+                "performing security verification" in text ||
+                "cf-turnstile" in html ||
+                "challenges.cloudflare.com" in html
     }
 
     private fun isBlocked(statusCode: Int, doc: Document): Boolean {
         if (statusCode == 403 || statusCode == 503) return true
         val html = doc.html().lowercase()
         return isCloudflareChallenge(doc) ||
-            "__cf_chl_tk" in html ||
-            "/cdn-cgi/challenge-platform" in html
+                "__cf_chl_tk" in html ||
+                "/cdn-cgi/challenge-platform" in html
     }
 
     private fun isDecoyOrBlob(url: String): Boolean {
@@ -69,7 +73,7 @@ class FilesDlExtractor(
         if (isDecoyOrBlob(url)) return false
         val lower = url.lowercase()
         return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8") ||
-            ".mp4?" in lower || ".mkv?" in lower || ".m3u8?" in lower
+                ".mp4?" in lower || ".mkv?" in lower || ".m3u8?" in lower
     }
 
     private fun parseQuality(label: String): Int = when {
@@ -87,10 +91,11 @@ class FilesDlExtractor(
             "hubcloud" in lower -> 0
             "pixeldrain" in lower -> 1
             "gofile" in lower -> 2
-            "drive" in lower -> 3
+            "drive" in lower && "drivenext" !in lower -> 3
             "drivenext" in lower -> 4
-            "cloud direct" in lower -> 5
-            else -> 6
+            "cloud direct" in lower || "download direct" in lower -> 5
+            "10 g speed" in lower || "fast" in lower -> 6
+            else -> 7
         }
     }
 
@@ -101,6 +106,7 @@ class FilesDlExtractor(
         out: MutableList<Triple<String, String, Boolean>>
     ) {
         if (!visited.add(filesDlUrl)) return
+
         val response = runCatching {
             app.get(filesDlUrl, headers = defaultHeaders, referer = referer)
         }.getOrNull() ?: return
@@ -109,27 +115,31 @@ class FilesDlExtractor(
         if (isBlocked(response.code, doc)) return
 
         val base = response.url.ifBlank { filesDlUrl }
-        val fileTitle = doc.selectFirst("h1.file-title")?.text()?.trim().orEmpty()
+        val fileTitle = doc.selectFirst("h1.file-title, .file-title, h1")?.text()?.trim().orEmpty()
         var foundButtons = false
 
+        // Current FilesDL layout: div.buttons > a.dl-button
         doc.select("div.buttons a.dl-button[href], a[href*='/l.php'], a[href*='/l.p']").forEach { a ->
             val labelText = a.text().trim().replace(Regex("\\s+"), " ")
             val lowerLabel = labelText.lowercase()
+
+            // Skip login / telegram / gdflix login walls
             if ("login to download" in lowerLabel || "gdflix" in lowerLabel || "telegram" in lowerLabel) {
                 return@forEach
             }
+
             val resolved = resolveAgainst(base, a.attr("href")) ?: return@forEach
             if (isDecoyOrBlob(resolved)) return@forEach
 
             val isAttachment = a.attr("target").equals("filesdlAttachment", ignoreCase = true) ||
-                a.hasClass("download-direct")
+                    a.hasClass("download-direct")
             val label = if (labelText.isNotBlank()) labelText else name
             out.add(Triple("$label ($fileTitle)".trim(), resolved, isAttachment))
             foundButtons = true
         }
 
         if (!foundButtons) {
-            doc.selectFirst("a.download[href], a.same-tab[href]")
+            doc.selectFirst("a.download[href], a.same-tab[href], a.download-direct[href]")
                 ?.attr("href")
                 ?.let { resolveAgainst(base, it) }
                 ?.takeIf { !isDecoyOrBlob(it) }
@@ -140,7 +150,7 @@ class FilesDlExtractor(
     private fun withDlToken(url: String): String {
         val sep = if ('?' in url) '&' else '?'
         val token = System.currentTimeMillis().toString(36) + (1000..9999).random()
-        return "$url${sep}dl_token=$token"
+        return "\( url \){sep}dl_token=$token"
     }
 
     private suspend fun resolveCandidate(
@@ -211,6 +221,7 @@ class FilesDlExtractor(
             }
         }
 
+        // Fallback – let Cloudstream’s extractor system try
         loadExtractor(candidateUrl, referer, {}) { link ->
             if (!isDecoyOrBlob(link.url)) collected.add(link)
         }
@@ -227,34 +238,40 @@ class FilesDlExtractor(
         val targets = Collections.synchronizedList(mutableListOf<Triple<String, String, Boolean>>())
 
         val lower = url.lowercase()
-        if (("/cloud/" in lower || "/l.php" in lower || "/l.p" in lower) &&
-            ("files-dl" in lower || "filesdl" in lower)
-        ) {
-            if ("/l.php" in lower || "/l.p" in lower) {
-                targets.add(Triple(name, url, false))
-            } else {
-                collectCandidatesFromFilesDl(url, ref, visited, targets)
+
+        when {
+            ("/cloud/" in lower || "/l.php" in lower || "/l.p" in lower) &&
+                    ("files-dl" in lower || "filesdl" in lower || "afilmyzila" in lower) -> {
+                if ("/l.php" in lower || "/l.p" in lower) {
+                    targets.add(Triple(name, url, false))
+                } else {
+                    // First hit the intermediate /cloud/ page which often contains the real files-dl link
+                    collectCandidatesFromFilesDl(url, ref, visited, targets)
+                }
             }
-        } else if ("/cloud/" in lower) {
-            val resp = runCatching {
-                app.get(url, headers = defaultHeaders, referer = ref)
-            }.getOrNull()
-            val doc = resp?.document
-            if (doc != null && !isBlocked(resp.code, doc)) {
-                val base = resp.url.ifBlank { url }
-                val dlHref = doc.selectFirst("a.download[href], a.same-tab[href], div.download-area a[href]")
-                    ?.attr("href")
-                    ?.let { resolveAgainst(base, it) }
-                if (!dlHref.isNullOrBlank() && !isDecoyOrBlob(dlHref)) {
-                    collectCandidatesFromFilesDl(dlHref, url, visited, targets)
+            "/cloud/" in lower -> {
+                val resp = runCatching {
+                    app.get(url, headers = defaultHeaders, referer = ref)
+                }.getOrNull()
+                val doc = resp?.document
+                if (doc != null && !isBlocked(resp.code, doc)) {
+                    val base = resp.url.ifBlank { url }
+                    val dlHref = doc.selectFirst(
+                        "a.download[href], a.same-tab[href], div.download-area a[href], a.dl-button[href]"
+                    )?.attr("href")?.let { resolveAgainst(base, it) }
+
+                    if (!dlHref.isNullOrBlank() && !isDecoyOrBlob(dlHref)) {
+                        collectCandidatesFromFilesDl(dlHref, url, visited, targets)
+                    } else {
+                        targets.add(Triple(name, url, false))
+                    }
                 } else {
                     targets.add(Triple(name, url, false))
                 }
-            } else {
+            }
+            else -> {
                 targets.add(Triple(name, url, false))
             }
-        } else {
-            targets.add(Triple(name, url, false))
         }
 
         val orderedTargets = targets.distinctBy { it.second }
@@ -270,4 +287,3 @@ class FilesDlExtractor(
             .forEach { callback(it) }
     }
 }
-
