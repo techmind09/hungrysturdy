@@ -99,67 +99,83 @@ class PrmoviesProvider : MainAPI() {
 
     private suspend fun fetchSingleUrl(targetUrl: String, referer: String? = null): NiceResponse? {
         return try {
-            val response = app.get(targetUrl, headers = browserHeaders, referer = referer)
-            val resolved = if (!isCloudflarePage(response)) {
-                response
-            } else {
-                mutexFor(targetUrl).withLock {
-                    val cfKiller = killerFor(targetUrl)
-                    val retryResponse = app.get(
+            // First attempt without CF interceptor
+            var response = app.get(targetUrl, headers = browserHeaders, referer = referer)
+            if (!isCloudflarePage(response) && response.code in 200..299) {
+                return response
+            }
+
+            // Cloudflare challenge — use killer (WebView-based in app)
+            mutexFor(targetUrl).withLock {
+                val cfKiller = killerFor(targetUrl)
+                response = app.get(
+                    targetUrl,
+                    headers = browserHeaders,
+                    interceptor = cfKiller,
+                    referer = referer ?: mainUrl
+                )
+                if (isCloudflarePage(response) || response.code !in 200..299) {
+                    cfKiller.savedCookies.clear()
+                    response = app.get(
                         targetUrl,
                         headers = browserHeaders,
                         interceptor = cfKiller,
-                        referer = referer
+                        referer = referer ?: mainUrl
                     )
-                    if (isCloudflarePage(retryResponse)) {
-                        cfKiller.savedCookies.clear()
-                        app.get(
-                            targetUrl,
-                            headers = browserHeaders,
-                            interceptor = cfKiller,
-                            referer = referer
-                        )
-                    } else {
-                        retryResponse
-                    }
                 }
             }
-            if (resolved.code in 200..299 && !isCloudflarePage(resolved)) resolved else null
+
+            if (response.code in 200..299 && !isCloudflarePage(response)) response else null
         } catch (_: Exception) {
             null
         }
     }
 
     private suspend fun getPage(url: String, referer: String? = null): NiceResponse? {
-        // External hosts (speedostream etc.) — direct fetch only
+        // External hosts (speedostream, vidsrc, etc.) — direct fetch only
         val isPrmovies = mirrorDomains.any { url.startsWith(it, ignoreCase = true) } ||
             url.contains("prmovies.", ignoreCase = true)
         if (!isPrmovies) {
             return fetchSingleUrl(url, referer)
         }
 
-        val matchedDomain = mirrorDomains.firstOrNull { url.startsWith(it, ignoreCase = true) }
-        val path = if (matchedDomain != null) {
-            url.substring(matchedDomain.length)
-        } else {
-            try {
-                Uri.parse(url).encodedPath?.let { p ->
-                    val q = Uri.parse(url).encodedQuery
-                    if (q.isNullOrBlank()) p else "$p?$q"
-                } ?: return fetchSingleUrl(url, referer)
-            } catch (_: Exception) {
-                return fetchSingleUrl(url, referer)
-            }
+        // Extract path (+ query) from whatever prmovies domain the URL uses
+        val path: String = try {
+            val uri = Uri.parse(url)
+            val p = uri.encodedPath ?: "/"
+            val q = uri.encodedQuery
+            if (q.isNullOrBlank()) p else "$p?$q"
+        } catch (_: Exception) {
+            return fetchSingleUrl(url, referer)
         }
 
-        // Prefer current mainUrl, then other working mirrors
-        val candidates = (listOf(mainUrl.trimEnd('/')) + mirrorDomains.map { it.trimEnd('/') }).distinct()
+        // 1) Original host from the URL (important: some titles only exist on .moe)
+        // 2) Current mainUrl
+        // 3) All other mirrors
+        val originalHost = try {
+            val h = Uri.parse(url).host ?: ""
+            if (h.isNotBlank()) "https://$h" else null
+        } catch (_: Exception) {
+            null
+        }
+
+        val candidates = linkedSetOf<String>()
+        originalHost?.let { candidates.add(it.trimEnd('/')) }
+        candidates.add(mainUrl.trimEnd('/'))
+        mirrorDomains.forEach { candidates.add(it.trimEnd('/')) }
+
         for (domain in candidates) {
             val candidateUrl = domain + path
             val response = fetchSingleUrl(candidateUrl, referer)
             if (response != null) {
-                if (mainUrl != domain) mainUrl = domain
-                return response
+                // Only promote mainUrl if this looks like a real content page (not 404 soft)
+                val body = response.text
+                if (body.contains("ml-item") || body.contains("player2") || body.contains("movieplay") ||
+                    body.contains("speedostream") || body.contains("idTabs")
+                ) {
+                    if (mainUrl != domain) mainUrl = domain
+                    return response
+                }
             }
         }
         return null
