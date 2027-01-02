@@ -129,7 +129,7 @@ open class Play4uExtractor : ExtractorApi() {
         val solution = solveLock(box) ?: return emptyList()
         val encoded = box.optString("b", "").takeIf { it.isNotEmpty() } ?: return emptyList()
         val data = try {
-            java.util.Base64.getDecoder().decode(encoded)
+            Base64.decode(encoded, Base64.DEFAULT)
         } catch (_: Exception) {
             return emptyList()
         }
@@ -148,7 +148,7 @@ open class Play4uExtractor : ExtractorApi() {
         }
         var end = plain.size
         while (end > 0 && plain[end - 1].toInt() == 0) end--
-        val tree = try {
+        val tree: ArrayNode = try {
             lockMapper.readTree(String(plain, 0, end, Charsets.UTF_8)) as? ArrayNode
         } catch (_: Exception) {
             null
@@ -192,7 +192,7 @@ open class Play4uExtractor : ExtractorApi() {
         root: String
     ): String {
         if (patches.isEmpty()) return json
-        val tree = try {
+        val tree: JsonNode = try {
             lockMapper.readTree(json)
         } catch (_: Exception) {
             return json
@@ -275,6 +275,15 @@ open class Play4uExtractor : ExtractorApi() {
         return if (maxH > 0) maxH.toString() else null
     }
 
+    private fun parseJsonObjectOrNull(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     override suspend fun getUrl(
         url: String,
         referer: String?,
@@ -296,6 +305,7 @@ open class Play4uExtractor : ExtractorApi() {
                 if (!audio.isNullOrBlank()) append(" · ").append(audio)
             }
             val isHls = streamUrl.contains(".m3u8", true) || !streamUrl.contains(".mp4", true)
+            val qVal = quality?.toIntOrNull() ?: Qualities.Unknown.value
             callback(
                 newExtractorLink(
                     source = "CineGoHD",
@@ -304,7 +314,7 @@ open class Play4uExtractor : ExtractorApi() {
                     type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.referer = "$origin/"
-                    this.quality = quality?.toIntOrNull() ?: Qualities.Unknown.value
+                    this.quality = qVal
                     this.headers = streamHeaders
                 }
             )
@@ -322,16 +332,15 @@ open class Play4uExtractor : ExtractorApi() {
             )
             val body = res.text
 
-            // 1. Try __PA_PLAY__ / __PA_SERIES__ unseal + LockBox decryption
             val sealKey = sealKeyOf(body)
             val rawPlayJson = extractWindowVar(body, "__PA_PLAY__")
             val rawSeriesJson = extractWindowVar(body, "__PA_SERIES__")
-            val rawPlayObj = rawPlayJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val rawPlayObj = parseJsonObjectOrNull(rawPlayJson)
             val patches = unlock(rawPlayObj?.optJSONObject("k"))
 
             val playObj = rawPlayJson
                 ?.let { applyPatches(it, patches, "p") }
-                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.let(::parseJsonObjectOrNull)
 
             var emittedAny = false
             if (playObj != null && playObj.optBoolean("ok", false)) {
@@ -377,11 +386,8 @@ open class Play4uExtractor : ExtractorApi() {
                 }
             }
 
-            // 2. Series episode check if __PA_SERIES__ is present
             if (!emittedAny && rawSeriesJson != null) {
-                val seriesObj = runCatching {
-                    JSONObject(applyPatches(rawSeriesJson, patches, "c"))
-                }.getOrNull()
+                val seriesObj = parseJsonObjectOrNull(applyPatches(rawSeriesJson, patches, "c"))
                 val seMatch = Regex("""(?:season/|/s)(\d+).*?(?:episode/|/e)(\d+)""", RegexOption.IGNORE_CASE).find(url)
                 val sNum = seMatch?.groupValues?.getOrNull(1) ?: "1"
                 val eNum = seMatch?.groupValues?.getOrNull(2) ?: "1"
@@ -403,7 +409,6 @@ open class Play4uExtractor : ExtractorApi() {
 
             if (emittedAny) return
 
-            // 3. Fallback direct media regex / iframe
             val mediaRegex = Regex(
                 """https?://[^\s"'<>\\]+\.(?:m3u8|mp4|mkv)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
