@@ -1,5 +1,7 @@
 package com.hungrysturdy
 
+import com.hdhub4u.HdhubPages
+import com.hdhub4u.HdhubSources
 import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
@@ -8,7 +10,12 @@ import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.play4u.EpisodeRef
+import com.play4u.Play4uApi
+import com.play4u.SearchItem
+import com.play4u.StreamQuality
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,11 +30,6 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-// Import the existing helper objects from your project packages if kept separate:
-// import com.play4u.*
-// import com.hdhub4u.*
-// import com.justplay.BingeSite
-
 class CineGoHDProvider : MainAPI() {
 
     override var mainUrl = "https://play4u.org"
@@ -40,7 +42,6 @@ class CineGoHDProvider : MainAPI() {
     override val loadLinksTimeoutMs: Long? = 3 * 60_000L
 
     override val mainPage = mainPageOf(
-        // Play4u API categories
         "p4u:all" to "Latest",
         "p4u:type=movie" to "Movies",
         "p4u:type=series" to "Series",
@@ -59,7 +60,6 @@ class CineGoHDProvider : MainAPI() {
         "p4u:genre=romance" to "Romance",
         "p4u:genre=science-fiction" to "Sci-Fi",
         "p4u:genre=thriller" to "Thriller",
-        // HDHub4u categories
         "hdhub:trending" to "Trending (HDHub4u)",
         "hdhub:/category/hindi-dubbed/" to "Hindi Dubbed",
         "hdhub:/category/south-hindi-movies/" to "South Hindi",
@@ -163,7 +163,6 @@ class CineGoHDProvider : MainAPI() {
             return newHomePageResponse(request.name, items, hasNext = items.size >= 10)
         }
 
-        // Play4u API
         Play4uApi.refreshDomain()
         mainUrl = Play4uApi.MAIN_URL
         val raw = request.data.removePrefix("p4u:")
@@ -340,7 +339,6 @@ class CineGoHDProvider : MainAPI() {
             }
         }
 
-        // Play4u load
         val realUrl = url.removePrefix("p4u:")
         Play4uApi.refreshDomain()
         mainUrl = Play4uApi.MAIN_URL
@@ -454,16 +452,21 @@ class CineGoHDProvider : MainAPI() {
                         try {
                             for (resolved in HdhubSources.resolveEntry(entry, base)) {
                                 if (!seen.add(resolved.url)) continue
+                                val resolvedHeaders: Map<String, String> =
+                                    resolved.headers + ("User-Agent" to HdhubSources.UA)
+                                val resolvedReferer: String =
+                                    resolved.headers["Referer"] ?: "$base/"
+                                val urlQ = HdhubPages.qualityOf(resolved.url)
+                                val resolvedQuality = if (urlQ > 0) urlQ else entry.qualityInt
                                 val link = newExtractorLink(
                                     source = name,
                                     name = "${entry.quality} ${resolved.name}".trim(),
                                     url = resolved.url,
                                     type = if (resolved.isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                                 ) {
-                                    val urlQ = HdhubPages.qualityOf(resolved.url)
-                                    this.quality = if (urlQ > 0) urlQ else entry.qualityInt
-                                    this.headers = resolved.headers + mapOf("User-Agent" to HdhubSources.UA)
-                                    this.referer = resolved.headers["Referer"] ?: "$base/"
+                                    this.quality = resolvedQuality
+                                    this.headers = resolvedHeaders
+                                    this.referer = resolvedReferer
                                 }
                                 synchronized(lock) { callback.invoke(link) }
                                 emitted.incrementAndGet()
@@ -488,33 +491,40 @@ class CineGoHDProvider : MainAPI() {
         data: String,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val ref = runCatching { parseJson<EpisodeRef>(data) }.getOrNull()
-        if (ref?.u != null) {
-            emitPlay4uLink("CineGoHD", ref.u, ref.q, ref.a, callback)
+        val ref: EpisodeRef? = runCatching { parseJson<EpisodeRef>(data) }.getOrNull()
+        val refUrl = ref?.u
+        if (refUrl != null) {
+            emitPlay4uLink("CineGoHD", refUrl, ref.q, ref.a, callback)
             return true
         }
-        if (ref?.p != null) {
-            val html = Play4uApi.page(ref.p) ?: return false
-            val vars = unlockCached(ref.p, html)
+        val refPath = ref?.p
+        if (refPath != null) {
+            val html = Play4uApi.page(refPath) ?: return false
+            val vars = unlockCached(refPath, html)
             val sealKey = Play4uApi.sealKeyOf(html)
-            val episode = vars.series?.seasons?.get(ref.s?.toString())?.episodes?.get(ref.e?.toString())
-            val link = usableLink(Play4uApi.unseal(episode?.hls, sealKey))
+            val seasonKey = ref.s?.toString()
+            val episodeKey = ref.e?.toString()
+            val episodeInfo = seasonKey?.let { vars.series?.seasons?.get(it) }
+                ?.episodes?.get(episodeKey)
+            val link = usableLink(Play4uApi.unseal(episodeInfo?.hls, sealKey))
                 ?: usableLink(Play4uApi.unseal(vars.play?.streams?.firstOrNull()?.m3u8_url, sealKey))
                 ?: usableLink(vars.play?.item?.video_url.orEmpty())
                 ?: return false
-            val audio = episode?.languages.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }
-                .joinToString("/").takeIf { it.isNotBlank() }
-            emitPlay4uLink("CineGoHD", link, maxHeight(episode?.qualities)?.toString(), audio, callback)
+            val audio = episodeInfo?.languages.orEmpty()
+                .mapNotNull { lang -> lang.name?.takeIf(String::isNotBlank) }
+                .joinToString("/")
+                .takeIf { it.isNotBlank() }
+            emitPlay4uLink("CineGoHD", link, maxHeight(episodeInfo?.qualities)?.toString(), audio, callback)
             return true
         }
 
         val html = Play4uApi.page(data) ?: return false
         val vars = unlockCached(data, html)
-        val play = vars.play ?: return false
-        if (play.ok != true) return false
+        val playPayload = vars.play ?: return false
+        if (playPayload.ok != true) return false
         val sealKey = Play4uApi.sealKeyOf(html)
         var emitted = false
-        for (stream in play.streams) {
+        for (stream in playPayload.streams) {
             val link = usableLink(Play4uApi.unseal(stream.m3u8_url, sealKey))
                 ?: stream.let {
                     val host = it.domain_name?.takeIf(String::isNotBlank)
@@ -522,20 +532,24 @@ class CineGoHDProvider : MainAPI() {
                     if (host != null && path != null) "https://$host$path" else null
                 } ?: continue
             val label = stream.label?.takeIf(String::isNotBlank) ?: "CineGoHD"
-            val audio = stream.languages.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }
-                .joinToString("/").takeIf { it.isNotBlank() }
+            val audio = stream.languages.orEmpty()
+                .mapNotNull { lang -> lang.name?.takeIf(String::isNotBlank) }
+                .joinToString("/")
+                .takeIf { it.isNotBlank() }
             val quality = maxHeight(stream.qualities)?.toString()
             emitPlay4uLink(label, link, quality, audio, callback)
-            mirrors(link, play.rv).forEachIndexed { idx, mirror ->
-                emitPlay4uLink("$label Mirror ${idx + 2}", mirror, quality, audio, callback)
+            val mirrorUrls: List<String> = mirrors(link, playPayload.rv)
+            for (idx in mirrorUrls.indices) {
+                emitPlay4uLink("$label Mirror ${idx + 2}", mirrorUrls[idx], quality, audio, callback)
             }
             emitted = true
         }
         if (!emitted) {
-            val link = usableLink(play.item?.video_url.orEmpty()) ?: return false
+            val link = usableLink(playPayload.item?.video_url.orEmpty()) ?: return false
             emitPlay4uLink("CineGoHD", link, null, null, callback)
-            mirrors(link, play.rv).forEachIndexed { idx, mirror ->
-                emitPlay4uLink("CineGoHD Mirror ${idx + 2}", mirror, null, null, callback)
+            val mirrorUrls: List<String> = mirrors(link, playPayload.rv)
+            for (idx in mirrorUrls.indices) {
+                emitPlay4uLink("CineGoHD Mirror ${idx + 2}", mirrorUrls[idx], null, null, callback)
             }
             emitted = true
         }
@@ -554,6 +568,8 @@ class CineGoHDProvider : MainAPI() {
             quality?.let { append(" ${it}p") }
             audio?.let { append(" · $it") }
         }
+        val qInt = quality?.toIntOrNull() ?: Qualities.Unknown.value
+        val hdrs = Play4uApi.streamHeaders
         callback.invoke(
             newExtractorLink(
                 source = name,
@@ -561,8 +577,8 @@ class CineGoHDProvider : MainAPI() {
                 url = url,
                 type = ExtractorLinkType.M3U8
             ) {
-                this.quality = quality?.toIntOrNull() ?: 0
-                this.headers = Play4uApi.streamHeaders
+                this.quality = qInt
+                this.headers = hdrs
             }
         )
     }
