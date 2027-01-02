@@ -1,10 +1,32 @@
 package com.hungrysturdy
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.USER_AGENT
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.base64Decode
+import com.lagradost.cloudstream3.extractors.DoodLaExtractor
+import com.lagradost.cloudstream3.extractors.StreamTape
 import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
+import com.lagradost.cloudstream3.utils.ExtractorApi
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import com.lagradost.cloudstream3.utils.getQualityFromName
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
+
+class StreamTapeTo : StreamTape() {
+    override var mainUrl = "https://streamtape.to"
+}
+
+class StreamTapeSite : StreamTape() {
+    override var mainUrl = "https://streamtape.site"
+}
+
+class DoodLi : DoodLaExtractor() {
+    override var mainUrl = "https://dood.li"
+}
 
 class GofileExtractor : ExtractorApi() {
     override val name = "Gofile"
@@ -20,11 +42,9 @@ class GofileExtractor : ExtractorApi() {
         val contentId = url.substringAfter("/d/").substringBefore("?").substringBefore("/")
         if (contentId.isBlank()) return
 
-        // 1. Get guest token
         val accountRes = app.post("https://api.gofile.io/accounts").text
         val token = tryParseJson<GofileAccount>(accountRes)?.data?.token ?: return
 
-        // 2. Fetch folder contents
         val headers = mapOf(
             "Authorization" to "Bearer $token",
             "User-Agent" to USER_AGENT,
@@ -92,14 +112,12 @@ class VoeExtractor : ExtractorApi() {
         )
         var res = app.get(url, headers = headers).text
 
-        // Handle JS redirect to mirror domains (e.g., brittanytotalunder.com)
         val redirectUrl = Regex("""window\.location\.href\s*=\s*['"]([^'"]+)['"]""")
             .find(res)?.groupValues?.get(1)
         if (!redirectUrl.isNullOrBlank()) {
             res = app.get(redirectUrl, headers = headers).text
         }
 
-        // Direct HLS / MP4 regex patterns (VOE updates obfuscation often)
         val hlsMatch = Regex("""['"]hls['"]\s*:\s*['"]([^'"]+)['"]""").find(res)?.groupValues?.get(1)
         val mp4Match = Regex("""['"]mp4['"]\s*:\s*['"]([^'"]+)['"]""").find(res)?.groupValues?.get(1)
 
@@ -125,7 +143,6 @@ class VoeExtractor : ExtractorApi() {
             return
         }
 
-        // Fallback: Direct download button link
         val downloadLink = Regex("""href=["'](https?://[^"']+/download)["']""")
             .find(res)?.groupValues?.get(1)
         if (!downloadLink.isNullOrBlank()) {
@@ -161,7 +178,6 @@ class MegaUpExtractor : ExtractorApi() {
         )
         val html = app.get(url, headers = headers).text
 
-        // MegaUp injects the direct link inside the countdown JS
         val directUrl = Regex("""https://download\.megaup\.net/\?url=[^'"\s>]+""")
             .find(html)?.value
 
@@ -181,3 +197,4 @@ class MegaUpExtractor : ExtractorApi() {
         }
     }
 }
+
