@@ -6,27 +6,16 @@ import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
 class Plugin : Plugin() {
-    private companion object {
-        // Storage -> Cookies se copy kiya hua POORA cf_clearance yahan paste karein
-        // (Screenshot wala value truncated tha, isliye khud copy karke full string daalein)
-        const val CF_CLEARANCE =
-            "CpXCaDPSMAMbCO3rRpfguVqouAbe59XO_OgFsFV7imL6XA0tZYgfP9aa5m8BzLs5J_TB_pdh..."
-
-        // Jis browser/WebView me cf_clearance mila, uska exact User-Agent rakhein
-        const val CUSTOM_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
-    }
 
     override fun load(context: Context) {
-        val cfToken = CF_CLEARANCE.takeIf { it.isNotBlank() && !it.endsWith("...") }
-        val userAgent = CUSTOM_USER_AGENT.takeIf { it.isNotBlank() }
-
+        // Optional: paste a fresh cf_clearance + matching User-Agent if Cloudflare starts blocking.
+        // Leave null for normal usage – the extractor already sends a realistic mobile UA.
         val filesDl = FilesDlExtractor(
-            cfClearance = cfToken,
-            customUserAgent = userAgent
+            cfClearance = null,          // e.g. "your_full_cf_clearance_value_here"
+            customUserAgent = null       // e.g. exact UA from the browser that got the cookie
         )
+
         registerMainAPI(FilmyZilaProvider(filesDl))
         registerExtractorAPI(filesDl)
     }
 }
-
